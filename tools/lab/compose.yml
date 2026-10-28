@@ -1,19 +1,25 @@
+name: szechuan-lab
+
 services:
   postgres:
+    ports: !reset []
     cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
     mem_limit: 768m
 
   redis:
+    ports: !reset []
     cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
     mem_limit: 256m
 
   api:
+    ports: !reset []
     cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
     environment:
       SESSION_KEYS: lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ==
     mem_limit: 256m
 
   worker:
+    ports: !reset []
     cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
     mem_limit: 192m
 

@@ -17,6 +17,14 @@ const giveUpOnSoldOutMs = 60_000
 
 export async function actAsHuman(human: Human, recorder: Recorder): Promise<void> {
   const { random } = human
+  const persona = {
+    pressesTwice: random.chance(0.02),
+    pressesAgainAfterHold: random.chance(0.02),
+    pressesWithAnotherKey: random.chance(0.01),
+    walksAway: random.chance(0.05),
+    thinksMs: random.between(500, 3000),
+    paysTwice: random.chance(0.02),
+  }
   let keys = 0
   const newKey = (): string => `buyer-${String(human.buyer)}-key-${String((keys += 1))}`
   const backoff = (attempt: number): number => now() + random.between(0, 500 * 2 ** (attempt - 1))
@@ -88,7 +96,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
       const answer = await pay(reservation, key)
       switch (answer?.outcome) {
         case 'confirmed':
-          if (random.chance(0.02)) await pay(reservation, key)
+          if (persona.paysTwice) await pay(reservation, key)
           return
         case 'too_late':
           return
@@ -110,13 +118,13 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   }
 
   const key = newKey()
-  const twin = random.chance(0.02) ? sleepUntil(human.arrivesAt).then(() => purchase(key, human.arrivesAt)) : undefined
+  const twin = persona.pressesTwice ? sleepUntil(human.arrivesAt).then(() => purchase(key, human.arrivesAt)) : undefined
   const reservation = await obtainHold(key)
   await twin
   if (!reservation) return
-  if (random.chance(0.02)) await purchase(key, now())
-  if (random.chance(0.01)) await purchase(newKey(), now())
-  if (random.chance(0.05)) return
-  await sleepUntil(now() + random.between(500, 3000))
+  if (persona.pressesAgainAfterHold) await purchase(key, now())
+  if (persona.pressesWithAnotherKey) await purchase(newKey(), now())
+  if (persona.walksAway) return
+  await sleepUntil(now() + persona.thinksMs)
   await payFor(reservation)
 }

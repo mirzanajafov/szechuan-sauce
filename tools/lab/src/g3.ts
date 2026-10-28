@@ -9,10 +9,24 @@ const rate = 300
 const warmUpMs = 2000
 const durationMs = 20_000
 const lab = ['compose', '-f', 'docker-compose.yml', '-f', 'tools/lab/compose.yml', '--profile', 'lab']
-const probe = (target: string) => [...lab, 'run', '--rm', '-T', 'loadgen', 'node', 'src/rate.ts', 'http://api:3150', target, String(rate), String(durationMs)]
+const probe = (target: string) => [
+  ...lab,
+  'run',
+  '--rm',
+  '-T',
+  'loadgen',
+  'node',
+  'src/rate.ts',
+  'http://api:3150',
+  target,
+  String(rate),
+  String(warmUpMs),
+  String(durationMs),
+]
 
 interface RateRun {
   medianMs: number
+  failures: number
   scheduleLagP99Ms: number
   records: [number, number][]
 }
@@ -39,6 +53,7 @@ function parseRun(output: string): RateRun {
   if (!Array.isArray(records)) throw new Error('the generator printed no records')
   return {
     medianMs: numberIn(parsed, 'latency', 'p50'),
+    failures: numberIn(parsed, 'unanswered') + numberIn(parsed, 'notOk'),
     scheduleLagP99Ms: numberIn(parsed, 'scheduleLag', 'p99'),
     records: records.map((record): [number, number] => [numberIn(record, '0'), numberIn(record, '1')]),
   }
@@ -51,11 +66,14 @@ const k6Script = `
 import http from 'k6/http'
 export const options = {
   scenarios: { warmUp: ${scenario(warmUpMs, 0)}, measured: ${scenario(durationMs, warmUpMs)} },
-  thresholds: { 'http_req_duration{scenario:measured}': ['max>=0'] },
+  thresholds: { 'http_req_duration{scenario:measured}': ['max>=0'], 'http_req_failed{scenario:measured}': ['rate>=0'] },
   summaryTrendStats: ['med', 'p(99)'],
 }
 export default function () { http.get('http://api:3150${path}') }
-export function handleSummary(data) { return { stdout: JSON.stringify(data.metrics['http_req_duration{scenario:measured}'].values) } }
+export function handleSummary(data) {
+  const duration = data.metrics['http_req_duration{scenario:measured}'].values
+  return { stdout: JSON.stringify({ med: duration.med, failedRate: data.metrics['http_req_failed{scenario:measured}'].values.rate }) }
+}
 `
 
 async function stalledRun(): Promise<RateRun> {
@@ -69,12 +87,18 @@ async function stalledRun(): Promise<RateRun> {
       if (errors.includes('recording\n')) resolve()
     })
   })
-  const exited = new Promise<number | null>((resolve) => stalled.on('close', resolve))
-  await Promise.race([recording, exited])
+  const exited = new Promise<number | null>((resolve, reject) => {
+    stalled.on('close', resolve)
+    stalled.on('error', reject)
+  })
+  if ((await Promise.race([recording.then(() => 'recording'), exited])) !== 'recording') throw new Error(`the stalled run ended before it recorded: ${errors}`)
   await sleep(4000)
   docker([...lab, 'pause', 'api'])
-  await sleep(1000)
-  docker([...lab, 'unpause', 'api'])
+  try {
+    await sleep(1000)
+  } finally {
+    docker([...lab, 'unpause', 'api'])
+  }
   const status = await exited
   if (status !== 0) throw new Error(`the stalled run failed with ${String(status)}: ${errors}`)
   return parseRun(output)
@@ -102,7 +126,8 @@ console.log(
         k6MedianMs: k6Median,
         oursMedianMs: ours.medianMs,
         gap: medianGap,
-        passes: medianGap <= 0.1,
+        failures: ours.failures + numberIn(k6, 'failedRate'),
+        passes: medianGap <= 0.1 && ours.failures === 0 && numberIn(k6, 'failedRate') === 0,
         ourScheduleLagP99Ms: ours.scheduleLagP99Ms,
       },
       plantedStall: {
@@ -110,7 +135,8 @@ console.log(
         longestMs: Math.max(...latencies),
         shortestMs: Math.min(...latencies),
         finishSpreadMs: Math.max(...finishes) - Math.min(...finishes),
-        passes: caught.length > rate * 0.7 && Math.max(...latencies) > 800 && Math.max(...finishes) - Math.min(...finishes) < 150,
+        failures: stall.failures,
+        passes: stall.failures === 0 && caught.length > rate * 0.7 && Math.max(...latencies) > 800 && Math.max(...finishes) - Math.min(...finishes) < 150,
       },
     },
     null,
