@@ -1,4 +1,9 @@
-import { parseSessionKeys, type SessionKeys } from './sessions/session-tokens.ts'
+export interface SessionKey {
+  id: string
+  secret: Buffer
+}
+
+export type SessionKeys = readonly [SessionKey, ...SessionKey[]]
 
 export interface DatabaseConfig {
   url: string
@@ -50,4 +55,19 @@ function readRequired(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name]
   if (value === undefined || value === '') throw new Error(`${name} is required`)
   return value
+}
+
+export function parseSessionKeys(value: string): SessionKeys {
+  const keys = value.split(',').map((entry) => {
+    const [id, encoded, ...rest] = entry.split(':')
+    const secret = Buffer.from(encoded ?? '', 'base64')
+    if (!id || !/^[a-z0-9]+$/.test(id) || rest.length > 0 || secret.length < 32) {
+      throw new Error('SESSION_KEYS must be a comma-separated list of id:secret entries, each secret base64 of at least 32 bytes')
+    }
+    return { id, secret }
+  })
+  if (new Set(keys.map((key) => key.id)).size !== keys.length) throw new Error('SESSION_KEYS must not repeat a key id')
+  const [first, ...others] = keys
+  if (!first) throw new Error('SESSION_KEYS must hold at least one key')
+  return [first, ...others]
 }

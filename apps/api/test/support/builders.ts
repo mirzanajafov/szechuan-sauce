@@ -1,6 +1,5 @@
-import type { ApiConfig, DatabaseConfig, WorkerConfig } from '../../src/config.ts'
+import type { ApiConfig, DatabaseConfig, SessionKeys, WorkerConfig } from '../../src/config.ts'
 import type { DropConfig } from '../../src/drops/drops.repository.ts'
-import type { SessionKeys } from '../../src/sessions/session-tokens.ts'
 
 export const sessionKeys: SessionKeys = [{ id: 'k1', secret: Buffer.alloc(32, 1) }]
 

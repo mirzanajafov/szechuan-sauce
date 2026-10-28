@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { type SessionKey, SessionTokens } from '../src/sessions/session-tokens.ts'
+import type { SessionKey } from '../src/config.ts'
+import { SessionTokens } from '../src/sessions/session-tokens.ts'
 
 const current: SessionKey = { id: 'k2', secret: Buffer.alloc(32, 2) }
 const previous: SessionKey = { id: 'k1', secret: Buffer.alloc(32, 1) }

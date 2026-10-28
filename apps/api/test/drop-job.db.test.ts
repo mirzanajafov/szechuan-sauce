@@ -110,6 +110,16 @@ describe('the drop job', () => {
     expect(notes).toHaveBeenCalledExactlyOnceWith('moving drops along works again')
   })
 
+  it('does not settle a drop when a late hold commits between reading the facts and moving it', async () => {
+    const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
+    expect(await statusAfterTick(id)).toBe('ended')
+    await insertReservation(db.pool, { dropId: id })
+
+    await drops.advance(id, 'ended', 'settled')
+
+    expect((await drops.find(id))?.status).toBe('ended')
+  })
+
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
     const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
     const reservation = await insertReservation(db.pool, { dropId: id })

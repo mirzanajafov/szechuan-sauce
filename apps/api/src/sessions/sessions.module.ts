@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common'
-import { type SessionKeys, SessionTokens } from './session-tokens.ts'
+import type { SessionKeys } from '../config.ts'
+import { SessionTokens } from './session-tokens.ts'
 import { SessionsController } from './sessions.controller.ts'
 import { SessionsRepository } from './sessions.repository.ts'
 

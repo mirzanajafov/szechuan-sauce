@@ -121,7 +121,8 @@ export class DropsRepository {
       `UPDATE drops SET status = $3::drop_status,
          ended_at = CASE WHEN $3::drop_status = 'ended' THEN clock_timestamp() ELSE ended_at END,
          settled_at = CASE WHEN $3::drop_status = 'settled' THEN clock_timestamp() ELSE settled_at END
-       WHERE id = $1 AND status = $2`,
+       WHERE id = $1 AND status = $2
+         AND ($3::drop_status <> 'settled' OR NOT EXISTS (SELECT 1 FROM reservations WHERE drop_id = $1 AND status = 'held'))`,
       [id, from, to],
     )
   }
