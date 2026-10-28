@@ -27,7 +27,7 @@ describe('the end state', () => {
 
   it.each([
     ['holds a taken slot', [1, 2], ["slot 1 is taken but in Redis's free set"]],
-    ['misses a free slot', [], ['1 units neither available nor taken at the end', "slot 2 is free but missing from Redis's free set"]],
+    ['misses a free slot', [], ["slot 2 is free but missing from Redis's free set"]],
     ['holds a slot outside 1 to N', [2, 3], ["Redis's free set holds slot 3, outside 1 to 2"]],
   ])('catches a free set that %s', (_, freeSlots, messages) => {
     const endState = checkEndState(

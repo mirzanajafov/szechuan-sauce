@@ -42,6 +42,17 @@ describe('replaying the stream in commit order', () => {
     expect(replayed.maxTaken).toBe(2)
   })
 
+  it('counts a unit handed out beyond the stock in a batch that also gives one back', () => {
+    const replayed = replay(aDrop({ stock: 1 }), [
+      committed(1, counter(0), inserted(aReservation('a'))),
+      committed(2, counter(0), inserted(aReservation('b'))),
+      committed(3, updated(aReservation('b', { status: 'cancelled', releasedAt: at(3) })), inserted(aReservation('c'))),
+      committed(4, updated(aReservation('a', { status: 'confirmed', confirmedAt: at(4) }))),
+    ])
+
+    expect(replayed.violations.filter((violation) => violation.invariant === 'I1')).toHaveLength(2)
+  })
+
   it('reports the longest a hold stayed live past its deadline', () => {
     const replayed = replay(aDrop(), [
       committed(1, counter(1), inserted(aReservation('a'))),

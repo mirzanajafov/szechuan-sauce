@@ -71,6 +71,10 @@ describe('decoding the change stream', () => {
     ])
   })
 
+  it('refuses a transaction that begins while another is still open, instead of dropping the first', () => {
+    expect(() => decodeTransactions(['BEGIN 5', 'BEGIN 6', 'COMMIT 6 (at 2026-10-28 12:00:00+00)'])).toThrow('transaction 5 never committed before BEGIN 6')
+  })
+
   it('refuses a stream that is cut in the middle of a transaction', () => {
     expect(() => decodeTransactions(stream.slice(0, 3))).toThrow('transaction 901 never committed')
   })

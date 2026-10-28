@@ -21,6 +21,7 @@ export function decodeTransactions(lines: readonly string[]): Transaction[] {
   let open: { xid: string; changes: RowChange[] } | undefined
   for (const line of lines) {
     if (line.startsWith('BEGIN ')) {
+      if (open) throw new Error(`transaction ${open.xid} never committed before ${line}`)
       open = { xid: line.slice('BEGIN '.length), changes: [] }
       continue
     }

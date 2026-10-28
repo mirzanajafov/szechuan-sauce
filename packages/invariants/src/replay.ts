@@ -48,6 +48,7 @@ class Replayer {
   private available: number
   private taken = 0
   private lastGap = 0
+  private handedOut = 0
 
   constructor(drop: DropFacts) {
     this.drop = drop
@@ -55,7 +56,7 @@ class Replayer {
   }
 
   apply(transaction: Transaction): void {
-    const takenBefore = this.taken
+    this.handedOut = 0
     let touched = false
     for (const change of transaction.changes) {
       if (change.kind === 'TRUNCATE' && (change.table === 'drop_stock' || change.table === 'reservations')) {
@@ -71,16 +72,16 @@ class Replayer {
         this.applyReservation(change, transaction)
       }
     }
-    if (touched) this.check(transaction, takenBefore)
+    if (touched) this.check(transaction)
   }
 
   private ours(change: RowChange): boolean {
     return Number(change.columns.get('drop_id')) === this.drop.id
   }
 
-  private check(transaction: Transaction, takenBefore: number): void {
+  private check(transaction: Transaction): void {
     const { stock } = this.drop
-    if (this.taken > stock && this.taken > takenBefore) {
+    if (this.taken > stock && this.handedOut > 0) {
       this.violate('I1', `${String(this.taken)} units taken of ${String(stock)} after transaction ${transaction.xid}`)
     }
     this.maxTaken = Math.max(this.maxTaken, this.taken)
@@ -114,7 +115,10 @@ class Replayer {
       if (previous) this.violate('stream', `reservation ${id} was inserted twice`)
       this.checkSchedule(id, transaction.committedAt)
       this.reservations.set(id, next)
-      if (isLive(next.status)) this.enterLive(next, transaction.committedAt)
+      if (isLive(next.status)) {
+        this.handedOut += 1
+        this.enterLive(next, transaction.committedAt)
+      }
       return
     }
     if (!previous) {
@@ -125,6 +129,7 @@ class Replayer {
     const movedSlot = isLive(previous.status) && isLive(next.status) && previous.slot !== next.slot
     if (movedSlot) this.violate('I1', `reservation ${id} moved from slot ${String(previous.slot)} to ${String(next.slot)} while it was live`)
     if (isLive(previous.status) && (!isLive(next.status) || movedSlot)) this.leaveLive(previous, transaction.committedAt)
+    if (isLive(next.status) && !isLive(previous.status)) this.handedOut += 1
     if (isLive(next.status) && (!isLive(previous.status) || movedSlot)) this.enterLive(next, transaction.committedAt)
     this.reservations.set(id, next)
   }

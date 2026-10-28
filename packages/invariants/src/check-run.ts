@@ -3,6 +3,7 @@ import { decodeTransactions } from './decoding.ts'
 import { checkEndState, type FinalState, type Payment } from './end-state.ts'
 import type { Approach, DropFacts, PaymentStatus, Reservation, ReservationStatus, Violation } from './model.ts'
 import { replay } from './replay.ts'
+import { visibleIn } from './snapshot.ts'
 import { checkSlotReturns, type SlotSample } from './slot-returns.ts'
 import { checkTold, type Told } from './told.ts'
 
@@ -35,28 +36,32 @@ export async function dropChangeSlot(databaseUrl: string, name: string): Promise
 }
 
 export async function checkRun(run: RunToCheck): Promise<Verdict> {
-  const { lines, state } = await withClient(run.databaseUrl, async (client) => {
+  const { lines, state, snapshot } = await withClient(run.databaseUrl, async (client) => {
     await client.query("SET TIME ZONE 'UTC'")
     await client.query("SET DateStyle = 'ISO, MDY'")
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     try {
       const {
-        rows: [snapshot],
-      } = await client.query<{ lsn: string; read_at: Date }>('SELECT pg_current_wal_lsn() AS lsn, clock_timestamp() AS read_at')
-      if (!snapshot) throw new Error('reading the WAL position returned no row')
-      const state = await readFinalState(client, run.dropId, snapshot.read_at)
+        rows: [current],
+      } = await client.query<{ snapshot: string; read_at: Date }>('SELECT pg_current_snapshot()::text AS snapshot, clock_timestamp() AS read_at')
+      if (!current) throw new Error('reading the snapshot returned no row')
+      const state = await readFinalState(client, run.dropId, current.read_at)
       const changes = await client.query<{ data: string }>(
-        `SELECT data FROM pg_logical_slot_peek_changes($1, $2, NULL, 'include-xids', '1', 'include-timestamp', '1')
+        `SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')
          WHERE data LIKE 'BEGIN %' OR data LIKE 'COMMIT %' OR data LIKE 'table public.reservations:%' OR data LIKE 'table public.drop_stock:%'
            OR data LIKE 'table %: TRUNCATE:%'`,
-        [run.changeSlot, snapshot.lsn],
+        [run.changeSlot],
       )
-      return { lines: changes.rows.map((row) => row.data), state }
+      return { lines: changes.rows.map((row) => row.data), state, snapshot: current.snapshot }
     } finally {
       await client.query('COMMIT')
     }
   })
-  const replayed = replay(state.drop, decodeTransactions(lines))
+  const visible = visibleIn(snapshot)
+  const replayed = replay(
+    state.drop,
+    decodeTransactions(lines).filter((transaction) => visible(transaction.xid)),
+  )
   const end = checkEndState({ ...state, ...(run.redis && { freeSlots: run.redis.freeSlots }) })
   const told = run.told && checkTold(run.told, state.reservations)
   const slots = run.redis && checkSlotReturns(state.drop.stock, run.redis.samples, replayed.slotChanges, run.redis.faults)

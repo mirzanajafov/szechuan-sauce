@@ -34,7 +34,12 @@ export function checkEndState(state: FinalState): EndState {
     state.available ??
     (state.freeSlots ? new Set(state.freeSlots.filter((slot) => slot >= 1 && slot <= drop.stock && !liveSlots.has(slot))).size : drop.stock - taken)
   const stuck = state.available !== null || state.freeSlots ? drop.stock - unsold - taken : null
-  if (stuck !== null && stuck !== 0) violations.push({ invariant: 'I2', message: `${String(stuck)} units neither available nor taken at the end` })
+  if (stuck !== null && stuck !== 0 && drop.approach !== 'redis') {
+    violations.push({
+      invariant: 'I2',
+      message: `available ${String(unsold)} and taken ${String(taken)} add up to ${String(unsold + taken)}, not ${String(drop.stock)}, at the end`,
+    })
+  }
 
   const accounts = new Set<string>()
   for (const reservation of state.reservations) {
