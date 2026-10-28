@@ -69,8 +69,11 @@ describe('reading a drop', () => {
     })
   })
 
-  it('answers 404 for a drop that does not exist and 400 for an id that is not a number', async () => {
+  it('answers 404 for a drop that does not exist', async () => {
     expect((await app.inject({ method: 'GET', url: '/drops/999999' })).statusCode).toBe(404)
-    expect((await app.inject({ method: 'GET', url: '/drops/abc' })).statusCode).toBe(400)
+  })
+
+  it.each(['abc', '0', '-1', '1.5', '100000000000000000000', '9007199254740993'])('answers 400 for the id "%s" before it reaches Postgres', async (id) => {
+    expect((await app.inject({ method: 'GET', url: `/drops/${id}` })).statusCode).toBe(400)
   })
 })

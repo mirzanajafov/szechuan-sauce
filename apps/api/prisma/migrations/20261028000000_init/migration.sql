@@ -114,6 +114,12 @@ ALTER TABLE "payments" ADD CONSTRAINT "payments_reservation_id_fkey" FOREIGN KEY
 
 ALTER TABLE "drops" ADD CONSTRAINT "drops_stock_positive" CHECK ("stock" > 0);
 
+ALTER TABLE "drops" ADD CONSTRAINT "drops_timeline" CHECK ("opens_at" <= "starts_at" AND "starts_at" < "ends_at");
+
+ALTER TABLE "drops" ADD CONSTRAINT "drops_hold_positive" CHECK ("hold_seconds" > 0);
+
+ALTER TABLE "drops" ADD CONSTRAINT "drops_admission_rate_with_room" CHECK (("room" AND "admission_rate" IS NOT NULL AND "admission_rate" > 0) OR (NOT "room" AND "admission_rate" IS NULL));
+
 ALTER TABLE "drop_stock" ADD CONSTRAINT "drop_stock_available_not_negative" CHECK ("available" >= 0);
 
 ALTER TABLE "reservations" ADD CONSTRAINT "reservations_confirmed_before_expiry" CHECK ("confirmed_at" IS NULL OR "confirmed_at" < "expires_at");

@@ -50,6 +50,7 @@ export function parseSessionKeys(value: string): SessionKeys {
     }
     return { id, secret }
   })
+  if (new Set(keys.map((key) => key.id)).size !== keys.length) throw new Error('SESSION_KEYS must not repeat a key id')
   const [first, ...others] = keys
   if (!first) throw new Error('SESSION_KEYS must hold at least one key')
   return [first, ...others]

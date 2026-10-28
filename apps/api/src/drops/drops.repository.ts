@@ -90,7 +90,8 @@ export class DropsRepository {
   async lifecycleFacts(): Promise<LifecycleDrop[]> {
     const { rows } = await this.db.pool.query<LifecycleRow>(
       `SELECT d.id, d.status, d.approach, d.room, d.opens_at, d.starts_at, d.ends_at, clock_timestamp() AS now,
-         CASE WHEN d.approach = 'redis'
+         CASE WHEN d.status = 'ended' THEN false
+           WHEN d.approach = 'redis'
            THEN EXISTS (
              SELECT 1 FROM drop_slots s
              WHERE s.drop_id = d.id AND NOT EXISTS (

@@ -30,6 +30,12 @@ describe('the API configuration', () => {
     expect(() => loadApiConfig({ ...env, [name]: '' })).toThrow(`${name} is required`)
   })
 
+  it('rejects session keys that repeat an id, since signing and checking would then use different secrets', () => {
+    expect(() => loadApiConfig({ ...env, SESSION_KEYS: `k1:${key},k1:${Buffer.alloc(32, 8).toString('base64')}` })).toThrow(
+      'SESSION_KEYS must not repeat a key id',
+    )
+  })
+
   it.each(['k1', `k1:${Buffer.alloc(16).toString('base64')}`, `K1:${key}`, `k1:${key}:extra`])('rejects the session keys "%s" without echoing them', (keys) => {
     expect(() => loadApiConfig({ ...env, SESSION_KEYS: keys })).toThrow(/^SESSION_KEYS must be a comma-separated list/)
   })

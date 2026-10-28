@@ -1,0 +1,57 @@
+import { execFileSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import pg from 'pg'
+
+const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..')
+const migrations = join(apiDir, 'prisma', 'migrations')
+const prismaCli = join(dirname(createRequire(import.meta.url).resolve('prisma/package.json')), 'build', 'index.js')
+
+export function runPrisma(args: string[], env: Record<string, string>): string {
+  return execFileSync(process.execPath, [prismaCli, ...args], { cwd: apiDir, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe' })
+}
+
+export function migrationsHash(): string {
+  const hash = createHash('sha256')
+  for (const file of readdirSync(migrations, { recursive: true, encoding: 'utf8' }).sort()) {
+    if (file.endsWith('.sql') || file.endsWith('.toml')) hash.update(file).update(readFileSync(join(migrations, file)))
+  }
+  return hash.digest('hex').slice(0, 16)
+}
+
+export function databaseUrl(adminUrl: string, name: string): string {
+  const url = new URL(adminUrl)
+  url.pathname = `/${name}`
+  return url.toString()
+}
+
+export async function withAdmin<T>(adminUrl: string, work: (admin: pg.Client) => Promise<T>): Promise<T> {
+  const admin = new pg.Client(adminUrl)
+  await admin.connect()
+  try {
+    return await work(admin)
+  } finally {
+    await admin.end()
+  }
+}
+
+export async function databaseExists(adminUrl: string, name: string): Promise<boolean> {
+  return withAdmin(adminUrl, async (admin) => (await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1)
+}
+
+export async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<void> {
+  const building = `${name}_${randomUUID().slice(0, 8)}`
+  await withAdmin(adminUrl, (admin) => admin.query(`CREATE DATABASE ${building}`))
+  try {
+    const url = databaseUrl(adminUrl, building)
+    runPrisma(['migrate', 'deploy'], { DATABASE_URL: url })
+    if (fill) await fill(url)
+    await withAdmin(adminUrl, (admin) => admin.query(`ALTER DATABASE ${building} RENAME TO ${name}`))
+  } catch (error) {
+    await withAdmin(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${building} WITH (FORCE)`))
+    throw error
+  }
+}

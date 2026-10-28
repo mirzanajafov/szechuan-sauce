@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./migrate": "./prisma/cli.ts"
+    "./databases": "./prisma/databases.ts"
   },
   "files": [
     "dist"

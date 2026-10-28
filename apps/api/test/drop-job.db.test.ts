@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -8,6 +7,7 @@ import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
+import { insertReservation } from './support/fixtures.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -33,18 +33,6 @@ async function statusAfterTick(id: number): Promise<string | undefined> {
   return (await drops.find(id))?.status
 }
 
-async function hold(dropId: number, status: string, slot: number | null = null): Promise<string> {
-  const account = randomUUID()
-  const id = randomUUID()
-  await db.pool.query('INSERT INTO accounts (id) VALUES ($1)', [account])
-  await db.pool.query(
-    `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at)
-     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + interval '10 seconds')`,
-    [id, dropId, account, status, slot],
-  )
-  return id
-}
-
 describe('the drop job', () => {
   it('keeps a drop scheduled before its start and opens its room ahead of it', async () => {
     const plain = await drops.create(aDrop({ startsAt: new Date(Date.now() + 60_000) }))
@@ -58,7 +46,7 @@ describe('the drop job', () => {
     const id = await drops.create(aDrop({ stock: 1 }))
     expect(await statusAfterTick(id)).toBe('selling')
 
-    const reservation = await hold(id, 'held')
+    const reservation = await insertReservation(db.pool, { dropId: id })
     await db.pool.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [id])
     expect(await statusAfterTick(id)).toBe('sold_out')
 
@@ -70,17 +58,17 @@ describe('the drop job', () => {
 
   it('reads availability for redis from Postgres, not from a counter, and leaves settling to the reconciler', async () => {
     const id = await drops.create(aDrop({ stock: 2, approach: 'redis' }))
-    await hold(id, 'confirmed', 1)
+    await insertReservation(db.pool, { dropId: id, status: 'confirmed', slot: 1, confirmedAfter: '1 second' })
     expect(await statusAfterTick(id)).toBe('selling')
 
-    await hold(id, 'confirmed', 2)
+    await insertReservation(db.pool, { dropId: id, status: 'confirmed', slot: 2, confirmedAfter: '1 second' })
     expect(await statusAfterTick(id)).toBe('ended')
     expect(await statusAfterTick(id)).toBe('ended')
   })
 
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
     const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
-    const reservation = await hold(id, 'held')
+    const reservation = await insertReservation(db.pool, { dropId: id })
 
     expect(await statusAfterTick(id)).toBe('ended')
     expect(await statusAfterTick(id)).toBe('ended')

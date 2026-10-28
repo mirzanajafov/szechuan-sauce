@@ -1,61 +1,39 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { runPrisma } from '../prisma/cli.ts'
-import { createTestDatabase, databaseUrl, type TestDatabase, uniqueDatabaseName, withAdmin } from './support/database.ts'
+import { runPrisma } from '../prisma/databases.ts'
+import { Database } from '../src/database/database.ts'
+import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { aDrop } from './support/builders.ts'
+import { createDatabase, createTestDatabase, dropDatabase, type TestDatabase, testDatabaseUrl, uniqueDatabaseName } from './support/database.ts'
+import { insertAccount, insertReservation } from './support/fixtures.ts'
 
 let db: TestDatabase
+let database: Database
+let drops: DropsRepository
 
 beforeAll(async () => {
   db = await createTestDatabase()
+  database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: false })
+  drops = new DropsRepository(database)
 })
 
 afterAll(async () => {
+  await database.onApplicationShutdown()
   await db.drop()
 })
-
-async function newDrop(stock = 3, approach = 'redis'): Promise<string> {
-  const { rows } = await db.pool.query<{ id: string }>(
-    `WITH created AS (
-       INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
-       VALUES ('constraints', $1, $2, false, now(), now(), now() + interval '2 minutes', 10)
-       RETURNING id, stock
-     ), slots AS (INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created)
-     SELECT id FROM created`,
-    [stock, approach],
-  )
-  const [created] = rows
-  if (!created) throw new Error('inserting a drop returned no id')
-  return created.id
-}
-
-async function newAccount(): Promise<string> {
-  const id = randomUUID()
-  await db.pool.query('INSERT INTO accounts (id) VALUES ($1)', [id])
-  return id
-}
-
-async function hold(dropId: string, slot: number | null, status = 'held', confirmedAfter: string | null = null): Promise<string> {
-  const id = randomUUID()
-  await db.pool.query(
-    `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at, confirmed_at)
-     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + interval '10 seconds', now() + $6::interval)`,
-    [id, dropId, await newAccount(), status, slot, confirmedAfter],
-  )
-  return id
-}
 
 describe('the schema', () => {
   it('is exactly what the migrations produce', async () => {
     const shadow = uniqueDatabaseName('szechuan_shadow')
-    await withAdmin((admin) => admin.query(`CREATE DATABASE ${shadow}`))
+    await createDatabase(shadow)
     try {
       expect(() =>
         runPrisma(['migrate', 'diff', '--from-migrations', 'prisma/migrations', '--to-schema', 'prisma/schema.prisma', '--exit-code'], {
-          SHADOW_DATABASE_URL: databaseUrl(shadow),
+          SHADOW_DATABASE_URL: testDatabaseUrl(shadow),
         }),
       ).not.toThrow()
     } finally {
-      await withAdmin((admin) => admin.query(`DROP DATABASE ${shadow} WITH (FORCE)`))
+      await dropDatabase(shadow)
     }
   })
 
@@ -66,7 +44,13 @@ describe('the schema', () => {
 
     expect(rows).toEqual([
       { name: 'drop_stock_available_not_negative', definition: 'CHECK ((available >= 0))' },
+      {
+        name: 'drops_admission_rate_with_room',
+        definition: 'CHECK (((room AND (admission_rate IS NOT NULL) AND (admission_rate > 0)) OR ((NOT room) AND (admission_rate IS NULL))))',
+      },
+      { name: 'drops_hold_positive', definition: 'CHECK ((hold_seconds > 0))' },
       { name: 'drops_stock_positive', definition: 'CHECK ((stock > 0))' },
+      { name: 'drops_timeline', definition: 'CHECK (((opens_at <= starts_at) AND (starts_at < ends_at)))' },
       { name: 'reservations_confirmed_before_expiry', definition: 'CHECK (((confirmed_at IS NULL) OR (confirmed_at < expires_at)))' },
     ])
   })
@@ -104,60 +88,70 @@ describe('the schema', () => {
 })
 
 describe('the constraints', () => {
-  it('refuse a slot held by two live reservations', async () => {
-    const drop = await newDrop()
-    await hold(drop, 1)
+  const redisDrop = () => drops.create(aDrop({ stock: 3, approach: 'redis' }))
 
-    await expect(hold(drop, 1)).rejects.toThrow(/reservations_one_holder_per_slot/)
-    await expect(hold(drop, 1, 'confirmed', '1 second')).rejects.toThrow(/reservations_one_holder_per_slot/)
+  it('refuse a slot held by two live reservations', async () => {
+    const dropId = await redisDrop()
+    await insertReservation(db.pool, { dropId, slot: 1 })
+
+    await expect(insertReservation(db.pool, { dropId, slot: 1 })).rejects.toThrow(/reservations_one_holder_per_slot/)
+    await expect(insertReservation(db.pool, { dropId, slot: 1, status: 'confirmed', confirmedAfter: '1 second' })).rejects.toThrow(
+      /reservations_one_holder_per_slot/,
+    )
   })
 
   it('let a released slot be held again', async () => {
-    const drop = await newDrop()
-    await hold(drop, 2, 'expired')
-    await hold(drop, 2, 'cancelled')
+    const dropId = await redisDrop()
+    await insertReservation(db.pool, { dropId, slot: 2, status: 'expired' })
+    await insertReservation(db.pool, { dropId, slot: 2, status: 'cancelled' })
 
-    await expect(hold(drop, 2)).resolves.toBeTypeOf('string')
+    await expect(insertReservation(db.pool, { dropId, slot: 2 })).resolves.toBeTypeOf('string')
   })
 
   it('refuse a slot outside 1 to N', async () => {
-    const drop = await newDrop(3)
+    const dropId = await redisDrop()
 
-    await expect(hold(drop, 4)).rejects.toThrow(/reservations_drop_id_slot_fkey/)
-    await expect(hold(drop, 0)).rejects.toThrow(/reservations_drop_id_slot_fkey/)
+    await expect(insertReservation(db.pool, { dropId, slot: 4 })).rejects.toThrow(/reservations_drop_id_slot_fkey/)
+    await expect(insertReservation(db.pool, { dropId, slot: 0 })).rejects.toThrow(/reservations_drop_id_slot_fkey/)
   })
 
   it('refuse a second reservation for one account in one drop', async () => {
-    const drop = await newDrop()
-    const account = await newAccount()
-    const insert = (slot: number) =>
-      db.pool.query(
-        `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at)
-         VALUES ($1, $2, $3, 'key-0001', 'held', $4, now() + interval '10 seconds')`,
-        [randomUUID(), drop, account, slot],
-      )
-    await insert(1)
+    const dropId = await redisDrop()
+    const accountId = await insertAccount(db.pool)
+    await insertReservation(db.pool, { dropId, slot: 1, accountId })
 
-    await expect(insert(2)).rejects.toThrow(/reservations_one_per_account/)
+    await expect(insertReservation(db.pool, { dropId, slot: 2, accountId })).rejects.toThrow(/reservations_one_per_account/)
   })
 
   it('refuse a confirmation at or after the deadline', async () => {
-    const drop = await newDrop()
+    const dropId = await redisDrop()
 
-    await expect(hold(drop, 3, 'confirmed', '10 seconds')).rejects.toThrow(/reservations_confirmed_before_expiry/)
+    await expect(insertReservation(db.pool, { dropId, slot: 3, status: 'confirmed', confirmedAfter: '10 seconds' })).rejects.toThrow(
+      /reservations_confirmed_before_expiry/,
+    )
   })
 
   it('refuse a negative counter', async () => {
-    const drop = await newDrop(3, 'update')
-    await db.pool.query('INSERT INTO drop_stock (drop_id, available) VALUES ($1, 0)', [drop])
+    const dropId = await drops.create(aDrop({ stock: 1 }))
+    await db.pool.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [dropId])
 
-    await expect(db.pool.query('UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1', [drop])).rejects.toThrow(
+    await expect(db.pool.query('UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1', [dropId])).rejects.toThrow(
       /drop_stock_available_not_negative/,
     )
   })
 
+  it.each([
+    ['a timeline that ends before it starts', { endsAt: new Date(Date.now() - 60_000) }, /drops_timeline/],
+    ['a room that opens after the start', { room: true, admissionRate: 100, opensAt: new Date(Date.now() + 60_000) }, /drops_timeline/],
+    ['a room without an admission rate', { room: true, admissionRate: null }, /drops_admission_rate_with_room/],
+    ['an admission rate without a room', { admissionRate: 100 }, /drops_admission_rate_with_room/],
+    ['a hold of no time', { holdSeconds: 0 }, /drops_hold_positive/],
+  ])('refuse a drop with %s', async (_, overrides, constraint) => {
+    await expect(drops.create(aDrop(overrides))).rejects.toThrow(constraint)
+  })
+
   it('refuse a second payment in flight or succeeded for one hold, and allow a retry after a failure', async () => {
-    const reservation = await hold(await newDrop(), 1)
+    const reservation = await insertReservation(db.pool, { dropId: await redisDrop(), slot: 1 })
     const pay = (key: string, status: string) =>
       db.pool.query('INSERT INTO payments (id, reservation_id, idempotency_key, status) VALUES ($1, $2, $3, $4)', [randomUUID(), reservation, key, status])
     await pay('pay-0001', 'failed')
