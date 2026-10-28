@@ -1,0 +1,28 @@
+services:
+  postgres:
+    cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
+    mem_limit: 768m
+
+  redis:
+    cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
+    mem_limit: 256m
+
+  api:
+    cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
+    environment:
+      SESSION_KEYS: lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ==
+    mem_limit: 256m
+
+  worker:
+    cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
+    mem_limit: 192m
+
+  loadgen:
+    build:
+      context: .
+      dockerfile: tools/loadgen/Dockerfile
+    image: szechuan-loadgen
+    init: true
+    cpuset: ${LAB_LOADGEN_CPUS:?set LAB_LOADGEN_CPUS}
+    mem_limit: 1g
+    profiles: [lab]

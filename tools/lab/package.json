@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc",
-    "template": "node src/create-template.ts"
+    "template": "node src/create-template.ts",
+    "g3": "node src/g3.ts"
   },
   "dependencies": {
     "@szechuan/db": "workspace:*",

@@ -9,7 +9,7 @@ cleanup() {
   trap '' INT TERM HUP
   docker rm -f "$run-checks" "$run-postgres" > /dev/null 2>&1 || true
   docker network rm "$run" > /dev/null 2>&1 || true
-  docker image rm szechuan-api:"$run" szechuan-migrate:"$run" > /dev/null 2>&1 || true
+  docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-loadgen:"$run" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -50,8 +50,11 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --init
 '
 
 build() {
-  git -c core.autocrlf=false archive --format=tar HEAD | timeout 900 docker build --quiet --label szechuan-ci "$@" --file apps/api/Dockerfile - > /dev/null
+  dockerfile=$1
+  shift
+  git -c core.autocrlf=false archive --format=tar HEAD | timeout 900 docker build --quiet --label szechuan-ci "$@" --file "$dockerfile" - > /dev/null
 }
-build --tag szechuan-api:"$run"
-build --target migrate --tag szechuan-migrate:"$run"
+build apps/api/Dockerfile --tag szechuan-api:"$run"
+build apps/api/Dockerfile --target migrate --tag szechuan-migrate:"$run"
+build tools/loadgen/Dockerfile --tag szechuan-loadgen:"$run"
 echo "the images build"
