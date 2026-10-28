@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+export MSYS_NO_PATHCONV=1
+cd "$(dirname "$0")/.."
+
+git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g node:24 sh -c '
+  set -e
+  mkdir /work && tar -x -C /work && cd /work
+  corepack enable > /dev/null
+  pnpm install --frozen-lockfile > /tmp/install.log 2>&1 || { tail -40 /tmp/install.log; exit 1; }
+  pnpm comments:check
+  pnpm format:check
+  pnpm typecheck
+  pnpm lint
+  pnpm test
+  pnpm build
+  echo "ci passed on $(node -v), $(uname -sr)"
+'

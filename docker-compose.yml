@@ -1,0 +1,62 @@
+name: szechuan
+
+x-node: &node
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  image: szechuan-api
+  init: true
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: szechuan
+      POSTGRES_PASSWORD: szechuan
+      POSTGRES_DB: szechuan
+    ports:
+      - "127.0.0.1:5451:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "szechuan", "-d", "szechuan"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "127.0.0.1:6391:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    <<: *node
+    environment:
+      PORT: "3150"
+    ports:
+      - "127.0.0.1:3150:3150"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3150/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      retries: 10
+
+  worker:
+    <<: *node
+    command: ["node", "dist/worker.js"]
+    environment:
+      WORKER_PORT: "3151"
+    ports:
+      - "127.0.0.1:3151:3151"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3151/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  redisdata:
