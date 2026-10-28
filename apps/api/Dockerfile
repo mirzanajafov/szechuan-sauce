@@ -5,9 +5,10 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 
 FROM base AS migrate
 COPY packages/db/package.json packages/db/
-RUN pnpm install --frozen-lockfile --filter @szechuan/db
+RUN pnpm install --frozen-lockfile --prod --filter @szechuan/db
 COPY packages/db packages/db
 WORKDIR /app/packages/db
+USER node
 CMD ["pnpm", "migrate"]
 
 FROM base AS build

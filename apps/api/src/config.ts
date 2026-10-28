@@ -70,7 +70,7 @@ export function parseSessionKeys(value: string): SessionKeys {
   const keys = value.split(',').map((entry) => {
     const [id, encoded, ...rest] = entry.split(':')
     const secret = Buffer.from(encoded ?? '', 'base64')
-    if (!id || !/^[a-z0-9]+$/.test(id) || rest.length > 0 || secret.length < 32) {
+    if (!id || !/^[a-z0-9]+$/.test(id) || rest.length > 0 || secret.length < 32 || secret.toString('base64') !== encoded) {
       throw new Error('SESSION_KEYS must be a comma-separated list of id:secret entries, each secret base64 of at least 32 bytes')
     }
     return { id, secret }

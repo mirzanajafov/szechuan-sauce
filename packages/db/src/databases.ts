@@ -67,11 +67,10 @@ export async function dropDatabase(adminUrl: string, name: string): Promise<void
 
 export async function ensureMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<boolean> {
   if (await databaseExists(adminUrl, name)) return false
-  await buildMigratedDatabase(adminUrl, name, fill)
-  return true
+  return buildMigratedDatabase(adminUrl, name, fill)
 }
 
-async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<void> {
+async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<boolean> {
   const building = uniqueDatabaseName('szechuan_building')
   await createDatabase(adminUrl, building)
   try {
@@ -79,13 +78,14 @@ async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url
     runPrisma(['migrate', 'deploy'], { DATABASE_URL: url })
     if (fill) await fill(url)
     await withAdmin(adminUrl, (admin) => admin.query(`ALTER DATABASE ${pg.escapeIdentifier(building)} RENAME TO ${pg.escapeIdentifier(name)}`))
+    return true
   } catch (error) {
     try {
       await dropDatabase(adminUrl, building)
     } catch (cleanup) {
       throw new AggregateError([error, cleanup], `building ${name} failed, and its unfinished copy ${building} could not be dropped`, { cause: cleanup })
     }
-    if (error instanceof pg.DatabaseError && error.code === duplicateDatabase) return
+    if (error instanceof pg.DatabaseError && error.code === duplicateDatabase) return false
     throw error
   }
 }
