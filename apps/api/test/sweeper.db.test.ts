@@ -95,13 +95,13 @@ describe('the expiry sweeper', () => {
     expect(await statusCounts(healthy)).toEqual({ expired: 1 })
   })
 
-  it('leaves drops alone that are not selling yet', async () => {
+  it('expires the due holds of a drop whatever status the drop job has given it so far', async () => {
     const dropId = await drops.create(aDrop({ stock: 5 }))
     await holdsIn(dropId, 2, -1000)
 
     await sweeper.sweep()
 
-    expect(await statusCounts(dropId)).toEqual({ held: 2 })
+    expect(await statusCounts(dropId)).toEqual({ expired: 2 })
   })
 
   it('fails a payment left pending for 30 s by a crash, also in a drop that has settled since, and leaves a younger one alone', async () => {

@@ -187,6 +187,14 @@ describe('cancelling a hold', () => {
     expect(await availableIn(db.pool, dropId)).toBe(5)
   })
 
+  it('refuses to cancel a hold past its deadline, which the sweeper will expire instead', async () => {
+    const dropId = await drops.create(aDrop())
+    const buyer = await aBuyer()
+    const hold = await insertHold(db.pool, dropId, buyer.accountId, -100)
+
+    expect(await cancel(hold.id, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_ended' } })
+  })
+
   it('leaves an order alone', async () => {
     const { dropId, buyer, reservationId } = await aHold(5)
     payments.script.push(charged('succeeded'))

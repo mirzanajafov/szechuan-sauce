@@ -106,7 +106,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     expect(invariants).toContainEqual(expect.stringMatching(/^I2 the counter moved 1 out of step/))
   })
 
-  it('catches an expired hold turned into an order, from the stream, the counter and its refunded payment', async () => {
+  it('catches an expired hold turned into an order, from the stream, the counter and the missing payment', async () => {
     const checkout = await aCleanCheckout()
     await db.pool.query(
       `UPDATE reservations SET status = 'confirmed', released_at = NULL, confirmed_at = expires_at - interval '1 millisecond' WHERE id = $1`,

@@ -37,7 +37,7 @@ export class CheckoutService {
     const outcome = await this.reservations.confirmPaid(reservationId, paymentId)
     if (outcome === 'payment_gone') return { outcome: 'payment_failed' }
     const settled = await this.current(reservationId, accountId)
-    return outcome === 'confirmed' ? { outcome: 'confirmed', reservation: view(settled) } : { outcome: 'too_late', reservation: view(settled) }
+    return { outcome, reservation: view(settled) }
   }
 
   async cancel(reservationId: string, accountId: string): Promise<CancelAnswer | undefined> {

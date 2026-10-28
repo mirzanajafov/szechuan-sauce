@@ -37,7 +37,11 @@ export class ExpirySweeper implements OnApplicationBootstrap, OnApplicationShutd
         failures.push(`drop ${String(dropId)} (${messageOf(error)})`)
       }
     }
-    await this.payments.failStale().catch((error: unknown) => failures.push(`stale payments (${messageOf(error)})`))
+    try {
+      await this.payments.failStale()
+    } catch (error) {
+      failures.push(`stale payments (${messageOf(error)})`)
+    }
     if (failures.length > 0) throw new Error(`could not sweep ${failures.join(', ')}`)
   }
 }

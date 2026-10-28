@@ -78,7 +78,7 @@ export class ReservationsRepository {
     const { rows } = await this.db.pool.query<ReservationRow>(
       `WITH cancelled AS (
          UPDATE reservations SET status = 'cancelled', released_at = clock_timestamp()
-         WHERE id = $1 AND account_id = $2 AND status = 'held'
+         WHERE id = $1 AND account_id = $2 AND status = 'held' AND expires_at > clock_timestamp()
          RETURNING id, drop_id, idempotency_key, status, expires_at, confirmed_at
        ), given_back AS (
          UPDATE drop_stock SET available = available + 1, version = version + 1
@@ -113,7 +113,9 @@ export class ReservationsRepository {
   }
 
   async dropsToSweep(): Promise<number[]> {
-    const { rows } = await this.db.pool.query<{ id: string }>("SELECT id FROM drops WHERE status IN ('selling', 'sold_out', 'ended') ORDER BY id")
+    const { rows } = await this.db.pool.query<{ id: string }>(
+      "SELECT DISTINCT drop_id AS id FROM reservations WHERE status = 'held' AND expires_at <= clock_timestamp() ORDER BY drop_id",
+    )
     return rows.map((row) => Number(row.id))
   }
 }
