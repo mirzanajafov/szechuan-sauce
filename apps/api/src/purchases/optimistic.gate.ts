@@ -3,13 +3,13 @@ import { Injectable } from '@nestjs/common'
 import type pg from 'pg'
 import { apiStatementTimeoutMs } from '../config.ts'
 import { Database } from '../database/database.ts'
-import { type ReservationRow, toReservation } from '../reservations/reservations.repository.ts'
-import { readExisting } from './holds.ts'
+import { type ReservationRow, selectForAccount, toReservation } from '../reservations/reservations.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const attempts = 8
 const backoffBaseMs = 5
 const backoffCapMs = 200
+const statementsPerAttempt = 2
 
 interface StockRead {
   available: number
@@ -24,10 +24,10 @@ export class OptimisticGate implements PurchaseGate {
   async purchase(purchase: Purchase): Promise<GateOutcome> {
     const client = await this.db.pool.connect()
     try {
-      const existing = await readExisting(client, purchase.drop.id, purchase.accountId)
+      const existing = await selectForAccount(client, purchase.drop.id, purchase.accountId)
       if (existing) return { kind: 'existing', reservation: existing }
       for (let attempt = 1; attempt <= attempts; attempt += 1) {
-        if (Date.now() + apiStatementTimeoutMs > purchase.deadline) return { kind: 'gave_up' }
+        if (Date.now() + statementsPerAttempt * apiStatementTimeoutMs > purchase.deadline) return { kind: 'gave_up' }
         const stock = await client.query<StockRead>(
           'SELECT s.available, s.version, d.ended_at FROM drop_stock s JOIN drops d ON d.id = s.drop_id WHERE s.drop_id = $1',
           [purchase.drop.id],
@@ -37,7 +37,7 @@ export class OptimisticGate implements PurchaseGate {
         if (read.available === 0) return { kind: 'sold_out', final: read.ended_at !== null }
         const taken = await this.take(client, purchase, read)
         if (taken) return taken
-        await delay(Math.random() * Math.min(backoffCapMs, backoffBaseMs * 2 ** attempt))
+        if (attempt < attempts) await delay(Math.random() * Math.min(backoffCapMs, backoffBaseMs * 2 ** attempt))
       }
       return { kind: 'gave_up' }
     } finally {

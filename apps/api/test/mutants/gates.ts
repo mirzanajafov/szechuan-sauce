@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { Database } from '../../src/database/database.ts'
-import { readExisting } from '../../src/purchases/holds.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from '../../src/purchases/purchase-gate.ts'
-import { type ReservationRow, toReservation } from '../../src/reservations/reservations.repository.ts'
+import { type ReservationRow, selectForAccount, toReservation } from '../../src/reservations/reservations.repository.ts'
 
 @Injectable()
 export class InsertsWithoutStock implements PurchaseGate {
@@ -39,7 +38,7 @@ export class ForgetsTheAccount implements PurchaseGate {
   constructor(private readonly db: Database) {}
 
   async purchase({ drop, accountId, idempotencyKey, reservationId }: Purchase): Promise<GateOutcome> {
-    const { rows } = await this.db.pool.query<ReservationRow & { ended_at?: Date | null }>(
+    const { rows } = await this.db.pool.query<ReservationRow>(
       `WITH taken AS (
          UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1 AND available > 0 RETURNING drop_id
        )
@@ -61,7 +60,7 @@ export class WritesBackWhatItRead implements PurchaseGate {
     const { drop, accountId, idempotencyKey, reservationId } = purchase
     const client = await this.db.pool.connect()
     try {
-      const existing = await readExisting(client, drop.id, accountId)
+      const existing = await selectForAccount(client, drop.id, accountId)
       if (existing) return { kind: 'existing', reservation: existing }
       const stock = await client.query<{ available: number }>('SELECT available FROM drop_stock WHERE drop_id = $1', [drop.id])
       const read = stock.rows[0]?.available ?? 0

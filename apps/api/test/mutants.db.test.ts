@@ -30,9 +30,14 @@ beforeAll(async () => {
   return () => db.drop()
 })
 
-async function instancesWith(database: TestDatabase, gate: typeof UpdateGate | typeof OptimisticGate, mutant: GateClass): Promise<NestFastifyApplication[]> {
+async function instancesWith(
+  database: TestDatabase,
+  gate: typeof UpdateGate | typeof OptimisticGate,
+  mutant: GateClass,
+  count = 2,
+): Promise<NestFastifyApplication[]> {
   const instances = await Promise.all(
-    [1, 2].map(async () => {
+    Array.from({ length: count }, async () => {
       const module = await Test.createTestingModule({ imports: [AppModule.register(apiConfig(database.url, 20))] })
         .overrideProvider(gate)
         .useClass(mutant)
@@ -77,7 +82,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     const bare = await createTestDatabase()
     onTestFinished(() => bare.drop())
     await bare.pool.query('DROP INDEX reservations_one_per_account')
-    const [app] = await instancesWith(bare, UpdateGate, ForgetsTheAccount)
+    const [app] = await instancesWith(bare, UpdateGate, ForgetsTheAccount, 1)
     if (!app) throw new Error('no instance started')
     const dropId = await app.get(DropsRepository).create(aDrop({ stock: 5 }))
     const changeSlot = `mutant_${randomUUID().replaceAll('-', '')}`

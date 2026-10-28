@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import type { ReservationStatus } from '@szechuan/contracts'
+import type pg from 'pg'
 import { Database, isUniqueViolation } from '../database/database.ts'
 import type { PaymentStatus } from '../payments/payments.repository.ts'
 
@@ -29,17 +30,21 @@ export function toReservation(row: ReservationRow): Reservation {
   return { id: row.id, idempotencyKey: row.idempotency_key, status: row.status, expiresAt: row.expires_at, confirmedAt: row.confirmed_at }
 }
 
+export async function selectForAccount(connection: pg.Pool | pg.PoolClient, dropId: number, accountId: string): Promise<Reservation | undefined> {
+  const { rows } = await connection.query<ReservationRow>(
+    'SELECT id, idempotency_key, status, expires_at, confirmed_at FROM reservations WHERE drop_id = $1 AND account_id = $2',
+    [dropId, accountId],
+  )
+  const row = rows[0]
+  return row && toReservation(row)
+}
+
 @Injectable()
 export class ReservationsRepository {
   constructor(private readonly db: Database) {}
 
-  async findForAccount(dropId: number, accountId: string): Promise<Reservation | undefined> {
-    const { rows } = await this.db.pool.query<ReservationRow>(
-      'SELECT id, idempotency_key, status, expires_at, confirmed_at FROM reservations WHERE drop_id = $1 AND account_id = $2',
-      [dropId, accountId],
-    )
-    const row = rows[0]
-    return row && toReservation(row)
+  findForAccount(dropId: number, accountId: string): Promise<Reservation | undefined> {
+    return selectForAccount(this.db.pool, dropId, accountId)
   }
 
   async findOwned(id: string, accountId: string): Promise<Reservation | undefined> {

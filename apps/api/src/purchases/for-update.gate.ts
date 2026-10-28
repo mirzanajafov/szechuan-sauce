@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common'
 import type pg from 'pg'
 import { Database } from '../database/database.ts'
-import { insertHeld, readExisting } from './holds.ts'
+import { selectForAccount } from '../reservations/reservations.repository.ts'
+import { insertHeld } from './holds.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 @Injectable()
@@ -17,7 +18,7 @@ export class ForUpdateGate implements PurchaseGate {
 
   private async attempt(client: pg.PoolClient, purchase: Purchase): Promise<GateOutcome> {
     const { drop, accountId, deadline } = purchase
-    const existing = await readExisting(client, drop.id, accountId)
+    const existing = await selectForAccount(client, drop.id, accountId)
     if (existing) return { kind: 'existing', reservation: existing }
 
     const stock = await client.query<{ available: number; ended_at: Date | null }>(

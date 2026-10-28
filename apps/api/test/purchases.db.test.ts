@@ -9,7 +9,9 @@ import { createApp } from '../src/bootstrap.ts'
 import { isDatabaseBusy } from '../src/database/database.ts'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { ForUpdateGate } from '../src/purchases/for-update.gate.ts'
 import { NaiveGate } from '../src/purchases/naive.gate.ts'
+import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -179,12 +181,16 @@ describe('the rules around every approach', () => {
     }
   })
 
-  it('lets naive give up instead of committing a hold after its deadline', async () => {
-    const dropId = await drops.create(aDrop({ approach: 'naive', stock: 2 }))
+  it.each([
+    ['naive', NaiveGate],
+    ['for_update', ForUpdateGate],
+    ['optimistic', OptimisticGate],
+  ] as const)('lets %s give up instead of committing a hold after its deadline', async (approach, gate) => {
+    const dropId = await drops.create(aDrop({ approach, stock: 2 }))
     const drop = await drops.find(dropId)
     if (!drop) throw new Error('the drop was not created')
 
-    const outcome = await app.get(NaiveGate).purchase({
+    const outcome = await app.get(gate).purchase({
       drop,
       accountId: (await aBuyer()).accountId,
       idempotencyKey: 'key-00000001',
