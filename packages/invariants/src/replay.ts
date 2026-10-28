@@ -44,7 +44,7 @@ class Replayer {
   soldOutAt: Date | null = null
   private readonly drop: DropFacts
   private readonly reservations = new Map<string, StreamReservation>()
-  private readonly liveSlots = new Set<number>()
+  private readonly slotHolders = new Map<number, number>()
   private available: number
   private taken = 0
   private lastGap = 0
@@ -166,16 +166,22 @@ class Replayer {
     }
     if (slot < 1 || slot > this.drop.stock)
       this.violate('I1', `reservation ${reservation.id} holds slot ${String(slot)}, outside 1 to ${String(this.drop.stock)}`)
-    if (this.liveSlots.has(slot)) this.violate('I1', `slot ${String(slot)} is held twice, the second time by reservation ${reservation.id}`)
-    this.liveSlots.add(slot)
-    this.slotChanges.push({ slot, at, live: true })
+    const holders = this.slotHolders.get(slot) ?? 0
+    if (holders > 0) this.violate('I1', `slot ${String(slot)} is held twice, the second time by reservation ${reservation.id}`)
+    this.slotHolders.set(slot, holders + 1)
+    if (holders === 0) this.slotChanges.push({ slot, at, live: true })
   }
 
   private leaveLive(reservation: StreamReservation, at: Date): void {
     this.taken -= 1
     if (reservation.status === 'held') this.longestOverdueMs = Math.max(this.longestOverdueMs, (at.getTime() * 1000 - reservation.expiresAt) / 1000)
     if (this.drop.approach !== 'redis' || reservation.slot === null) return
-    this.liveSlots.delete(reservation.slot)
+    const holders = (this.slotHolders.get(reservation.slot) ?? 0) - 1
+    if (holders > 0) {
+      this.slotHolders.set(reservation.slot, holders)
+      return
+    }
+    this.slotHolders.delete(reservation.slot)
     this.slotChanges.push({ slot: reservation.slot, at, live: false })
   }
 

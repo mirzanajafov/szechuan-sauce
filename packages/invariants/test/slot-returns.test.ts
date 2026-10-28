@@ -17,62 +17,64 @@ const change = (slot: number, seconds: number, live: boolean): SlotChange => ({ 
 
 describe('slots coming back to the set', () => {
   it('passes a release whose slot is back by the next sample', () => {
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(3, (at) => ({ free: at < t0 + 1050 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 1, false)],
       false,
     )
 
-    expect(result.violations).toEqual([])
+    expect(returns.violations).toEqual([])
   })
 
   it('catches a release whose slot is still out two samples later, the way a release without its SADD looks', () => {
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(3, (at) => ({ free: at < t0 + 1250 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 1, false)],
       false,
     )
 
-    expect(result.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
+    expect(returns.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
   })
 
   it('passes a pop that the API gave back after waiting 5 s for a connection, which two samples would have failed', () => {
     const popped = t0 + 500
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(7, (at) => (at >= popped && at < popped + 5000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [],
       false,
     )
 
-    expect(result.violations).toEqual([])
-    expect(result.longestOutMs).toBe(5000)
+    expect(returns.violations).toEqual([])
+    expect(returns.longestOutMs).toBe(5000)
   })
 
   it('catches a pop that is not given back within the longest a purchase may take', () => {
     const popped = t0 + 500
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(10, (at) => (at >= popped && at < popped + 8000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [],
       false,
     )
 
-    expect(result.violations.map((violation) => violation.message)).toEqual(['slot 1 was popped and not given back for 8.0 s, longer than a purchase may take'])
+    expect(returns.violations.map((violation) => violation.message)).toEqual([
+      'slot 1 was popped and not given back for 8.0 s, longer than a purchase may take',
+    ])
   })
 
   it('ignores a pop whose insert committed, however long the insert took', () => {
     const popped = t0 + 500
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(8, (at) => (at < popped ? { free: [1, 2] } : at < t0 + 6500 ? { free: [2], pending: [[1, popped]] } : { free: [2] })),
       [change(1, 6.5, true)],
       false,
     )
 
-    expect(result.violations).toEqual([])
+    expect(returns.violations).toEqual([])
   })
 
   it('catches a slot that leaves the set with no release and no claim, unless faults were injected', () => {
@@ -86,19 +88,19 @@ describe('slots coming back to the set', () => {
 
   it('treats a claim left pending from before a release as stale, not as a pop that started back then', () => {
     const popped = t0 + 100
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(3, (at) => (at < t0 + 1050 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [change(1, 0.2, true), change(1, 1, false)],
       false,
     )
 
-    expect(result.violations).toEqual([])
+    expect(returns.violations).toEqual([])
   })
 
   it('counts a slot first seen neither free nor pending as a pop once the claim shows up, since the two are read one after the other', () => {
     const popped = t0 + 450
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(3, (at) =>
         at < t0 + 500 ? { free: [1, 2] } : at < t0 + 600 ? { free: [2] } : at < t0 + 1500 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] },
@@ -107,28 +109,28 @@ describe('slots coming back to the set', () => {
       false,
     )
 
-    expect(result.violations).toEqual([])
+    expect(returns.violations).toEqual([])
   })
 
   it('takes a slot first seen neither free nor pending, and then held, for a pop whose claim fell between the two reads', () => {
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(3, (at) => ({ free: at < t0 + 500 ? [1, 2] : [2] })),
       [change(1, 0.505, true)],
       false,
     )
 
-    expect(result.violations).toEqual([])
+    expect(returns.violations).toEqual([])
   })
 
   it('holds every run, faults or not, to the reconciler bound', () => {
-    const result = checkSlotReturns(
+    const returns = checkSlotReturns(
       stock,
       samples(15, (at) => ({ free: at < t0 + 13_500 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 0.5, false)],
       true,
     )
 
-    expect(result.violations.map((violation) => violation.message)).toEqual(["slot 1 was out of the set for 13.0 s, longer than the reconciler's bound"])
+    expect(returns.violations.map((violation) => violation.message)).toEqual(["slot 1 was out of the set for 13.0 s, longer than the reconciler's bound"])
   })
 })

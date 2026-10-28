@@ -19,11 +19,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
     url,
     pool,
     async drop() {
-      try {
-        await pool.query('SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE database = current_database()')
-      } finally {
-        await pool.end()
-      }
+      await pool.end()
       await dropDatabase(adminUrl, name)
     },
   }

@@ -40,12 +40,16 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     await client.query("SET DateStyle = 'ISO, MDY'")
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     try {
-      const snapshot = await client.query<{ lsn: string }>('SELECT pg_current_wal_lsn() AS lsn')
-      const state = await readFinalState(client, run.dropId)
+      const {
+        rows: [snapshot],
+      } = await client.query<{ lsn: string; read_at: Date }>('SELECT pg_current_wal_lsn() AS lsn, clock_timestamp() AS read_at')
+      if (!snapshot) throw new Error('reading the WAL position returned no row')
+      const state = await readFinalState(client, run.dropId, snapshot.read_at)
       const changes = await client.query<{ data: string }>(
         `SELECT data FROM pg_logical_slot_peek_changes($1, $2, NULL, 'include-xids', '1', 'include-timestamp', '1')
-         WHERE data LIKE 'BEGIN %' OR data LIKE 'COMMIT %' OR data LIKE 'table public.reservations:%' OR data LIKE 'table public.drop_stock:%'`,
-        [run.changeSlot, snapshot.rows[0]?.lsn],
+         WHERE data LIKE 'BEGIN %' OR data LIKE 'COMMIT %' OR data LIKE 'table public.reservations:%' OR data LIKE 'table public.drop_stock:%'
+           OR data LIKE 'table %: TRUNCATE:%'`,
+        [run.changeSlot, snapshot.lsn],
       )
       return { lines: changes.rows.map((row) => row.data), state }
     } finally {
@@ -62,14 +66,14 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     oversellAtEnd: Math.max(0, end.taken - state.drop.stock),
     unsold: end.unsold,
     stuck: end.stuck,
-    longestOverdueMs: replayed.longestOverdueMs,
+    longestOverdueMs: Math.max(replayed.longestOverdueMs, end.longestOverdueMs),
     soldOutAt: replayed.soldOutAt,
     unknownOutcomes: told?.unknownOutcomes ?? null,
     longestSlotOutMs: slots?.longestOutMs ?? null,
   }
 }
 
-async function readFinalState(client: pg.Client, dropId: number): Promise<FinalState> {
+async function readFinalState(client: pg.Client, dropId: number, readAt: Date): Promise<FinalState> {
   const drops = await client.query<{ stock: number; approach: Approach; starts_at: Date; ends_at: Date; ended_at: Date | null }>(
     'SELECT stock, approach, starts_at, ends_at, ended_at FROM drops WHERE id = $1',
     [dropId],
@@ -94,6 +98,7 @@ async function readFinalState(client: pg.Client, dropId: number): Promise<FinalS
   )
   return {
     drop,
+    readAt,
     available: stock.rows[0]?.available ?? null,
     reservations: reservations.rows.map((reservation): Reservation => ({
       id: reservation.id,

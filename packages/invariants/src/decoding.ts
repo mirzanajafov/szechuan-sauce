@@ -12,7 +12,7 @@ export interface Transaction {
   changes: RowChange[]
 }
 
-const changeLine = /^table [^.]+\.([^:]+): (INSERT|UPDATE|DELETE|TRUNCATE): (.*)$/
+const changeLine = /^table (.+?): (INSERT|UPDATE|DELETE|TRUNCATE): (.*)$/
 const commitLine = /^COMMIT (\d+) \(at (.+)\)$/
 const timestamp = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(\.\d+)?([+-]\d{2})(?::?(\d{2}))?$/
 
@@ -33,7 +33,7 @@ export function decodeTransactions(lines: readonly string[]): Transaction[] {
     }
     if (!line.startsWith('table ')) continue
     if (!open) throw new Error(`a change outside a transaction: ${line}`)
-    open.changes.push(parseChange(line))
+    open.changes.push(...parseChanges(line))
   }
   if (open) throw new Error(`transaction ${open.xid} never committed`)
   return transactions
@@ -49,12 +49,17 @@ export function parseTimestamp(text: string): Date {
   return new Date(Math.floor(parseMicros(text) / 1000))
 }
 
-function parseChange(line: string): RowChange {
-  const [, table, kind, rest] = changeLine.exec(line) ?? []
-  if (table === undefined || rest === undefined || (kind !== 'INSERT' && kind !== 'UPDATE' && kind !== 'DELETE' && kind !== 'TRUNCATE')) {
+function parseChanges(line: string): RowChange[] {
+  const [, tables, kind, rest] = changeLine.exec(line) ?? []
+  if (tables === undefined || rest === undefined || (kind !== 'INSERT' && kind !== 'UPDATE' && kind !== 'DELETE' && kind !== 'TRUNCATE')) {
     throw new Error(`not a row change: ${line}`)
   }
-  return { table, kind, columns: kind === 'TRUNCATE' || rest === '(no-tuple-data)' ? new Map() : parseColumns(rest) }
+  if (kind === 'TRUNCATE') return tables.split(', ').map((table) => ({ table: unqualified(table), kind, columns: new Map() }))
+  return [{ table: unqualified(tables), kind, columns: rest === '(no-tuple-data)' ? new Map() : parseColumns(rest) }]
+}
+
+function unqualified(table: string): string {
+  return table.slice(table.indexOf('.') + 1)
 }
 
 function parseColumns(text: string): Map<string, ColumnValue> {

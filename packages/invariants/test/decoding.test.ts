@@ -51,11 +51,14 @@ describe('decoding the change stream', () => {
     const [transaction] = decodeTransactions([
       'BEGIN 8',
       'message: transactional: 1 prefix: lab, sz: 2 content:hi',
-      'table public.payments: TRUNCATE: (no-flags)',
+      'table public.reservations, public.payments: TRUNCATE: cascade',
       'COMMIT 8 (at 2026-10-28 12:00:00+00)',
     ])
 
-    expect(transaction?.changes).toEqual([{ table: 'payments', kind: 'TRUNCATE', columns: new Map() }])
+    expect(transaction?.changes).toEqual([
+      { table: 'reservations', kind: 'TRUNCATE', columns: new Map() },
+      { table: 'payments', kind: 'TRUNCATE', columns: new Map() },
+    ])
   })
 
   it('refuses a stream that is cut in the middle of a transaction', () => {

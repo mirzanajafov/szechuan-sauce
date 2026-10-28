@@ -7,6 +7,7 @@ export interface Payment {
 
 export interface FinalState {
   drop: DropFacts
+  readAt: Date
   available: number | null
   reservations: readonly Reservation[]
   payments: readonly Payment[]
@@ -18,6 +19,7 @@ export interface EndState {
   taken: number
   unsold: number
   stuck: number | null
+  longestOverdueMs: number
 }
 
 export function checkEndState(state: FinalState): EndState {
@@ -42,7 +44,11 @@ export function checkEndState(state: FinalState): EndState {
 
   if (drop.approach === 'redis') violations.push(...checkSlots(drop, liveSlots, state.freeSlots))
   violations.push(...checkPayments(state.reservations, state.payments))
-  return { violations, taken, unsold, stuck }
+  const longestOverdueMs = state.reservations.reduce(
+    (longest, reservation) => (reservation.status === 'held' ? Math.max(longest, state.readAt.getTime() - reservation.expiresAt.getTime()) : longest),
+    0,
+  )
+  return { violations, taken, unsold, stuck, longestOverdueMs }
 }
 
 function checkSlots(drop: DropFacts, liveSlots: ReadonlySet<number>, freeSlots?: readonly number[]): Violation[] {
@@ -72,6 +78,11 @@ function checkPayments(reservations: readonly Reservation[], payments: readonly 
     succeeded.add(payment.reservationId)
     if (statusOf.get(payment.reservationId) !== 'confirmed') {
       violations.push({ invariant: 'I4', message: `a payment for reservation ${payment.reservationId} succeeded but the reservation isn't confirmed` })
+    }
+  }
+  for (const reservation of reservations) {
+    if (reservation.status === 'confirmed' && !succeeded.has(reservation.id)) {
+      violations.push({ invariant: 'I4', message: `reservation ${reservation.id} is confirmed without a succeeded payment` })
     }
   }
   return violations

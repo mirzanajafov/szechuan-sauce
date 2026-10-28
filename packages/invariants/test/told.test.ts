@@ -12,18 +12,18 @@ const hold = (reservationId: string, overrides: Partial<ToldHold> = {}): ToldHol
 
 describe('what buyers were told against Postgres', () => {
   it('passes promises that Postgres keeps, and counts holds nobody heard about as unknown outcomes', () => {
-    const result = checkTold({ holds: [hold('a')], orders: ['a'] }, [aReservation('a', { status: 'confirmed', confirmedAt: at(3) }), aReservation('b')])
+    const toldCheck = checkTold({ holds: [hold('a')], orders: ['a'] }, [aReservation('a', { status: 'confirmed', confirmedAt: at(3) }), aReservation('b')])
 
-    expect(result).toEqual({ violations: [], unknownOutcomes: 1 })
+    expect(toldCheck).toEqual({ violations: [], unknownOutcomes: 1 })
   })
 
   it('catches one key naming two reservations', () => {
-    const result = checkTold({ holds: [hold('a'), hold('b', { accountId: 'account-a', idempotencyKey: 'key-a' })], orders: [] }, [
+    const toldCheck = checkTold({ holds: [hold('a'), hold('b', { accountId: 'account-a', idempotencyKey: 'key-a' })], orders: [] }, [
       aReservation('a'),
       aReservation('b', { accountId: 'account-a', idempotencyKey: 'key-a' }),
     ])
 
-    expect(result.violations.map((violation) => violation.invariant)).toEqual(['I3'])
+    expect(toldCheck.violations.map((violation) => violation.invariant)).toEqual(['I3'])
   })
 
   it.each([
@@ -40,8 +40,8 @@ describe('what buyers were told against Postgres', () => {
       'told hold a belongs to account account-a with key key-a in Postgres',
     ],
   ])('catches %s', (_, told, message) => {
-    const result = checkTold(told, [aReservation('a', { status: 'expired', releasedAt: at(11) })])
+    const toldCheck = checkTold(told, [aReservation('a', { status: 'expired', releasedAt: at(11) })])
 
-    expect(result.violations.map((violation) => violation.message)).toEqual([message])
+    expect(toldCheck.violations.map((violation) => violation.message)).toEqual([message])
   })
 })
