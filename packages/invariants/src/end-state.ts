@@ -27,7 +27,7 @@ export function checkEndState(state: FinalState): EndState {
   const taken = live.length
   if (taken > drop.stock) violations.push({ invariant: 'I1', message: `${String(taken)} units taken of ${String(drop.stock)} at the end` })
 
-  const liveSlots = new Set(live.map((reservation) => reservation.slot))
+  const liveSlots = new Set(live.flatMap((reservation) => (reservation.slot === null ? [] : [reservation.slot])))
   const unsold =
     state.available ??
     (state.freeSlots ? new Set(state.freeSlots.filter((slot) => slot >= 1 && slot <= drop.stock && !liveSlots.has(slot))).size : drop.stock - taken)
@@ -40,15 +40,13 @@ export function checkEndState(state: FinalState): EndState {
     accounts.add(reservation.accountId)
   }
 
-  if (drop.approach === 'redis') violations.push(...checkSlots(drop, state.reservations, live, state.freeSlots))
+  if (drop.approach === 'redis') violations.push(...checkSlots(drop, liveSlots, state.freeSlots))
   violations.push(...checkPayments(state.reservations, state.payments))
   return { violations, taken, unsold, stuck }
 }
 
-function checkSlots(drop: DropFacts, reservations: readonly Reservation[], live: readonly Reservation[], freeSlots?: readonly number[]): Violation[] {
+function checkSlots(drop: DropFacts, liveSlots: ReadonlySet<number>, freeSlots?: readonly number[]): Violation[] {
   const violations: Violation[] = []
-  const liveSlots = new Set<number>()
-  for (const { slot } of live) if (slot !== null) liveSlots.add(slot)
   if (freeSlots) {
     const free = new Set(freeSlots)
     for (let slot = 1; slot <= drop.stock; slot += 1) {

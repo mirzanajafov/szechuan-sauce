@@ -10,6 +10,7 @@ export interface SlotChange {
 export interface Replay {
   violations: Violation[]
   maxTaken: number
+  longestOverdueMs: number
   soldOutAt: Date | null
   slotChanges: SlotChange[]
 }
@@ -26,13 +27,20 @@ interface StreamReservation {
 export function replay(drop: DropFacts, transactions: readonly Transaction[]): Replay {
   const replayer = new Replayer(drop)
   for (const transaction of transactions) replayer.apply(transaction)
-  return { violations: replayer.violations, maxTaken: replayer.maxTaken, soldOutAt: replayer.soldOutAt, slotChanges: replayer.slotChanges }
+  return {
+    violations: replayer.violations,
+    maxTaken: replayer.maxTaken,
+    longestOverdueMs: replayer.longestOverdueMs,
+    soldOutAt: replayer.soldOutAt,
+    slotChanges: replayer.slotChanges,
+  }
 }
 
 class Replayer {
   readonly violations: Violation[] = []
   readonly slotChanges: SlotChange[] = []
   maxTaken = 0
+  longestOverdueMs = 0
   soldOutAt: Date | null = null
   private readonly drop: DropFacts
   private readonly reservations = new Map<string, StreamReservation>()
@@ -47,6 +55,7 @@ class Replayer {
   }
 
   apply(transaction: Transaction): void {
+    const takenBefore = this.taken
     let touched = false
     for (const change of transaction.changes) {
       if (change.kind === 'TRUNCATE' && (change.table === 'drop_stock' || change.table === 'reservations')) {
@@ -62,16 +71,16 @@ class Replayer {
         this.applyReservation(change, transaction)
       }
     }
-    if (touched) this.check(transaction)
+    if (touched) this.check(transaction, takenBefore)
   }
 
   private ours(change: RowChange): boolean {
     return Number(change.columns.get('drop_id')) === this.drop.id
   }
 
-  private check(transaction: Transaction): void {
+  private check(transaction: Transaction, takenBefore: number): void {
     const { stock } = this.drop
-    if (this.taken > stock && this.taken > this.maxTaken) {
+    if (this.taken > stock && this.taken > takenBefore) {
       this.violate('I1', `${String(this.taken)} units taken of ${String(stock)} after transaction ${transaction.xid}`)
     }
     this.maxTaken = Math.max(this.maxTaken, this.taken)
@@ -164,6 +173,7 @@ class Replayer {
 
   private leaveLive(reservation: StreamReservation, at: Date): void {
     this.taken -= 1
+    if (reservation.status === 'held') this.longestOverdueMs = Math.max(this.longestOverdueMs, (at.getTime() * 1000 - reservation.expiresAt) / 1000)
     if (this.drop.approach !== 'redis' || reservation.slot === null) return
     this.liveSlots.delete(reservation.slot)
     this.slotChanges.push({ slot: reservation.slot, at, live: false })

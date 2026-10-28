@@ -30,6 +30,30 @@ describe('replaying the stream in commit order', () => {
     expect(result.maxTaken).toBe(3)
   })
 
+  it('reports every unit taken beyond the stock, also when a release had brought the count back down in between', () => {
+    const result = replay(aDrop({ stock: 1 }), [
+      committed(1, counter(0), inserted(aReservation('a'))),
+      committed(2, counter(0), inserted(aReservation('b'))),
+      committed(3, counter(0), updated(aReservation('b', { status: 'cancelled', releasedAt: at(3) }))),
+      committed(4, counter(0), inserted(aReservation('c'))),
+    ])
+
+    expect(result.violations.filter((violation) => violation.invariant === 'I1')).toHaveLength(2)
+    expect(result.maxTaken).toBe(2)
+  })
+
+  it('reports the longest a hold stayed live past its deadline', () => {
+    const result = replay(aDrop(), [
+      committed(1, counter(1), inserted(aReservation('a'))),
+      committed(2, counter(0), inserted(aReservation('b', { expiresAt: at(11) }))),
+      committed(10.3, counter(1), updated(aReservation('a', { status: 'expired', releasedAt: at(10.3) }))),
+      committed(11.2, counter(2), updated(aReservation('b', { status: 'expired', expiresAt: at(11), releasedAt: at(11.2) }))),
+    ])
+
+    expect(result.violations).toEqual([])
+    expect(result.longestOverdueMs).toBe(300)
+  })
+
   it('catches a lost update on the counter', () => {
     const result = replay(aDrop(), [committed(1, counter(1), inserted(aReservation('a'))), committed(2, counter(1), inserted(aReservation('b')))])
 

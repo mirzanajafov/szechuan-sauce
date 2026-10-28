@@ -5,7 +5,7 @@ import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertAccount } from './support/fixtures.ts'
+import { insertAccount, insertReservation } from './support/fixtures.ts'
 
 let db: TestDatabase
 let drops: DropsRepository
@@ -30,25 +30,20 @@ async function dropWatchedFromStart(stock: number): Promise<{ dropId: number; ch
 }
 
 async function take(dropId: number, available: number): Promise<{ reservationId: string; accountId: string }> {
-  const id = randomUUID()
   const accountId = await insertAccount(db.pool)
   const client = await db.pool.connect()
   try {
     await client.query('BEGIN')
     await client.query('UPDATE drop_stock SET available = $2 WHERE drop_id = $1', [dropId, available])
-    await client.query(
-      `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
-       VALUES ($1, $2, $3, 'key-0001', 'held', clock_timestamp() + interval '10 seconds')`,
-      [id, dropId, accountId],
-    )
+    const reservationId = await insertReservation(client, { dropId, accountId })
     await client.query('COMMIT')
+    return { reservationId, accountId }
   } catch (error) {
     await client.query('ROLLBACK')
     throw error
   } finally {
     client.release()
   }
-  return { reservationId: id, accountId }
 }
 
 describe('checking a run from the change stream', () => {
@@ -59,7 +54,7 @@ describe('checking a run from the change stream', () => {
 
     const verdict = await checkRun({ databaseUrl: db.url, changeSlot, dropId })
 
-    expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
+    expect(verdict).toMatchObject({ violations: [], maxOversell: 0, oversellAtEnd: 0, unsold: 0, stuck: 0, longestOverdueMs: 0 })
     expect(verdict.soldOutAt).toBeInstanceOf(Date)
     expect(await checkRun({ databaseUrl: db.url, changeSlot, dropId })).toEqual(verdict)
   })
@@ -72,7 +67,7 @@ describe('checking a run from the change stream', () => {
 
     const verdict = await checkRun({ databaseUrl: db.url, changeSlot, dropId })
 
-    expect(verdict.maxOversell).toBe(1)
+    expect(verdict).toMatchObject({ maxOversell: 1, oversellAtEnd: 0 })
     expect(new Set(verdict.violations.map((violation) => violation.invariant))).toEqual(new Set(['I1', 'I2']))
     expect(verdict.stuck).toBe(0)
   })

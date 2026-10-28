@@ -17,8 +17,10 @@ export interface RunToCheck {
 export interface Verdict {
   violations: Violation[]
   maxOversell: number
+  oversellAtEnd: number
   unsold: number
   stuck: number | null
+  longestOverdueMs: number
   soldOutAt: Date | null
   unknownOutcomes: number | null
   longestSlotOutMs: number | null
@@ -38,11 +40,12 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     await client.query("SET DateStyle = 'ISO, MDY'")
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
     try {
+      const snapshot = await client.query<{ lsn: string }>('SELECT pg_current_wal_lsn() AS lsn')
       const state = await readFinalState(client, run.dropId)
       const changes = await client.query<{ data: string }>(
-        `SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')
+        `SELECT data FROM pg_logical_slot_peek_changes($1, $2, NULL, 'include-xids', '1', 'include-timestamp', '1')
          WHERE data LIKE 'BEGIN %' OR data LIKE 'COMMIT %' OR data LIKE 'table public.reservations:%' OR data LIKE 'table public.drop_stock:%'`,
-        [run.changeSlot],
+        [run.changeSlot, snapshot.rows[0]?.lsn],
       )
       return { lines: changes.rows.map((row) => row.data), state }
     } finally {
@@ -56,8 +59,10 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   return {
     violations: [...replayed.violations, ...end.violations, ...(told?.violations ?? []), ...(slots?.violations ?? [])],
     maxOversell: Math.max(0, replayed.maxTaken - state.drop.stock),
+    oversellAtEnd: Math.max(0, end.taken - state.drop.stock),
     unsold: end.unsold,
     stuck: end.stuck,
+    longestOverdueMs: replayed.longestOverdueMs,
     soldOutAt: replayed.soldOutAt,
     unknownOutcomes: told?.unknownOutcomes ?? null,
     longestSlotOutMs: slots?.longestOutMs ?? null,

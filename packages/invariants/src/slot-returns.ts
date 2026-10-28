@@ -51,7 +51,7 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
       advance(track, sample.at)
       const claimedAt = sample.pending.get(slot)
       if (sample.free.has(slot) || track.live) {
-        if (track.out && !(track.out.kind === 'pop' && track.live)) close(slot, track.out, sample.at)
+        if (track.out && (track.out.kind === 'release' || !track.live)) close(slot, track.out, sample.at)
         track.out = undefined
         if (sample.free.has(slot)) track.releasedAt = null
         continue

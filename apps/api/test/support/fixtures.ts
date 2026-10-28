@@ -9,13 +9,13 @@ export interface ReservationFixture {
   confirmedAfter?: string | null
 }
 
-export async function insertAccount(pool: pg.Pool): Promise<string> {
+export async function insertAccount(pool: pg.Pool | pg.PoolClient): Promise<string> {
   const id = randomUUID()
   await pool.query('INSERT INTO accounts (id) VALUES ($1)', [id])
   return id
 }
 
-export async function insertReservation(pool: pg.Pool, fixture: ReservationFixture): Promise<string> {
+export async function insertReservation(pool: pg.Pool | pg.PoolClient, fixture: ReservationFixture): Promise<string> {
   const id = randomUUID()
   await pool.query(
     `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at, confirmed_at, released_at)

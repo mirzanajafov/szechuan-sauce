@@ -110,6 +110,17 @@ describe('slots coming back to the set', () => {
     expect(result.violations).toEqual([])
   })
 
+  it('takes a slot first seen neither free nor pending, and then held, for a pop whose claim fell between the two reads', () => {
+    const result = checkSlotReturns(
+      stock,
+      samples(3, (at) => ({ free: at < t0 + 500 ? [1, 2] : [2] })),
+      [change(1, 0.505, true)],
+      false,
+    )
+
+    expect(result.violations).toEqual([])
+  })
+
   it('holds every run, faults or not, to the reconciler bound', () => {
     const result = checkSlotReturns(
       stock,
