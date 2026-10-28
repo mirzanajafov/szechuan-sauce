@@ -169,6 +169,16 @@ describe('replaying the stream in commit order', () => {
     expect(invariantsOf(replay(aDrop(), [committed(1, { table: 'reservations', kind: 'TRUNCATE', columns: new Map() })]))).toEqual(['stream'])
   })
 
+  it('catches a live reservation moving to another slot, and keeps the slots it holds right afterwards', () => {
+    const result = replay(aDrop({ approach: 'redis', stock: 3 }), [
+      committed(1, inserted(aReservation('a', { slot: 1 }))),
+      committed(2, updated(aReservation('a', { slot: 2 }))),
+      committed(3, inserted(aReservation('b', { slot: 1 }))),
+    ])
+
+    expect(result.violations.map((violation) => violation.message)).toEqual(['reservation a moved from slot 1 to 2 while it was live'])
+  })
+
   it('reports holds committed before the start or after the end', () => {
     const result = replay(aDrop({ stock: 5 }), [
       committed(-1, counter(4), inserted(aReservation('a'))),

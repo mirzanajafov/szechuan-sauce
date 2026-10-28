@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { checkRun, createChangeSlot } from '@szechuan/invariants'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { aDrop } from './support/builders.ts'
@@ -25,6 +25,7 @@ async function dropWatchedFromStart(stock: number): Promise<{ dropId: number; ch
   const dropId = await drops.create(aDrop({ stock }))
   const changeSlot = `check_${randomUUID().replaceAll('-', '')}`
   await createChangeSlot(db.url, changeSlot)
+  onTestFinished(() => dropChangeSlot(db.url, changeSlot))
   return { dropId, changeSlot }
 }
 
@@ -41,6 +42,9 @@ async function take(dropId: number, available: number): Promise<{ reservationId:
       [id, dropId, accountId],
     )
     await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
   } finally {
     client.release()
   }

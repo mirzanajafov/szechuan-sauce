@@ -1,5 +1,5 @@
 import { type ColumnValue, parseMicros, type RowChange, type Transaction } from './decoding.ts'
-import { type DropFacts, isLive, longestPurchaseMs, type ReservationStatus, type Violation } from './model.ts'
+import { type DropFacts, isLive, longestPurchaseMs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
 
 export interface SlotChange {
   slot: number
@@ -22,8 +22,6 @@ interface StreamReservation {
   confirmedAt: number | null
   releasedAt: number | null
 }
-
-const statuses: readonly ReservationStatus[] = ['held', 'confirmed', 'expired', 'cancelled']
 
 export function replay(drop: DropFacts, transactions: readonly Transaction[]): Replay {
   const replayer = new Replayer(drop)
@@ -115,8 +113,10 @@ class Replayer {
       return
     }
     this.checkTransition(previous, next)
-    if (isLive(previous.status) && !isLive(next.status)) this.leaveLive(previous, transaction.committedAt)
-    if (!isLive(previous.status) && isLive(next.status)) this.enterLive(next, transaction.committedAt)
+    const movedSlot = isLive(previous.status) && isLive(next.status) && previous.slot !== next.slot
+    if (movedSlot) this.violate('I1', `reservation ${id} moved from slot ${String(previous.slot)} to ${String(next.slot)} while it was live`)
+    if (isLive(previous.status) && (!isLive(next.status) || movedSlot)) this.leaveLive(previous, transaction.committedAt)
+    if (isLive(next.status) && (!isLive(previous.status) || movedSlot)) this.enterLive(next, transaction.committedAt)
     this.reservations.set(id, next)
   }
 
@@ -176,7 +176,7 @@ class Replayer {
 
 function toReservation(columns: ReadonlyMap<string, ColumnValue>): StreamReservation {
   const status = required(columns, 'status')
-  const known = statuses.find((candidate) => candidate === status)
+  const known = reservationStatuses.find((candidate) => candidate === status)
   if (!known) throw new Error(`unknown reservation status ${status}`)
   const slot = columns.get('slot') ?? null
   return {

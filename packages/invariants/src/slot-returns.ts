@@ -60,6 +60,7 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
         close(slot, track.out, sample.at)
         track.out = undefined
       }
+      if (track.out?.kind === 'unexplained' && claimedAt !== undefined) track.out = { kind: 'pop', startedAt: claimedAt, samplesOut: track.out.samplesOut }
       track.out ??= startOut(track, claimedAt, sample.at)
       track.out.samplesOut += 1
     }

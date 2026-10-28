@@ -36,11 +36,18 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   const { lines, state } = await withClient(run.databaseUrl, async (client) => {
     await client.query("SET TIME ZONE 'UTC'")
     await client.query("SET DateStyle = 'ISO, MDY'")
-    const changes = await client.query<{ data: string }>(
-      "SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')",
-      [run.changeSlot],
-    )
-    return { lines: changes.rows.map((row) => row.data), state: await readFinalState(client, run.dropId) }
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    try {
+      const state = await readFinalState(client, run.dropId)
+      const changes = await client.query<{ data: string }>(
+        `SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')
+         WHERE data LIKE 'BEGIN %' OR data LIKE 'COMMIT %' OR data LIKE 'table public.reservations:%' OR data LIKE 'table public.drop_stock:%'`,
+        [run.changeSlot],
+      )
+      return { lines: changes.rows.map((row) => row.data), state }
+    } finally {
+      await client.query('COMMIT')
+    }
   })
   const replayed = replay(state.drop, decodeTransactions(lines))
   const end = checkEndState({ ...state, ...(run.redis && { freeSlots: run.redis.freeSlots }) })

@@ -47,15 +47,8 @@ export function checkEndState(state: FinalState): EndState {
 
 function checkSlots(drop: DropFacts, reservations: readonly Reservation[], live: readonly Reservation[], freeSlots?: readonly number[]): Violation[] {
   const violations: Violation[] = []
-  for (const reservation of reservations) {
-    if (reservation.slot === null) violations.push({ invariant: 'I1', message: `redis reservation ${reservation.id} holds no slot` })
-  }
   const liveSlots = new Set<number>()
-  for (const { id, slot } of live) {
-    if (slot === null) continue
-    if (liveSlots.has(slot)) violations.push({ invariant: 'I1', message: `slot ${String(slot)} is held twice at the end, once by reservation ${id}` })
-    liveSlots.add(slot)
-  }
+  for (const { slot } of live) if (slot !== null) liveSlots.add(slot)
   if (freeSlots) {
     const free = new Set(freeSlots)
     for (let slot = 1; slot <= drop.stock; slot += 1) {

@@ -1,6 +1,8 @@
 export type Approach = 'naive' | 'update' | 'for_update' | 'optimistic' | 'redis' | 'queue'
 
-export type ReservationStatus = 'held' | 'confirmed' | 'expired' | 'cancelled'
+export const reservationStatuses = ['held', 'confirmed', 'expired', 'cancelled'] as const
+
+export type ReservationStatus = (typeof reservationStatuses)[number]
 
 export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'refunded'
 

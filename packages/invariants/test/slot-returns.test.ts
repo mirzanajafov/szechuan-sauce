@@ -96,6 +96,20 @@ describe('slots coming back to the set', () => {
     expect(result.violations).toEqual([])
   })
 
+  it('counts a slot first seen neither free nor pending as a pop once the claim shows up, since the two are read one after the other', () => {
+    const popped = t0 + 450
+    const result = checkSlotReturns(
+      stock,
+      samples(3, (at) =>
+        at < t0 + 500 ? { free: [1, 2] } : at < t0 + 600 ? { free: [2] } : at < t0 + 1500 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] },
+      ),
+      [],
+      false,
+    )
+
+    expect(result.violations).toEqual([])
+  })
+
   it('holds every run, faults or not, to the reconciler bound', () => {
     const result = checkSlotReturns(
       stock,
