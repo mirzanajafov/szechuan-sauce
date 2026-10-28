@@ -2,7 +2,7 @@ import pg from 'pg'
 import { decodeTransactions } from './decoding.ts'
 import { checkEndState, type FinalState, type Payment } from './end-state.ts'
 import type { Approach, DropFacts, PaymentStatus, Reservation, ReservationStatus, Violation } from './model.ts'
-import { replay } from './replay.ts'
+import { checkStreamAgainstEnd, replay } from './replay.ts'
 import { visibleIn } from './snapshot.ts'
 import { checkSlotReturns, type SlotSample } from './slot-returns.ts'
 import { checkTold, type Told } from './told.ts'
@@ -47,7 +47,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
       if (!current) throw new Error('reading the snapshot returned no row')
       const state = await readFinalState(client, run.dropId, current.read_at)
       const changes = await client.query<{ data: string }>(
-        `SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')
+        `SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1', 'skip-empty-xacts', '1')
          WHERE data LIKE 'BEGIN %' OR data LIKE 'COMMIT %' OR data LIKE 'table public.reservations:%' OR data LIKE 'table public.drop_stock:%'
            OR data LIKE 'table %: TRUNCATE:%'`,
         [run.changeSlot],
@@ -66,7 +66,13 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   const told = run.told && checkTold(run.told, state.reservations)
   const slots = run.redis && checkSlotReturns(state.drop.stock, run.redis.samples, replayed.slotChanges, run.redis.faults)
   return {
-    violations: [...replayed.violations, ...end.violations, ...(told?.violations ?? []), ...(slots?.violations ?? [])],
+    violations: [
+      ...replayed.violations,
+      ...checkStreamAgainstEnd(replayed, state),
+      ...end.violations,
+      ...(told?.violations ?? []),
+      ...(slots?.violations ?? []),
+    ],
     maxOversell: Math.max(0, replayed.maxTaken - state.drop.stock),
     oversellAtEnd: Math.max(0, end.taken - state.drop.stock),
     unsold: end.unsold,

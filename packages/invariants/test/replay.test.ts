@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { replay } from '../src/replay.ts'
+import { checkStreamAgainstEnd, replay } from '../src/replay.ts'
 import { aDrop, aReservation, at, committed, counter, inserted, updated, withColumns } from './stream.ts'
 
 const invariantsOf = (replayed: ReturnType<typeof replay>) => replayed.violations.map((violation) => violation.invariant)
@@ -236,6 +236,29 @@ describe('replaying the stream in commit order', () => {
     ])
 
     expect(invariantsOf(replayed)).toEqual(['schedule', 'schedule'])
+  })
+
+  it('agrees with an end state that the stream leads to', () => {
+    const replayed = replay(aDrop(), [
+      committed(1, counter(1), inserted(aReservation('a'))),
+      committed(2, updated(aReservation('a', { status: 'cancelled', releasedAt: at(2) })), counter(2)),
+    ])
+    const reservations = [aReservation('a', { status: 'cancelled', releasedAt: at(2) })]
+
+    expect(checkStreamAgainstEnd(replayed, { drop: aDrop(), readAt: at(3), available: 2, reservations, payments: [] })).toEqual([])
+  })
+
+  it('reports an end state the stream does not lead to, as when the stream lost its last commits', () => {
+    const replayed = replay(aDrop(), [committed(1, counter(1), inserted(aReservation('a')))])
+    const reservations = [aReservation('b'), aReservation('a', { status: 'cancelled', releasedAt: at(2) })]
+
+    expect(
+      checkStreamAgainstEnd(replayed, { drop: aDrop(), readAt: at(3), available: 0, reservations, payments: [] }).map((violation) => violation.message),
+    ).toEqual([
+      'the change stream and Postgres disagree: available is 1 in the stream and 0 in Postgres',
+      'the change stream and Postgres disagree: reservation b is missing in the stream and held in Postgres',
+      'the change stream and Postgres disagree: reservation a is held in the stream and cancelled in Postgres',
+    ])
   })
 
   it('ignores other drops in the same stream', () => {

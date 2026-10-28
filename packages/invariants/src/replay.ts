@@ -1,4 +1,5 @@
 import { type ColumnValue, parseMicros, type RowChange, type Transaction } from './decoding.ts'
+import type { FinalState } from './end-state.ts'
 import { type DropFacts, isLive, longestPurchaseMs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
 
 export interface SlotChange {
@@ -13,6 +14,8 @@ export interface Replay {
   longestOverdueMs: number
   soldOutAt: Date | null
   slotChanges: SlotChange[]
+  available: number
+  statuses: ReadonlyMap<string, ReservationStatus>
 }
 
 interface StreamReservation {
@@ -33,7 +36,24 @@ export function replay(drop: DropFacts, transactions: readonly Transaction[]): R
     longestOverdueMs: replayer.longestOverdueMs,
     soldOutAt: replayer.soldOutAt,
     slotChanges: replayer.slotChanges,
+    available: replayer.available,
+    statuses: new Map([...replayer.reservations].map(([id, reservation]) => [id, reservation.status])),
   }
+}
+
+export function checkStreamAgainstEnd(replayed: Replay, state: FinalState): Violation[] {
+  const violations: Violation[] = []
+  const disagree = (message: string) => violations.push({ invariant: 'stream', message: `the change stream and Postgres disagree: ${message}` })
+  if (state.available !== null && state.available !== replayed.available) {
+    disagree(`available is ${String(replayed.available)} in the stream and ${String(state.available)} in Postgres`)
+  }
+  const inPostgres = new Map(state.reservations.map((reservation) => [reservation.id, reservation.status]))
+  for (const [id, status] of inPostgres) {
+    const streamed = replayed.statuses.get(id)
+    if (streamed !== status) disagree(`reservation ${id} is ${streamed ?? 'missing'} in the stream and ${status} in Postgres`)
+  }
+  for (const [id, status] of replayed.statuses) if (!inPostgres.has(id)) disagree(`reservation ${id} is ${status} in the stream and missing in Postgres`)
+  return violations
 }
 
 class Replayer {
@@ -43,9 +63,9 @@ class Replayer {
   longestOverdueMs = 0
   soldOutAt: Date | null = null
   private readonly drop: DropFacts
-  private readonly reservations = new Map<string, StreamReservation>()
+  readonly reservations = new Map<string, StreamReservation>()
   private readonly slotHolders = new Map<number, number>()
-  private available: number
+  available: number
   private taken = 0
   private lastGap = 0
   private handedOut = 0

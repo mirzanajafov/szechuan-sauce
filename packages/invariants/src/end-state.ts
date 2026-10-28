@@ -28,6 +28,7 @@ export function checkEndState(state: FinalState): EndState {
   const live = state.reservations.filter((reservation) => isLive(reservation.status))
   const taken = live.length
   if (taken > drop.stock) violations.push({ invariant: 'I1', message: `${String(taken)} units taken of ${String(drop.stock)} at the end` })
+  if (drop.approach !== 'redis' && state.available === null) violations.push({ invariant: 'I2', message: `drop ${String(drop.id)} has no counter row` })
 
   const liveSlots = new Set(live.flatMap((reservation) => (reservation.slot === null ? [] : [reservation.slot])))
   const unsold =

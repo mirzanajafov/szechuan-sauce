@@ -19,6 +19,10 @@ describe('the end state', () => {
     expect(endState.violations.map((violation) => violation.invariant)).toEqual(['I2'])
   })
 
+  it('catches a counter approach whose drop has no counter row', () => {
+    expect(checkEndState(finalState({ available: null })).violations).toEqual([{ invariant: 'I2', message: 'drop 7 has no counter row' }])
+  })
+
   it('catches two reservations for one account', () => {
     const endState = checkEndState(finalState({ reservations: [aReservation('a'), aReservation('b', { accountId: 'account-a' })] }))
 
