@@ -7,7 +7,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'unit',
-          include: ['apps/*/test/**/*.test.ts', 'tools/test/*.test.ts', 'tools/*/test/**/*.test.ts'],
+          include: ['{apps,packages,tools}/*/test/**/*.test.ts', 'tools/test/*.test.ts'],
           exclude: [...configDefaults.exclude, '**/*.db.test.ts'],
         },
       },

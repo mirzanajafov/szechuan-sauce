@@ -17,7 +17,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 docker network create --label szechuan-ci "$run" > /dev/null
 docker run -d --rm --label szechuan-ci --name "$run-postgres" --network "$run" --tmpfs /var/lib/postgresql/data \
-  -e POSTGRES_USER=szechuan -e POSTGRES_PASSWORD=szechuan "$postgres_image" > /dev/null
+  -e POSTGRES_USER=szechuan -e POSTGRES_PASSWORD=szechuan "$postgres_image" postgres -c wal_level=logical -c max_slot_wal_keep_size=4GB > /dev/null
 tries=0
 until docker exec "$run-postgres" pg_isready -h 127.0.0.1 -U szechuan > /dev/null 2>&1; do
   tries=$((tries + 1))

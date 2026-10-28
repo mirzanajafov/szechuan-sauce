@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest'
+import { checkEndState, type FinalState } from '../src/end-state.ts'
+import { aDrop, aReservation, at } from './stream.ts'
+
+function finalState(overrides: Partial<FinalState>): FinalState {
+  return { drop: aDrop(), readAt: at(5), available: 0, reservations: [aReservation('a'), aReservation('b')], payments: [], ...overrides }
+}
+
+describe('the end state', () => {
+  it('passes a sold-out drop and counts what was left unsold', () => {
+    expect(checkEndState(finalState({}))).toEqual({ violations: [], taken: 2, unsold: 0, stuck: 0, longestOverdueMs: 0 })
+    expect(checkEndState(finalState({ available: 1, reservations: [aReservation('a')] }))).toMatchObject({ violations: [], unsold: 1 })
+  })
+
+  it('reports units that are neither available nor taken as stuck', () => {
+    const endState = checkEndState(finalState({ available: 0, reservations: [aReservation('a')] }))
+
+    expect(endState.stuck).toBe(1)
+    expect(endState.violations.map((violation) => violation.invariant)).toEqual(['I2'])
+  })
+
+  it('catches a counter approach whose drop has no counter row', () => {
+    expect(checkEndState(finalState({ available: null })).violations).toEqual([{ invariant: 'I2', message: 'drop 7 has no counter row' }])
+  })
+
+  it('catches two reservations for one account', () => {
+    const endState = checkEndState(finalState({ reservations: [aReservation('a'), aReservation('b', { accountId: 'account-a' })] }))
+
+    expect(endState.violations.map((violation) => violation.invariant)).toEqual(['I3'])
+  })
+
+  it.each([
+    ['holds a taken slot', [1, 2], ["slot 1 is taken but in Redis's free set"]],
+    ['misses a free slot', [], ["slot 2 is free but missing from Redis's free set"]],
+    ['holds a slot outside 1 to N', [2, 3], ["Redis's free set holds slot 3, outside 1 to 2"]],
+  ])('catches a free set that %s', (_, freeSlots, messages) => {
+    const endState = checkEndState(
+      finalState({ drop: aDrop({ approach: 'redis' }), available: null, reservations: [aReservation('a', { slot: 1 })], freeSlots }),
+    )
+
+    expect(endState.violations.map((violation) => violation.message)).toEqual(messages)
+  })
+
+  it('counts a slot that is neither free nor taken as stuck under redis, and leaves stuck unknown without the free set', () => {
+    const state = finalState({ drop: aDrop({ approach: 'redis', stock: 3 }), available: null, reservations: [aReservation('a', { slot: 1 })] })
+
+    expect(checkEndState({ ...state, freeSlots: [2] })).toMatchObject({ unsold: 1, stuck: 1 })
+    expect(checkEndState(state)).toMatchObject({ unsold: 2, stuck: null })
+  })
+
+  it('reports how long a hold still held at the end has been past its deadline, as when the sweeper died', () => {
+    const endState = checkEndState(finalState({ readAt: at(12.5), reservations: [aReservation('a'), aReservation('b', { expiresAt: at(12) })] }))
+
+    expect(endState.longestOverdueMs).toBe(2500)
+  })
+
+  it('catches an order confirmed without a succeeded payment', () => {
+    const endState = checkEndState(
+      finalState({
+        reservations: [aReservation('a', { status: 'confirmed', confirmedAt: at(4) }), aReservation('b', { status: 'confirmed', confirmedAt: at(4) })],
+        payments: [
+          { reservationId: 'a', status: 'succeeded' },
+          { reservationId: 'b', status: 'failed' },
+        ],
+      }),
+    )
+
+    expect(endState.violations.map((violation) => violation.message)).toEqual(['reservation b is confirmed without a succeeded payment'])
+  })
+
+  it('catches two succeeded payments for one hold, and a succeeded payment for a hold that is not an order', () => {
+    const endState = checkEndState(
+      finalState({
+        payments: [
+          { reservationId: 'a', status: 'succeeded' },
+          { reservationId: 'a', status: 'succeeded' },
+        ],
+      }),
+    )
+
+    expect(endState.violations.map((violation) => violation.message)).toEqual([
+      "a payment for reservation a succeeded but the reservation isn't confirmed",
+      'reservation a has two succeeded payments',
+    ])
+  })
+})

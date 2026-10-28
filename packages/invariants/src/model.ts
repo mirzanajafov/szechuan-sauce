@@ -1,0 +1,40 @@
+export type Approach = 'naive' | 'update' | 'for_update' | 'optimistic' | 'redis' | 'queue'
+
+export const reservationStatuses = ['held', 'confirmed', 'expired', 'cancelled'] as const
+
+export type ReservationStatus = (typeof reservationStatuses)[number]
+
+export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'refunded'
+
+export type Invariant = 'I1' | 'I2' | 'I3' | 'I4' | 'schedule' | 'stream'
+
+export interface Violation {
+  invariant: Invariant
+  message: string
+}
+
+export interface DropFacts {
+  id: number
+  stock: number
+  approach: Approach
+  startsAt: Date
+  endsAt: Date
+  endedAt: Date | null
+}
+
+export interface Reservation {
+  id: string
+  accountId: string
+  idempotencyKey: string
+  status: ReservationStatus
+  slot: number | null
+  expiresAt: Date
+  confirmedAt: Date | null
+  releasedAt: Date | null
+}
+
+export const longestPurchaseMs = 7000
+
+export function isLive(status: ReservationStatus): boolean {
+  return status === 'held' || status === 'confirmed'
+}
