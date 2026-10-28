@@ -13,7 +13,6 @@ describe('health', () => {
     const app = moduleRef.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { logger: false })
     onTestFinished(() => app.close())
     await app.init()
-    await app.getHttpAdapter().getInstance().ready()
 
     const response = await app.inject({ method: 'GET', url: '/health' })
 

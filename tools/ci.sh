@@ -3,7 +3,7 @@ set -eu
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g node:24 sh -c '
+git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g node:24.21.0-slim sh -c '
   set -e
   mkdir /work && tar -x -C /work && cd /work
   corepack enable > /dev/null
