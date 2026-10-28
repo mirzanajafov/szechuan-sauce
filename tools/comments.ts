@@ -8,12 +8,12 @@ const lintedByEslint = /\.(ts|tsx|js|mjs|cjs)$/
 
 const rules: CommentRule[] = [
   { name: /\.(sql|lua)$/, comment: /--|\/\*/ },
-  { name: /\.prisma$/, comment: /(^|\s)\/\// },
+  { name: /\.prisma$/, comment: /\/\// },
   { name: /\.css$/, comment: /\/\*/ },
-  { name: /\.(svg|html|md)$/, comment: /<!--/ },
-  { name: /\.toml$/, comment: /#/ },
-  { name: /\.sh$/, comment: /(^|[\s;])#/, shebang: true },
-  { name: /\.ya?ml$|Dockerfile|^\.env|^\.(gitignore|dockerignore|prettierignore|gitattributes)$/, comment: /(^|\s)#/ },
+  { name: /\.(svg|html)$/, comment: /<!--/ },
+  { name: /\.md$/, comment: /<!--|^\[[^\]]*\]:\s*(#|<>)/ },
+  { name: /\.sh$/, comment: /#/, shebang: true },
+  { name: /\.(ya?ml|toml)$|Dockerfile|^\.env|^\.(gitignore|dockerignore|prettierignore|gitattributes)$/, comment: /#/ },
 ]
 
 export function findComments(name: string, text: string): string[] {
