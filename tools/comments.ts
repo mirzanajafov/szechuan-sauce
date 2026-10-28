@@ -1,0 +1,39 @@
+interface CommentRule {
+  name: RegExp
+  comment: RegExp
+}
+
+const lintedByEslint = /\.(ts|tsx|js|mjs|cjs)$/
+
+const rules: CommentRule[] = [
+  { name: /\.(sql|lua)$/, comment: /--|\/\*/ },
+  { name: /\.prisma$/, comment: /(^|\s)\/\// },
+  { name: /\.css$/, comment: /\/\*/ },
+  { name: /\.(svg|html|md)$/, comment: /<!--/ },
+  { name: /\.(ya?ml|toml|sh)$|Dockerfile|^\.env|^\.(gitignore|dockerignore|prettierignore|gitattributes)$/, comment: /(^|[\s;])#/ },
+]
+
+export function findComments(name: string, text: string): string[] {
+  if (lintedByEslint.test(name)) return []
+  if (name.endsWith('.json')) return jsonComments(text)
+  const rule = rules.find((candidate) => candidate.name.test(name))
+  if (!rule) return ['no comment rule for this file type']
+  return text
+    .split('\n')
+    .map((line, index) => ({ line, number: index + 1 }))
+    .filter(({ line, number }) => !(number === 1 && line.startsWith('#!')) && rule.comment.test(line))
+    .map(({ line, number }) => `line ${String(number)}: ${line.trim()}`)
+}
+
+function jsonComments(text: string): string[] {
+  const commentKeys: string[] = []
+  try {
+    JSON.parse(text, (key, value: unknown) => {
+      if (key.startsWith('//')) commentKeys.push(key)
+      return value
+    })
+  } catch {
+    return ['not strict JSON, so it may hold comments']
+  }
+  return commentKeys.map((key) => `a "${key}" key, which is a comment written as JSON`)
+}

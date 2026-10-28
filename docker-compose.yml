@@ -12,7 +12,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "szechuan", "-d", "szechuan"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "szechuan", "-d", "szechuan"]
       interval: 5s
       retries: 10
 

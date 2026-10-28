@@ -20,7 +20,6 @@
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
-    "@nestjs/testing": "^12.2.0",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

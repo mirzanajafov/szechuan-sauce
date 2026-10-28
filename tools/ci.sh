@@ -6,9 +6,9 @@ cd "$(dirname "$0")/.."
 git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g node:24.21.0-slim sh -c '
   set -e
   mkdir /work && tar -x -C /work && cd /work
+  node tools/check-comments.ts
   corepack enable > /dev/null
   pnpm install --frozen-lockfile > /tmp/install.log 2>&1 || { tail -40 /tmp/install.log; exit 1; }
-  pnpm comments:check
   pnpm format:check
   pnpm typecheck
   pnpm lint
