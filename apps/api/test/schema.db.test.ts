@@ -18,7 +18,7 @@ beforeAll(async () => {
 })
 
 beforeAll(() => {
-  database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: false })
+  database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: 10_000 })
   drops = new DropsRepository(database)
   return () => database.onApplicationShutdown()
 })
@@ -63,7 +63,11 @@ describe('the schema', () => {
       { name: 'drops_hold_positive', definition: 'CHECK ((hold_seconds > 0))' },
       { name: 'drops_stock_positive', definition: 'CHECK ((stock > 0))' },
       { name: 'drops_timeline', definition: 'CHECK (((opens_at <= starts_at) AND (starts_at < ends_at)))' },
-      { name: 'reservations_confirmed_before_expiry', definition: 'CHECK (((confirmed_at IS NULL) OR (confirmed_at < expires_at)))' },
+      {
+        name: 'reservations_confirmed_before_expiry',
+        definition:
+          "CHECK ((((status = 'confirmed'::reservation_status) = (confirmed_at IS NOT NULL)) AND ((confirmed_at IS NULL) OR (confirmed_at < expires_at))))",
+      },
     ])
   })
 
@@ -141,6 +145,15 @@ describe('the constraints', () => {
     await expect(insertReservation(db.pool, { dropId, slot: 3, status: 'confirmed', confirmedAfter: '10 seconds' })).rejects.toThrow(
       /reservations_confirmed_before_expiry/,
     )
+  })
+
+  it.each([
+    ['a confirmed reservation without its stamp', { status: 'confirmed' as const, confirmedAfter: null }],
+    ['a stamp on a reservation that is not confirmed', { status: 'held' as const, confirmedAfter: '1 second' }],
+  ])('refuse %s', async (_, fixture) => {
+    const dropId = await redisDrop()
+
+    await expect(insertReservation(db.pool, { dropId, slot: 1, ...fixture })).rejects.toThrow(/reservations_confirmed_before_expiry/)
   })
 
   it('refuse a negative counter', async () => {

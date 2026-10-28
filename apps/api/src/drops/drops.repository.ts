@@ -89,8 +89,8 @@ export class DropsRepository {
 
   async lifecycleFacts(): Promise<LifecycleDrop[]> {
     const { rows } = await this.db.pool.query<LifecycleRow>(
-      `SELECT d.id, d.status, d.approach, d.room, d.opens_at, d.starts_at, d.ends_at, clock_timestamp() AS now,
-         CASE WHEN d.status = 'ended' OR clock_timestamp() < d.starts_at THEN false
+      `SELECT d.id, d.status, d.approach, d.room, d.opens_at, d.starts_at, d.ends_at, c.now,
+         CASE WHEN d.status = 'ended' OR c.now < d.starts_at THEN false
            WHEN d.approach = 'redis'
            THEN EXISTS (
              SELECT 1 FROM drop_slots s
@@ -99,7 +99,7 @@ export class DropsRepository {
            ELSE (SELECT available > 0 FROM drop_stock WHERE drop_id = d.id)
          END AS has_available,
          EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
-       FROM drops d
+       FROM drops d CROSS JOIN (SELECT clock_timestamp() AS now) c
        WHERE d.status <> 'settled' AND (d.approach = 'redis' OR EXISTS (SELECT 1 FROM drop_stock WHERE drop_id = d.id))`,
     )
     return rows.map((row) => ({

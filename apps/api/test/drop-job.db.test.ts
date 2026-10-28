@@ -91,6 +91,25 @@ describe('the drop job', () => {
     expect(await statusAfterTick(id)).toBe('scheduled')
   })
 
+  it('logs a failure once while it repeats, again when it changes, and says when moving works again', async () => {
+    const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+    const notes = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+    vi.spyOn(drops, 'lifecycleFacts')
+      .mockRejectedValueOnce(new Error('connection refused'))
+      .mockRejectedValueOnce(new Error('connection refused'))
+      .mockRejectedValueOnce(new Error('too many clients'))
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+
+    for (let tick = 0; tick < 4; tick += 1) await job.step()
+
+    expect(errors).toHaveBeenCalledTimes(2)
+    expect(errors).toHaveBeenNthCalledWith(1, expect.stringContaining('connection refused'))
+    expect(errors).toHaveBeenNthCalledWith(2, expect.stringContaining('too many clients'))
+    expect(notes).toHaveBeenCalledExactlyOnceWith('moving drops along works again')
+  })
+
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
     const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
     const reservation = await insertReservation(db.pool, { dropId: id })

@@ -29,8 +29,9 @@ export function migrationsDiff(shadowDatabaseUrl: string): string {
 
 export function migrationsHash(): string {
   const hash = createHash('sha256')
-  for (const file of readdirSync(migrations, { recursive: true, encoding: 'utf8' }).sort()) {
-    if (file.endsWith('.sql') || file.endsWith('.toml')) hash.update(file.replaceAll('\\', '/')).update(readFileSync(join(migrations, file)))
+  const files = readdirSync(migrations, { recursive: true, encoding: 'utf8' }).map((file) => file.replaceAll('\\', '/'))
+  for (const file of files.sort()) {
+    if (file.endsWith('.sql') || file.endsWith('.toml')) hash.update(file).update(readFileSync(join(migrations, file)))
   }
   return hash.digest('hex').slice(0, 16)
 }

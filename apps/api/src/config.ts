@@ -3,7 +3,7 @@ import { parseSessionKeys, type SessionKeys } from './sessions/session-tokens.ts
 export interface DatabaseConfig {
   url: string
   poolSize: number
-  statementTimeoutMs: number | false
+  statementTimeoutMs: number
 }
 
 export interface ApiConfig {

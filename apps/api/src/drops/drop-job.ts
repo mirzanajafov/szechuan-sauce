@@ -9,7 +9,7 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(DropJob.name)
   private timer: NodeJS.Timeout | undefined
   private running: Promise<void> | undefined
-  private failing = false
+  private lastFailure: string | undefined
 
   constructor(
     private readonly drops: DropsRepository,
@@ -18,19 +18,22 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
 
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => {
-      this.running ??= this.tick()
-        .then(() => {
-          if (this.failing) this.logger.log('moving drops along works again')
-          this.failing = false
-        })
-        .catch((error: unknown) => {
-          if (!this.failing) this.logger.error(`moving drops along failed, and will be retried quietly until it works: ${describe(error)}`)
-          this.failing = true
-        })
-        .finally(() => {
-          this.running = undefined
-        })
+      this.running ??= this.step().finally(() => {
+        this.running = undefined
+      })
     }, this.tickMs)
+  }
+
+  async step(): Promise<void> {
+    try {
+      await this.tick()
+      if (this.lastFailure !== undefined) this.logger.log('moving drops along works again')
+      this.lastFailure = undefined
+    } catch (error) {
+      const failure = describe(error)
+      if (failure !== this.lastFailure) this.logger.error(`moving drops along failed, and the same failure is retried quietly: ${failure}`)
+      this.lastFailure = failure
+    }
   }
 
   async onApplicationShutdown(): Promise<void> {
