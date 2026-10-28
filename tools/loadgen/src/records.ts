@@ -43,7 +43,7 @@ export class Recorder {
       late: null,
     }
     this.records.push(record)
-    const delivery = await this.proxy.send(exchange, sentAt + requestTimeoutMs, (late) => {
+    const delivery = await this.proxy.send(exchange, scheduledAt + requestTimeoutMs, (late) => {
       record.late = { status: late.status, answer: late.body }
     })
     record.delivery = delivery.kind

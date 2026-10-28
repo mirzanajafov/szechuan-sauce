@@ -132,6 +132,9 @@ try {
   const finishes = caught.map(([, endedAt]) => endedAt)
   const latencies = caught.map(([scheduledAt, endedAt]) => endedAt - scheduledAt)
 
+  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && numberIn(k6, 'failed') === 0
+  const stallPasses = stall.failures === 0 && caught.length > rate * 0.7 && Math.max(...latencies) > 800 && Math.max(...finishes) - Math.min(...finishes) < 150
+  process.exitCode = constantRatePasses && stallPasses ? 0 : 1
   console.log(
     JSON.stringify(
       {
@@ -143,7 +146,7 @@ try {
           gap: medianGap,
           ourFailures: ours.failures,
           k6Failures: numberIn(k6, 'failed'),
-          passes: medianGap <= 0.1 && ours.failures === 0 && numberIn(k6, 'failed') === 0,
+          passes: constantRatePasses,
           ourScheduleLagP99Ms: ours.scheduleLagP99Ms,
         },
         plantedStall: {
@@ -152,7 +155,7 @@ try {
           shortestMs: Math.min(...latencies),
           finishSpreadMs: Math.max(...finishes) - Math.min(...finishes),
           failures: stall.failures,
-          passes: stall.failures === 0 && caught.length > rate * 0.7 && Math.max(...latencies) > 800 && Math.max(...finishes) - Math.min(...finishes) < 150,
+          passes: stallPasses,
         },
       },
       null,
@@ -160,5 +163,7 @@ try {
     ),
   )
 } finally {
-  sql(`DELETE FROM drops WHERE id = ${dropId}`)
+  spawnSync('docker', [...lab, 'exec', '-T', 'postgres', 'psql', '-U', 'szechuan', '-d', 'szechuan', '-qtAc', `DELETE FROM drops WHERE id = ${dropId}`], {
+    cwd: repo,
+  })
 }

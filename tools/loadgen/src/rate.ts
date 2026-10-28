@@ -18,10 +18,10 @@ const durationMs = positive(duration)
 const proxy = new ProxyLayer([origin], 256)
 const exchange: Exchange = { method: 'GET', path: target, headers: {} }
 
-async function probe(recorder: Recorder, forMs: number, rate: number): Promise<void> {
+async function probe(recorder: Recorder, forMs: number): Promise<void> {
   const startsAt = now() + 500
   await Promise.all(
-    constantArrivals(rate, forMs).map(async (offset, index) => {
+    constantArrivals(perSecond, forMs).map(async (offset, index) => {
       const scheduledAt = startsAt + offset
       await sleepUntil(scheduledAt)
       await recorder.send(index, 'probe', null, exchange, scheduledAt)
@@ -29,10 +29,10 @@ async function probe(recorder: Recorder, forMs: number, rate: number): Promise<v
   )
 }
 
-await probe(new Recorder(proxy), warmUpMs, perSecond)
+await probe(new Recorder(proxy), warmUpMs)
 process.stderr.write('recording\n')
 const recorder = new Recorder(proxy)
-await probe(recorder, durationMs, perSecond)
+await probe(recorder, durationMs)
 await proxy.close()
 
 process.stdout.write(
