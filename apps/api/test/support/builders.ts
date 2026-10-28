@@ -12,7 +12,7 @@ export function apiConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused'
 }
 
 export function workerConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused'): WorkerConfig {
-  return { port: 0, database: databaseConfig(databaseUrl), dropTickMs: 60_000 }
+  return { port: 0, database: databaseConfig(databaseUrl), dropTickMs: 60_000, sweepTickMs: 60_000 }
 }
 
 export function aDrop(overrides: Partial<DropConfig> = {}): DropConfig {

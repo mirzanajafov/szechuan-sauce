@@ -27,6 +27,7 @@ export interface WorkerConfig {
   port: number
   database: DatabaseConfig
   dropTickMs: number
+  sweepTickMs: number
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
@@ -46,6 +47,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     port: readPort(env, 'WORKER_PORT', 3151),
     database: { url: readRequired(env, 'DATABASE_URL'), poolSize: workerPoolSize, statementTimeoutMs: workerStatementTimeoutMs },
     dropTickMs: readInteger(env, 'DROP_TICK_MS', 200, 10, 60_000),
+    sweepTickMs: readInteger(env, 'SWEEP_TICK_MS', 200, 10, 60_000),
   }
 }
 

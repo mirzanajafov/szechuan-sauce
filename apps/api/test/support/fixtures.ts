@@ -19,6 +19,42 @@ export async function insertBuyers(pool: pg.Pool, count: number): Promise<Sessio
   return rows.map((row) => ({ sessionId: row.session_id, accountId: row.account_id }))
 }
 
+export interface Hold {
+  id: string
+  expiresAt: Date
+}
+
+export async function insertHold(pool: pg.Pool, dropId: number, accountId: string, expiresInMs: number): Promise<Hold> {
+  const {
+    rows: [hold],
+  } = await pool.query<{ id: string; expires_at: Date }>(
+    `WITH taken AS (UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1 AND available > 0 RETURNING drop_id)
+     INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
+     SELECT gen_random_uuid(), drop_id, $2, 'key-0001', 'held', clock_timestamp() + make_interval(secs => $3::float / 1000) FROM taken
+     RETURNING id, expires_at`,
+    [dropId, accountId, expiresInMs],
+  )
+  if (!hold) throw new Error(`drop ${String(dropId)} has nothing left to hold`)
+  return { id: hold.id, expiresAt: hold.expires_at }
+}
+
+export async function insertPendingPayment(pool: pg.Pool, reservationId: string, createdAgoMs = 0): Promise<string> {
+  const id = randomUUID()
+  await pool.query(
+    "INSERT INTO payments (id, reservation_id, idempotency_key, status, created_at) VALUES ($1, $2, $3, 'pending', clock_timestamp() - make_interval(secs => $4::float / 1000))",
+    [id, reservationId, `pay-${id}`, createdAgoMs],
+  )
+  return id
+}
+
+export async function availableIn(pool: pg.Pool, dropId: number): Promise<number> {
+  const {
+    rows: [stock],
+  } = await pool.query<{ available: number }>('SELECT available FROM drop_stock WHERE drop_id = $1', [dropId])
+  if (!stock) throw new Error(`drop ${String(dropId)} has no stock row`)
+  return stock.available
+}
+
 export async function insertAccount(connection: pg.Pool | pg.PoolClient): Promise<string> {
   const id = randomUUID()
   await connection.query('INSERT INTO accounts (id) VALUES ($1)', [id])

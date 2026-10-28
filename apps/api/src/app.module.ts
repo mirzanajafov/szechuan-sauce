@@ -1,9 +1,12 @@
 import { type DynamicModule, Module } from '@nestjs/common'
+import { APP_FILTER } from '@nestjs/core'
+import { BusyFilter } from './busy.ts'
 import type { ApiConfig } from './config.ts'
 import { DatabaseModule } from './database/database.module.ts'
 import { DropsApiModule } from './drops/drops-api.module.ts'
 import { HealthModule } from './health/health.module.ts'
 import { PurchasesModule } from './purchases/purchases.module.ts'
+import { ReservationsApiModule } from './reservations/reservations-api.module.ts'
 import { SessionsModule } from './sessions/sessions.module.ts'
 
 @Module({})
@@ -11,7 +14,15 @@ export class AppModule {
   static register(config: ApiConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [HealthModule, DatabaseModule.register(config.database), SessionsModule.register(config.sessionKeys), DropsApiModule, PurchasesModule],
+      imports: [
+        HealthModule,
+        DatabaseModule.register(config.database),
+        SessionsModule.register(config.sessionKeys),
+        DropsApiModule,
+        PurchasesModule,
+        ReservationsApiModule,
+      ],
+      providers: [{ provide: APP_FILTER, useClass: BusyFilter }],
     }
   }
 }

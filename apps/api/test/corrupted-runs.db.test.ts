@@ -1,7 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { checkRun, createChangeSlot, dropChangeSlot, type Verdict } from '@szechuan/invariants'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
+import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
+import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
+import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
 import { runSale, type Sale, startInstances } from './support/sales.ts'
 
 let db: TestDatabase
@@ -26,6 +33,32 @@ async function aCleanSale(): Promise<Sale & { toldHold: string }> {
   const [hold] = sale.told.holds
   if (!hold) throw new Error('the sale told nobody about a hold')
   return { ...sale, toldHold: hold.reservationId }
+}
+
+interface CleanCheckout {
+  check(): Promise<Verdict>
+  order: string
+  expiredHold: string
+}
+
+async function aCleanCheckout(): Promise<CleanCheckout> {
+  const [app] = instances
+  if (!app) throw new Error('a checkout needs an API instance')
+  const reservations = app.get(ReservationsRepository)
+  const dropId = await app.get(DropsRepository).create(aDrop({ stock: 5 }))
+  const changeSlot = `checkout_${randomUUID().replaceAll('-', '')}`
+  await createChangeSlot(db.url, changeSlot)
+  onTestFinished(() => dropChangeSlot(db.url, changeSlot))
+  const [buyer, late] = await insertBuyers(db.pool, 2)
+  if (!buyer || !late) throw new Error('inserting the buyers returned no sessions')
+  const order = await insertHold(db.pool, dropId, buyer.accountId, 60_000)
+  expect(await reservations.confirmPaid(order.id, await insertPendingPayment(db.pool, order.id))).toBe('confirmed')
+  const expiredHold = await insertHold(db.pool, dropId, late.accountId, 0)
+  expect(await reservations.expireDue(dropId, sweepBatch)).toBe(1)
+
+  const check = () => checkRun({ databaseUrl: db.url, changeSlot, dropId })
+  expect((await check()).violations).toEqual([])
+  return { check, order: order.id, expiredHold: expiredHold.id }
 }
 
 describe('a clean run corrupted one way at a time, which the check that owns each corruption has to report', () => {
@@ -62,5 +95,27 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
 
     const verdict = await sale.check()
     expect(verdict.violations).toEqual([{ invariant: 'I4', message: `reservation ${sale.toldHold} is confirmed without a succeeded payment` }])
+  })
+
+  it('catches a confirmed order deleted with its payment, from the stream and from the counter', async () => {
+    const checkout = await aCleanCheckout()
+    await db.pool.query('WITH payment AS (DELETE FROM payments WHERE reservation_id = $1) DELETE FROM reservations WHERE id = $1', [checkout.order])
+
+    const invariants = (await checkout.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    expect(invariants).toContain(`stream reservation ${checkout.order} was deleted`)
+    expect(invariants).toContainEqual(expect.stringMatching(/^I2 the counter moved 1 out of step/))
+  })
+
+  it('catches an expired hold turned into an order, from the stream, the counter and the missing payment', async () => {
+    const checkout = await aCleanCheckout()
+    await db.pool.query(
+      `UPDATE reservations SET status = 'confirmed', released_at = NULL, confirmed_at = expires_at - interval '1 millisecond' WHERE id = $1`,
+      [checkout.expiredHold],
+    )
+
+    const invariants = (await checkout.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    expect(invariants).toContain(`I4 reservation ${checkout.expiredHold} went from expired to confirmed and was written again after it had ended`)
+    expect(invariants).toContainEqual(expect.stringMatching(/^I2 the counter moved -1 out of step/))
+    expect(invariants).toContain(`I4 reservation ${checkout.expiredHold} is confirmed without a succeeded payment`)
   })
 })

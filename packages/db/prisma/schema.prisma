@@ -131,4 +131,5 @@ model payments {
 
   @@unique([reservation_id, idempotency_key], map: "payments_one_per_key")
   @@unique([reservation_id], map: "payments_one_live_per_reservation", where: raw("status = ANY (ARRAY['pending'::payment_status, 'succeeded'::payment_status])"))
+  @@index([created_at], map: "payments_pending_by_age", where: raw("status = 'pending'::payment_status"))
 }

@@ -13,7 +13,7 @@ import { NaiveGate } from '../src/purchases/naive.gate.ts'
 import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertBuyers } from './support/fixtures.ts'
+import { availableIn, insertBuyers } from './support/fixtures.ts'
 
 let db: TestDatabase
 let app: NestFastifyApplication
@@ -44,14 +44,6 @@ async function purchase(dropId: number, buyer: SessionClaims, key = 'key-0000000
   return { status: response.statusCode, answer: response.json<PurchaseAnswer>(), retryAfter: response.headers['retry-after'] }
 }
 
-async function availableIn(dropId: number): Promise<number> {
-  const {
-    rows: [stock],
-  } = await db.pool.query<{ available: number }>('SELECT available FROM drop_stock WHERE drop_id = $1', [dropId])
-  if (!stock) throw new Error(`drop ${String(dropId)} has no stock row`)
-  return stock.available
-}
-
 describe.each<Approach>(['naive', 'update'])('buying under %s', (approach) => {
   it('holds a unit for a new buyer, and answers a retry with the same key with the same hold', async () => {
     const dropId = await drops.create(aDrop({ approach, stock: 3, holdSeconds: 30 }))
@@ -67,7 +59,7 @@ describe.each<Approach>(['naive', 'update'])('buying under %s', (approach) => {
       [dropId],
     )
     expect(holds.rows.map((hold) => hold.seconds)).toEqual([expect.closeTo(30, 1)])
-    expect(await availableIn(dropId)).toBe(2)
+    expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 
   it('names the existing hold to the same account with another key, and takes no second unit', async () => {
@@ -78,7 +70,7 @@ describe.each<Approach>(['naive', 'update'])('buying under %s', (approach) => {
     const second = await purchase(dropId, buyer, 'key-00000002')
 
     expect(second).toMatchObject({ status: 409, answer: { outcome: 'already_reserved', reservation: { idempotencyKey: 'key-00000001' } } })
-    expect(await availableIn(dropId)).toBe(2)
+    expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 
   it('answers two requests sent at once with one key as one hold and its replay', async () => {
@@ -88,7 +80,7 @@ describe.each<Approach>(['naive', 'update'])('buying under %s', (approach) => {
     const answers = await Promise.all([purchase(dropId, buyer), purchase(dropId, buyer)])
 
     expect(answers.map((answer) => answer.status).sort()).toEqual([200, 201])
-    expect(await availableIn(dropId)).toBe(2)
+    expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 
   it('says sold out but not final while holds may still come back, and final once the drop has ended', async () => {
@@ -173,7 +165,7 @@ describe('the rules around every approach', () => {
       await locker.query('ROLLBACK')
       locker.release()
     }
-    expect(await availableIn(dropId)).toBe(2)
+    expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 
   it('counts a pool that had no connection free within its wait as busy', async () => {
@@ -201,6 +193,6 @@ describe('the rules around every approach', () => {
     })
 
     expect(outcome).toEqual({ kind: 'out_of_time' })
-    expect(await availableIn(dropId)).toBe(2)
+    expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 })

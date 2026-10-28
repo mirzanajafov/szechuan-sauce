@@ -63,6 +63,8 @@ export function payAnswer(body: unknown): PayAnswer | undefined {
     case 'payment_failed':
     case 'in_progress':
       return { outcome: answer.outcome }
+    case 'busy':
+      return typeof answer.retryAfterMs === 'number' ? { outcome: 'busy', retryAfterMs: answer.retryAfterMs } : undefined
     default:
       return undefined
   }

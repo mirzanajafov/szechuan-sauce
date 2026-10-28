@@ -111,11 +111,12 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
           }
           key = newKey()
           break
+        case 'busy':
         case 'in_progress':
         case undefined:
           failures += 1
           if (failures > maxRetries) return
-          await sleepUntil(backoff(failures))
+          await sleepUntil(Math.max(backoff(failures), now() + (answer?.outcome === 'busy' ? answer.retryAfterMs : 0)))
       }
     }
   }

@@ -1,11 +1,12 @@
 import { Controller, NotFoundException, Param, Post, Res } from '@nestjs/common'
 import type { PurchaseAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
+import { retryAfter } from '../busy.ts'
 import { DropIdPipe } from '../drops/drop-id.pipe.ts'
+import { IdempotencyKeyPipe } from '../idempotency-key.pipe.ts'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
-import { IdempotencyKeyPipe } from './idempotency-key.pipe.ts'
 import { PurchasesService } from './purchases.service.ts'
 
 const statusOf: Record<PurchaseAnswer['outcome'], number> = {
@@ -35,7 +36,7 @@ export class PurchasesController {
     const answer = await this.purchases.purchase({ dropId, accountId: session.accountId, idempotencyKey })
     if (!answer) throw new NotFoundException(`drop ${String(dropId)} does not exist`)
     reply.status(statusOf[answer.outcome])
-    if (answer.outcome === 'busy') reply.header('retry-after', String(Math.ceil(answer.retryAfterMs / 1000)))
+    if (answer.outcome === 'busy') reply.header('retry-after', retryAfter)
     return answer
   }
 }

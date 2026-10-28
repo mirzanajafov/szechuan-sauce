@@ -4,10 +4,15 @@ import { connectionWaitMs, type DatabaseConfig } from '../config.ts'
 
 const busyCodes = new Set(['57014', '53300'])
 const busyMessages = new Set(['timeout exceeded when trying to connect', 'Connection terminated due to connection timeout'])
+const uniqueViolation = '23505'
 
 export function isDatabaseBusy(error: unknown): boolean {
   if (error instanceof pg.DatabaseError) return error.code !== undefined && busyCodes.has(error.code)
   return error instanceof Error && busyMessages.has(error.message)
+}
+
+export function isUniqueViolation(error: unknown, constraint: string): boolean {
+  return error instanceof pg.DatabaseError && error.code === uniqueViolation && error.constraint === constraint
 }
 
 export class Database implements OnApplicationShutdown {
@@ -24,6 +29,25 @@ export class Database implements OnApplicationShutdown {
     this.pool.on('error', (error) => {
       this.logger.error(`idle database connection failed: ${error.message}`)
     })
+  }
+
+  async transaction<T>(work: (client: pg.PoolClient) => Promise<T>, keep: (result: T) => boolean = () => true): Promise<T> {
+    const client = await this.pool.connect()
+    let broken = false
+    try {
+      await client.query('BEGIN')
+      const result = await work(client)
+      await client.query(keep(result) ? 'COMMIT' : 'ROLLBACK')
+      return result
+    } catch (error) {
+      broken = await client.query('ROLLBACK').then(
+        () => false,
+        () => true,
+      )
+      throw error
+    } finally {
+      client.release(broken)
+    }
   }
 
   async onApplicationShutdown(): Promise<void> {
