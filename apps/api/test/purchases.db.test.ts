@@ -139,6 +139,13 @@ describe('the rules around every approach', () => {
     expect((await purchase(dropId, await aBuyer(), 'key-00000001', authorization)).status).toBe(401)
   })
 
+  it('accepts the bearer scheme written in any case', async () => {
+    const dropId = await drops.create(aDrop({ approach: 'update' }))
+    const buyer = await aBuyer()
+
+    expect((await purchase(dropId, buyer, 'key-00000001', `bearer ${tokens.sign(buyer)}`)).status).toBe(201)
+  })
+
   it.each([
     ['too short', 'key-1'],
     ['too long', 'k'.repeat(65)],

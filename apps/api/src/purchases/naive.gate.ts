@@ -16,7 +16,7 @@ export class NaiveGate implements PurchaseGate {
       await client.query(outcome.kind === 'created' ? 'COMMIT' : 'ROLLBACK')
       return outcome
     } catch (error) {
-      await client.query('ROLLBACK')
+      await client.query('ROLLBACK').catch(() => undefined)
       throw error
     } finally {
       client.release()
