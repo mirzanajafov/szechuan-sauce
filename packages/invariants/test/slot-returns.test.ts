@@ -98,29 +98,18 @@ describe('slots coming back to the set', () => {
     expect(returns.violations).toEqual([])
   })
 
-  it('counts a slot first seen neither free nor pending as a pop once the claim shows up, since the two are read one after the other', () => {
+  it('holds a slot taken and released between two samples to the release bound, not to the pop it began with', () => {
     const popped = t0 + 450
     const returns = checkSlotReturns(
       stock,
       samples(3, (at) =>
-        at < t0 + 500 ? { free: [1, 2] } : at < t0 + 600 ? { free: [2] } : at < t0 + 1500 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] },
+        at < popped ? { free: [1, 2] } : at < t0 + 600 ? { free: [2], pending: [[1, popped]] } : at < t0 + 1500 ? { free: [2] } : { free: [1, 2] },
       ),
-      [],
+      [change(1, 0.52, true), change(1, 0.54, false)],
       false,
     )
 
-    expect(returns.violations).toEqual([])
-  })
-
-  it('takes a slot first seen neither free nor pending, and then held, for a pop whose claim fell between the two reads', () => {
-    const returns = checkSlotReturns(
-      stock,
-      samples(3, (at) => ({ free: at < t0 + 500 ? [1, 2] : [2] })),
-      [change(1, 0.505, true)],
-      false,
-    )
-
-    expect(returns.violations).toEqual([])
+    expect(returns.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
   })
 
   it('holds every run, faults or not, to the reconciler bound', () => {

@@ -12,7 +12,7 @@ export interface Transaction {
   changes: RowChange[]
 }
 
-const changeLine = /^table (.+?): (INSERT|UPDATE|DELETE|TRUNCATE): (.*)$/
+const changeLine = /^table (.+?): (INSERT|UPDATE|DELETE|TRUNCATE): (.*)$/s
 const commitLine = /^COMMIT (\d+) \(at (.+)\)$/
 const timestamp = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(\.\d+)?([+-]\d{2})(?::?(\d{2}))?$/
 

@@ -47,6 +47,16 @@ describe('decoding the change stream', () => {
     })
   })
 
+  it('reads a quoted value that spans lines', () => {
+    const [transaction] = decodeTransactions([
+      'BEGIN 7',
+      "table public.reservations: INSERT: id[uuid]:'a' idempotency_key[text]:'first\nsecond' status[reservation_status]:'held'",
+      'COMMIT 7 (at 2026-10-28 12:00:00+00)',
+    ])
+
+    expect(transaction?.changes[0]?.columns.get('idempotency_key')).toBe('first\nsecond')
+  })
+
   it('reads a truncate and passes over logical messages instead of failing the whole check', () => {
     const [transaction] = decodeTransactions([
       'BEGIN 8',

@@ -48,19 +48,26 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
 
   for (const sample of [...samples].sort((a, b) => a.at - b.at)) {
     for (const [slot, track] of tracks) {
-      advance(track, sample.at)
-      const claimedAt = sample.pending.get(slot)
-      if (sample.free.has(slot) || track.live) {
-        if (track.out && (track.out.kind === 'release' || !track.live)) close(slot, track.out, sample.at)
+      for (const change of changesUntil(track, sample.at)) {
+        if (change.live && track.out) {
+          if (track.out.kind !== 'pop') close(slot, track.out, change.at)
+          track.out = undefined
+        }
+        track.live = change.live
+        if (!change.live) track.releasedAt = change.at
+      }
+      if (track.live) continue
+      if (sample.free.has(slot)) {
+        if (track.out) close(slot, track.out, sample.at)
         track.out = undefined
-        if (sample.free.has(slot)) track.releasedAt = null
+        track.releasedAt = null
         continue
       }
+      const claimedAt = sample.pending.get(slot)
       if (track.out?.kind === 'release' && claimedAt !== undefined && claimedAt > track.out.startedAt) {
         close(slot, track.out, sample.at)
         track.out = undefined
       }
-      if (track.out?.kind === 'unexplained' && claimedAt !== undefined) track.out = { kind: 'pop', startedAt: claimedAt, samplesOut: track.out.samplesOut }
       track.out ??= startOut(track, claimedAt, sample.at)
       track.out.samplesOut += 1
     }
@@ -71,11 +78,10 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
   return { violations, longestOutMs }
 }
 
-function advance(track: SlotTrack, until: number): void {
+function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number; live: boolean }> {
   for (let change = track.changes[track.next]; change && change.at <= until; change = track.changes[track.next]) {
-    track.live = change.live
-    if (!change.live) track.releasedAt = change.at
     track.next += 1
+    yield change
   }
 }
 
