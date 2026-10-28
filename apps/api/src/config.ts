@@ -48,7 +48,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
   }
 }
 
-export function readPort(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+function readPort(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
   return readInteger(env, name, fallback, 1, 65_535)
 }
 

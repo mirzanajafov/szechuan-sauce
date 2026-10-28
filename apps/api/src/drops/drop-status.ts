@@ -1,6 +1,6 @@
 import { apiStatementTimeoutMs, connectionWaitMs } from '../config.ts'
 
-export const longestPurchaseMs = connectionWaitMs + apiStatementTimeoutMs
+const longestPurchaseMs = connectionWaitMs + apiStatementTimeoutMs
 
 export type Approach = 'naive' | 'update' | 'for_update' | 'optimistic' | 'redis' | 'queue'
 

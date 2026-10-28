@@ -101,7 +101,7 @@ export class DropsRepository {
          END AS has_available,
          EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
        FROM drops d CROSS JOIN (SELECT clock_timestamp() AS now) c
-       WHERE d.status <> 'settled'
+       WHERE d.status <> 'settled' AND NOT (d.approach = 'redis' AND d.status = 'ended')
          AND CASE WHEN d.approach = 'redis' THEN EXISTS (SELECT 1 FROM drop_slots WHERE drop_id = d.id) ELSE EXISTS (SELECT 1 FROM drop_stock WHERE drop_id = d.id) END`,
     )
     return rows.map((row) => ({

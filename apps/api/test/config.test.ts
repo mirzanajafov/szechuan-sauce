@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { loadApiConfig, loadWorkerConfig, readPort } from '../src/config.ts'
+import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
 const env = { DATABASE_URL: 'postgresql://localhost/szechuan', SESSION_KEYS: `k2:${key},k1:${key}` }
 
 describe('a port from the environment', () => {
   it.each([{}, { PORT: '' }])('falls back to the default when %o', (portEnv) => {
-    expect(readPort(portEnv, 'PORT', 3150)).toBe(3150)
+    expect(loadApiConfig({ ...env, ...portEnv }).port).toBe(3150)
   })
 
   it('reads a plain number', () => {
-    expect(readPort({ PORT: '8080' }, 'PORT', 3150)).toBe(8080)
+    expect(loadApiConfig({ ...env, PORT: '8080' }).port).toBe(8080)
   })
 
   it.each(['0', '65536', '80.5', 'http', '-1', '0x1F90', '1e3', '0b1010000', ' 8080 '])('rejects "%s"', (raw) => {
-    expect(() => readPort({ PORT: raw }, 'PORT', 3150)).toThrow(`PORT must be an integer between 1 and 65535, got "${raw}"`)
+    expect(() => loadApiConfig({ ...env, PORT: raw })).toThrow(`PORT must be an integer between 1 and 65535, got "${raw}"`)
   })
 })
 

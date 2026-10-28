@@ -9,7 +9,7 @@ RUN pnpm install --frozen-lockfile --prod --filter @szechuan/db
 COPY packages/db packages/db
 WORKDIR /app/packages/db
 USER node
-CMD ["pnpm", "migrate"]
+CMD ["node_modules/.bin/prisma", "migrate", "deploy"]
 
 FROM base AS build
 COPY apps/api/package.json apps/api/
