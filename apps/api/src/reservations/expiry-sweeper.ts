@@ -1,6 +1,6 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import { PaymentsRepository } from '../payments/payments.repository.ts'
-import { describe, Periodic } from '../periodic.ts'
+import { messageOf, Periodic } from '../periodic.ts'
 import { ReservationsRepository } from './reservations.repository.ts'
 
 export const SWEEP_TICK_MS = Symbol('SWEEP_TICK_MS')
@@ -33,11 +33,11 @@ export class ExpirySweeper implements OnApplicationBootstrap, OnApplicationShutd
       try {
         let expired = sweepBatch
         while (expired === sweepBatch) expired = await this.reservations.expireDue(dropId, sweepBatch)
-        await this.payments.failStale(dropId)
       } catch (error) {
-        failures.push(`drop ${String(dropId)} (${describe(error)})`)
+        failures.push(`drop ${String(dropId)} (${messageOf(error)})`)
       }
     }
+    await this.payments.failStale().catch((error: unknown) => failures.push(`stale payments (${messageOf(error)})`))
     if (failures.length > 0) throw new Error(`could not sweep ${failures.join(', ')}`)
   }
 }

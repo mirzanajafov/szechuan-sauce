@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
-import { describe, Periodic } from '../periodic.ts'
+import { messageOf, Periodic } from '../periodic.ts'
 import { nextStatus } from './drop-status.ts'
 import { DropsRepository } from './drops.repository.ts'
 
@@ -36,7 +36,7 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
       try {
         await this.drops.advance(drop.id, drop.status, status)
       } catch (error) {
-        failures.push(`drop ${String(drop.id)} from ${drop.status} to ${status} (${describe(error)})`)
+        failures.push(`drop ${String(drop.id)} from ${drop.status} to ${status} (${messageOf(error)})`)
       }
     }
     if (failures.length > 0) throw new Error(`could not move ${failures.join(', ')}`)

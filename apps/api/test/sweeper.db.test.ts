@@ -10,7 +10,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { availableIn, insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -51,14 +51,6 @@ async function statusCounts(dropId: number): Promise<Record<string, number>> {
   return Object.fromEntries(rows.map((row) => [row.status, row.count]))
 }
 
-async function availableIn(dropId: number): Promise<number> {
-  const {
-    rows: [stock],
-  } = await db.pool.query<{ available: number }>('SELECT available FROM drop_stock WHERE drop_id = $1', [dropId])
-  if (!stock) throw new Error(`drop ${String(dropId)} has no stock row`)
-  return stock.available
-}
-
 describe('the expiry sweeper', () => {
   it('expires every hold past its deadline in one sweep, batch after batch, and gives each unit back with it', async () => {
     const dropId = await aSellingDrop(1300)
@@ -68,7 +60,7 @@ describe('the expiry sweeper', () => {
     await sweeper.sweep()
 
     expect(await statusCounts(dropId)).toEqual({ expired: 1200, held: 3 })
-    expect(await availableIn(dropId)).toBe(1297)
+    expect(await availableIn(db.pool, dropId)).toBe(1297)
   })
 
   it('expires each hold once and gives its unit back once when two workers sweep at the same moment', async () => {
@@ -81,7 +73,7 @@ describe('the expiry sweeper', () => {
     await Promise.all([sweeper.sweep(), sweeper.sweep()])
 
     expect(await statusCounts(dropId)).toEqual({ expired: 600 })
-    expect(await availableIn(dropId)).toBe(600)
+    expect(await availableIn(db.pool, dropId)).toBe(600)
     expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId })).violations).toEqual([])
   })
 
@@ -112,19 +104,25 @@ describe('the expiry sweeper', () => {
     expect(await statusCounts(dropId)).toEqual({ held: 2 })
   })
 
-  it('fails a payment left pending for 30 s by a crash, and leaves a younger one alone', async () => {
+  it('fails a payment left pending for 30 s by a crash, also in a drop that has settled since, and leaves a younger one alone', async () => {
     const dropId = await aSellingDrop(5)
     const [stale, young] = await holdsIn(dropId, 2, 60_000)
     if (!stale || !young) throw new Error('the holds were not created')
     await insertPendingPayment(db.pool, stale, 31_000)
     await insertPendingPayment(db.pool, young, 1000)
+    const settled = await drops.create(aDrop({ stock: 1 }))
+    const [buyer] = await insertBuyers(db.pool, 1)
+    if (!buyer) throw new Error('no buyer inserted')
+    const leftOver = (await insertHold(db.pool, settled, buyer.accountId, 60_000)).id
+    await insertPendingPayment(db.pool, leftOver, 31_000)
+    await db.pool.query("UPDATE drops SET status = 'settled' WHERE id = $1", [settled])
 
     await sweeper.sweep()
 
     const { rows } = await db.pool.query<{ reservation_id: string; status: string }>(
       'SELECT reservation_id, status FROM payments WHERE reservation_id = ANY($1)',
-      [[stale, young]],
+      [[stale, young, leftOver]],
     )
-    expect(Object.fromEntries(rows.map((row) => [row.reservation_id, row.status]))).toEqual({ [stale]: 'failed', [young]: 'pending' })
+    expect(Object.fromEntries(rows.map((row) => [row.reservation_id, row.status]))).toEqual({ [stale]: 'failed', [young]: 'pending', [leftOver]: 'failed' })
   })
 })

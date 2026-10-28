@@ -19,7 +19,7 @@ export class CheckoutService {
     const earlier = await this.payments.statusOf(reservationId, idempotencyKey)
     if (earlier) return answerPayment(earlier, hold)
     if (hold.status === 'confirmed') return { outcome: 'confirmed', reservation: view(hold) }
-    if (hold.status !== 'held' || hold.expiresAt.getTime() <= Date.now()) return { outcome: 'too_late', reservation: view(hold) }
+    if (!isPayable(hold)) return { outcome: 'too_late', reservation: view(hold) }
 
     let paymentId: string
     try {
@@ -54,6 +54,10 @@ export class CheckoutService {
   }
 }
 
+function isPayable(reservation: Reservation): boolean {
+  return reservation.status === 'held' && reservation.expiresAt.getTime() > Date.now()
+}
+
 function answerPayment(status: PaymentStatus, reservation: Reservation): PayAnswer {
   switch (status) {
     case 'pending':
@@ -63,6 +67,6 @@ function answerPayment(status: PaymentStatus, reservation: Reservation): PayAnsw
     case 'failed':
       return { outcome: 'payment_failed' }
     case 'refunded':
-      return { outcome: 'too_late', reservation: view(reservation) }
+      return isPayable(reservation) ? { outcome: 'payment_failed' } : { outcome: 'too_late', reservation: view(reservation) }
   }
 }

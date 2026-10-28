@@ -11,7 +11,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { availableIn, insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
 
 class ScriptedPayments extends PaymentProvider {
   readonly script: (() => Promise<Charge>)[] = []
@@ -80,14 +80,6 @@ async function aHold(stock = 5): Promise<{ dropId: number; buyer: SessionClaims;
 async function paymentsOf(reservationId: string): Promise<string[]> {
   const { rows } = await db.pool.query<{ status: string }>('SELECT status FROM payments WHERE reservation_id = $1 ORDER BY created_at', [reservationId])
   return rows.map((row) => row.status)
-}
-
-async function availableIn(dropId: number): Promise<number> {
-  const {
-    rows: [stock],
-  } = await db.pool.query<{ available: number }>('SELECT available FROM drop_stock WHERE drop_id = $1', [dropId])
-  if (!stock) throw new Error(`drop ${String(dropId)} has no stock row`)
-  return stock.available
 }
 
 describe('paying for a hold', () => {
@@ -192,7 +184,7 @@ describe('cancelling a hold', () => {
 
     expect(first).toMatchObject({ status: 200, answer: { outcome: 'cancelled', reservation: { status: 'cancelled' } } })
     expect(second).toMatchObject({ status: 409, answer: { outcome: 'already_ended', reservation: { status: 'cancelled' } } })
-    expect(await availableIn(dropId)).toBe(5)
+    expect(await availableIn(db.pool, dropId)).toBe(5)
   })
 
   it('leaves an order alone', async () => {
@@ -201,6 +193,6 @@ describe('cancelling a hold', () => {
     await pay(reservationId, buyer)
 
     expect(await cancel(reservationId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_ended', reservation: { status: 'confirmed' } } })
-    expect(await availableIn(dropId)).toBe(4)
+    expect(await availableIn(db.pool, dropId)).toBe(4)
   })
 })

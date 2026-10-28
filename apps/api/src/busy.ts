@@ -5,7 +5,7 @@ import { isDatabaseBusy } from './database/database.ts'
 
 export const busy = { outcome: 'busy', retryAfterMs: 1000 } as const
 
-export const retryAfter = String(busy.retryAfterMs / 1000)
+export const retryAfter = String(Math.ceil(busy.retryAfterMs / 1000))
 
 @Catch()
 export class BusyFilter extends BaseExceptionFilter {

@@ -33,16 +33,20 @@ export class Database implements OnApplicationShutdown {
 
   async transaction<T>(work: (client: pg.PoolClient) => Promise<T>, keep: (result: T) => boolean = () => true): Promise<T> {
     const client = await this.pool.connect()
+    let broken = false
     try {
       await client.query('BEGIN')
       const result = await work(client)
       await client.query(keep(result) ? 'COMMIT' : 'ROLLBACK')
       return result
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => undefined)
+      broken = await client.query('ROLLBACK').then(
+        () => false,
+        () => true,
+      )
       throw error
     } finally {
-      client.release()
+      client.release(broken)
     }
   }
 

@@ -29,7 +29,7 @@ export class Periodic {
       if (this.lastFailure !== undefined) this.logger.log(`${this.task} works again`)
       this.lastFailure = undefined
     } catch (error) {
-      const failure = describe(error)
+      const failure = messageOf(error)
       if (failure !== this.lastFailure) this.logger.error(`${this.task} failed, and the same failure is retried quietly: ${failure}`)
       this.lastFailure = failure
     }
@@ -41,6 +41,6 @@ export class Periodic {
   }
 }
 
-export function describe(error: unknown): string {
+export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }

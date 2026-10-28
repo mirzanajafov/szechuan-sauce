@@ -47,6 +47,14 @@ export async function insertPendingPayment(pool: pg.Pool, reservationId: string,
   return id
 }
 
+export async function availableIn(pool: pg.Pool, dropId: number): Promise<number> {
+  const {
+    rows: [stock],
+  } = await pool.query<{ available: number }>('SELECT available FROM drop_stock WHERE drop_id = $1', [dropId])
+  if (!stock) throw new Error(`drop ${String(dropId)} has no stock row`)
+  return stock.available
+}
+
 export async function insertAccount(connection: pg.Pool | pg.PoolClient): Promise<string> {
   const id = randomUUID()
   await connection.query('INSERT INTO accounts (id) VALUES ($1)', [id])
