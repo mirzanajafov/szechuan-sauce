@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common'
 import type pg from 'pg'
 import { apiStatementTimeoutMs } from '../config.ts'
 import { Database } from '../database/database.ts'
-import { type ReservationRow, selectForAccount, toReservation } from '../reservations/reservations.repository.ts'
+import { type Reservation, type ReservationRow, selectForAccount, toReservation } from '../reservations/reservations.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const attempts = 8
@@ -35,9 +35,9 @@ export class OptimisticGate implements PurchaseGate {
         const [read] = stock.rows
         if (!read) throw new Error(`drop ${String(purchase.drop.id)} has no stock row`)
         if (read.available === 0) return { kind: 'sold_out', final: read.ended_at !== null }
-        const taken = await this.take(client, purchase, read)
-        if (taken) return taken
-        if (attempt < attempts) await delay(Math.random() * Math.min(backoffCapMs, backoffBaseMs * 2 ** attempt))
+        const reservation = await this.take(client, purchase, read)
+        if (reservation) return { kind: 'created', reservation }
+        if (attempt < attempts) await delay(Math.random() * Math.min(backoffCapMs, backoffBaseMs * 2 ** (attempt - 1)))
       }
       return { kind: 'gave_up' }
     } finally {
@@ -45,27 +45,20 @@ export class OptimisticGate implements PurchaseGate {
     }
   }
 
-  private async take(client: pg.PoolClient, { drop, accountId, idempotencyKey, reservationId }: Purchase, read: StockRead): Promise<GateOutcome | undefined> {
-    const { rows } = await client.query<ReservationRow & { source: 'existing' | 'created' }>(
-      `WITH existing AS (
-         SELECT id, idempotency_key, status, expires_at, confirmed_at
-         FROM reservations WHERE drop_id = $1 AND account_id = $2
-       ), taken AS (
+  private async take(client: pg.PoolClient, { drop, accountId, idempotencyKey, reservationId }: Purchase, read: StockRead): Promise<Reservation | undefined> {
+    const { rows } = await client.query<ReservationRow>(
+      `WITH taken AS (
          UPDATE drop_stock SET available = available - 1, version = version + 1
-         WHERE drop_id = $1 AND version = $6 AND NOT EXISTS (SELECT 1 FROM existing)
+         WHERE drop_id = $1 AND version = $6
          RETURNING drop_id
-       ), created AS (
-         INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
-         SELECT $3::uuid, drop_id, $2, $4::text, 'held', clock_timestamp() + make_interval(secs => $5::int)
-         FROM taken
-         RETURNING id, idempotency_key, status, expires_at, confirmed_at
        )
-       SELECT 'existing' AS source, existing.* FROM existing
-       UNION ALL
-       SELECT 'created', created.* FROM created`,
+       INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
+       SELECT $3::uuid, drop_id, $2, $4::text, 'held', clock_timestamp() + make_interval(secs => $5::int)
+       FROM taken
+       RETURNING id, idempotency_key, status, expires_at, confirmed_at`,
       [drop.id, accountId, reservationId, idempotencyKey, drop.holdSeconds, read.version],
     )
     const row = rows[0]
-    return row && { kind: row.source, reservation: toReservation(row) }
+    return row && toReservation(row)
   }
 }

@@ -154,21 +154,24 @@ describe('the rules around every approach', () => {
     expect((await purchase(999_999, await aBuyer())).status).toBe(404)
   })
 
-  it('answers busy with Retry-After when the hot row stays locked past the statement timeout, and takes nothing', async () => {
-    const dropId = await drops.create(aDrop({ approach: 'update', stock: 2 }))
-    const buyer = await aBuyer()
-    const locker = await db.pool.connect()
-    try {
-      await locker.query('BEGIN')
-      await locker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
+  it.each<Approach>(['update', 'for_update', 'optimistic'])(
+    'answers busy with Retry-After under %s when the hot row stays locked past the statement timeout, and takes nothing',
+    async (approach) => {
+      const dropId = await drops.create(aDrop({ approach, stock: 2 }))
+      const buyer = await aBuyer()
+      const locker = await db.pool.connect()
+      try {
+        await locker.query('BEGIN')
+        await locker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
 
-      expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, retryAfter: '1' })
-    } finally {
-      await locker.query('ROLLBACK')
-      locker.release()
-    }
-    expect(await availableIn(db.pool, dropId)).toBe(2)
-  })
+        expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, retryAfter: '1' })
+      } finally {
+        await locker.query('ROLLBACK')
+        locker.release()
+      }
+      expect(await availableIn(db.pool, dropId)).toBe(2)
+    },
+  )
 
   it('counts a pool that had no connection free within its wait as busy', async () => {
     const pool = new pg.Pool({ connectionString: db.url, max: 1, connectionTimeoutMillis: 50 })

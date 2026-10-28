@@ -39,6 +39,26 @@ export async function selectForAccount(connection: pg.Pool | pg.PoolClient, drop
   return row && toReservation(row)
 }
 
+export interface NewHold {
+  id: string
+  dropId: number
+  accountId: string
+  idempotencyKey: string
+  holdSeconds: number
+}
+
+export async function insertHeld(client: pg.PoolClient, hold: NewHold): Promise<Reservation> {
+  const { rows } = await client.query<ReservationRow>(
+    `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
+     VALUES ($1, $2, $3, $4, 'held', clock_timestamp() + make_interval(secs => $5))
+     RETURNING id, idempotency_key, status, expires_at, confirmed_at`,
+    [hold.id, hold.dropId, hold.accountId, hold.idempotencyKey, hold.holdSeconds],
+  )
+  const row = rows[0]
+  if (!row) throw new Error('inserting a reservation returned no row')
+  return toReservation(row)
+}
+
 @Injectable()
 export class ReservationsRepository {
   constructor(private readonly db: Database) {}

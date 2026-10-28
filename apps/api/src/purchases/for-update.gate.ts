@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import type pg from 'pg'
 import { Database } from '../database/database.ts'
-import { selectForAccount } from '../reservations/reservations.repository.ts'
-import { insertHeld } from './holds.ts'
+import { insertHeld, selectForAccount } from '../reservations/reservations.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 @Injectable()
@@ -17,7 +16,7 @@ export class ForUpdateGate implements PurchaseGate {
   }
 
   private async attempt(client: pg.PoolClient, purchase: Purchase): Promise<GateOutcome> {
-    const { drop, accountId, deadline } = purchase
+    const { drop, accountId, idempotencyKey, reservationId, deadline } = purchase
     const existing = await selectForAccount(client, drop.id, accountId)
     if (existing) return { kind: 'existing', reservation: existing }
 
@@ -28,8 +27,9 @@ export class ForUpdateGate implements PurchaseGate {
     const [locked] = stock.rows
     if (!locked) throw new Error(`drop ${String(drop.id)} has no stock row`)
     if (locked.available === 0) return { kind: 'sold_out', final: locked.ended_at !== null }
+    if (Date.now() > deadline) return { kind: 'gave_up' }
 
-    const reservation = await insertHeld(client, purchase)
+    const reservation = await insertHeld(client, { id: reservationId, dropId: drop.id, accountId, idempotencyKey, holdSeconds: drop.holdSeconds })
     await client.query('UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1', [drop.id])
     if (Date.now() > deadline) return { kind: 'gave_up' }
     return { kind: 'created', reservation }
