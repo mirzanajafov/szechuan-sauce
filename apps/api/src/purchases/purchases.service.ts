@@ -7,7 +7,9 @@ import { type ConfiguredDrop, DropConfigs } from '../drops/drop-configs.ts'
 import type { Approach } from '../drops/drop-status.ts'
 import { view } from '../reservations/reservation-view.ts'
 import { isSecondForAccount, type Reservation, ReservationsRepository } from '../reservations/reservations.repository.ts'
+import { ForUpdateGate } from './for-update.gate.ts'
 import { NaiveGate } from './naive.gate.ts'
+import { OptimisticGate } from './optimistic.gate.ts'
 import type { GateOutcome, PurchaseGate } from './purchase-gate.ts'
 import { UpdateGate } from './update.gate.ts'
 
@@ -26,8 +28,10 @@ export class PurchasesService {
     private readonly reservations: ReservationsRepository,
     naive: NaiveGate,
     update: UpdateGate,
+    forUpdate: ForUpdateGate,
+    optimistic: OptimisticGate,
   ) {
-    this.gates = { naive, update }
+    this.gates = { naive, update, for_update: forUpdate, optimistic }
   }
 
   async purchase(request: PurchaseRequest): Promise<PurchaseAnswer | undefined> {
@@ -70,7 +74,7 @@ function answer(outcome: GateOutcome, idempotencyKey: string): PurchaseAnswer {
       return answerExisting(outcome.reservation, idempotencyKey)
     case 'sold_out':
       return { outcome: 'sold_out', final: outcome.final }
-    case 'out_of_time':
+    case 'gave_up':
       return busy
   }
 }

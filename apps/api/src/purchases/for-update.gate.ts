@@ -1,0 +1,36 @@
+import { Injectable } from '@nestjs/common'
+import type pg from 'pg'
+import { Database } from '../database/database.ts'
+import { insertHeld, readExisting } from './holds.ts'
+import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
+
+@Injectable()
+export class ForUpdateGate implements PurchaseGate {
+  constructor(private readonly db: Database) {}
+
+  purchase(purchase: Purchase): Promise<GateOutcome> {
+    return this.db.transaction(
+      (client) => this.attempt(client, purchase),
+      (outcome) => outcome.kind === 'created',
+    )
+  }
+
+  private async attempt(client: pg.PoolClient, purchase: Purchase): Promise<GateOutcome> {
+    const { drop, accountId, deadline } = purchase
+    const existing = await readExisting(client, drop.id, accountId)
+    if (existing) return { kind: 'existing', reservation: existing }
+
+    const stock = await client.query<{ available: number; ended_at: Date | null }>(
+      'SELECT s.available, d.ended_at FROM drop_stock s JOIN drops d ON d.id = s.drop_id WHERE s.drop_id = $1 FOR UPDATE OF s',
+      [drop.id],
+    )
+    const [locked] = stock.rows
+    if (!locked) throw new Error(`drop ${String(drop.id)} has no stock row`)
+    if (locked.available === 0) return { kind: 'sold_out', final: locked.ended_at !== null }
+
+    const reservation = await insertHeld(client, purchase)
+    await client.query('UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1', [drop.id])
+    if (Date.now() > deadline) return { kind: 'gave_up' }
+    return { kind: 'created', reservation }
+  }
+}

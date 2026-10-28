@@ -44,7 +44,7 @@ async function purchase(dropId: number, buyer: SessionClaims, key = 'key-0000000
   return { status: response.statusCode, answer: response.json<PurchaseAnswer>(), retryAfter: response.headers['retry-after'] }
 }
 
-describe.each<Approach>(['naive', 'update'])('buying under %s', (approach) => {
+describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic'])('buying under %s', (approach) => {
   it('holds a unit for a new buyer, and answers a retry with the same key with the same hold', async () => {
     const dropId = await drops.create(aDrop({ approach, stock: 3, holdSeconds: 30 }))
     const buyer = await aBuyer()
@@ -192,7 +192,7 @@ describe('the rules around every approach', () => {
       deadline: Date.now() - 1,
     })
 
-    expect(outcome).toEqual({ kind: 'out_of_time' })
+    expect(outcome).toEqual({ kind: 'gave_up' })
     expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 })
