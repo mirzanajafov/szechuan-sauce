@@ -18,6 +18,9 @@ describe('the comment check', () => {
     ['.env', '# why'],
     ['.gitignore', '# why'],
     ['migration_lock.toml', '# why'],
+    ['migration_lock.toml', 'provider = "postgresql"#why'],
+    ['.env.example', '#! why'],
+    ['Dockerfile', '#!why'],
     ['tsconfig.json', '{ // why\n}'],
     ['package.json', '{ "//": "why" }'],
   ])('finds the comment in %s: %s', (name, text) => {

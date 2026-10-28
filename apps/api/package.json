@@ -8,9 +8,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc",
-    "start": "node dist/main.js",
-    "worker": "node dist/worker.js"
+    "typecheck": "tsc"
   },
   "dependencies": {
     "@nestjs/common": "^12.2.0",
