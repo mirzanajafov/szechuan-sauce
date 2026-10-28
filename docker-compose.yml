@@ -1,12 +1,5 @@
 name: szechuan
 
-x-node: &node
-  build:
-    context: .
-    dockerfile: apps/api/Dockerfile
-  image: szechuan-api
-  init: true
-
 services:
   postgres:
     image: postgres:17-alpine
@@ -35,7 +28,11 @@ services:
       retries: 10
 
   api:
-    <<: *node
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: szechuan-api
+    init: true
     environment:
       PORT: "3150"
     ports:
@@ -46,7 +43,8 @@ services:
       retries: 10
 
   worker:
-    <<: *node
+    image: szechuan-api
+    init: true
     command: ["node", "dist/worker.js"]
     environment:
       WORKER_PORT: "3151"

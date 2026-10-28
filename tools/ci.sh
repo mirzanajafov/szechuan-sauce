@@ -14,5 +14,8 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memo
   pnpm lint
   pnpm test
   pnpm build
-  echo "ci passed on $(node -v), $(uname -sr)"
+  echo "checks passed on $(node -v), $(uname -sr)"
 '
+
+git -c core.autocrlf=false archive --format=tar HEAD | docker build --quiet --tag szechuan-api:ci --file apps/api/Dockerfile - > /dev/null
+echo "the image builds"
