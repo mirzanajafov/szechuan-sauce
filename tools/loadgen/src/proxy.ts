@@ -25,10 +25,38 @@ export type Delivery = Answered | Failed | { kind: 'dropped'; endedAt: number } 
 
 type Attempt = Answered | Failed | 'refused'
 
+interface Waiter {
+  grant: () => void
+  gaveUp: boolean
+}
+
+class Line {
+  private waiters: Waiter[] = []
+  private head = 0
+
+  join(waiter: Waiter): void {
+    this.waiters.push(waiter)
+  }
+
+  next(): Waiter | undefined {
+    let next: Waiter | undefined
+    while (!next && this.head < this.waiters.length) {
+      const waiter = this.waiters[this.head]
+      this.head += 1
+      if (waiter && !waiter.gaveUp) next = waiter
+    }
+    if (this.head > 1024 && this.head * 2 > this.waiters.length) {
+      this.waiters = this.waiters.slice(this.head)
+      this.head = 0
+    }
+    return next
+  }
+}
+
 interface Instance {
   pool: Pool
   inFlight: number
-  waiting: (() => void)[]
+  waiting: Line
 }
 
 const connectTimeoutMs = 3000
@@ -42,7 +70,7 @@ export class ProxyLayer {
 
   constructor(origins: readonly string[], connections: number) {
     this.connections = connections
-    this.instances = origins.map((origin) => ({ pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs }), inFlight: 0, waiting: [] }))
+    this.instances = origins.map((origin) => ({ pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs }), inFlight: 0, waiting: new Line() }))
   }
 
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {
@@ -88,7 +116,8 @@ export class ProxyLayer {
     try {
       const response = await instance.pool.request({ method: exchange.method, path: exchange.path, headers: exchange.headers })
       const text = await response.body.text()
-      return { kind: 'answered', status: response.statusCode, body: parseBody(text), leftQueueAt, endedAt: now() }
+      const endedAt = now()
+      return { kind: 'answered', status: response.statusCode, body: parseBody(text), leftQueueAt, endedAt }
     } catch (error) {
       const code = error instanceof Error && 'code' in error ? error.code : undefined
       if (typeof code === 'string' && cannotConnect.has(code)) return 'refused'
@@ -102,25 +131,28 @@ export class ProxyLayer {
       return true
     }
     return new Promise<boolean>((resolve) => {
-      const grant = (): void => {
-        clearTimeout(timer)
-        instance.inFlight += 1
-        resolve(true)
+      const waiter: Waiter = {
+        gaveUp: false,
+        grant: () => {
+          clearTimeout(timer)
+          instance.inFlight += 1
+          resolve(true)
+        },
       }
       const timer = setTimeout(
         () => {
-          instance.waiting.splice(instance.waiting.indexOf(grant), 1)
+          waiter.gaveUp = true
           resolve(false)
         },
         Math.max(0, deadline - now()),
       )
-      instance.waiting.push(grant)
+      instance.waiting.join(waiter)
     })
   }
 
   private release(instance: Instance): void {
     instance.inFlight -= 1
-    instance.waiting.shift()?.()
+    instance.waiting.next()?.grant()
   }
 }
 

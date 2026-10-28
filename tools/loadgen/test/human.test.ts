@@ -5,11 +5,12 @@ import { actAsHuman } from '../src/human.ts'
 import { ProxyLayer } from '../src/proxy.ts'
 import type { Random } from '../src/random.ts'
 import { Recorder } from '../src/records.ts'
+import { aReservationView } from './builders.ts'
 import { reply, startServer } from './server.ts'
 
 const plain: Random = { next: () => 0.5, between: (min) => min, chance: () => false, lognormal: (median) => median }
 
-const reservation = { id: 'r1', status: 'held', idempotencyKey: 'k', expiresAt: '2026-10-28T12:00:10.000Z', confirmedAt: null }
+const reservation = aReservationView()
 
 async function humanAgainst(answer: (request: IncomingMessage, response: ServerResponse) => void) {
   const server = await startServer(answer)

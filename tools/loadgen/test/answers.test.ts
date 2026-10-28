@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { payAnswer, purchaseAnswer } from '../src/answers.ts'
+import { aReservationView } from './builders.ts'
 
-const reservation = { id: 'r1', status: 'held', idempotencyKey: 'key-1', expiresAt: '2026-10-28T12:00:10.000Z', confirmedAt: null }
+const reservation = aReservationView()
 
 describe('reading the answers', () => {
   it.each([

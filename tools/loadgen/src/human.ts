@@ -69,6 +69,8 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
         case 'already_reserved':
           return answer.reservation
         case 'not_started':
+          failures += 1
+          if (failures > maxRetries) return undefined
           at = Math.max(Date.parse(answer.startsAt), now()) + random.lognormal(250, 0.5)
           break
         case 'sold_out':
