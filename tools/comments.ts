@@ -4,14 +4,14 @@ interface CommentRule {
   shebang?: true
 }
 
-const lintedByEslint = /\.(ts|tsx|js|mjs|cjs)$/
+const lintedByEslint = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/
 
 const rules: CommentRule[] = [
   { name: /\.(sql|lua)$/, comment: /--|\/\*/ },
   { name: /\.prisma$/, comment: /\/\// },
   { name: /\.css$/, comment: /\/\*/ },
   { name: /\.(svg|html)$/, comment: /<!--/ },
-  { name: /\.md$/, comment: /<!--|^\[[^\]]*\]:\s*(#|<>)/ },
+  { name: /\.md$/, comment: /<!--|^ {0,3}\[[^\]]*\]:\s*(#|<>)/ },
   { name: /\.sh$/, comment: /#/, shebang: true },
   { name: /\.(ya?ml|toml)$|Dockerfile|^\.env|^\.(gitignore|dockerignore|prettierignore|gitattributes)$/, comment: /#/ },
 ]
@@ -24,7 +24,7 @@ export function findComments(name: string, text: string): string[] {
   return text
     .split('\n')
     .map((line, index) => ({ line, number: index + 1 }))
-    .filter(({ line, number }) => !(rule.shebang && number === 1 && line.startsWith('#!')) && rule.comment.test(line))
+    .filter(({ line, number }) => !(rule.shebang && number === 1 && /^#![^#]*$/.test(line)) && rule.comment.test(line))
     .map(({ line, number }) => `line ${String(number)}: ${line.trim()}`)
 }
 

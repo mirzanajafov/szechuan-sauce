@@ -11,6 +11,6 @@ RUN pnpm --filter @szechuan/api build \
 FROM node:24.21.0-slim
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=build --chown=node:node /out /app
+COPY --from=build /out /app
 USER node
 CMD ["node", "dist/main.js"]

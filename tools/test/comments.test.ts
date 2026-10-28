@@ -12,6 +12,8 @@ describe('the comment check', () => {
     ['plot.svg', '<svg><!-- why --></svg>'],
     ['README.md', '<!-- why -->'],
     ['README.md', '[//]: # (why)'],
+    ['README.md', '   [//]: # (why)'],
+    ['run.sh', '#!/bin/sh # why'],
     ['ci.yml', 'on: push # why'],
     ['run.sh', 'pnpm install;# why'],
     ['run.sh', 'pnpm test&&# why'],
@@ -41,6 +43,7 @@ describe('the comment check', () => {
 
   it('leaves TypeScript and JavaScript to ESLint', () => {
     expect(findComments('main.ts', '// why')).toEqual([])
+    expect(findComments('load.mts', '// why')).toEqual([])
   })
 
   it('refuses a file type it has no rule for', () => {

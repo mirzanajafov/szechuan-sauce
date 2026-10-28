@@ -3,4 +3,4 @@
 .git
 docs
 **/*.md
-.env*
+**/.env*
