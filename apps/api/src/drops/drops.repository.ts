@@ -1,0 +1,145 @@
+import { Injectable } from '@nestjs/common'
+import { Database } from '../database/database.ts'
+import type { Approach, DropStatus, LifecycleFacts } from './drop-status.ts'
+
+export interface DropConfig {
+  name: string
+  stock: number
+  approach: Approach
+  room: boolean
+  opensAt: Date
+  startsAt: Date
+  endsAt: Date
+  holdSeconds: number
+  admissionRate: number | null
+}
+
+export interface Drop extends DropConfig {
+  id: number
+  status: DropStatus
+  endedAt: Date | null
+  settledAt: Date | null
+}
+
+export interface LifecycleDrop extends LifecycleFacts {
+  id: number
+}
+
+interface DropRow {
+  id: string
+  name: string
+  stock: number
+  approach: Approach
+  room: boolean
+  opens_at: Date
+  starts_at: Date
+  ends_at: Date
+  hold_seconds: number
+  admission_rate: number | null
+  status: DropStatus
+  ended_at: Date | null
+  settled_at: Date | null
+}
+
+interface LifecycleRow {
+  id: string
+  status: DropStatus
+  approach: Approach
+  room: boolean
+  opens_at: Date
+  starts_at: Date
+  ends_at: Date
+  now: Date
+  has_available: boolean
+  has_live_holds: boolean
+}
+
+@Injectable()
+export class DropsRepository {
+  constructor(private readonly db: Database) {}
+
+  async create(config: DropConfig): Promise<number> {
+    const { rows } = await this.db.pool.query<{ id: string }>(
+      `WITH created AS (
+         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, stock, approach
+       ), stock AS (
+         INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
+       ), slots AS (
+         INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
+       )
+       SELECT id FROM created`,
+      [config.name, config.stock, config.approach, config.room, config.opensAt, config.startsAt, config.endsAt, config.holdSeconds, config.admissionRate],
+    )
+    const created = rows[0]
+    if (!created) throw new Error('inserting a drop returned no id')
+    return Number(created.id)
+  }
+
+  async find(id: number): Promise<Drop | undefined> {
+    const { rows } = await this.db.pool.query<DropRow>(
+      `SELECT id, name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate, status, ended_at, settled_at
+       FROM drops WHERE id = $1`,
+      [id],
+    )
+    const row = rows[0]
+    return row && toDrop(row)
+  }
+
+  async lifecycleFacts(): Promise<LifecycleDrop[]> {
+    const { rows } = await this.db.pool.query<LifecycleRow>(
+      `SELECT d.id, d.status, d.approach, d.room, d.opens_at, d.starts_at, d.ends_at, clock_timestamp() AS now,
+         CASE WHEN d.approach = 'redis'
+           THEN EXISTS (
+             SELECT 1 FROM drop_slots s
+             WHERE s.drop_id = d.id AND NOT EXISTS (
+               SELECT 1 FROM reservations r WHERE r.drop_id = s.drop_id AND r.slot = s.slot AND r.status IN ('held', 'confirmed')))
+           ELSE (SELECT available > 0 FROM drop_stock WHERE drop_id = d.id)
+         END AS has_available,
+         EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
+       FROM drops d
+       WHERE d.status <> 'settled'`,
+    )
+    return rows.map((row) => ({
+      id: Number(row.id),
+      status: row.status,
+      approach: row.approach,
+      room: row.room,
+      opensAt: row.opens_at,
+      startsAt: row.starts_at,
+      endsAt: row.ends_at,
+      now: row.now,
+      hasAvailable: row.has_available,
+      hasLiveHolds: row.has_live_holds,
+    }))
+  }
+
+  async advance(id: number, from: DropStatus, to: DropStatus): Promise<void> {
+    await this.db.pool.query(
+      `UPDATE drops SET status = $3::drop_status,
+         ended_at = CASE WHEN $3::drop_status = 'ended' THEN clock_timestamp() ELSE ended_at END,
+         settled_at = CASE WHEN $3::drop_status = 'settled' THEN clock_timestamp() ELSE settled_at END
+       WHERE id = $1 AND status = $2`,
+      [id, from, to],
+    )
+  }
+}
+
+function toDrop(row: DropRow): Drop {
+  return {
+    id: Number(row.id),
+    name: row.name,
+    stock: row.stock,
+    approach: row.approach,
+    room: row.room,
+    opensAt: row.opens_at,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+    holdSeconds: row.hold_seconds,
+    admissionRate: row.admission_rate,
+    status: row.status,
+    endedAt: row.ended_at,
+    settledAt: row.settled_at,
+  }
+}

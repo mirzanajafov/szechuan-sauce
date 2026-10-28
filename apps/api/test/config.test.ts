@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { readPort } from '../src/config.ts'
+import { loadApiConfig, loadWorkerConfig, readPort } from '../src/config.ts'
+
+const key = Buffer.alloc(32, 7).toString('base64')
+const env = { DATABASE_URL: 'postgresql://localhost/szechuan', SESSION_KEYS: `k2:${key},k1:${key}` }
 
 describe('a port from the environment', () => {
-  it.each([{}, { PORT: '' }])('falls back to the default when %o', (env) => {
-    expect(readPort(env, 'PORT', 3150)).toBe(3150)
+  it.each([{}, { PORT: '' }])('falls back to the default when %o', (portEnv) => {
+    expect(readPort(portEnv, 'PORT', 3150)).toBe(3150)
   })
 
   it('reads a plain number', () => {
@@ -11,6 +14,32 @@ describe('a port from the environment', () => {
   })
 
   it.each(['0', '65536', '80.5', 'http', '-1', '0x1F90', '1e3', '0b1010000', ' 8080 '])('rejects "%s"', (raw) => {
-    expect(() => readPort({ PORT: raw }, 'PORT', 3150)).toThrow(`PORT must be a port number between 1 and 65535, got "${raw}"`)
+    expect(() => readPort({ PORT: raw }, 'PORT', 3150)).toThrow(`PORT must be an integer between 1 and 65535, got "${raw}"`)
+  })
+})
+
+describe('the API configuration', () => {
+  it('gives the API 20 connections with a 2 s statement timeout, and signs with the first key', () => {
+    const config = loadApiConfig(env)
+
+    expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 20, statementTimeoutMs: 2000 })
+    expect(config.sessionKeys.map((sessionKey) => sessionKey.id)).toEqual(['k2', 'k1'])
+  })
+
+  it.each(['DATABASE_URL', 'SESSION_KEYS'])('requires %s', (name) => {
+    expect(() => loadApiConfig({ ...env, [name]: '' })).toThrow(`${name} is required`)
+  })
+
+  it.each(['k1', `k1:${Buffer.alloc(16).toString('base64')}`, `K1:${key}`, `k1:${key}:extra`])('rejects the session keys "%s" without echoing them', (keys) => {
+    expect(() => loadApiConfig({ ...env, SESSION_KEYS: keys })).toThrow(/^SESSION_KEYS must be a comma-separated list/)
+  })
+})
+
+describe('the worker configuration', () => {
+  it('gives the worker 8 connections with no statement timeout and a drop tick of 200 ms', () => {
+    const config = loadWorkerConfig({ DATABASE_URL: env.DATABASE_URL })
+
+    expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 8, statementTimeoutMs: false })
+    expect(config.dropTickMs).toBe(200)
   })
 })

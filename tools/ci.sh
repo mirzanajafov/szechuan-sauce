@@ -3,7 +3,11 @@ set -eu
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g node:24.21.0-slim sh -c '
+docker compose up -d --wait postgres > /dev/null
+
+git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g --network szechuan_default \
+  -e TEST_DATABASE_ADMIN_URL=postgresql://szechuan:szechuan@postgres:5432/postgres \
+  node:24.21.0-slim sh -c '
   set -e
   mkdir /work
   tar -x -C /work
@@ -15,6 +19,7 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memo
   pnpm typecheck
   pnpm lint
   pnpm test
+  pnpm test:db
   pnpm build
   echo "checks passed on $(node -v), $(uname -sr)"
 '

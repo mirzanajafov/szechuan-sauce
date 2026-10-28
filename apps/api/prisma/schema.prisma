@@ -1,0 +1,135 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../generated"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum approach {
+  naive
+  update
+  for_update
+  optimistic
+  redis
+  queue
+}
+
+enum drop_status {
+  scheduled
+  open
+  selling
+  sold_out
+  ended
+  settled
+}
+
+enum reservation_status {
+  held
+  confirmed
+  expired
+  cancelled
+}
+
+enum payment_status {
+  pending
+  succeeded
+  failed
+  refunded
+}
+
+model drops {
+  id             BigInt      @id @default(autoincrement())
+  name           String
+  stock          Int
+  approach       approach
+  room           Boolean
+  opens_at       DateTime    @db.Timestamptz
+  starts_at      DateTime    @db.Timestamptz
+  ends_at        DateTime    @db.Timestamptz
+  hold_seconds   Int
+  admission_rate Int?
+  status         drop_status @default(scheduled)
+  room_cursor    Float?
+  ended_at       DateTime?   @db.Timestamptz
+  settled_at     DateTime?   @db.Timestamptz
+  created_at     DateTime    @default(now()) @db.Timestamptz
+
+  drop_stock   drop_stock?
+  drop_slots   drop_slots[]
+  reservations reservations[]
+}
+
+model drop_stock {
+  drop_id   BigInt @id
+  available Int
+  version   BigInt @default(0)
+
+  drop drops @relation(fields: [drop_id], references: [id])
+}
+
+model drop_slots {
+  drop_id BigInt
+  slot    Int
+
+  drop         drops          @relation(fields: [drop_id], references: [id])
+  reservations reservations[]
+
+  @@id([drop_id, slot])
+}
+
+model accounts {
+  id         String   @id @db.Uuid
+  created_at DateTime @default(now()) @db.Timestamptz
+
+  sessions     sessions[]
+  reservations reservations[]
+}
+
+model sessions {
+  id         String    @id @db.Uuid
+  account_id String    @db.Uuid
+  created_at DateTime  @default(now()) @db.Timestamptz
+  revoked_at DateTime? @db.Timestamptz
+
+  account accounts @relation(fields: [account_id], references: [id])
+}
+
+model reservations {
+  id              String             @id @db.Uuid
+  drop_id         BigInt
+  account_id      String             @db.Uuid
+  idempotency_key String
+  status          reservation_status
+  slot            Int?
+  expires_at      DateTime           @db.Timestamptz
+  created_at      DateTime           @default(now()) @db.Timestamptz
+  confirmed_at    DateTime?          @db.Timestamptz
+  released_at     DateTime?          @db.Timestamptz
+
+  drop      drops       @relation(fields: [drop_id], references: [id])
+  account   accounts    @relation(fields: [account_id], references: [id])
+  drop_slot drop_slots? @relation(fields: [drop_id, slot], references: [drop_id, slot], onDelete: Restrict)
+  payments  payments[]
+
+  @@unique([drop_id, account_id], map: "reservations_one_per_account")
+  @@unique([drop_id, slot], map: "reservations_one_holder_per_slot", where: raw("status = ANY (ARRAY['held'::reservation_status, 'confirmed'::reservation_status])"))
+  @@index([drop_id, expires_at], map: "reservations_held_by_expiry", where: raw("status = 'held'::reservation_status"))
+  @@index([drop_id, released_at], map: "reservations_released", where: raw("status = ANY (ARRAY['expired'::reservation_status, 'cancelled'::reservation_status])"))
+}
+
+model payments {
+  id              String         @id @db.Uuid
+  reservation_id  String         @db.Uuid
+  idempotency_key String
+  status          payment_status
+  created_at      DateTime       @default(now()) @db.Timestamptz
+  decided_at      DateTime?      @db.Timestamptz
+
+  reservation reservations @relation(fields: [reservation_id], references: [id])
+
+  @@unique([reservation_id, idempotency_key], map: "payments_one_per_key")
+  @@unique([reservation_id], map: "payments_one_live_per_reservation", where: raw("status = ANY (ARRAY['pending'::payment_status, 'succeeded'::payment_status])"))
+}

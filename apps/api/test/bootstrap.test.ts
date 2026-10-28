@@ -19,6 +19,6 @@ describe('starting the app', () => {
   })
 
   it('rejects a module whose dependencies cannot be resolved instead of aborting the process', async () => {
-    await expect(createApp(BrokenModule)).rejects.toThrow(/NeedsUnprovided/)
+    await expect(createApp({ module: BrokenModule })).rejects.toThrow(/NeedsUnprovided/)
   })
 })

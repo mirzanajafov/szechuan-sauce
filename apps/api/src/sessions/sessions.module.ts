@@ -1,0 +1,15 @@
+import { type DynamicModule, Module } from '@nestjs/common'
+import { type SessionKeys, SessionTokens } from './session-tokens.ts'
+import { SessionsController } from './sessions.controller.ts'
+import { SessionsRepository } from './sessions.repository.ts'
+
+@Module({})
+export class SessionsModule {
+  static register(keys: SessionKeys): DynamicModule {
+    return {
+      module: SessionsModule,
+      controllers: [SessionsController],
+      providers: [SessionsRepository, { provide: SessionTokens, useValue: new SessionTokens(keys) }],
+    }
+  }
+}

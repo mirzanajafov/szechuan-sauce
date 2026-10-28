@@ -6,6 +6,9 @@ x-app: &app
     dockerfile: apps/api/Dockerfile
   image: szechuan-api
   init: true
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
 
 services:
   postgres:
@@ -35,8 +38,22 @@ services:
       interval: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: migrate
+    environment:
+      DATABASE_URL: postgresql://szechuan:szechuan@postgres:5432/szechuan
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     <<: *app
+    environment:
+      DATABASE_URL: postgresql://szechuan:szechuan@postgres:5432/szechuan
+      SESSION_KEYS: dev:ZGV2LW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ==
     ports:
       - "127.0.0.1:3150:3150"
     healthcheck:
@@ -47,6 +64,8 @@ services:
   worker:
     <<: *app
     command: ["node", "dist/worker.js"]
+    environment:
+      DATABASE_URL: postgresql://szechuan:szechuan@postgres:5432/szechuan
     ports:
       - "127.0.0.1:3151:3151"
     healthcheck:
