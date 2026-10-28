@@ -12,6 +12,7 @@ export class Database implements OnApplicationShutdown {
       max: config.poolSize,
       connectionTimeoutMillis: connectionWaitMs,
       statement_timeout: config.statementTimeoutMs,
+      options: `-c transaction_timeout=${String(config.statementTimeoutMs)}`,
     })
     this.pool.on('error', (error) => {
       this.logger.error(`idle database connection failed: ${error.message}`)

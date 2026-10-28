@@ -52,7 +52,7 @@ async function withAdmin<T>(adminUrl: string, work: (admin: pg.Client) => Promis
   }
 }
 
-export async function databaseExists(adminUrl: string, name: string): Promise<boolean> {
+async function databaseExists(adminUrl: string, name: string): Promise<boolean> {
   return withAdmin(adminUrl, async (admin) => (await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1)
 }
 
@@ -65,7 +65,13 @@ export async function dropDatabase(adminUrl: string, name: string): Promise<void
   await withAdmin(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(name)} WITH (FORCE)`))
 }
 
-export async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<void> {
+export async function ensureMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<boolean> {
+  if (await databaseExists(adminUrl, name)) return false
+  await buildMigratedDatabase(adminUrl, name, fill)
+  return true
+}
+
+async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<void> {
   const building = uniqueDatabaseName('szechuan_building')
   await createDatabase(adminUrl, building)
   try {

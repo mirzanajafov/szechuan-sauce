@@ -54,7 +54,7 @@ describe('the drop job', () => {
     expect(await statusAfterTick(id)).toBe('ended')
     expect(await statusAfterTick(id)).toBe('ended')
 
-    await db.pool.query(`UPDATE drops SET starts_at = now() - interval '20 seconds', ends_at = now() - interval '8 seconds' WHERE id = $1`, [id])
+    await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
     expect(await statusAfterTick(id)).toBe('settled')
     expect((await drops.find(id))?.endedAt).toBeInstanceOf(Date)
   })
@@ -132,6 +132,7 @@ describe('the drop job', () => {
     expect(await statusAfterTick(id)).toBe('ended')
 
     await db.pool.query(`UPDATE reservations SET status = 'expired', released_at = now() WHERE id = $1`, [reservation])
+    await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
     expect(await statusAfterTick(id)).toBe('settled')
   })
 })

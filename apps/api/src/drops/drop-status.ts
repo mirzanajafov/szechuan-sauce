@@ -13,6 +13,7 @@ export interface LifecycleFacts {
   opensAt: Date
   startsAt: Date
   endsAt: Date
+  endedAt: Date | null
   now: Date
   hasAvailable: boolean
   hasLiveHolds: boolean
@@ -23,7 +24,9 @@ export function nextStatus(drop: LifecycleFacts): DropStatus {
     case 'settled':
       return 'settled'
     case 'ended':
-      return drop.hasLiveHolds || drop.approach === 'redis' || drop.now.getTime() < drop.endsAt.getTime() + longestPurchaseMs ? 'ended' : 'settled'
+      return drop.hasLiveHolds || drop.approach === 'redis' || drop.now.getTime() < (drop.endedAt ?? drop.endsAt).getTime() + longestPurchaseMs
+        ? 'ended'
+        : 'settled'
     default:
       if (drop.now.getTime() < drop.startsAt.getTime()) return drop.room && drop.now.getTime() >= drop.opensAt.getTime() ? 'open' : 'scheduled'
       if (drop.now.getTime() >= drop.endsAt.getTime()) return 'ended'

@@ -49,6 +49,7 @@ interface LifecycleRow {
   opens_at: Date
   starts_at: Date
   ends_at: Date
+  ended_at: Date | null
   now: Date
   has_available: boolean
   has_live_holds: boolean
@@ -89,7 +90,7 @@ export class DropsRepository {
 
   async lifecycleFacts(): Promise<LifecycleDrop[]> {
     const { rows } = await this.db.pool.query<LifecycleRow>(
-      `SELECT d.id, d.status, d.approach, d.room, d.opens_at, d.starts_at, d.ends_at, c.now,
+      `SELECT d.id, d.status, d.approach, d.room, d.opens_at, d.starts_at, d.ends_at, d.ended_at, c.now,
          CASE WHEN d.status = 'ended' OR c.now < d.starts_at THEN false
            WHEN d.approach = 'redis'
            THEN EXISTS (
@@ -111,6 +112,7 @@ export class DropsRepository {
       opensAt: row.opens_at,
       startsAt: row.starts_at,
       endsAt: row.ends_at,
+      endedAt: row.ended_at,
       now: row.now,
       hasAvailable: row.has_available,
       hasLiveHolds: row.has_live_holds,

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { buildMigratedDatabase, databaseExists, localAdminUrl, migrationsHash } from '@szechuan/db'
+import { ensureMigratedDatabase, localAdminUrl, migrationsHash } from '@szechuan/db'
 import pg from 'pg'
 import { bots, humans, labBuyer } from './buyers.ts'
 
@@ -27,9 +27,8 @@ async function addBuyers(url: string): Promise<void> {
   }
 }
 
-if (await databaseExists(adminUrl, template)) {
-  console.log(`${template} is already built for the current migrations and buyers`)
-} else {
-  await buildMigratedDatabase(adminUrl, template, addBuyers)
+if (await ensureMigratedDatabase(adminUrl, template, addBuyers)) {
   console.log(`${template}: ${String(humans)} human and ${String(bots)} bot accounts, each with a session`)
+} else {
+  console.log(`${template} is already built for the current migrations and buyers`)
 }
