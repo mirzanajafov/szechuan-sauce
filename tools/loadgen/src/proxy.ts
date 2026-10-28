@@ -61,7 +61,7 @@ export class ProxyLayer {
   }
 
   private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'refused'> {
-    if (!(await this.acquire(instance, deadline))) return { kind: 'dropped', endedAt: now() }
+    if (now() >= deadline || !(await this.acquire(instance, deadline))) return { kind: 'dropped', endedAt: now() }
     const leftQueueAt = now()
     const attempt = this.attempt(instance, exchange, leftQueueAt).finally(() => {
       this.release(instance)

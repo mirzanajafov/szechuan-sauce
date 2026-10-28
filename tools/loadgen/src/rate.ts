@@ -38,6 +38,7 @@ await proxy.close()
 process.stdout.write(
   JSON.stringify({
     latency: summarize(recorder.records.map(latencyFromSchedule)),
+    latencyFromDispatch: summarize(recorder.records.flatMap((record) => (record.leftQueueAt === null ? [] : [record.endedAt - record.leftQueueAt]))),
     scheduleLag: summarize(recorder.records.map((record) => record.sentAt - record.scheduledAt)),
     unanswered: recorder.records.filter((record) => record.delivery !== 'answered').length,
     notOk: recorder.records.filter((record) => record.delivery === 'answered' && record.status !== 200).length,

@@ -12,6 +12,7 @@ services:
     mem_limit: 256m
 
   api:
+    image: szechuan-lab-api
     ports: !reset []
     cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
     environment:
@@ -19,6 +20,7 @@ services:
     mem_limit: 256m
 
   worker:
+    image: szechuan-lab-api
     ports: !reset []
     cpuset: ${LAB_SYSTEM_CPUS:?set LAB_SYSTEM_CPUS}
     mem_limit: 192m

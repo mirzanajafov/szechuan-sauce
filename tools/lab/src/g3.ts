@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url'
 
 const repo = fileURLToPath(new URL('../../..', import.meta.url))
 
-const path = `/${process.argv[2] ?? 'health'}`
 const rate = 300
 const warmUpMs = 2000
 const durationMs = 20_000
@@ -52,7 +51,7 @@ function parseRun(output: string): RateRun {
   const records = field(parsed, 'records')
   if (!Array.isArray(records)) throw new Error('the generator printed no records')
   return {
-    medianMs: numberIn(parsed, 'latency', 'p50'),
+    medianMs: numberIn(parsed, 'latencyFromDispatch', 'p50'),
     failures: numberIn(parsed, 'unanswered') + numberIn(parsed, 'notOk'),
     scheduleLagP99Ms: numberIn(parsed, 'scheduleLag', 'p99'),
     records: records.map((record): [number, number] => [numberIn(record, '0'), numberIn(record, '1')]),
@@ -69,10 +68,10 @@ export const options = {
   thresholds: { 'http_req_duration{scenario:measured}': ['max>=0'], 'http_req_failed{scenario:measured}': ['rate>=0'] },
   summaryTrendStats: ['med', 'p(99)'],
 }
-export default function () { http.get('http://api:3150${path}') }
+export default function () { http.get('http://api:3150' + __ENV.TARGET) }
 export function handleSummary(data) {
   const duration = data.metrics['http_req_duration{scenario:measured}'].values
-  return { stdout: JSON.stringify({ med: duration.med, failedRate: data.metrics['http_req_failed{scenario:measured}'].values.rate }) }
+  return { stdout: JSON.stringify({ med: duration.med, failed: data.metrics['http_req_failed{scenario:measured}'].values.passes }) }
 }
 `
 
@@ -106,8 +105,22 @@ async function stalledRun(): Promise<RateRun> {
 
 docker([...lab, 'up', '-d', '--build', '--wait', 'api'])
 docker([...lab, 'build', 'loadgen'])
+const dropId = docker([
+  ...lab,
+  'exec',
+  '-T',
+  'postgres',
+  'psql',
+  '-U',
+  'szechuan',
+  '-d',
+  'szechuan',
+  '-qtAc',
+  "INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds) VALUES ('g3', 1, 'update', false, now(), now(), now() + interval '1 day', 10) RETURNING id",
+]).trim()
+const path = `/drops/${dropId}`
 
-const k6: unknown = JSON.parse(docker([...lab, 'run', '--rm', '-T', 'k6', 'run', '--quiet', '-'], k6Script))
+const k6: unknown = JSON.parse(docker([...lab, 'run', '--rm', '-T', '-e', `TARGET=${path}`, 'k6', 'run', '--quiet', '-'], k6Script))
 const ours = parseRun(docker(probe(path)))
 const k6Median = numberIn(k6, 'med')
 const medianGap = Math.abs(ours.medianMs - k6Median) / k6Median
@@ -126,8 +139,9 @@ console.log(
         k6MedianMs: k6Median,
         oursMedianMs: ours.medianMs,
         gap: medianGap,
-        failures: ours.failures + numberIn(k6, 'failedRate'),
-        passes: medianGap <= 0.1 && ours.failures === 0 && numberIn(k6, 'failedRate') === 0,
+        ourFailures: ours.failures,
+        k6Failures: numberIn(k6, 'failed'),
+        passes: medianGap <= 0.1 && ours.failures === 0 && numberIn(k6, 'failed') === 0,
         ourScheduleLagP99Ms: ours.scheduleLagP99Ms,
       },
       plantedStall: {

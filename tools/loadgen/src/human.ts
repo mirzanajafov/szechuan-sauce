@@ -13,6 +13,7 @@ export interface Human {
 }
 
 const maxRetries = 6
+const longestBackoffMs = 8000
 const giveUpOnSoldOutMs = 60_000
 
 export async function actAsHuman(human: Human, recorder: Recorder): Promise<void> {
@@ -27,7 +28,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   }
   let keys = 0
   const newKey = (): string => `buyer-${String(human.buyer)}-key-${String((keys += 1))}`
-  const backoff = (attempt: number): number => now() + random.between(0, 500 * 2 ** (attempt - 1))
+  const backoff = (attempt: number): number => now() + random.between(0, Math.min(longestBackoffMs, 500 * 2 ** (attempt - 1)))
   const authorization = `Bearer ${human.token}`
 
   const purchase = async (key: string, at: number) => {
