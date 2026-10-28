@@ -38,25 +38,35 @@ export function decodeTransactions(lines: readonly string[]): Transaction[] {
   return transactions
 }
 
-export function parseTimestamp(text: string): Date {
-  const match = timestamp.exec(text)
-  const [, date, time, fraction = '', hours, minutes = '00'] = match ?? []
+export function parseMicros(text: string): number {
+  const [, date, time, fraction = '', hours, minutes = '00'] = timestamp.exec(text) ?? []
   if (date === undefined || time === undefined || hours === undefined) throw new Error(`not a timestamp: ${text}`)
-  return new Date(`${date}T${time}${fraction.slice(0, 4)}${hours}:${minutes}`)
+  return Date.parse(`${date}T${time}${hours}:${minutes}`) * 1000 + Number(`${fraction.slice(1)}000000`.slice(0, 6))
+}
+
+export function parseTimestamp(text: string): Date {
+  return new Date(Math.floor(parseMicros(text) / 1000))
 }
 
 function parseChange(line: string): RowChange {
   const [, table, kind, rest] = changeLine.exec(line) ?? []
   if (table === undefined || rest === undefined || (kind !== 'INSERT' && kind !== 'UPDATE' && kind !== 'DELETE')) throw new Error(`not a row change: ${line}`)
-  const newTuple = rest.indexOf('new-tuple: ')
-  const tuple = newTuple >= 0 ? rest.slice(newTuple + 'new-tuple: '.length) : rest
-  return { table, kind, columns: tuple === '(no-tuple-data)' ? new Map() : parseColumns(tuple) }
+  return { table, kind, columns: rest === '(no-tuple-data)' ? new Map() : parseColumns(rest) }
 }
 
 function parseColumns(text: string): Map<string, ColumnValue> {
   const columns = new Map<string, ColumnValue>()
   let at = 0
   while (at < text.length) {
+    if (text.startsWith('old-key: ', at)) {
+      at += 'old-key: '.length
+      continue
+    }
+    if (text.startsWith('new-tuple: ', at)) {
+      columns.clear()
+      at += 'new-tuple: '.length
+      continue
+    }
     const typeStart = text.indexOf('[', at)
     const valueStart = text.indexOf(']:', typeStart) + 2
     if (typeStart < 0 || valueStart < 2) throw new Error(`not a column list: ${text}`)

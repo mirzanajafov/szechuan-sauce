@@ -62,6 +62,10 @@ export function counter(available: number, dropId = 7): RowChange {
   }
 }
 
+export function withColumns(change: RowChange, overrides: Record<string, ColumnValue>): RowChange {
+  return { ...change, columns: new Map([...change.columns, ...Object.entries(overrides)]) }
+}
+
 let xid = 1000
 
 export function committed(seconds: number, ...changes: RowChange[]): Transaction {

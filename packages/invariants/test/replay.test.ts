@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { replay } from '../src/replay.ts'
-import { aDrop, aReservation, at, committed, counter, inserted, updated } from './stream.ts'
+import { aDrop, aReservation, at, committed, counter, inserted, updated, withColumns } from './stream.ts'
 
 const invariantsOf = (result: ReturnType<typeof replay>) => result.violations.map((violation) => violation.invariant)
 
@@ -80,6 +80,58 @@ describe('replaying the stream in commit order', () => {
       'redis reservation c holds no slot',
       expect.stringMatching(/^3 units taken of 2 after transaction/),
     ])
+  })
+
+  it('reports a lost update once, not again with every later commit', () => {
+    const result = replay(aDrop({ stock: 5 }), [
+      committed(1, counter(4), inserted(aReservation('a'))),
+      committed(2, counter(4), inserted(aReservation('b'))),
+      committed(3, counter(3), inserted(aReservation('c'))),
+      committed(4, updated(aReservation('a', { status: 'confirmed', confirmedAt: at(4) }))),
+    ])
+
+    expect(invariantsOf(result)).toEqual(['I2'])
+  })
+
+  it('tells a confirm half a millisecond before the deadline from one half a millisecond after it', () => {
+    const held = committed(1, counter(1), inserted(aReservation('a')))
+    const confirmAt = (stamp: string) =>
+      replay(aDrop(), [held, committed(9, withColumns(updated(aReservation('a', { status: 'confirmed', confirmedAt: at(9) })), { confirmed_at: stamp }))])
+
+    expect(confirmAt('2026-10-28 12:00:09.9995+00').violations).toEqual([])
+    expect(invariantsOf(confirmAt('2026-10-28 12:00:10.0004+00'))).toEqual(['I4'])
+  })
+
+  it('catches a hold released half a millisecond before its deadline', () => {
+    const result = replay(aDrop(), [
+      committed(1, counter(1), inserted(aReservation('a'))),
+      committed(
+        10,
+        counter(2),
+        withColumns(updated(aReservation('a', { status: 'expired', releasedAt: at(10) })), { released_at: '2026-10-28 12:00:09.9995+00' }),
+      ),
+    ])
+
+    expect(invariantsOf(result)).toEqual(['I4'])
+  })
+
+  it('catches an expired hold released a second time', () => {
+    const result = replay(aDrop(), [
+      committed(1, counter(1), inserted(aReservation('a'))),
+      committed(11, counter(2), updated(aReservation('a', { status: 'expired', releasedAt: at(11) }))),
+      committed(12, counter(2), updated(aReservation('a', { status: 'expired', releasedAt: at(12) }))),
+    ])
+
+    expect(invariantsOf(result)).toEqual(['I4'])
+  })
+
+  it('catches a deleted reservation, whose change carries only its id', () => {
+    const result = replay(aDrop(), [
+      committed(1, counter(1), inserted(aReservation('a'))),
+      committed(2, { table: 'reservations', kind: 'DELETE', columns: new Map([['id', 'a']]) }),
+    ])
+
+    expect(result.violations.map((violation) => violation.message)).toEqual(['reservation a was deleted', expect.stringMatching(/^available 1 and taken 0/)])
   })
 
   it('reports holds committed before the start or after the end', () => {

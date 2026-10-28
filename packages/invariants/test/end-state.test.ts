@@ -26,13 +26,20 @@ describe('the end state', () => {
   })
 
   it.each([
-    ['holds a taken slot', [1, 2], "slot 1 is taken but in Redis's free set"],
-    ['misses a free slot', [], "slot 2 is free but missing from Redis's free set"],
-    ['holds a slot outside 1 to N', [2, 3], "Redis's free set holds slot 3, outside 1 to 2"],
-  ])('catches a free set that %s', (_, freeSlots, message) => {
+    ['holds a taken slot', [1, 2], ["slot 1 is taken but in Redis's free set"]],
+    ['misses a free slot', [], ['1 units neither available nor taken at the end', "slot 2 is free but missing from Redis's free set"]],
+    ['holds a slot outside 1 to N', [2, 3], ["Redis's free set holds slot 3, outside 1 to 2"]],
+  ])('catches a free set that %s', (_, freeSlots, messages) => {
     const result = checkEndState(finalState({ drop: aDrop({ approach: 'redis' }), available: null, reservations: [aReservation('a', { slot: 1 })], freeSlots }))
 
-    expect(result.violations.map((violation) => violation.message)).toEqual([message])
+    expect(result.violations.map((violation) => violation.message)).toEqual(messages)
+  })
+
+  it('counts a slot that is neither free nor taken as stuck under redis, and leaves stuck unknown without the free set', () => {
+    const state = finalState({ drop: aDrop({ approach: 'redis', stock: 3 }), available: null, reservations: [aReservation('a', { slot: 1 })] })
+
+    expect(checkEndState({ ...state, freeSlots: [2] })).toMatchObject({ unsold: 1, stuck: 1 })
+    expect(checkEndState(state)).toMatchObject({ unsold: 2, stuck: null })
   })
 
   it('catches two succeeded payments for one hold, and a succeeded payment for a hold that is not an order', () => {

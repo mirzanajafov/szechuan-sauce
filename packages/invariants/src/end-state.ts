@@ -17,7 +17,7 @@ export interface EndState {
   violations: Violation[]
   taken: number
   unsold: number
-  stuck: number
+  stuck: number | null
 }
 
 export function checkEndState(state: FinalState): EndState {
@@ -27,9 +27,12 @@ export function checkEndState(state: FinalState): EndState {
   const taken = live.length
   if (taken > drop.stock) violations.push({ invariant: 'I1', message: `${String(taken)} units taken of ${String(drop.stock)} at the end` })
 
-  const unsold = state.available ?? drop.stock - taken
-  const stuck = drop.stock - unsold - taken
-  if (stuck !== 0) violations.push({ invariant: 'I2', message: `${String(stuck)} units neither available nor taken at the end` })
+  const liveSlots = new Set(live.map((reservation) => reservation.slot))
+  const unsold =
+    state.available ??
+    (state.freeSlots ? new Set(state.freeSlots.filter((slot) => slot >= 1 && slot <= drop.stock && !liveSlots.has(slot))).size : drop.stock - taken)
+  const stuck = state.available !== null || state.freeSlots ? drop.stock - unsold - taken : null
+  if (stuck !== null && stuck !== 0) violations.push({ invariant: 'I2', message: `${String(stuck)} units neither available nor taken at the end` })
 
   const accounts = new Set<string>()
   for (const reservation of state.reservations) {

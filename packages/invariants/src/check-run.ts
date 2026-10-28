@@ -18,7 +18,7 @@ export interface Verdict {
   violations: Violation[]
   maxOversell: number
   unsold: number
-  stuck: number
+  stuck: number | null
   soldOutAt: Date | null
   unknownOutcomes: number | null
   longestSlotOutMs: number | null
@@ -28,15 +28,11 @@ export async function createChangeSlot(databaseUrl: string, name: string): Promi
   await withClient(databaseUrl, (client) => client.query("SELECT pg_create_logical_replication_slot($1, 'test_decoding')", [name]))
 }
 
-export async function dropChangeSlot(databaseUrl: string, name: string): Promise<void> {
-  await withClient(databaseUrl, (client) => client.query('SELECT pg_drop_replication_slot($1)', [name]))
-}
-
 export async function checkRun(run: RunToCheck): Promise<Verdict> {
   const { lines, state } = await withClient(run.databaseUrl, async (client) => {
     await client.query("SET TIME ZONE 'UTC'")
     const changes = await client.query<{ data: string }>(
-      "SELECT data FROM pg_logical_slot_get_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')",
+      "SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')",
       [run.changeSlot],
     )
     return { lines: changes.rows.map((row) => row.data), state: await readFinalState(client, run.dropId) }

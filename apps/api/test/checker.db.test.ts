@@ -57,6 +57,7 @@ describe('checking a run from the change stream', () => {
 
     expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
     expect(verdict.soldOutAt).toBeInstanceOf(Date)
+    expect(await checkRun({ databaseUrl: db.url, changeSlot, dropId })).toEqual(verdict)
   })
 
   it('catches an oversell from stale reads even after a cancel has hidden it from the end state', async () => {

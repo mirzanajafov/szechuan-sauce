@@ -1,9 +1,5 @@
-import { type ColumnValue, parseTimestamp, type RowChange, type Transaction } from './decoding.ts'
-import { type DropFacts, isLive, longestPurchaseMs, type Reservation, type ReservationStatus, type Violation } from './model.ts'
-
-export interface ReplayedReservation extends Reservation {
-  heldAt: Date
-}
+import { type ColumnValue, parseMicros, type RowChange, type Transaction } from './decoding.ts'
+import { type DropFacts, isLive, longestPurchaseMs, type ReservationStatus, type Violation } from './model.ts'
 
 export interface SlotChange {
   slot: number
@@ -15,8 +11,16 @@ export interface Replay {
   violations: Violation[]
   maxTaken: number
   soldOutAt: Date | null
-  reservations: ReadonlyMap<string, ReplayedReservation>
   slotChanges: SlotChange[]
+}
+
+interface StreamReservation {
+  id: string
+  status: ReservationStatus
+  slot: number | null
+  expiresAt: number
+  confirmedAt: number | null
+  releasedAt: number | null
 }
 
 const statuses: readonly ReservationStatus[] = ['held', 'confirmed', 'expired', 'cancelled']
@@ -24,25 +28,20 @@ const statuses: readonly ReservationStatus[] = ['held', 'confirmed', 'expired', 
 export function replay(drop: DropFacts, transactions: readonly Transaction[]): Replay {
   const replayer = new Replayer(drop)
   for (const transaction of transactions) replayer.apply(transaction)
-  return {
-    violations: replayer.violations,
-    maxTaken: replayer.maxTaken,
-    soldOutAt: replayer.soldOutAt,
-    reservations: replayer.reservations,
-    slotChanges: replayer.slotChanges,
-  }
+  return { violations: replayer.violations, maxTaken: replayer.maxTaken, soldOutAt: replayer.soldOutAt, slotChanges: replayer.slotChanges }
 }
 
 class Replayer {
   readonly violations: Violation[] = []
-  readonly reservations = new Map<string, ReplayedReservation>()
   readonly slotChanges: SlotChange[] = []
   maxTaken = 0
   soldOutAt: Date | null = null
   private readonly drop: DropFacts
+  private readonly reservations = new Map<string, StreamReservation>()
   private readonly liveSlots = new Set<number>()
   private available: number
   private taken = 0
+  private lastGap = 0
 
   constructor(drop: DropFacts) {
     this.drop = drop
@@ -50,20 +49,38 @@ class Replayer {
   }
 
   apply(transaction: Transaction): void {
+    let touched = false
     for (const change of transaction.changes) {
-      if (Number(change.columns.get('drop_id')) !== this.drop.id) continue
-      if (change.table === 'drop_stock') this.applyStock(change)
-      if (change.table === 'reservations') this.applyReservation(change, transaction)
+      if (change.table === 'drop_stock' && this.ours(change)) {
+        touched = true
+        this.applyStock(change)
+      }
+      if (change.table === 'reservations' && (this.ours(change) || this.reservations.has(String(change.columns.get('id'))))) {
+        touched = true
+        this.applyReservation(change, transaction)
+      }
+    }
+    if (touched) this.check(transaction)
+  }
+
+  private ours(change: RowChange): boolean {
+    return Number(change.columns.get('drop_id')) === this.drop.id
+  }
+
+  private check(transaction: Transaction): void {
+    const { stock } = this.drop
+    if (this.taken > stock && this.taken > this.maxTaken) {
+      this.violate('I1', `${String(this.taken)} units taken of ${String(stock)} after transaction ${transaction.xid}`)
     }
     this.maxTaken = Math.max(this.maxTaken, this.taken)
-    const { stock } = this.drop
-    if (this.taken > stock) this.violate('I1', `${String(this.taken)} units taken of ${String(stock)} after transaction ${transaction.xid}`)
-    if (this.drop.approach !== 'redis' && this.available + this.taken !== stock) {
+    const gap = this.drop.approach === 'redis' ? 0 : stock - this.available - this.taken
+    if (gap !== 0 && gap !== this.lastGap) {
       this.violate(
         'I2',
         `available ${String(this.available)} and taken ${String(this.taken)} don't add up to ${String(stock)} after transaction ${transaction.xid}`,
       )
     }
+    this.lastGap = gap
     if (this.soldOutAt === null && this.taken >= stock) this.soldOutAt = transaction.committedAt
   }
 
@@ -73,46 +90,57 @@ class Replayer {
   }
 
   private applyReservation(change: RowChange, transaction: Transaction): void {
-    const next = toReservation(change.columns)
+    const id = required(change.columns, 'id')
+    const previous = this.reservations.get(id)
     if (change.kind === 'DELETE') {
-      this.violate('stream', `reservation ${next.id} was deleted`)
+      this.violate('stream', `reservation ${id} was deleted`)
+      if (previous && isLive(previous.status)) this.leaveLive(previous, transaction.committedAt)
+      this.reservations.delete(id)
       return
     }
-    const previous = this.reservations.get(next.id)
+    const next = toReservation(change.columns)
     if (change.kind === 'INSERT') {
-      if (previous) this.violate('stream', `reservation ${next.id} was inserted twice`)
-      this.checkSchedule(next, transaction.committedAt)
-      this.reservations.set(next.id, { ...next, heldAt: transaction.committedAt })
+      if (previous) this.violate('stream', `reservation ${id} was inserted twice`)
+      this.checkSchedule(id, transaction.committedAt)
+      this.reservations.set(id, next)
       if (isLive(next.status)) this.enterLive(next, transaction.committedAt)
       return
     }
     if (!previous) {
-      this.violate('stream', `reservation ${next.id} was updated before it was inserted`)
+      this.violate('stream', `reservation ${id} was updated before it was inserted`)
       return
     }
     this.checkTransition(previous, next)
     if (isLive(previous.status) && !isLive(next.status)) this.leaveLive(previous, transaction.committedAt)
     if (!isLive(previous.status) && isLive(next.status)) this.enterLive(next, transaction.committedAt)
-    this.reservations.set(next.id, { ...next, heldAt: previous.heldAt })
+    this.reservations.set(id, next)
   }
 
-  private checkSchedule(reservation: Reservation, committedAt: Date): void {
-    if (committedAt < this.drop.startsAt) this.violate('schedule', `reservation ${reservation.id} committed before the start`)
+  private checkSchedule(id: string, committedAt: Date): void {
+    if (committedAt < this.drop.startsAt) this.violate('schedule', `reservation ${id} committed before the start`)
     if (committedAt.getTime() > this.drop.endsAt.getTime() + longestPurchaseMs) {
-      this.violate('schedule', `reservation ${reservation.id} committed after the end plus the longest a purchase may take`)
+      this.violate('schedule', `reservation ${id} committed after the end plus the longest a purchase may take`)
     }
   }
 
-  private checkTransition(previous: Reservation, next: Reservation): void {
-    if (previous.status === next.status) return
+  private checkTransition(previous: StreamReservation, next: StreamReservation): void {
     const moved = `reservation ${next.id} went from ${previous.status} to ${next.status}`
-    if (previous.status !== 'held') this.violate('I4', `${moved} after it had ended`)
-    else if (next.status === 'expired' && (next.releasedAt === null || next.releasedAt < next.expiresAt)) this.violate('I4', `${moved} before its deadline`)
-    else if (next.status === 'confirmed' && (next.confirmedAt === null || next.confirmedAt >= next.expiresAt))
+    if (previous.status !== 'held') {
+      const unchanged =
+        previous.status === next.status &&
+        previous.slot === next.slot &&
+        previous.expiresAt === next.expiresAt &&
+        previous.confirmedAt === next.confirmedAt &&
+        previous.releasedAt === next.releasedAt
+      if (!unchanged) this.violate('I4', `${moved} and was written again after it had ended`)
+      return
+    }
+    if (next.status === 'expired' && (next.releasedAt === null || next.releasedAt < next.expiresAt)) this.violate('I4', `${moved} before its deadline`)
+    if (next.status === 'confirmed' && (next.confirmedAt === null || next.confirmedAt >= next.expiresAt))
       this.violate('I4', `${moved} at or after its deadline`)
   }
 
-  private enterLive(reservation: Reservation, at: Date): void {
+  private enterLive(reservation: StreamReservation, at: Date): void {
     this.taken += 1
     if (this.drop.approach !== 'redis') return
     const { slot } = reservation
@@ -127,7 +155,7 @@ class Replayer {
     this.slotChanges.push({ slot, at, live: true })
   }
 
-  private leaveLive(reservation: Reservation, at: Date): void {
+  private leaveLive(reservation: StreamReservation, at: Date): void {
     this.taken -= 1
     if (this.drop.approach !== 'redis' || reservation.slot === null) return
     this.liveSlots.delete(reservation.slot)
@@ -139,20 +167,18 @@ class Replayer {
   }
 }
 
-function toReservation(columns: ReadonlyMap<string, ColumnValue>): Reservation {
+function toReservation(columns: ReadonlyMap<string, ColumnValue>): StreamReservation {
   const status = required(columns, 'status')
   const known = statuses.find((candidate) => candidate === status)
   if (!known) throw new Error(`unknown reservation status ${status}`)
   const slot = columns.get('slot') ?? null
   return {
     id: required(columns, 'id'),
-    accountId: required(columns, 'account_id'),
-    idempotencyKey: required(columns, 'idempotency_key'),
     status: known,
     slot: slot === null ? null : Number(slot),
-    expiresAt: parseTimestamp(required(columns, 'expires_at')),
-    confirmedAt: optionalTimestamp(columns, 'confirmed_at'),
-    releasedAt: optionalTimestamp(columns, 'released_at'),
+    expiresAt: parseMicros(required(columns, 'expires_at')),
+    confirmedAt: optionalMicros(columns, 'confirmed_at'),
+    releasedAt: optionalMicros(columns, 'released_at'),
   }
 }
 
@@ -162,7 +188,7 @@ function required(columns: ReadonlyMap<string, ColumnValue>, name: string): stri
   return value
 }
 
-function optionalTimestamp(columns: ReadonlyMap<string, ColumnValue>, name: string): Date | null {
+function optionalMicros(columns: ReadonlyMap<string, ColumnValue>, name: string): number | null {
   const value = columns.get(name) ?? null
-  return value === null ? null : parseTimestamp(value)
+  return value === null ? null : parseMicros(value)
 }

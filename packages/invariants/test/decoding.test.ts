@@ -33,6 +33,20 @@ describe('decoding the change stream', () => {
     expect(second?.changes[0]?.columns.get('id')).toBe('6f1d')
   })
 
+  it('reads the words that mark the sections of an update as part of a quoted value', () => {
+    const [transaction] = decodeTransactions([
+      'BEGIN 7',
+      "table public.reservations: INSERT: id[uuid]:'a' idempotency_key[text]:'x new-tuple: status[text]:''confirmed''' status[reservation_status]:'held'",
+      'COMMIT 7 (at 2026-10-28 12:00:00+00)',
+    ])
+
+    expect(Object.fromEntries(transaction?.changes[0]?.columns ?? [])).toEqual({
+      id: 'a',
+      idempotency_key: "x new-tuple: status[text]:'confirmed'",
+      status: 'held',
+    })
+  })
+
   it('refuses a stream that is cut in the middle of a transaction', () => {
     expect(() => decodeTransactions(stream.slice(0, 3))).toThrow('transaction 901 never committed')
   })
