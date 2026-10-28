@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import type { ReservationStatus } from '@szechuan/contracts'
-import pg from 'pg'
-import { Database } from '../database/database.ts'
+import { Database, isUniqueViolation } from '../database/database.ts'
+import type { PaymentStatus } from '../payments/payments.repository.ts'
 
 export interface Reservation {
   id: string
@@ -19,10 +19,10 @@ export interface ReservationRow {
   confirmed_at: Date | null
 }
 
-const uniqueViolation = '23505'
+export type PaidOutcome = 'confirmed' | 'too_late' | 'payment_gone'
 
 export function isSecondForAccount(error: unknown): boolean {
-  return error instanceof pg.DatabaseError && error.code === uniqueViolation && error.constraint === 'reservations_one_per_account'
+  return isUniqueViolation(error, 'reservations_one_per_account')
 }
 
 export function toReservation(row: ReservationRow): Reservation {
@@ -40,5 +40,76 @@ export class ReservationsRepository {
     )
     const row = rows[0]
     return row && toReservation(row)
+  }
+
+  async findOwned(id: string, accountId: string): Promise<Reservation | undefined> {
+    const { rows } = await this.db.pool.query<ReservationRow>(
+      'SELECT id, idempotency_key, status, expires_at, confirmed_at FROM reservations WHERE id = $1 AND account_id = $2',
+      [id, accountId],
+    )
+    const row = rows[0]
+    return row && toReservation(row)
+  }
+
+  confirmPaid(id: string, paymentId: string): Promise<PaidOutcome> {
+    return this.db.transaction(async (client) => {
+      const payment = await client.query<{ status: PaymentStatus }>('SELECT status FROM payments WHERE id = $1 FOR UPDATE', [paymentId])
+      if (payment.rows[0]?.status !== 'pending') return 'payment_gone'
+      const confirmed = await client.query(
+        `UPDATE reservations r SET status = 'confirmed', confirmed_at = c.now
+         FROM (SELECT clock_timestamp() AS now) c
+         WHERE r.id = $1 AND r.status = 'held' AND r.expires_at > c.now`,
+        [id],
+      )
+      const outcome = confirmed.rowCount === 1 ? 'confirmed' : 'too_late'
+      await client.query('UPDATE payments SET status = $2, decided_at = clock_timestamp() WHERE id = $1', [
+        paymentId,
+        outcome === 'confirmed' ? 'succeeded' : 'refunded',
+      ])
+      return outcome
+    })
+  }
+
+  async cancel(id: string, accountId: string): Promise<Reservation | undefined> {
+    const { rows } = await this.db.pool.query<ReservationRow>(
+      `WITH cancelled AS (
+         UPDATE reservations SET status = 'cancelled', released_at = clock_timestamp()
+         WHERE id = $1 AND account_id = $2 AND status = 'held'
+         RETURNING id, drop_id, idempotency_key, status, expires_at, confirmed_at
+       ), given_back AS (
+         UPDATE drop_stock SET available = available + 1, version = version + 1
+         WHERE drop_id = (SELECT drop_id FROM cancelled)
+       )
+       SELECT id, idempotency_key, status, expires_at, confirmed_at FROM cancelled`,
+      [id, accountId],
+    )
+    const row = rows[0]
+    return row && toReservation(row)
+  }
+
+  async expireDue(dropId: number, limit: number): Promise<number> {
+    const { rows } = await this.db.pool.query<{ expired: number }>(
+      `WITH due AS (
+         SELECT id FROM reservations
+         WHERE drop_id = $1 AND status = 'held' AND expires_at <= clock_timestamp()
+         ORDER BY expires_at LIMIT $2
+         FOR UPDATE SKIP LOCKED
+       ), expired AS (
+         UPDATE reservations r SET status = 'expired', released_at = clock_timestamp()
+         FROM due WHERE r.id = due.id
+         RETURNING r.id
+       ), given_back AS (
+         UPDATE drop_stock SET available = available + (SELECT count(*) FROM expired), version = version + 1
+         WHERE drop_id = $1 AND EXISTS (SELECT 1 FROM expired)
+       )
+       SELECT count(*)::int AS expired FROM expired`,
+      [dropId, limit],
+    )
+    return rows[0]?.expired ?? 0
+  }
+
+  async dropsToSweep(): Promise<number[]> {
+    const { rows } = await this.db.pool.query<{ id: string }>("SELECT id FROM drops WHERE status IN ('selling', 'sold_out', 'ended') ORDER BY id")
+    return rows.map((row) => Number(row.id))
   }
 }

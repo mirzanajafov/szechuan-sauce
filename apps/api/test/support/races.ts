@@ -1,0 +1,93 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import type pg from 'pg'
+import { sweepBatch } from '../../src/reservations/expiry-sweeper.ts'
+import type { ReservationsRepository } from '../../src/reservations/reservations.repository.ts'
+import { type Hold, insertBuyers, insertHold, insertPendingPayment } from './fixtures.ts'
+
+export interface Race {
+  pool: pg.Pool
+  reservations: ReservationsRepository
+  lanes: readonly number[]
+  rounds: number
+}
+
+interface Contest {
+  lane: number
+  dropId: number
+  hold: Hold
+  paymentId: string
+  accountId: string
+}
+
+const expiresInMs = 50
+const offsetMs = 2
+const tripsBeforeConfirm = 2.5
+const aimStepMs = 0.5
+
+async function roundTripMs(pool: pg.Pool): Promise<number> {
+  const trips: number[] = []
+  for (let trip = 0; trip < 21; trip += 1) {
+    const sent = performance.now()
+    await pool.query('SELECT 1')
+    trips.push(performance.now() - sent)
+  }
+  return trips.sort((a, b) => a - b)[10] ?? 0
+}
+
+function untilNear(at: number): Promise<void> {
+  return delay(Math.max(0, at + (Math.random() * 2 - 1) * offsetMs - Date.now()))
+}
+
+async function runLanes(race: Race, holdForMs: number, play: (contest: Contest) => Promise<unknown>): Promise<void> {
+  const buyers = await insertBuyers(race.pool, race.lanes.length * race.rounds)
+  await Promise.all(
+    race.lanes.map(async (dropId, lane) => {
+      for (const { accountId } of buyers.slice(lane * race.rounds, (lane + 1) * race.rounds)) {
+        const hold = await insertHold(race.pool, dropId, accountId, holdForMs)
+        await play({ lane, dropId, hold, paymentId: await insertPendingPayment(race.pool, hold.id), accountId })
+      }
+    }),
+  )
+}
+
+export async function raceConfirmAgainstExpiry(race: Race): Promise<void> {
+  const firstLead = tripsBeforeConfirm * (await roundTripMs(race.pool))
+  const leads = race.lanes.map(() => firstLead)
+  await runLanes(race, expiresInMs, async ({ lane, dropId, hold, paymentId }) => {
+    const deadline = hold.expiresAt.getTime()
+    const lead = leads[lane] ?? firstLead
+    const [confirm] = await Promise.all([
+      untilNear(deadline - lead).then(() => race.reservations.confirmPaid(hold.id, paymentId)),
+      untilNear(deadline).then(() => race.reservations.expireDue(dropId, sweepBatch)),
+    ])
+    leads[lane] = lead + (confirm === 'confirmed' ? -aimStepMs : aimStepMs)
+  })
+  await delay(expiresInMs)
+  await Promise.all(race.lanes.map((dropId) => race.reservations.expireDue(dropId, sweepBatch)))
+}
+
+export async function raceConfirmAgainstCancel(race: Race): Promise<void> {
+  await runLanes(race, 60_000, ({ hold, paymentId, accountId }) =>
+    Promise.all([race.reservations.confirmPaid(hold.id, paymentId), race.reservations.cancel(hold.id, accountId)]),
+  )
+}
+
+export async function outcomesOf(race: Race): Promise<Record<string, number>> {
+  const { rows } = await race.pool.query<{ reservation: string; payment: string; count: number }>(
+    `SELECT r.status AS reservation, p.status AS payment, count(*)::int AS count
+     FROM reservations r JOIN payments p ON p.reservation_id = r.id
+     WHERE r.drop_id = ANY($1) GROUP BY 1, 2`,
+    [race.lanes],
+  )
+  return Object.fromEntries(rows.map((row) => [`${row.reservation} ${row.payment}`, row.count]))
+}
+
+export async function lanesOutOfStep(race: Race): Promise<number[]> {
+  const { rows } = await race.pool.query<{ id: string }>(
+    `SELECT d.id FROM drops d JOIN drop_stock s ON s.drop_id = d.id
+     WHERE d.id = ANY($1)
+       AND s.available <> d.stock - (SELECT count(*) FROM reservations r WHERE r.drop_id = d.id AND r.status IN ('held', 'confirmed'))`,
+    [race.lanes],
+  )
+  return rows.map((row) => Number(row.id))
+}

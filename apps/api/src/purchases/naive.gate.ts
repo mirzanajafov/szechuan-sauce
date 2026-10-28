@@ -8,19 +8,11 @@ import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 export class NaiveGate implements PurchaseGate {
   constructor(private readonly db: Database) {}
 
-  async purchase(purchase: Purchase): Promise<GateOutcome> {
-    const client = await this.db.pool.connect()
-    try {
-      await client.query('BEGIN')
-      const outcome = await this.attempt(client, purchase)
-      await client.query(outcome.kind === 'created' ? 'COMMIT' : 'ROLLBACK')
-      return outcome
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => undefined)
-      throw error
-    } finally {
-      client.release()
-    }
+  purchase(purchase: Purchase): Promise<GateOutcome> {
+    return this.db.transaction(
+      (client) => this.attempt(client, purchase),
+      (outcome) => outcome.kind === 'created',
+    )
   }
 
   private async attempt(client: pg.PoolClient, { drop, accountId, idempotencyKey, reservationId, deadline }: Purchase): Promise<GateOutcome> {

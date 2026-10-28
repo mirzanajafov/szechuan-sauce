@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
-import type { PurchaseAnswer, ReservationView } from '@szechuan/contracts'
+import type { PurchaseAnswer } from '@szechuan/contracts'
+import { busy } from '../busy.ts'
 import { longestPurchaseMs } from '../config.ts'
-import { isDatabaseBusy } from '../database/database.ts'
 import { type ConfiguredDrop, DropConfigs } from '../drops/drop-configs.ts'
 import type { Approach } from '../drops/drop-status.ts'
+import { view } from '../reservations/reservation-view.ts'
 import { isSecondForAccount, type Reservation, ReservationsRepository } from '../reservations/reservations.repository.ts'
 import { NaiveGate } from './naive.gate.ts'
 import type { GateOutcome, PurchaseGate } from './purchase-gate.ts'
@@ -15,8 +16,6 @@ export interface PurchaseRequest {
   accountId: string
   idempotencyKey: string
 }
-
-const busy: PurchaseAnswer = { outcome: 'busy', retryAfterMs: 1000 }
 
 @Injectable()
 export class PurchasesService {
@@ -32,13 +31,8 @@ export class PurchasesService {
   }
 
   async purchase(request: PurchaseRequest): Promise<PurchaseAnswer | undefined> {
-    try {
-      const drop = await this.configs.find(request.dropId)
-      return drop && (await this.purchaseFrom(drop, request))
-    } catch (error) {
-      if (isDatabaseBusy(error)) return busy
-      throw error
-    }
+    const drop = await this.configs.find(request.dropId)
+    return drop && (await this.purchaseFrom(drop, request))
   }
 
   private async purchaseFrom(drop: ConfiguredDrop, request: PurchaseRequest): Promise<PurchaseAnswer> {
@@ -83,14 +77,4 @@ function answer(outcome: GateOutcome, idempotencyKey: string): PurchaseAnswer {
 
 function answerExisting(reservation: Reservation, idempotencyKey: string): PurchaseAnswer {
   return { outcome: reservation.idempotencyKey === idempotencyKey ? 'replay' : 'already_reserved', reservation: view(reservation) }
-}
-
-function view(reservation: Reservation): ReservationView {
-  return {
-    id: reservation.id,
-    status: reservation.status,
-    idempotencyKey: reservation.idempotencyKey,
-    expiresAt: reservation.expiresAt.toISOString(),
-    confirmedAt: reservation.confirmedAt?.toISOString() ?? null,
-  }
 }
