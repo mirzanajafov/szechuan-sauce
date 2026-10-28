@@ -44,10 +44,11 @@ export class PurchasesService {
   private async purchaseFrom(drop: ConfiguredDrop, request: PurchaseRequest): Promise<PurchaseAnswer> {
     const checkedAt = Date.now()
     if (checkedAt < drop.startsAt.getTime()) return { outcome: 'not_started', startsAt: drop.startsAt.toISOString() }
-    if (checkedAt > drop.endsAt.getTime()) {
+    if (checkedAt >= drop.endsAt.getTime()) {
       const reservation = await this.reservations.findForAccount(drop.id, request.accountId)
-      return reservation ? answerExisting(reservation, request.idempotencyKey) : { outcome: 'sold_out', final: true }
+      return reservation ? answerExisting(reservation, request.idempotencyKey) : { outcome: 'ended' }
     }
+    if (drop.room) return { outcome: 'not_admitted' }
     const gate = this.gates[drop.approach]
     if (!gate) throw new Error(`there is no purchase gate for ${drop.approach} yet`)
     const { accountId, idempotencyKey } = request

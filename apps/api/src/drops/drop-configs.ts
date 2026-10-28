@@ -7,15 +7,21 @@ export interface ConfiguredDrop extends DropConfig {
 
 @Injectable()
 export class DropConfigs {
-  private readonly configs = new Map<number, ConfiguredDrop>()
+  private readonly configs = new Map<number, Promise<ConfiguredDrop | undefined>>()
 
   constructor(private readonly drops: DropsRepository) {}
 
-  async find(id: number): Promise<ConfiguredDrop | undefined> {
+  find(id: number): Promise<ConfiguredDrop | undefined> {
     const cached = this.configs.get(id)
     if (cached) return cached
-    const drop = await this.drops.find(id)
-    if (drop) this.configs.set(id, drop)
-    return drop
+    const lookup = this.drops.find(id)
+    this.configs.set(id, lookup)
+    lookup.then(
+      (drop) => {
+        if (!drop) this.configs.delete(id)
+      },
+      () => this.configs.delete(id),
+    )
+    return lookup
   }
 }

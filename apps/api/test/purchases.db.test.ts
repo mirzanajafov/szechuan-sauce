@@ -113,14 +113,20 @@ describe('the rules around every approach', () => {
     expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 409, answer: { outcome: 'not_started', startsAt: startsAt.toISOString() } })
   })
 
-  it('still answers a retry after the end with the hold, and says final sold out to anyone without one', async () => {
+  it('still answers a retry after the end with the hold, and tells anyone without one that the drop has ended', async () => {
     const dropId = await drops.create(aDrop({ approach: 'update', stock: 5, endsAt: new Date(Date.now() + 1000) }))
     const holder = await aBuyer()
     await purchase(dropId, holder)
     await new Promise((resolve) => setTimeout(resolve, 1100))
 
     expect(await purchase(dropId, holder)).toMatchObject({ status: 200, answer: { outcome: 'replay' } })
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
+    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 409, answer: { outcome: 'ended' } })
+  })
+
+  it('refuses a drop with a waiting room to everyone, since nobody can be admitted yet', async () => {
+    const dropId = await drops.create(aDrop({ approach: 'update', room: true, admissionRate: 100 }))
+
+    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 403, answer: { outcome: 'not_admitted' } })
   })
 
   it.each([

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
-import { ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
+import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { onTestFinished } from 'vitest'
 import { AppModule } from '../../src/app.module.ts'
 import { createApp } from '../../src/bootstrap.ts'
@@ -44,7 +44,7 @@ export async function runSale(db: TestDatabase, instances: NestFastifyApplicatio
     sessions.map((session, buyer) => {
       const key = `buyer-${String(buyer)}-key-1`
       const headers = { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key }
-      return recorder.send(buyer, 'purchase', key, { method: 'POST', path: `/drops/${String(dropId)}/purchase`, headers }, Date.now())
+      return recorder.send(buyer, 'purchase', key, { method: 'POST', path: `/drops/${String(dropId)}/purchase`, headers }, now())
     }),
   )
   await proxy.close()

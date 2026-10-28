@@ -2,11 +2,12 @@ import { Logger, type OnApplicationShutdown } from '@nestjs/common'
 import pg from 'pg'
 import { connectionWaitMs, type DatabaseConfig } from '../config.ts'
 
-const statementTimedOut = '57014'
+const busyCodes = new Set(['57014', '53300'])
+const busyMessages = new Set(['timeout exceeded when trying to connect', 'Connection terminated due to connection timeout'])
 
 export function isDatabaseBusy(error: unknown): boolean {
-  if (error instanceof pg.DatabaseError) return error.code === statementTimedOut
-  return error instanceof Error && error.message === 'timeout exceeded when trying to connect'
+  if (error instanceof pg.DatabaseError) return error.code !== undefined && busyCodes.has(error.code)
+  return error instanceof Error && busyMessages.has(error.message)
 }
 
 export class Database implements OnApplicationShutdown {
