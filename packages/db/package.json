@@ -7,8 +7,7 @@
     ".": "./src/databases.ts"
   },
   "scripts": {
-    "typecheck": "tsc",
-    "migrate": "prisma migrate deploy"
+    "typecheck": "tsc"
   },
   "dependencies": {
     "prisma": "7.10.1"
