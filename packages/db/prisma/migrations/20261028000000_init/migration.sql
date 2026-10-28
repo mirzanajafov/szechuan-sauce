@@ -20,7 +20,6 @@ CREATE TABLE "drops" (
     "hold_seconds" INTEGER NOT NULL,
     "admission_rate" INTEGER,
     "status" "drop_status" NOT NULL DEFAULT 'scheduled',
-    "room_cursor" DOUBLE PRECISION,
     "ended_at" TIMESTAMPTZ,
     "settled_at" TIMESTAMPTZ,
     "created_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,

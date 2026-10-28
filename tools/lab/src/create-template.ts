@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { buildMigratedDatabase, databaseExists, migrationsHash } from '@szechuan/db'
+import { buildMigratedDatabase, databaseExists, localAdminUrl, migrationsHash } from '@szechuan/db'
 import pg from 'pg'
 import { bots, humans, labBuyer } from './buyers.ts'
 
-const adminUrl = process.env.LAB_DATABASE_ADMIN_URL ?? 'postgresql://szechuan:szechuan@127.0.0.1:5451/postgres'
+const adminUrl = process.env.LAB_DATABASE_ADMIN_URL ?? localAdminUrl
 const seed = createHash('sha256')
   .update(JSON.stringify([humans, bots, labBuyer(0), labBuyer(humans + bots - 1)]))
   .digest('hex')

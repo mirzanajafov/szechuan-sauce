@@ -52,7 +52,6 @@ model drops {
   hold_seconds   Int
   admission_rate Int?
   status         drop_status @default(scheduled)
-  room_cursor    Float?
   ended_at       DateTime?   @db.Timestamptz
   settled_at     DateTime?   @db.Timestamptz
   created_at     DateTime    @default(now()) @db.Timestamptz

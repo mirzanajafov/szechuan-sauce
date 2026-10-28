@@ -20,11 +20,11 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
     this.timer = setInterval(() => {
       this.running ??= this.tick()
         .then(() => {
-          if (this.failing) this.logger.log('reading the drops works again')
+          if (this.failing) this.logger.log('moving drops along works again')
           this.failing = false
         })
         .catch((error: unknown) => {
-          if (!this.failing) this.logger.error(`reading the drops to move along failed, and will be retried quietly: ${describe(error)}`)
+          if (!this.failing) this.logger.error(`moving drops along failed, and will be retried quietly until it works: ${describe(error)}`)
           this.failing = true
         })
         .finally(() => {
@@ -39,15 +39,17 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
   }
 
   async tick(): Promise<void> {
+    const failures: string[] = []
     for (const drop of await this.drops.lifecycleFacts()) {
       const status = nextStatus(drop)
       if (status === drop.status) continue
       try {
         await this.drops.advance(drop.id, drop.status, status)
       } catch (error) {
-        this.logger.error(`moving drop ${String(drop.id)} from ${drop.status} to ${status} failed: ${describe(error)}`)
+        failures.push(`drop ${String(drop.id)} from ${drop.status} to ${status} (${describe(error)})`)
       }
     }
+    if (failures.length > 0) throw new Error(`could not move ${failures.join(', ')}`)
   }
 }
 

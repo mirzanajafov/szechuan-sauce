@@ -1,8 +1,8 @@
 import pg from 'pg'
 import { inject } from 'vitest'
-import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName } from '@szechuan/db'
+import { createDatabase, databaseUrl, dropDatabase, localAdminUrl, uniqueDatabaseName } from '@szechuan/db'
 
-export const adminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? 'postgresql://szechuan:szechuan@127.0.0.1:5451/postgres'
+export const adminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? localAdminUrl
 
 export interface TestDatabase {
   url: string

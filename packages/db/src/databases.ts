@@ -11,6 +11,8 @@ const migrations = join(dbDir, 'prisma', 'migrations')
 const prismaCli = join(dirname(createRequire(import.meta.url).resolve('prisma/package.json')), 'build', 'index.js')
 const duplicateDatabase = '42P04'
 
+export const localAdminUrl = 'postgresql://szechuan:szechuan@127.0.0.1:5451/postgres'
+
 function runPrisma(args: string[], env: Record<string, string>): string {
   return execFileSync(process.execPath, [prismaCli, ...args], { cwd: dbDir, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe' })
 }

@@ -29,7 +29,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
 export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
   return {
     port: readPort(env, 'WORKER_PORT', 3151),
-    database: { url: readRequired(env, 'DATABASE_URL'), poolSize: readInteger(env, 'DATABASE_POOL_SIZE', 8, 1, 1000), statementTimeoutMs: false },
+    database: { url: readRequired(env, 'DATABASE_URL'), poolSize: readInteger(env, 'DATABASE_POOL_SIZE', 8, 1, 1000), statementTimeoutMs: 10_000 },
     dropTickMs: readInteger(env, 'DROP_TICK_MS', 200, 10, 60_000),
   }
 }

@@ -42,10 +42,10 @@ describe('the API configuration', () => {
 })
 
 describe('the worker configuration', () => {
-  it('gives the worker 8 connections with no statement timeout and a drop tick of 200 ms', () => {
+  it('gives the worker 8 connections with a 10 s statement timeout and a drop tick of 200 ms', () => {
     const config = loadWorkerConfig({ DATABASE_URL: env.DATABASE_URL })
 
-    expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 8, statementTimeoutMs: false })
+    expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 8, statementTimeoutMs: 10_000 })
     expect(config.dropTickMs).toBe(200)
   })
 })

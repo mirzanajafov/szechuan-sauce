@@ -66,7 +66,7 @@ describe('the drop job', () => {
     expect(await statusAfterTick(id)).toBe('ended')
   })
 
-  it('keeps moving the other drops when one of them fails to move', async () => {
+  it('keeps moving the other drops when one of them fails to move, and then reports the failure', async () => {
     const failing = await drops.create(aDrop())
     const healthy = await drops.create(aDrop())
     const advance = drops.advance.bind(drops)
@@ -75,7 +75,7 @@ describe('the drop job', () => {
       vi.restoreAllMocks()
     })
 
-    await job.tick()
+    await expect(job.tick()).rejects.toThrow(`could not move drop ${String(failing)} from scheduled to selling (lock timeout)`)
 
     expect((await drops.find(failing))?.status).toBe('scheduled')
     expect((await drops.find(healthy))?.status).toBe('selling')
