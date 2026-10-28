@@ -9,6 +9,7 @@ describe('reading the answers', () => {
     [{ outcome: 'held', reservation }],
     [{ outcome: 'already_reserved', reservation }],
     [{ outcome: 'sold_out', final: false }],
+    [{ outcome: 'ended' }],
     [{ outcome: 'not_started', startsAt: '2026-10-28T12:00:00.000Z' }],
     [{ outcome: 'queued', requestId: '17' }],
     [{ outcome: 'not_admitted' }],

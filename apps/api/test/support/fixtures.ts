@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
+import type { SessionClaims } from '../../src/sessions/session-tokens.ts'
 
 export interface ReservationFixture {
   dropId: number
@@ -7,6 +8,15 @@ export interface ReservationFixture {
   slot?: number | null
   accountId?: string
   confirmedAfter?: string | null
+}
+
+export async function insertBuyers(pool: pg.Pool, count: number): Promise<SessionClaims[]> {
+  const { rows } = await pool.query<{ session_id: string; account_id: string }>(
+    `WITH accounts AS (INSERT INTO accounts (id) SELECT gen_random_uuid() FROM generate_series(1, $1) RETURNING id)
+     INSERT INTO sessions (id, account_id) SELECT gen_random_uuid(), id FROM accounts RETURNING id AS session_id, account_id`,
+    [count],
+  )
+  return rows.map((row) => ({ sessionId: row.session_id, accountId: row.account_id }))
 }
 
 export async function insertAccount(connection: pg.Pool | pg.PoolClient): Promise<string> {

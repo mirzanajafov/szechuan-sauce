@@ -3,12 +3,12 @@ import type { DropConfig } from '../../src/drops/drops.repository.ts'
 
 export const sessionKeys: SessionKeys = [{ id: 'k1', secret: Buffer.alloc(32, 1) }]
 
-function databaseConfig(url: string): DatabaseConfig {
-  return { url, poolSize: 4, statementTimeoutMs: 2000 }
+function databaseConfig(url: string, poolSize = 4): DatabaseConfig {
+  return { url, poolSize, statementTimeoutMs: 2000 }
 }
 
-export function apiConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused'): ApiConfig {
-  return { port: 0, database: databaseConfig(databaseUrl), sessionKeys }
+export function apiConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused', poolSize?: number): ApiConfig {
+  return { port: 0, database: databaseConfig(databaseUrl, poolSize), sessionKeys }
 }
 
 export function workerConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused'): WorkerConfig {

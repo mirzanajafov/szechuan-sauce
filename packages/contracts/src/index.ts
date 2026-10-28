@@ -13,6 +13,7 @@ export type PurchaseAnswer =
   | { outcome: 'replay'; reservation: ReservationView }
   | { outcome: 'already_reserved'; reservation: ReservationView }
   | { outcome: 'sold_out'; final: boolean }
+  | { outcome: 'ended' }
   | { outcome: 'not_started'; startsAt: string }
   | { outcome: 'queued'; requestId: string }
   | { outcome: 'not_admitted' }

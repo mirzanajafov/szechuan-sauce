@@ -34,6 +34,8 @@ export function purchaseAnswer(body: unknown): PurchaseAnswer | undefined {
       const view = reservation(answer.reservation)
       return view && { outcome: answer.outcome, reservation: view }
     }
+    case 'ended':
+      return { outcome: 'ended' }
     case 'sold_out':
       return typeof answer.final === 'boolean' ? { outcome: 'sold_out', final: answer.final } : undefined
     case 'not_started':
