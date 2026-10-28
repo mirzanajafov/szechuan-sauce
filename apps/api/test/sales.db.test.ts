@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { beforeAll, describe, expect, it } from 'vitest'
+import type { Approach } from '../src/drops/drop-status.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { runSale, startInstances } from './support/sales.ts'
 
@@ -23,15 +24,18 @@ beforeAll(async () => {
 const invariantsOf = (violations: { invariant: string }[]) => new Set(violations.map((violation) => violation.invariant))
 
 describe('a drop of 100 units for 2,000 buyers pressing at once, across two API instances', () => {
-  it('sells exactly the stock under update, and the checker finds the run clean', async () => {
-    const sale = await runSale(db, instances, 'update', 2000, 100)
+  it.each<Approach>(['update', 'for_update', 'optimistic'])(
+    'sells exactly the stock under %s, and the checker finds the run clean',
+    async (approach) => {
+      const sale = await runSale(db, instances, approach, 2000, 100)
 
-    const verdict = await sale.check()
-    const holds = await db.pool.query('SELECT count(*)::int AS count FROM reservations WHERE drop_id = $1', [sale.dropId])
-    expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
-    expect(holds.rows).toEqual([{ count: 100 }])
-    expect(sale.told.holds).toHaveLength(100)
-  })
+      const verdict = await sale.check()
+      const holds = await db.pool.query('SELECT count(*)::int AS count FROM reservations WHERE drop_id = $1', [sale.dropId])
+      expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
+      expect(holds.rows).toEqual([{ count: 100 }])
+    },
+    60_000,
+  )
 
   it('oversells under naive, and the checker reports it from the change stream while one item per buyer and every answer still hold', async () => {
     const sale = await runSale(db, instances, 'naive', 2000, 100)

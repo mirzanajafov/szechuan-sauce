@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import type { Type } from '@nestjs/common'
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
+import { Test } from '@nestjs/testing'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { onTestFinished } from 'vitest'
 import { AppModule } from '../../src/app.module.ts'
-import { createApp } from '../../src/bootstrap.ts'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
@@ -18,10 +19,17 @@ export interface Sale {
   check(): Promise<Verdict>
 }
 
-export async function startInstances(db: TestDatabase, poolSize: number): Promise<NestFastifyApplication[]> {
+export interface Instances {
+  count?: number
+  swap?: [Type, Type]
+}
+
+export async function startInstances(db: TestDatabase, poolSize: number, { count = 2, swap }: Instances = {}): Promise<NestFastifyApplication[]> {
   return Promise.all(
-    [1, 2].map(async () => {
-      const app = await createApp(AppModule.register(apiConfig(db.url, poolSize)))
+    Array.from({ length: count }, async () => {
+      const builder = Test.createTestingModule({ imports: [AppModule.register(apiConfig(db.url, poolSize))] })
+      const module = await (swap ? builder.overrideProvider(swap[0]).useClass(swap[1]) : builder).compile()
+      const app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { abortOnError: false })
       await app.listen(0, '127.0.0.1')
       return app
     }),

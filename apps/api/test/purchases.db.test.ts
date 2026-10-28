@@ -9,7 +9,9 @@ import { createApp } from '../src/bootstrap.ts'
 import { isDatabaseBusy } from '../src/database/database.ts'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { ForUpdateGate } from '../src/purchases/for-update.gate.ts'
 import { NaiveGate } from '../src/purchases/naive.gate.ts'
+import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -44,7 +46,7 @@ async function purchase(dropId: number, buyer: SessionClaims, key = 'key-0000000
   return { status: response.statusCode, answer: response.json<PurchaseAnswer>(), retryAfter: response.headers['retry-after'] }
 }
 
-describe.each<Approach>(['naive', 'update'])('buying under %s', (approach) => {
+describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic'])('buying under %s', (approach) => {
   it('holds a unit for a new buyer, and answers a retry with the same key with the same hold', async () => {
     const dropId = await drops.create(aDrop({ approach, stock: 3, holdSeconds: 30 }))
     const buyer = await aBuyer()
@@ -152,21 +154,24 @@ describe('the rules around every approach', () => {
     expect((await purchase(999_999, await aBuyer())).status).toBe(404)
   })
 
-  it('answers busy with Retry-After when the hot row stays locked past the statement timeout, and takes nothing', async () => {
-    const dropId = await drops.create(aDrop({ approach: 'update', stock: 2 }))
-    const buyer = await aBuyer()
-    const locker = await db.pool.connect()
-    try {
-      await locker.query('BEGIN')
-      await locker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
+  it.each<Approach>(['update', 'for_update', 'optimistic'])(
+    'answers busy with Retry-After under %s when the hot row stays locked past the statement timeout, and takes nothing',
+    async (approach) => {
+      const dropId = await drops.create(aDrop({ approach, stock: 2 }))
+      const buyer = await aBuyer()
+      const locker = await db.pool.connect()
+      try {
+        await locker.query('BEGIN')
+        await locker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
 
-      expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, retryAfter: '1' })
-    } finally {
-      await locker.query('ROLLBACK')
-      locker.release()
-    }
-    expect(await availableIn(db.pool, dropId)).toBe(2)
-  })
+        expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, retryAfter: '1' })
+      } finally {
+        await locker.query('ROLLBACK')
+        locker.release()
+      }
+      expect(await availableIn(db.pool, dropId)).toBe(2)
+    },
+  )
 
   it('counts a pool that had no connection free within its wait as busy', async () => {
     const pool = new pg.Pool({ connectionString: db.url, max: 1, connectionTimeoutMillis: 50 })
@@ -179,12 +184,16 @@ describe('the rules around every approach', () => {
     }
   })
 
-  it('lets naive give up instead of committing a hold after its deadline', async () => {
-    const dropId = await drops.create(aDrop({ approach: 'naive', stock: 2 }))
+  it.each([
+    ['naive', NaiveGate],
+    ['for_update', ForUpdateGate],
+    ['optimistic', OptimisticGate],
+  ] as const)('lets %s give up instead of committing a hold after its deadline', async (approach, gate) => {
+    const dropId = await drops.create(aDrop({ approach, stock: 2 }))
     const drop = await drops.find(dropId)
     if (!drop) throw new Error('the drop was not created')
 
-    const outcome = await app.get(NaiveGate).purchase({
+    const outcome = await app.get(gate).purchase({
       drop,
       accountId: (await aBuyer()).accountId,
       idempotencyKey: 'key-00000001',
@@ -192,7 +201,7 @@ describe('the rules around every approach', () => {
       deadline: Date.now() - 1,
     })
 
-    expect(outcome).toEqual({ kind: 'out_of_time' })
+    expect(outcome).toEqual({ kind: 'gave_up' })
     expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 })
