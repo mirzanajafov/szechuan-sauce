@@ -111,6 +111,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
           }
           key = newKey()
           break
+        case 'busy':
         case 'in_progress':
         case undefined:
           failures += 1

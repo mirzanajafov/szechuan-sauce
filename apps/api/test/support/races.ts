@@ -23,6 +23,7 @@ const expiresInMs = 50
 const offsetMs = 2
 const tripsBeforeConfirm = 2.5
 const aimStepMs = 0.5
+const cancelAfterMs = 20
 
 async function roundTripMs(pool: pg.Pool): Promise<number> {
   const trips: number[] = []
@@ -50,25 +51,37 @@ async function runLanes(race: Race, holdForMs: number, play: (contest: Contest) 
   )
 }
 
-export async function raceConfirmAgainstExpiry(race: Race): Promise<void> {
+async function raceAConfirm(race: Race, holdForMs: number, moment: (hold: Hold) => number, rival: (contest: Contest) => Promise<unknown>): Promise<void> {
   const firstLead = tripsBeforeConfirm * (await roundTripMs(race.pool))
   const leads = race.lanes.map(() => firstLead)
-  await runLanes(race, expiresInMs, async ({ lane, dropId, hold, paymentId }) => {
-    const deadline = hold.expiresAt.getTime()
-    const lead = leads[lane] ?? firstLead
+  await runLanes(race, holdForMs, async (contest) => {
+    const at = moment(contest.hold)
+    const lead = leads[contest.lane] ?? firstLead
     const [confirm] = await Promise.all([
-      untilNear(deadline - lead).then(() => race.reservations.confirmPaid(hold.id, paymentId)),
-      untilNear(deadline).then(() => race.reservations.expireDue(dropId, sweepBatch)),
+      untilNear(at - lead).then(() => race.reservations.confirmPaid(contest.hold.id, contest.paymentId)),
+      untilNear(at).then(() => rival(contest)),
     ])
-    leads[lane] = lead + (confirm === 'confirmed' ? -aimStepMs : aimStepMs)
+    leads[contest.lane] = lead + (confirm === 'confirmed' ? -aimStepMs : aimStepMs)
   })
+}
+
+export async function raceConfirmAgainstExpiry(race: Race): Promise<void> {
+  await raceAConfirm(
+    race,
+    expiresInMs,
+    (hold) => hold.expiresAt.getTime(),
+    ({ dropId }) => race.reservations.expireDue(dropId, sweepBatch),
+  )
   await delay(expiresInMs)
   await Promise.all(race.lanes.map((dropId) => race.reservations.expireDue(dropId, sweepBatch)))
 }
 
-export async function raceConfirmAgainstCancel(race: Race): Promise<void> {
-  await runLanes(race, 60_000, ({ hold, paymentId, accountId }) =>
-    Promise.all([race.reservations.confirmPaid(hold.id, paymentId), race.reservations.cancel(hold.id, accountId)]),
+export function raceConfirmAgainstCancel(race: Race): Promise<void> {
+  return raceAConfirm(
+    race,
+    60_000,
+    () => Date.now() + cancelAfterMs,
+    ({ hold, accountId }) => race.reservations.cancel(hold.id, accountId),
   )
 }
 

@@ -7,10 +7,11 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { type Charge, PaymentProvider } from '../src/payments/payment-provider.ts'
+import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertBuyers, insertHold } from './support/fixtures.ts'
+import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
 
 class ScriptedPayments extends PaymentProvider {
   readonly script: (() => Promise<Charge>)[] = []
@@ -141,6 +142,28 @@ describe('paying for a hold', () => {
     const late = await pay(hold.id, buyer)
 
     expect(late).toMatchObject({ status: 410, answer: { outcome: 'too_late', reservation: { status: 'held' } } })
+    expect(await paymentsOf(hold.id)).toEqual(['refunded'])
+  })
+
+  it('does not charge for a hold past its deadline that the sweeper has not reached yet', async () => {
+    const dropId = await drops.create(aDrop())
+    const buyer = await aBuyer()
+    const hold = await insertHold(db.pool, dropId, buyer.accountId, -100)
+    const chargesBefore = payments.charges
+
+    expect(await pay(hold.id, buyer)).toMatchObject({ status: 410, answer: { outcome: 'too_late' } })
+    expect(payments.charges).toBe(chargesBefore)
+    expect(await paymentsOf(hold.id)).toEqual([])
+  })
+
+  it('records a refund when a charge comes back after its payment was already failed as stale', async () => {
+    const dropId = await drops.create(aDrop())
+    const buyer = await aBuyer()
+    const hold = await insertHold(db.pool, dropId, buyer.accountId, 60_000)
+    const paymentId = await insertPendingPayment(db.pool, hold.id)
+    await db.pool.query("UPDATE payments SET status = 'failed', decided_at = now() WHERE id = $1", [paymentId])
+
+    expect(await app.get(ReservationsRepository).confirmPaid(hold.id, paymentId)).toBe('payment_gone')
     expect(await paymentsOf(hold.id)).toEqual(['refunded'])
   })
 

@@ -7,9 +7,9 @@ import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { CheckoutService } from './checkout.service.ts'
 
-const payStatus: Record<PayAnswer['outcome'], number> = { confirmed: 200, payment_failed: 402, in_progress: 409, too_late: 410 }
+const payStatus: Record<PayAnswer['outcome'], number> = { confirmed: 200, payment_failed: 402, in_progress: 409, too_late: 410, busy: 503 }
 
-const cancelStatus: Record<CancelAnswer['outcome'], number> = { cancelled: 200, already_ended: 409 }
+const cancelStatus: Record<CancelAnswer['outcome'], number> = { cancelled: 200, already_ended: 409, busy: 503 }
 
 @Controller('reservations')
 export class ReservationsController {

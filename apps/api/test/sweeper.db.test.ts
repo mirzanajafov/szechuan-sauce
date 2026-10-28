@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApp } from '../src/bootstrap.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
+import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -82,6 +83,24 @@ describe('the expiry sweeper', () => {
     expect(await statusCounts(dropId)).toEqual({ expired: 600 })
     expect(await availableIn(dropId)).toBe(600)
     expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId })).violations).toEqual([])
+  })
+
+  it('sweeps the other drops when one of them fails, and reports the one that did', async () => {
+    const failing = await aSellingDrop(2)
+    const healthy = await aSellingDrop(2)
+    await holdsIn(failing, 1, -1000)
+    await holdsIn(healthy, 1, -1000)
+    const reservations = worker.get(ReservationsRepository)
+    const expireDue = reservations.expireDue.bind(reservations)
+    const spy = vi
+      .spyOn(reservations, 'expireDue')
+      .mockImplementation((dropId, limit) => (dropId === failing ? Promise.reject(new Error('lock timeout')) : expireDue(dropId, limit)))
+    onTestFinished(() => {
+      spy.mockRestore()
+    })
+
+    await expect(sweeper.sweep()).rejects.toThrow(`could not sweep drop ${String(failing)} (lock timeout)`)
+    expect(await statusCounts(healthy)).toEqual({ expired: 1 })
   })
 
   it('leaves drops alone that are not selling yet', async () => {

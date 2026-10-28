@@ -25,5 +25,9 @@ export type PayAnswer =
   | { outcome: 'payment_failed' }
   | { outcome: 'in_progress' }
   | { outcome: 'too_late'; reservation: ReservationView }
+  | { outcome: 'busy'; retryAfterMs: number }
 
-export type CancelAnswer = { outcome: 'cancelled'; reservation: ReservationView } | { outcome: 'already_ended'; reservation: ReservationView }
+export type CancelAnswer =
+  | { outcome: 'cancelled'; reservation: ReservationView }
+  | { outcome: 'already_ended'; reservation: ReservationView }
+  | { outcome: 'busy'; retryAfterMs: number }

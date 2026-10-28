@@ -54,7 +54,11 @@ export class ReservationsRepository {
   confirmPaid(id: string, paymentId: string): Promise<PaidOutcome> {
     return this.db.transaction(async (client) => {
       const payment = await client.query<{ status: PaymentStatus }>('SELECT status FROM payments WHERE id = $1 FOR UPDATE', [paymentId])
-      if (payment.rows[0]?.status !== 'pending') return 'payment_gone'
+      const status = payment.rows[0]?.status
+      if (status !== 'pending') {
+        if (status === 'failed') await client.query("UPDATE payments SET status = 'refunded', decided_at = clock_timestamp() WHERE id = $1", [paymentId])
+        return 'payment_gone'
+      }
       const confirmed = await client.query(
         `UPDATE reservations r SET status = 'confirmed', confirmed_at = c.now
          FROM (SELECT clock_timestamp() AS now) c
