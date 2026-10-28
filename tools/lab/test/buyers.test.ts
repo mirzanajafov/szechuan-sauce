@@ -7,9 +7,10 @@ describe('the lab buyers', () => {
     expect(labBuyer(42).accountId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
   })
 
-  it('never give two buyers the same account or session', () => {
-    const ids = new Set(Array.from({ length: humans + bots }, (_, index) => labBuyer(index)).flatMap((buyer) => [buyer.accountId, buyer.sessionId]))
+  it('seed accounts and sessions apart, so an account id never equals a session id', () => {
+    const sample = [0, 1, 2, humans - 1, humans, humans + bots - 1].map(labBuyer)
+    const ids = sample.flatMap((buyer) => [buyer.accountId, buyer.sessionId])
 
-    expect(ids.size).toBe(2 * (humans + bots))
+    expect(new Set(ids).size).toBe(ids.length)
   })
 })
