@@ -17,10 +17,6 @@ function runPrisma(args: string[], env: Record<string, string>): string {
   return execFileSync(process.execPath, [prismaCli, ...args], { cwd: dbDir, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe' })
 }
 
-export function migrate(databaseUrl: string): void {
-  runPrisma(['migrate', 'deploy'], { DATABASE_URL: databaseUrl })
-}
-
 export function migrationsDiff(shadowDatabaseUrl: string): string {
   return runPrisma(['migrate', 'diff', '--from-migrations', 'prisma/migrations', '--to-schema', 'prisma/schema.prisma'], {
     SHADOW_DATABASE_URL: shadowDatabaseUrl,
@@ -46,7 +42,7 @@ export function databaseUrl(adminUrl: string, name: string): string {
   return url.toString()
 }
 
-export async function withAdmin<T>(adminUrl: string, work: (admin: pg.Client) => Promise<T>): Promise<T> {
+async function withAdmin<T>(adminUrl: string, work: (admin: pg.Client) => Promise<T>): Promise<T> {
   const admin = new pg.Client(adminUrl)
   await admin.connect()
   try {
@@ -74,7 +70,7 @@ export async function buildMigratedDatabase(adminUrl: string, name: string, fill
   await createDatabase(adminUrl, building)
   try {
     const url = databaseUrl(adminUrl, building)
-    migrate(url)
+    runPrisma(['migrate', 'deploy'], { DATABASE_URL: url })
     if (fill) await fill(url)
     await withAdmin(adminUrl, (admin) => admin.query(`ALTER DATABASE ${pg.escapeIdentifier(building)} RENAME TO ${pg.escapeIdentifier(name)}`))
   } catch (error) {

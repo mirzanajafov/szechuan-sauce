@@ -41,4 +41,6 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memo
 
 git -c core.autocrlf=false archive --format=tar HEAD | docker build --quiet --tag szechuan-api:ci --file apps/api/Dockerfile - > /dev/null
 docker image rm szechuan-api:ci > /dev/null
-echo "the image builds"
+git -c core.autocrlf=false archive --format=tar HEAD | docker build --quiet --target migrate --tag szechuan-migrate:ci --file apps/api/Dockerfile - > /dev/null
+docker image rm szechuan-migrate:ci > /dev/null
+echo "the images build"

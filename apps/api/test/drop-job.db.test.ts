@@ -52,6 +52,9 @@ describe('the drop job', () => {
 
     await db.pool.query(`UPDATE reservations SET status = 'confirmed', confirmed_at = now() WHERE id = $1`, [reservation])
     expect(await statusAfterTick(id)).toBe('ended')
+    expect(await statusAfterTick(id)).toBe('ended')
+
+    await db.pool.query(`UPDATE drops SET starts_at = now() - interval '20 seconds', ends_at = now() - interval '8 seconds' WHERE id = $1`, [id])
     expect(await statusAfterTick(id)).toBe('settled')
     expect((await drops.find(id))?.endedAt).toBeInstanceOf(Date)
   })
@@ -121,7 +124,7 @@ describe('the drop job', () => {
   })
 
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
-    const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
+    const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 20_000), endsAt: new Date(Date.now() - 8000) }))
     const reservation = await insertReservation(db.pool, { dropId: id })
 
     expect(await statusAfterTick(id)).toBe('ended')

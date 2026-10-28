@@ -30,7 +30,8 @@ describe('a drop moving along', () => {
     ['ends when nothing is available and no hold is live', { status: 'sold_out', hasAvailable: false }, 'ended'],
     ['ends at its hard end with stock left', { now: at(120) }, 'ended'],
     ['stays ended while holds are live', { status: 'ended', now: at(130), hasLiveHolds: true }, 'ended'],
-    ['settles once no hold is live', { status: 'ended', now: at(130) }, 'settled'],
+    ['settles once no hold is live and no purchase can still be in flight', { status: 'ended', now: at(127) }, 'settled'],
+    ['waits for purchases still in flight past the end before settling', { status: 'ended', now: at(126) }, 'ended'],
     ['leaves settling a redis drop to the reconciler', { status: 'ended', approach: 'redis', now: at(130) }, 'ended'],
     ['stays settled', { status: 'settled', now: at(130), hasLiveHolds: true }, 'settled'],
   ])('%s', (_, overrides, expected) => {
