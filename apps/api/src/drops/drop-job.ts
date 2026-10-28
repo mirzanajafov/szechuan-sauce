@@ -20,10 +20,6 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
     this.periodic.start()
   }
 
-  step(): Promise<void> {
-    return this.periodic.step()
-  }
-
   async onApplicationShutdown(): Promise<void> {
     await this.periodic.stop()
   }

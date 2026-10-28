@@ -14,9 +14,9 @@ export class CheckoutService {
   ) {}
 
   async pay(reservationId: string, accountId: string, idempotencyKey: string): Promise<PayAnswer | undefined> {
+    const earlier = await this.payments.statusOf(reservationId, idempotencyKey)
     const hold = await this.reservations.findOwned(reservationId, accountId)
     if (!hold) return undefined
-    const earlier = await this.payments.statusOf(reservationId, idempotencyKey)
     if (earlier) return answerPayment(earlier, hold)
     if (hold.status === 'confirmed') return { outcome: 'confirmed', reservation: view(hold) }
     if (!isPayable(hold)) return { outcome: 'too_late', reservation: view(hold) }

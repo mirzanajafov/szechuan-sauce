@@ -114,7 +114,9 @@ export class ReservationsRepository {
 
   async dropsToSweep(): Promise<number[]> {
     const { rows } = await this.db.pool.query<{ id: string }>(
-      "SELECT DISTINCT drop_id AS id FROM reservations WHERE status = 'held' AND expires_at <= clock_timestamp() ORDER BY drop_id",
+      `SELECT d.id FROM drops d
+       WHERE EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held' AND r.expires_at <= clock_timestamp())
+       ORDER BY d.id`,
     )
     return rows.map((row) => Number(row.id))
   }
