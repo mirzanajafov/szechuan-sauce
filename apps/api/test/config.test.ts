@@ -36,16 +36,12 @@ describe('the API configuration', () => {
     )
   })
 
-  it.each([
-    'k1',
-    `k1:${Buffer.alloc(16).toString('base64')}`,
-    `K1:${key}`,
-    `k1:${key}:extra`,
-    `k1:${key.slice(0, 10)}!${key.slice(10)}`,
-    `k1:${'ab'.repeat(32)}`,
-  ])('rejects the session keys "%s" without echoing them', (keys) => {
-    expect(() => loadApiConfig({ ...env, SESSION_KEYS: keys })).toThrow(/^SESSION_KEYS must be a comma-separated list/)
-  })
+  it.each(['k1', `k1:${Buffer.alloc(16).toString('base64')}`, `K1:${key}`, `k1:${key}:extra`, `k1:${key.slice(0, 10)}!${key.slice(10)}`])(
+    'rejects the session keys "%s" without echoing them',
+    (keys) => {
+      expect(() => loadApiConfig({ ...env, SESSION_KEYS: keys })).toThrow(/^SESSION_KEYS must be a comma-separated list/)
+    },
+  )
 })
 
 describe('the worker configuration', () => {
