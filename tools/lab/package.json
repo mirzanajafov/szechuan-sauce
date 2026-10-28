@@ -8,7 +8,7 @@
     "template": "node src/create-template.ts"
   },
   "dependencies": {
-    "@szechuan/api": "workspace:*",
+    "@szechuan/db": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {

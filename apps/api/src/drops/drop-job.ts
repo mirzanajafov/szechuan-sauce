@@ -9,6 +9,7 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(DropJob.name)
   private timer: NodeJS.Timeout | undefined
   private running: Promise<void> | undefined
+  private failing = false
 
   constructor(
     private readonly drops: DropsRepository,
@@ -18,8 +19,13 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => {
       this.running ??= this.tick()
+        .then(() => {
+          if (this.failing) this.logger.log('reading the drops works again')
+          this.failing = false
+        })
         .catch((error: unknown) => {
-          this.logger.error(`reading the drops to move along failed: ${describe(error)}`)
+          if (!this.failing) this.logger.error(`reading the drops to move along failed, and will be retried quietly: ${describe(error)}`)
+          this.failing = true
         })
         .finally(() => {
           this.running = undefined

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { createDatabase, databaseUrl, dropDatabase, runPrisma, uniqueDatabaseName } from '../prisma/databases.ts'
+import { createDatabase, databaseUrl, dropDatabase, migrationsDiff, uniqueDatabaseName } from '@szechuan/db'
 import { Database } from '../src/database/database.ts'
+import type { Approach, DropStatus } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { aDrop } from './support/builders.ts'
 import { adminUrl, createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -27,14 +28,25 @@ describe('the schema', () => {
     const shadow = uniqueDatabaseName('szechuan_shadow')
     await createDatabase(adminUrl, shadow)
     try {
-      expect(() =>
-        runPrisma(['migrate', 'diff', '--from-migrations', 'prisma/migrations', '--to-schema', 'prisma/schema.prisma', '--exit-code'], {
-          SHADOW_DATABASE_URL: databaseUrl(adminUrl, shadow),
-        }),
-      ).not.toThrow()
+      expect(migrationsDiff(databaseUrl(adminUrl, shadow))).toContain('No difference detected.')
     } finally {
       await dropDatabase(adminUrl, shadow)
     }
+  })
+
+  it('names the same approaches and drop statuses as the code', async () => {
+    const approaches = { naive: true, update: true, for_update: true, optimistic: true, redis: true, queue: true } satisfies Record<Approach, true>
+    const statuses = { scheduled: true, open: true, selling: true, sold_out: true, ended: true, settled: true } satisfies Record<DropStatus, true>
+    const { rows } = await db.pool.query<{ type: string; labels: string[] }>(
+      `SELECT t.typname AS type, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS labels
+       FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid
+       WHERE t.typname IN ('approach', 'drop_status') GROUP BY t.typname ORDER BY t.typname`,
+    )
+
+    expect(rows).toEqual([
+      { type: 'approach', labels: Object.keys(approaches) },
+      { type: 'drop_status', labels: Object.keys(statuses) },
+    ])
   })
 
   it('holds every constraint written by hand, which Prisma can neither state nor see', async () => {

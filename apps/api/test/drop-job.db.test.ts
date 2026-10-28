@@ -81,6 +81,16 @@ describe('the drop job', () => {
     expect((await drops.find(healthy))?.status).toBe('selling')
   })
 
+  it('leaves a counter drop without its counter where it is, rather than ending it as sold out', async () => {
+    const { rows } = await db.pool.query<{ id: string }>(
+      `INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
+       VALUES ('no counter', 5, 'update', false, now(), now(), now() + interval '2 minutes', 10) RETURNING id`,
+    )
+    const id = Number(rows[0]?.id)
+
+    expect(await statusAfterTick(id)).toBe('scheduled')
+  })
+
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
     const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
     const reservation = await insertReservation(db.pool, { dropId: id })

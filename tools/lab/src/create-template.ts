@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { buildMigratedDatabase, databaseExists, migrationsHash } from '@szechuan/api/databases'
+import { buildMigratedDatabase, databaseExists, migrationsHash } from '@szechuan/db'
 import pg from 'pg'
 import { bots, humans, labBuyer } from './buyers.ts'
 

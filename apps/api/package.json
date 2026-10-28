@@ -3,9 +3,6 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "exports": {
-    "./databases": "./prisma/databases.ts"
-  },
   "files": [
     "dist"
   ],
@@ -22,9 +19,9 @@
     "rxjs": "^7.8.2"
   },
   "devDependencies": {
+    "@szechuan/db": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "^8.23.1",
-    "prisma": "7.10.1",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

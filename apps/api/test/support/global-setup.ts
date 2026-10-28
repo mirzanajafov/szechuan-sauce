@@ -1,5 +1,5 @@
 import type { TestProject } from 'vitest/node'
-import { buildMigratedDatabase, databaseExists, migrationsHash } from '../../prisma/databases.ts'
+import { buildMigratedDatabase, databaseExists, migrationsHash } from '@szechuan/db'
 import { adminUrl } from './database.ts'
 
 declare module 'vitest' {

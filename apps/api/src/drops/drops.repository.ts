@@ -100,7 +100,7 @@ export class DropsRepository {
          END AS has_available,
          EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
        FROM drops d
-       WHERE d.status <> 'settled'`,
+       WHERE d.status <> 'settled' AND (d.approach = 'redis' OR EXISTS (SELECT 1 FROM drop_stock WHERE drop_id = d.id))`,
     )
     return rows.map((row) => ({
       id: Number(row.id),

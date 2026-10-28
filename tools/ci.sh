@@ -3,10 +3,15 @@ set -eu
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
-docker compose up -d --wait postgres > /dev/null
+postgres_image=$(docker compose config --images | grep '^postgres:')
+docker network create szechuan-ci > /dev/null
+trap 'docker rm -f szechuan-ci-postgres > /dev/null; docker network rm szechuan-ci > /dev/null' EXIT
+docker run -d --rm --name szechuan-ci-postgres --network szechuan-ci --tmpfs /var/lib/postgresql/data \
+  -e POSTGRES_USER=szechuan -e POSTGRES_PASSWORD=szechuan "$postgres_image" > /dev/null
+until docker exec szechuan-ci-postgres pg_isready -h 127.0.0.1 -U szechuan > /dev/null 2>&1; do sleep 1; done
 
-git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g --network szechuan_default \
-  -e TEST_DATABASE_ADMIN_URL=postgresql://szechuan:szechuan@postgres:5432/postgres \
+git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g --network szechuan-ci \
+  -e TEST_DATABASE_ADMIN_URL=postgresql://szechuan:szechuan@szechuan-ci-postgres:5432/postgres \
   node:24.21.0-slim sh -c '
   set -e
   mkdir /work

@@ -1,6 +1,6 @@
 import pg from 'pg'
 import { inject } from 'vitest'
-import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName } from '../../prisma/databases.ts'
+import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName } from '@szechuan/db'
 
 export const adminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? 'postgresql://szechuan:szechuan@127.0.0.1:5451/postgres'
 
