@@ -64,8 +64,8 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
         continue
       }
       const claimedAt = sample.pending.get(slot)
-      if (track.out?.kind === 'release' && claimedAt !== undefined && claimedAt > track.out.startedAt) {
-        close(slot, track.out, sample.at)
+      if (track.out && claimedAt !== undefined && claimedAt > track.out.startedAt) {
+        close(slot, track.out, claimedAt)
         track.out = undefined
       }
       track.out ??= startOut(track, claimedAt, sample.at)

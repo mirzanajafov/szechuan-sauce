@@ -112,6 +112,38 @@ describe('slots coming back to the set', () => {
     expect(returns.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
   })
 
+  it('times a slot popped again between two samples from the newer claim, not from the one that gave it back', () => {
+    const returns = checkSlotReturns(
+      stock,
+      samples(9, (at) =>
+        at < t0 + 500
+          ? { free: [1, 2] }
+          : at < t0 + 600
+            ? { free: [2], pending: [[1, t0 + 450]] }
+            : at < t0 + 7500
+              ? { free: [2], pending: [[1, t0 + 580]] }
+              : { free: [1, 2] },
+      ),
+      [],
+      false,
+    )
+
+    expect(returns.violations).toEqual([])
+    expect(returns.longestOutMs).toBe(6920)
+  })
+
+  it('ends a release interval when a newer claim shows the slot was back in the set, not at the sample that saw the claim', () => {
+    const returns = checkSlotReturns(
+      stock,
+      samples(15, (at) => (at < t0 + 12_100 ? { free: [2] } : at < t0 + 12_400 ? { free: [2], pending: [[1, t0 + 12_020]] } : { free: [1, 2] })),
+      [change(1, 0, true), change(1, 0.05, false)],
+      true,
+    )
+
+    expect(returns.violations).toEqual([])
+    expect(returns.longestOutMs).toBe(11_970)
+  })
+
   it('holds every run, faults or not, to the reconciler bound', () => {
     const returns = checkSlotReturns(
       stock,

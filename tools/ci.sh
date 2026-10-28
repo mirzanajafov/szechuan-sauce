@@ -12,7 +12,7 @@ cleanup
 trap cleanup EXIT
 docker network create szechuan-ci > /dev/null
 docker run -d --rm --name szechuan-ci-postgres --network szechuan-ci --tmpfs /var/lib/postgresql/data \
-  -e POSTGRES_USER=szechuan -e POSTGRES_PASSWORD=szechuan "$postgres_image" postgres -c wal_level=logical > /dev/null
+  -e POSTGRES_USER=szechuan -e POSTGRES_PASSWORD=szechuan "$postgres_image" postgres -c wal_level=logical -c max_slot_wal_keep_size=4GB > /dev/null
 tries=0
 until docker exec szechuan-ci-postgres pg_isready -h 127.0.0.1 -U szechuan > /dev/null 2>&1; do
   tries=$((tries + 1))
