@@ -40,22 +40,19 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     await client.query("SET TIME ZONE 'UTC'")
     await client.query("SET DateStyle = 'ISO, MDY'")
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-    try {
-      const {
-        rows: [current],
-      } = await client.query<{ snapshot: string; read_at: Date }>('SELECT pg_current_snapshot()::text AS snapshot, clock_timestamp() AS read_at')
-      if (!current) throw new Error('reading the snapshot returned no row')
-      const state = await readFinalState(client, run.dropId, current.read_at)
-      const changes = await client.query<{ data: string }>(
-        `SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1', 'skip-empty-xacts', '1')
+    const {
+      rows: [current],
+    } = await client.query<{ snapshot: string; read_at: Date }>('SELECT pg_current_snapshot()::text AS snapshot, clock_timestamp() AS read_at')
+    if (!current) throw new Error('reading the snapshot returned no row')
+    const state = await readFinalState(client, run.dropId, current.read_at)
+    const changes = await client.query<{ data: string }>(
+      `SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1', 'skip-empty-xacts', '1')
          WHERE data LIKE 'BEGIN %' OR data LIKE 'COMMIT %' OR data LIKE 'table public.reservations:%' OR data LIKE 'table public.drop_stock:%'
            OR data LIKE 'table %: TRUNCATE:%'`,
-        [run.changeSlot],
-      )
-      return { lines: changes.rows.map((row) => row.data), state, snapshot: current.snapshot }
-    } finally {
-      await client.query('COMMIT')
-    }
+      [run.changeSlot],
+    )
+    await client.query('COMMIT')
+    return { lines: changes.rows.map((row) => row.data), state, snapshot: current.snapshot }
   })
   const visible = visibleIn(snapshot)
   const replayed = replay(

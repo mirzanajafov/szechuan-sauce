@@ -80,7 +80,10 @@ function checkPayments(reservations: readonly Reservation[], payments: readonly 
   const succeeded = new Set<string>()
   for (const payment of payments) {
     if (payment.status !== 'succeeded') continue
-    if (succeeded.has(payment.reservationId)) violations.push({ invariant: 'I4', message: `reservation ${payment.reservationId} has two succeeded payments` })
+    if (succeeded.has(payment.reservationId)) {
+      violations.push({ invariant: 'I4', message: `reservation ${payment.reservationId} has two succeeded payments` })
+      continue
+    }
     succeeded.add(payment.reservationId)
     if (statusOf.get(payment.reservationId) !== 'confirmed') {
       violations.push({ invariant: 'I4', message: `a payment for reservation ${payment.reservationId} succeeded but the reservation isn't confirmed` })

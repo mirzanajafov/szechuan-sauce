@@ -26,6 +26,15 @@ describe('what buyers were told against Postgres', () => {
     expect(toldCheck.violations.map((violation) => violation.invariant)).toEqual(['I3'])
   })
 
+  it('reports a key that named a second reservation once, however often the buyer was told either', () => {
+    const toldCheck = checkTold({ holds: [hold('a'), hold('b', { idempotencyKey: 'key-a', accountId: 'account-a' }), hold('a')], orders: [] }, [
+      aReservation('a'),
+      aReservation('b'),
+    ])
+
+    expect(toldCheck.violations.filter((violation) => violation.invariant === 'I3')).toHaveLength(1)
+  })
+
   it.each([
     ['a hold that is not in Postgres', { holds: [hold('x')], orders: [] }, 'told hold x is not in Postgres'],
     [

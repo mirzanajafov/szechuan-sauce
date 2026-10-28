@@ -81,7 +81,6 @@ describe('the end state', () => {
     expect(endState.violations.map((violation) => violation.message)).toEqual([
       "a payment for reservation a succeeded but the reservation isn't confirmed",
       'reservation a has two succeeded payments',
-      "a payment for reservation a succeeded but the reservation isn't confirmed",
     ])
   })
 })

@@ -21,17 +21,17 @@ export function checkTold(told: Told, reservations: readonly Reservation[]): Tol
   const violations: Violation[] = []
   const byId = new Map(reservations.map((reservation) => [reservation.id, reservation]))
 
-  const namedByKey = new Map<string, string>()
+  const namedByKey = new Map<string, Set<string>>()
   for (const hold of told.holds) {
     const key = `${hold.accountId} ${hold.idempotencyKey}`
-    const named = namedByKey.get(key)
-    if (named !== undefined && named !== hold.reservationId) {
+    const named = namedByKey.get(key) ?? new Set<string>()
+    if (!named.has(hold.reservationId) && named.size > 0) {
       violations.push({
         invariant: 'I3',
-        message: `key ${hold.idempotencyKey} of account ${hold.accountId} named reservations ${named} and ${hold.reservationId}`,
+        message: `key ${hold.idempotencyKey} of account ${hold.accountId} named reservations ${[...named].join(', ')} and ${hold.reservationId}`,
       })
     }
-    namedByKey.set(key, hold.reservationId)
+    namedByKey.set(key, named.add(hold.reservationId))
 
     const reservation = byId.get(hold.reservationId)
     if (!reservation) violations.push({ invariant: 'I4', message: `told hold ${hold.reservationId} is not in Postgres` })

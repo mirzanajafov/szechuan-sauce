@@ -30,15 +30,7 @@ interface StreamReservation {
 export function replay(drop: DropFacts, transactions: readonly Transaction[]): Replay {
   const replayer = new Replayer(drop)
   for (const transaction of transactions) replayer.apply(transaction)
-  return {
-    violations: replayer.violations,
-    maxTaken: replayer.maxTaken,
-    longestOverdueMs: replayer.longestOverdueMs,
-    soldOutAt: replayer.soldOutAt,
-    slotChanges: replayer.slotChanges,
-    available: replayer.available,
-    statuses: new Map([...replayer.reservations].map(([id, reservation]) => [id, reservation.status])),
-  }
+  return replayer.result()
 }
 
 export function checkStreamAgainstEnd(replayed: Replay, state: FinalState): Violation[] {
@@ -57,15 +49,15 @@ export function checkStreamAgainstEnd(replayed: Replay, state: FinalState): Viol
 }
 
 class Replayer {
-  readonly violations: Violation[] = []
-  readonly slotChanges: SlotChange[] = []
-  maxTaken = 0
-  longestOverdueMs = 0
-  soldOutAt: Date | null = null
+  private readonly violations: Violation[] = []
+  private readonly slotChanges: SlotChange[] = []
+  private maxTaken = 0
+  private longestOverdueMs = 0
+  private soldOutAt: Date | null = null
   private readonly drop: DropFacts
-  readonly reservations = new Map<string, StreamReservation>()
+  private readonly reservations = new Map<string, StreamReservation>()
   private readonly slotHolders = new Map<number, number>()
-  available: number
+  private available: number
   private taken = 0
   private lastGap = 0
   private handedOut = 0
@@ -73,6 +65,18 @@ class Replayer {
   constructor(drop: DropFacts) {
     this.drop = drop
     this.available = drop.stock
+  }
+
+  result(): Replay {
+    return {
+      violations: this.violations,
+      maxTaken: this.maxTaken,
+      longestOverdueMs: this.longestOverdueMs,
+      soldOutAt: this.soldOutAt,
+      slotChanges: this.slotChanges,
+      available: this.available,
+      statuses: new Map([...this.reservations].map(([id, reservation]) => [id, reservation.status])),
+    }
   }
 
   apply(transaction: Transaction): void {
