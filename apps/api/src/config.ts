@@ -7,6 +7,7 @@ export type SessionKeys = readonly [SessionKey, ...SessionKey[]]
 
 export const connectionWaitMs = 5000
 export const apiStatementTimeoutMs = 2000
+export const longestPurchaseMs = connectionWaitMs + apiStatementTimeoutMs
 const workerPoolSize = 8
 const workerStatementTimeoutMs = 10_000
 

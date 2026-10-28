@@ -66,18 +66,27 @@ importers:
         specifier: ^7.8.2
         version: 7.8.2
     devDependencies:
+      '@szechuan/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@szechuan/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@szechuan/invariants':
         specifier: workspace:*
         version: link:../../packages/invariants
+      '@szechuan/loadgen':
+        specifier: workspace:*
+        version: link:../../tools/loadgen
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
+      fastify:
+        specifier: 5.12.7
+        version: 5.12.7
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -160,6 +169,9 @@ importers:
       '@szechuan/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@szechuan/invariants':
+        specifier: workspace:*
+        version: link:../../packages/invariants
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2

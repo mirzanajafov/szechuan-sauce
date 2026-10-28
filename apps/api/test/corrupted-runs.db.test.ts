@@ -1,0 +1,66 @@
+import { Logger } from '@nestjs/common'
+import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { createTestDatabase, type TestDatabase } from './support/database.ts'
+import { runSale, type Sale, startInstances } from './support/sales.ts'
+
+let db: TestDatabase
+let instances: NestFastifyApplication[]
+
+beforeAll(async () => {
+  Logger.overrideLogger(false)
+  db = await createTestDatabase()
+  return () => db.drop()
+})
+
+beforeAll(async () => {
+  instances = await startInstances(db, 4)
+  return async () => {
+    await Promise.all(instances.map((app) => app.close()))
+  }
+})
+
+async function aCleanSale(): Promise<Sale & { toldHold: string }> {
+  const sale = await runSale(db, instances, 'update', 200, 20)
+  expect((await sale.check()).violations).toEqual([])
+  const [hold] = sale.told.holds
+  if (!hold) throw new Error('the sale told nobody about a hold')
+  return { ...sale, toldHold: hold.reservationId }
+}
+
+describe('a clean run corrupted one way at a time, which the check that owns each corruption has to report', () => {
+  it('catches a unit added to the counter, from the stream and from the end state', async () => {
+    const sale = await aCleanSale()
+    await db.pool.query('UPDATE drop_stock SET available = available + 1 WHERE drop_id = $1', [sale.dropId])
+
+    const messages = (await sale.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    expect(messages).toEqual([expect.stringMatching(/^I2 the counter moved -1 out of step/), 'I2 available 1 and taken 20 add up to 21, not 20, at the end'])
+  })
+
+  it('catches a hold a buyer was told about that is gone from Postgres', async () => {
+    const sale = await aCleanSale()
+    await db.pool.query('DELETE FROM reservations WHERE id = $1', [sale.toldHold])
+
+    const verdict = await sale.check()
+    expect(verdict.violations).toContainEqual({ invariant: 'I4', message: `told hold ${sale.toldHold} is not in Postgres` })
+  })
+
+  it('catches a deadline moved after the buyer was told it', async () => {
+    const sale = await aCleanSale()
+    await db.pool.query(`UPDATE reservations SET expires_at = expires_at + interval '1 minute' WHERE id = $1`, [sale.toldHold])
+
+    const messages = (await sale.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    expect(messages).toEqual([
+      `I4 reservation ${sale.toldHold} had its deadline moved`,
+      expect.stringMatching(new RegExp(`^I4 told hold ${sale.toldHold} expires at`)),
+    ])
+  })
+
+  it('catches a hold confirmed without a payment', async () => {
+    const sale = await aCleanSale()
+    await db.pool.query(`UPDATE reservations SET status = 'confirmed', confirmed_at = clock_timestamp() WHERE id = $1`, [sale.toldHold])
+
+    const verdict = await sale.check()
+    expect(verdict.violations).toEqual([{ invariant: 'I4', message: `reservation ${sale.toldHold} is confirmed without a succeeded payment` }])
+  })
+})

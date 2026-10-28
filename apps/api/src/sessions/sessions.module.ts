@@ -9,8 +9,10 @@ export class SessionsModule {
   static register(keys: SessionKeys): DynamicModule {
     return {
       module: SessionsModule,
+      global: true,
       controllers: [SessionsController],
       providers: [SessionsRepository, { provide: SessionTokens, useValue: new SessionTokens(keys) }],
+      exports: [SessionTokens],
     }
   }
 }
