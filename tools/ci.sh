@@ -4,24 +4,29 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
 
 postgres_image=$(docker compose config --images | grep '^postgres:')
+run="szechuan-ci-$(date +%s)-$$"
 cleanup() {
-  docker rm -f szechuan-ci-postgres > /dev/null 2>&1 || true
-  docker network rm szechuan-ci > /dev/null 2>&1 || true
+  trap '' INT TERM HUP
+  docker rm -f "$run-checks" "$run-postgres" > /dev/null 2>&1 || true
+  docker network rm "$run" > /dev/null 2>&1 || true
+  docker image rm szechuan-api:"$run" szechuan-migrate:"$run" > /dev/null 2>&1 || true
 }
-cleanup
 trap cleanup EXIT
-docker network create szechuan-ci > /dev/null
-docker run -d --rm --name szechuan-ci-postgres --network szechuan-ci --tmpfs /var/lib/postgresql/data \
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+docker network create --label szechuan-ci "$run" > /dev/null
+docker run -d --rm --label szechuan-ci --name "$run-postgres" --network "$run" --tmpfs /var/lib/postgresql/data \
   -e POSTGRES_USER=szechuan -e POSTGRES_PASSWORD=szechuan "$postgres_image" > /dev/null
 tries=0
-until docker exec szechuan-ci-postgres pg_isready -h 127.0.0.1 -U szechuan > /dev/null 2>&1; do
+until docker exec "$run-postgres" pg_isready -h 127.0.0.1 -U szechuan > /dev/null 2>&1; do
   tries=$((tries + 1))
   [ "$tries" -lt 60 ] || { echo 'postgres did not start'; exit 1; }
   sleep 1
 done
 
-git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memory 3g --network szechuan-ci \
-  -e TEST_DATABASE_ADMIN_URL=postgresql://szechuan:szechuan@szechuan-ci-postgres:5432/postgres \
+git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --init --label szechuan-ci --name "$run-checks" --memory 3g --network "$run" \
+  -e TEST_DATABASE_ADMIN_URL="postgresql://szechuan:szechuan@$run-postgres:5432/postgres" \
   node:24.21.0-slim sh -c '
   set -e
   mkdir /work
@@ -29,7 +34,12 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memo
   cd /work
   node tools/check-comments.ts
   corepack enable > /dev/null
-  pnpm install --frozen-lockfile > /tmp/install.log 2>&1 || { tail -40 /tmp/install.log; exit 1; }
+  timeout 600 pnpm install --frozen-lockfile > /tmp/install.log 2>&1 || {
+    status=$?
+    tail -40 /tmp/install.log
+    [ "$status" -ne 124 ] || echo "pnpm install took over 10 minutes"
+    exit 1
+  }
   pnpm format:check
   pnpm typecheck
   pnpm lint
@@ -39,8 +49,9 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --memo
   echo "checks passed on $(node -v), $(uname -sr)"
 '
 
-git -c core.autocrlf=false archive --format=tar HEAD | docker build --quiet --tag szechuan-api:ci --file apps/api/Dockerfile - > /dev/null
-docker image rm szechuan-api:ci > /dev/null
-git -c core.autocrlf=false archive --format=tar HEAD | docker build --quiet --target migrate --tag szechuan-migrate:ci --file apps/api/Dockerfile - > /dev/null
-docker image rm szechuan-migrate:ci > /dev/null
+build() {
+  git -c core.autocrlf=false archive --format=tar HEAD | timeout 900 docker build --quiet --label szechuan-ci "$@" --file apps/api/Dockerfile - > /dev/null
+}
+build --tag szechuan-api:"$run"
+build --target migrate --tag szechuan-migrate:"$run"
 echo "the images build"
