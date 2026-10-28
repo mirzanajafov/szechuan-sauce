@@ -3,3 +3,4 @@ dist/
 *.tsbuildinfo
 .env*
 !.env.example
+packages/db/generated/

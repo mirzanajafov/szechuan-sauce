@@ -1,0 +1,4 @@
+services:
+  api:
+    environment:
+      SESSION_KEYS: dev:ZGV2LW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ==

@@ -1,0 +1,91 @@
+import { execFileSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import pg from 'pg'
+
+const dbDir = join(dirname(fileURLToPath(import.meta.url)), '..')
+const migrations = join(dbDir, 'prisma', 'migrations')
+const prismaCli = join(dirname(createRequire(import.meta.url).resolve('prisma/package.json')), 'build', 'index.js')
+const duplicateDatabase = '42P04'
+
+export const localAdminUrl = 'postgresql://szechuan:szechuan@127.0.0.1:5451/postgres'
+
+function runPrisma(args: string[], env: Record<string, string>): string {
+  return execFileSync(process.execPath, [prismaCli, ...args], { cwd: dbDir, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe' })
+}
+
+export function migrationsDiff(shadowDatabaseUrl: string): string {
+  return runPrisma(['migrate', 'diff', '--from-migrations', 'prisma/migrations', '--to-schema', 'prisma/schema.prisma'], {
+    SHADOW_DATABASE_URL: shadowDatabaseUrl,
+  })
+}
+
+export function migrationsHash(): string {
+  const hash = createHash('sha256')
+  const files = readdirSync(migrations, { recursive: true, encoding: 'utf8' }).map((file) => file.replaceAll('\\', '/'))
+  for (const file of files.sort()) {
+    if (file.endsWith('.sql') || file.endsWith('.toml')) hash.update(file).update(readFileSync(join(migrations, file)))
+  }
+  return hash.digest('hex').slice(0, 16)
+}
+
+export function uniqueDatabaseName(prefix: string): string {
+  return `${prefix}_${randomUUID().replaceAll('-', '')}`
+}
+
+export function databaseUrl(adminUrl: string, name: string): string {
+  const url = new URL(adminUrl)
+  url.pathname = `/${name}`
+  return url.toString()
+}
+
+async function withAdmin<T>(adminUrl: string, work: (admin: pg.Client) => Promise<T>): Promise<T> {
+  const admin = new pg.Client(adminUrl)
+  await admin.connect()
+  try {
+    return await work(admin)
+  } finally {
+    await admin.end()
+  }
+}
+
+async function databaseExists(adminUrl: string, name: string): Promise<boolean> {
+  return withAdmin(adminUrl, async (admin) => (await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1)
+}
+
+export async function createDatabase(adminUrl: string, name: string, template?: string): Promise<void> {
+  const from = template ? ` TEMPLATE ${pg.escapeIdentifier(template)}` : ''
+  await withAdmin(adminUrl, (admin) => admin.query(`CREATE DATABASE ${pg.escapeIdentifier(name)}${from}`))
+}
+
+export async function dropDatabase(adminUrl: string, name: string): Promise<void> {
+  await withAdmin(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(name)} WITH (FORCE)`))
+}
+
+export async function ensureMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<boolean> {
+  if (await databaseExists(adminUrl, name)) return false
+  return buildMigratedDatabase(adminUrl, name, fill)
+}
+
+async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<boolean> {
+  const building = uniqueDatabaseName('szechuan_building')
+  await createDatabase(adminUrl, building)
+  try {
+    const url = databaseUrl(adminUrl, building)
+    runPrisma(['migrate', 'deploy'], { DATABASE_URL: url })
+    if (fill) await fill(url)
+    await withAdmin(adminUrl, (admin) => admin.query(`ALTER DATABASE ${pg.escapeIdentifier(building)} RENAME TO ${pg.escapeIdentifier(name)}`))
+    return true
+  } catch (error) {
+    try {
+      await dropDatabase(adminUrl, building)
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], `building ${name} failed, and its unfinished copy ${building} could not be dropped`, { cause: cleanup })
+    }
+    if (error instanceof pg.DatabaseError && error.code === duplicateDatabase) return false
+    throw error
+  }
+}

@@ -1,11 +1,16 @@
 name: szechuan
 
+x-database-url: &database-url postgresql://szechuan:szechuan@postgres:5432/szechuan
+
 x-app: &app
   build:
     context: .
     dockerfile: apps/api/Dockerfile
   image: szechuan-api
   init: true
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
 
 services:
   postgres:
@@ -35,8 +40,21 @@ services:
       interval: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      target: migrate
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     <<: *app
+    environment:
+      DATABASE_URL: *database-url
     ports:
       - "127.0.0.1:3150:3150"
     healthcheck:
@@ -47,6 +65,9 @@ services:
   worker:
     <<: *app
     command: ["node", "dist/worker.js"]
+    stop_grace_period: 20s
+    environment:
+      DATABASE_URL: *database-url
     ports:
       - "127.0.0.1:3151:3151"
     healthcheck:

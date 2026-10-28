@@ -1,5 +1,15 @@
-import { Module } from '@nestjs/common'
+import { type DynamicModule, Module } from '@nestjs/common'
+import type { WorkerConfig } from './config.ts'
+import { DatabaseModule } from './database/database.module.ts'
+import { DropJobModule } from './drops/drop-job.module.ts'
 import { HealthModule } from './health/health.module.ts'
 
-@Module({ imports: [HealthModule] })
-export class WorkerModule {}
+@Module({})
+export class WorkerModule {
+  static register(config: WorkerConfig): DynamicModule {
+    return {
+      module: WorkerModule,
+      imports: [HealthModule, DatabaseModule.register(config.database), DropJobModule.register(config.dropTickMs)],
+    }
+  }
+}

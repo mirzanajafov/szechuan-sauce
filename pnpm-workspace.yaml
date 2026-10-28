@@ -1,7 +1,13 @@
 packages:
   - "apps/*"
+  - "packages/*"
+  - "tools/*"
 
 catalog:
   "@types/node": ^24.19.2
   typescript: ~6.0.3
   vitest: ^4.1.12
+
+allowBuilds:
+  "@prisma/engines": true
+  prisma: true

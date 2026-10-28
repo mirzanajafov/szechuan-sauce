@@ -1,7 +1,17 @@
-FROM node:24.21.0-slim AS build
+FROM node:24.21.0-slim AS base
 RUN corepack enable
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+
+FROM base AS migrate
+COPY packages/db/package.json packages/db/
+RUN pnpm install --frozen-lockfile --prod --filter @szechuan/db
+COPY packages/db packages/db
+WORKDIR /app/packages/db
+USER node
+CMD ["node_modules/.bin/prisma", "migrate", "deploy"]
+
+FROM base AS build
 COPY apps/api/package.json apps/api/
 RUN pnpm install --frozen-lockfile --filter @szechuan/api
 COPY apps/api apps/api

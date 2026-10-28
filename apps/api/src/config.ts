@@ -1,7 +1,82 @@
-export function readPort(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+export interface SessionKey {
+  id: string
+  secret: Buffer
+}
+
+export type SessionKeys = readonly [SessionKey, ...SessionKey[]]
+
+export const connectionWaitMs = 5000
+export const apiStatementTimeoutMs = 2000
+const workerPoolSize = 8
+const workerStatementTimeoutMs = 10_000
+
+export interface DatabaseConfig {
+  url: string
+  poolSize: number
+  statementTimeoutMs: number
+}
+
+export interface ApiConfig {
+  port: number
+  database: DatabaseConfig
+  sessionKeys: SessionKeys
+}
+
+export interface WorkerConfig {
+  port: number
+  database: DatabaseConfig
+  dropTickMs: number
+}
+
+export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
+  return {
+    port: readPort(env, 'PORT', 3150),
+    database: {
+      url: readRequired(env, 'DATABASE_URL'),
+      poolSize: readInteger(env, 'DATABASE_POOL_SIZE', 20, 1, 1000),
+      statementTimeoutMs: apiStatementTimeoutMs,
+    },
+    sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
+  }
+}
+
+export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
+  return {
+    port: readPort(env, 'WORKER_PORT', 3151),
+    database: { url: readRequired(env, 'DATABASE_URL'), poolSize: workerPoolSize, statementTimeoutMs: workerStatementTimeoutMs },
+    dropTickMs: readInteger(env, 'DROP_TICK_MS', 200, 10, 60_000),
+  }
+}
+
+function readPort(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  return readInteger(env, name, fallback, 1, 65_535)
+}
+
+function readInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
   const raw = env[name]
   if (raw === undefined || raw === '') return fallback
-  const port = Number(raw)
-  if (!/^\d+$/.test(raw) || port < 1 || port > 65_535) throw new Error(`${name} must be a port number between 1 and 65535, got "${raw}"`)
-  return port
+  const value = Number(raw)
+  if (!/^\d+$/.test(raw) || value < min || value > max) throw new Error(`${name} must be an integer between ${String(min)} and ${String(max)}, got "${raw}"`)
+  return value
+}
+
+function readRequired(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name]
+  if (value === undefined || value === '') throw new Error(`${name} is required`)
+  return value
+}
+
+export function parseSessionKeys(value: string): SessionKeys {
+  const keys = value.split(',').map((entry) => {
+    const [id, encoded, ...rest] = entry.split(':')
+    const secret = Buffer.from(encoded ?? '', 'base64')
+    if (!id || !/^[a-z0-9]+$/.test(id) || rest.length > 0 || secret.length < 32 || secret.toString('base64') !== encoded) {
+      throw new Error('SESSION_KEYS must be a comma-separated list of id:secret entries, each secret base64 of at least 32 bytes')
+    }
+    return { id, secret }
+  })
+  if (new Set(keys.map((key) => key.id)).size !== keys.length) throw new Error('SESSION_KEYS must not repeat a key id')
+  const [first, ...others] = keys
+  if (!first) throw new Error('SESSION_KEYS must hold at least one key')
+  return [first, ...others]
 }

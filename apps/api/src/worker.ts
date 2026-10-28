@@ -1,5 +1,6 @@
 import { serve } from './bootstrap.ts'
-import { readPort } from './config.ts'
+import { loadWorkerConfig } from './config.ts'
 import { WorkerModule } from './worker.module.ts'
 
-await serve(WorkerModule, readPort(process.env, 'WORKER_PORT', 3151))
+const config = loadWorkerConfig(process.env)
+await serve(WorkerModule.register(config), config.port)

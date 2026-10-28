@@ -1,0 +1,138 @@
+import { Logger } from '@nestjs/common'
+import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { createApp } from '../src/bootstrap.ts'
+import { DropJob } from '../src/drops/drop-job.ts'
+import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { WorkerModule } from '../src/worker.module.ts'
+import { aDrop, workerConfig } from './support/builders.ts'
+import { createTestDatabase, type TestDatabase } from './support/database.ts'
+import { insertReservation } from './support/fixtures.ts'
+
+let db: TestDatabase
+let worker: NestFastifyApplication
+let job: DropJob
+let drops: DropsRepository
+
+beforeAll(async () => {
+  Logger.overrideLogger(false)
+  db = await createTestDatabase()
+  return () => db.drop()
+})
+
+beforeAll(async () => {
+  worker = await createApp(WorkerModule.register(workerConfig(db.url)))
+  await worker.init()
+  job = worker.get(DropJob)
+  drops = worker.get(DropsRepository)
+  return () => worker.close()
+})
+
+async function statusAfterTick(id: number): Promise<string | undefined> {
+  await job.tick()
+  return (await drops.find(id))?.status
+}
+
+describe('the drop job', () => {
+  it('keeps a drop scheduled before its start and opens its room ahead of it', async () => {
+    const plain = await drops.create(aDrop({ startsAt: new Date(Date.now() + 60_000) }))
+    const roomed = await drops.create(aDrop({ room: true, admissionRate: 100, startsAt: new Date(Date.now() + 60_000) }))
+
+    expect(await statusAfterTick(plain)).toBe('scheduled')
+    expect(await statusAfterTick(roomed)).toBe('open')
+  })
+
+  it('takes a counter drop through selling, sold out, ended and settled', async () => {
+    const id = await drops.create(aDrop({ stock: 1 }))
+    expect(await statusAfterTick(id)).toBe('selling')
+
+    const reservation = await insertReservation(db.pool, { dropId: id })
+    await db.pool.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [id])
+    expect(await statusAfterTick(id)).toBe('sold_out')
+
+    await db.pool.query(`UPDATE reservations SET status = 'confirmed', confirmed_at = now() WHERE id = $1`, [reservation])
+    expect(await statusAfterTick(id)).toBe('ended')
+    expect(await statusAfterTick(id)).toBe('ended')
+
+    await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
+    expect(await statusAfterTick(id)).toBe('settled')
+    expect((await drops.find(id))?.endedAt).toBeInstanceOf(Date)
+  })
+
+  it('reads availability for redis from Postgres, not from a counter, and leaves settling to the reconciler', async () => {
+    const id = await drops.create(aDrop({ stock: 2, approach: 'redis' }))
+    await insertReservation(db.pool, { dropId: id, status: 'confirmed', slot: 1, confirmedAfter: '1 second' })
+    expect(await statusAfterTick(id)).toBe('selling')
+
+    await insertReservation(db.pool, { dropId: id, status: 'confirmed', slot: 2, confirmedAfter: '1 second' })
+    expect(await statusAfterTick(id)).toBe('ended')
+    expect(await statusAfterTick(id)).toBe('ended')
+  })
+
+  it('keeps moving the other drops when one of them fails to move, and then reports the failure', async () => {
+    const failing = await drops.create(aDrop())
+    const healthy = await drops.create(aDrop())
+    const advance = drops.advance.bind(drops)
+    vi.spyOn(drops, 'advance').mockImplementation((id, from, to) => (id === failing ? Promise.reject(new Error('lock timeout')) : advance(id, from, to)))
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+
+    await expect(job.tick()).rejects.toThrow(`could not move drop ${String(failing)} from scheduled to selling (lock timeout)`)
+
+    expect((await drops.find(failing))?.status).toBe('scheduled')
+    expect((await drops.find(healthy))?.status).toBe('selling')
+  })
+
+  it.each(['update', 'redis'])('leaves a %s drop without its stock where it is, rather than ending it as sold out', async (approach) => {
+    const { rows } = await db.pool.query<{ id: string }>(
+      `INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
+       VALUES ('no stock', 5, $1, false, now(), now(), now() + interval '2 minutes', 10) RETURNING id`,
+      [approach],
+    )
+    const id = Number(rows[0]?.id)
+
+    expect(await statusAfterTick(id)).toBe('scheduled')
+  })
+
+  it('logs a failure once while it repeats, again when it changes, and says when moving works again', async () => {
+    const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+    const notes = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+    vi.spyOn(drops, 'lifecycleFacts')
+      .mockRejectedValueOnce(new Error('connection refused'))
+      .mockRejectedValueOnce(new Error('connection refused'))
+      .mockRejectedValueOnce(new Error('too many clients'))
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+
+    for (let tick = 0; tick < 4; tick += 1) await job.step()
+
+    expect(errors).toHaveBeenCalledTimes(2)
+    expect(errors).toHaveBeenNthCalledWith(1, expect.stringContaining('connection refused'))
+    expect(errors).toHaveBeenNthCalledWith(2, expect.stringContaining('too many clients'))
+    expect(notes).toHaveBeenCalledExactlyOnceWith('moving drops along works again')
+  })
+
+  it('does not settle a drop when a hold committed after the facts were read but before the move', async () => {
+    const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
+    expect(await statusAfterTick(id)).toBe('ended')
+    await insertReservation(db.pool, { dropId: id })
+
+    await drops.advance(id, 'ended', 'settled')
+
+    expect((await drops.find(id))?.status).toBe('ended')
+  })
+
+  it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
+    const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 20_000), endsAt: new Date(Date.now() - 8000) }))
+    const reservation = await insertReservation(db.pool, { dropId: id })
+
+    expect(await statusAfterTick(id)).toBe('ended')
+    expect(await statusAfterTick(id)).toBe('ended')
+
+    await db.pool.query(`UPDATE reservations SET status = 'expired', released_at = now() WHERE id = $1`, [reservation])
+    await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
+    expect(await statusAfterTick(id)).toBe('settled')
+  })
+})
