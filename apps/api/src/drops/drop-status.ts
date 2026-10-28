@@ -1,4 +1,6 @@
-export const longestPurchaseMs = 7000
+import { apiStatementTimeoutMs, connectionWaitMs } from '../config.ts'
+
+export const longestPurchaseMs = connectionWaitMs + apiStatementTimeoutMs
 
 export type Approach = 'naive' | 'update' | 'for_update' | 'optimistic' | 'redis' | 'queue'
 
@@ -23,8 +25,8 @@ export function nextStatus(drop: LifecycleFacts): DropStatus {
     case 'ended':
       return drop.hasLiveHolds || drop.approach === 'redis' || drop.now.getTime() < drop.endsAt.getTime() + longestPurchaseMs ? 'ended' : 'settled'
     default:
-      if (drop.now < drop.startsAt) return drop.room && drop.now >= drop.opensAt ? 'open' : 'scheduled'
-      if (drop.now >= drop.endsAt) return 'ended'
+      if (drop.now.getTime() < drop.startsAt.getTime()) return drop.room && drop.now.getTime() >= drop.opensAt.getTime() ? 'open' : 'scheduled'
+      if (drop.now.getTime() >= drop.endsAt.getTime()) return 'ended'
       if (drop.hasAvailable) return 'selling'
       return drop.hasLiveHolds ? 'sold_out' : 'ended'
   }

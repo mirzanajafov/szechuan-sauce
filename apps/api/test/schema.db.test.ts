@@ -68,6 +68,10 @@ describe('the schema', () => {
         definition:
           "CHECK ((((status = 'confirmed'::reservation_status) = (confirmed_at IS NOT NULL)) AND ((confirmed_at IS NULL) OR (confirmed_at < expires_at))))",
       },
+      {
+        name: 'reservations_released_when_ended',
+        definition: "CHECK (((status = ANY (ARRAY['expired'::reservation_status, 'cancelled'::reservation_status])) = (released_at IS NOT NULL)))",
+      },
     ])
   })
 
@@ -154,6 +158,13 @@ describe('the constraints', () => {
     const dropId = await redisDrop()
 
     await expect(insertReservation(db.pool, { dropId, slot: 1, ...fixture })).rejects.toThrow(/reservations_confirmed_before_expiry/)
+  })
+
+  it('refuse a released reservation without its release stamp', async () => {
+    const dropId = await redisDrop()
+    const id = await insertReservation(db.pool, { dropId, slot: 1 })
+
+    await expect(db.pool.query(`UPDATE reservations SET status = 'expired' WHERE id = $1`, [id])).rejects.toThrow(/reservations_released_when_ended/)
   })
 
   it('refuse a negative counter', async () => {

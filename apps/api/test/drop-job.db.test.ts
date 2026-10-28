@@ -84,10 +84,11 @@ describe('the drop job', () => {
     expect((await drops.find(healthy))?.status).toBe('selling')
   })
 
-  it('leaves a counter drop without its counter where it is, rather than ending it as sold out', async () => {
+  it.each(['update', 'redis'])('leaves a %s drop without its stock where it is, rather than ending it as sold out', async (approach) => {
     const { rows } = await db.pool.query<{ id: string }>(
       `INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
-       VALUES ('no counter', 5, 'update', false, now(), now(), now() + interval '2 minutes', 10) RETURNING id`,
+       VALUES ('no stock', 5, $1, false, now(), now(), now() + interval '2 minutes', 10) RETURNING id`,
+      [approach],
     )
     const id = Number(rows[0]?.id)
 

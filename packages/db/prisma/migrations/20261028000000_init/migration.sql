@@ -121,4 +121,6 @@ ALTER TABLE "drops" ADD CONSTRAINT "drops_admission_rate_with_room" CHECK (("roo
 
 ALTER TABLE "drop_stock" ADD CONSTRAINT "drop_stock_available_not_negative" CHECK ("available" >= 0);
 
+ALTER TABLE "reservations" ADD CONSTRAINT "reservations_released_when_ended" CHECK (("status" IN ('expired', 'cancelled')) = ("released_at" IS NOT NULL));
+
 ALTER TABLE "reservations" ADD CONSTRAINT "reservations_confirmed_before_expiry" CHECK (("status" = 'confirmed') = ("confirmed_at" IS NOT NULL) AND ("confirmed_at" IS NULL OR "confirmed_at" < "expires_at"));

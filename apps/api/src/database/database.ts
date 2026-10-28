@@ -1,6 +1,6 @@
 import { Logger, type OnApplicationShutdown } from '@nestjs/common'
 import pg from 'pg'
-import type { DatabaseConfig } from '../config.ts'
+import { connectionWaitMs, type DatabaseConfig } from '../config.ts'
 
 export class Database implements OnApplicationShutdown {
   readonly pool: pg.Pool
@@ -10,7 +10,7 @@ export class Database implements OnApplicationShutdown {
     this.pool = new pg.Pool({
       connectionString: config.url,
       max: config.poolSize,
-      connectionTimeoutMillis: 5000,
+      connectionTimeoutMillis: connectionWaitMs,
       statement_timeout: config.statementTimeoutMs,
     })
     this.pool.on('error', (error) => {

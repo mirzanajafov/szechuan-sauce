@@ -5,6 +5,9 @@ export interface SessionKey {
 
 export type SessionKeys = readonly [SessionKey, ...SessionKey[]]
 
+export const connectionWaitMs = 5000
+export const apiStatementTimeoutMs = 2000
+
 export interface DatabaseConfig {
   url: string
   poolSize: number
@@ -26,7 +29,11 @@ export interface WorkerConfig {
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
   return {
     port: readPort(env, 'PORT', 3150),
-    database: { url: readRequired(env, 'DATABASE_URL'), poolSize: readInteger(env, 'DATABASE_POOL_SIZE', 20, 1, 1000), statementTimeoutMs: 2000 },
+    database: {
+      url: readRequired(env, 'DATABASE_URL'),
+      poolSize: readInteger(env, 'DATABASE_POOL_SIZE', 20, 1, 1000),
+      statementTimeoutMs: apiStatementTimeoutMs,
+    },
     sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
   }
 }
