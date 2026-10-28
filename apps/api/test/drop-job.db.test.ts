@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApp } from '../src/bootstrap.ts'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
@@ -17,15 +17,15 @@ let drops: DropsRepository
 beforeAll(async () => {
   Logger.overrideLogger(false)
   db = await createTestDatabase()
+  return () => db.drop()
+})
+
+beforeAll(async () => {
   worker = await createApp(WorkerModule.register(workerConfig(db.url)))
   await worker.init()
   job = worker.get(DropJob)
   drops = worker.get(DropsRepository)
-})
-
-afterAll(async () => {
-  await worker.close()
-  await db.drop()
+  return () => worker.close()
 })
 
 async function statusAfterTick(id: number): Promise<string | undefined> {
@@ -64,6 +64,21 @@ describe('the drop job', () => {
     await insertReservation(db.pool, { dropId: id, status: 'confirmed', slot: 2, confirmedAfter: '1 second' })
     expect(await statusAfterTick(id)).toBe('ended')
     expect(await statusAfterTick(id)).toBe('ended')
+  })
+
+  it('keeps moving the other drops when one of them fails to move', async () => {
+    const failing = await drops.create(aDrop())
+    const healthy = await drops.create(aDrop())
+    const advance = drops.advance.bind(drops)
+    vi.spyOn(drops, 'advance').mockImplementation((id, from, to) => (id === failing ? Promise.reject(new Error('lock timeout')) : advance(id, from, to)))
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+
+    await job.tick()
+
+    expect((await drops.find(failing))?.status).toBe('scheduled')
+    expect((await drops.find(healthy))?.status).toBe('selling')
   })
 
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {

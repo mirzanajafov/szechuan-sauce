@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { runPrisma } from '../prisma/databases.ts'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { createDatabase, databaseUrl, dropDatabase, runPrisma, uniqueDatabaseName } from '../prisma/databases.ts'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { aDrop } from './support/builders.ts'
-import { createDatabase, createTestDatabase, dropDatabase, type TestDatabase, testDatabaseUrl, uniqueDatabaseName } from './support/database.ts'
+import { adminUrl, createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertAccount, insertReservation } from './support/fixtures.ts'
 
 let db: TestDatabase
@@ -13,27 +13,27 @@ let drops: DropsRepository
 
 beforeAll(async () => {
   db = await createTestDatabase()
-  database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: false })
-  drops = new DropsRepository(database)
+  return () => db.drop()
 })
 
-afterAll(async () => {
-  await database.onApplicationShutdown()
-  await db.drop()
+beforeAll(() => {
+  database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: false })
+  drops = new DropsRepository(database)
+  return () => database.onApplicationShutdown()
 })
 
 describe('the schema', () => {
   it('is exactly what the migrations produce', async () => {
     const shadow = uniqueDatabaseName('szechuan_shadow')
-    await createDatabase(shadow)
+    await createDatabase(adminUrl, shadow)
     try {
       expect(() =>
         runPrisma(['migrate', 'diff', '--from-migrations', 'prisma/migrations', '--to-schema', 'prisma/schema.prisma', '--exit-code'], {
-          SHADOW_DATABASE_URL: testDatabaseUrl(shadow),
+          SHADOW_DATABASE_URL: databaseUrl(adminUrl, shadow),
         }),
       ).not.toThrow()
     } finally {
-      await dropDatabase(shadow)
+      await dropDatabase(adminUrl, shadow)
     }
   })
 

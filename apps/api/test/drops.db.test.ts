@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
@@ -14,14 +14,14 @@ let drops: DropsRepository
 beforeAll(async () => {
   Logger.overrideLogger(false)
   db = await createTestDatabase()
+  return () => db.drop()
+})
+
+beforeAll(async () => {
   app = await createApp(AppModule.register(apiConfig(db.url)))
   await app.init()
   drops = app.get(DropsRepository)
-})
-
-afterAll(async () => {
-  await app.close()
-  await db.drop()
+  return () => app.close()
 })
 
 describe('creating a drop', () => {

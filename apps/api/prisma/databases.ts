@@ -9,6 +9,7 @@ import pg from 'pg'
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 const migrations = join(apiDir, 'prisma', 'migrations')
 const prismaCli = join(dirname(createRequire(import.meta.url).resolve('prisma/package.json')), 'build', 'index.js')
+const duplicateDatabase = '42P04'
 
 export function runPrisma(args: string[], env: Record<string, string>): string {
   return execFileSync(process.execPath, [prismaCli, ...args], { cwd: apiDir, env: { ...process.env, ...env }, encoding: 'utf8', stdio: 'pipe' })
@@ -17,9 +18,13 @@ export function runPrisma(args: string[], env: Record<string, string>): string {
 export function migrationsHash(): string {
   const hash = createHash('sha256')
   for (const file of readdirSync(migrations, { recursive: true, encoding: 'utf8' }).sort()) {
-    if (file.endsWith('.sql') || file.endsWith('.toml')) hash.update(file).update(readFileSync(join(migrations, file)))
+    if (file.endsWith('.sql') || file.endsWith('.toml')) hash.update(file.replaceAll('\\', '/')).update(readFileSync(join(migrations, file)))
   }
   return hash.digest('hex').slice(0, 16)
+}
+
+export function uniqueDatabaseName(prefix: string): string {
+  return `${prefix}_${randomUUID().replaceAll('-', '')}`
 }
 
 export function databaseUrl(adminUrl: string, name: string): string {
@@ -42,16 +47,25 @@ export async function databaseExists(adminUrl: string, name: string): Promise<bo
   return withAdmin(adminUrl, async (admin) => (await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1)
 }
 
+export async function createDatabase(adminUrl: string, name: string, template?: string): Promise<void> {
+  await withAdmin(adminUrl, (admin) => admin.query(template ? `CREATE DATABASE ${name} TEMPLATE ${template}` : `CREATE DATABASE ${name}`))
+}
+
+export async function dropDatabase(adminUrl: string, name: string): Promise<void> {
+  await withAdmin(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`))
+}
+
 export async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<void> {
-  const building = `${name}_${randomUUID().slice(0, 8)}`
-  await withAdmin(adminUrl, (admin) => admin.query(`CREATE DATABASE ${building}`))
+  const building = uniqueDatabaseName('szechuan_building')
+  await createDatabase(adminUrl, building)
   try {
     const url = databaseUrl(adminUrl, building)
     runPrisma(['migrate', 'deploy'], { DATABASE_URL: url })
     if (fill) await fill(url)
     await withAdmin(adminUrl, (admin) => admin.query(`ALTER DATABASE ${building} RENAME TO ${name}`))
   } catch (error) {
-    await withAdmin(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${building} WITH (FORCE)`))
+    await dropDatabase(adminUrl, building)
+    if (error instanceof pg.DatabaseError && error.code === duplicateDatabase) return
     throw error
   }
 }

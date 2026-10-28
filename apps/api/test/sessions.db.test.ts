@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
@@ -13,13 +13,13 @@ let app: NestFastifyApplication
 beforeAll(async () => {
   Logger.overrideLogger(false)
   db = await createTestDatabase()
-  app = await createApp(AppModule.register(apiConfig(db.url)))
-  await app.init()
+  return () => db.drop()
 })
 
-afterAll(async () => {
-  await app.close()
-  await db.drop()
+beforeAll(async () => {
+  app = await createApp(AppModule.register(apiConfig(db.url)))
+  await app.init()
+  return () => app.close()
 })
 
 describe('creating a session', () => {

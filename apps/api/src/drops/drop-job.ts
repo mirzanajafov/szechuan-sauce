@@ -19,7 +19,7 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
     this.timer = setInterval(() => {
       this.running ??= this.tick()
         .catch((error: unknown) => {
-          this.logger.error(`moving drops along failed: ${error instanceof Error ? error.message : String(error)}`)
+          this.logger.error(`reading the drops to move along failed: ${describe(error)}`)
         })
         .finally(() => {
           this.running = undefined
@@ -35,7 +35,16 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
   async tick(): Promise<void> {
     for (const drop of await this.drops.lifecycleFacts()) {
       const status = nextStatus(drop)
-      if (status !== drop.status) await this.drops.advance(drop.id, drop.status, status)
+      if (status === drop.status) continue
+      try {
+        await this.drops.advance(drop.id, drop.status, status)
+      } catch (error) {
+        this.logger.error(`moving drop ${String(drop.id)} from ${drop.status} to ${status} failed: ${describe(error)}`)
+      }
     }
   }
+}
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
