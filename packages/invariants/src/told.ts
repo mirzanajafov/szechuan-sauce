@@ -1,0 +1,54 @@
+import type { Reservation, Violation } from './model.ts'
+
+export interface ToldHold {
+  accountId: string
+  idempotencyKey: string
+  reservationId: string
+  expiresAt: Date
+}
+
+export interface Told {
+  holds: readonly ToldHold[]
+  orders: readonly string[]
+}
+
+export interface ToldCheck {
+  violations: Violation[]
+  unknownOutcomes: number
+}
+
+export function checkTold(told: Told, reservations: readonly Reservation[]): ToldCheck {
+  const violations: Violation[] = []
+  const byId = new Map(reservations.map((reservation) => [reservation.id, reservation]))
+
+  const namedByKey = new Map<string, string>()
+  for (const hold of told.holds) {
+    const key = `${hold.accountId} ${hold.idempotencyKey}`
+    const named = namedByKey.get(key)
+    if (named !== undefined && named !== hold.reservationId) {
+      violations.push({
+        invariant: 'I3',
+        message: `key ${hold.idempotencyKey} of account ${hold.accountId} named reservations ${named} and ${hold.reservationId}`,
+      })
+    }
+    namedByKey.set(key, hold.reservationId)
+
+    const reservation = byId.get(hold.reservationId)
+    if (!reservation) violations.push({ invariant: 'I4', message: `told hold ${hold.reservationId} is not in Postgres` })
+    else if (reservation.expiresAt.getTime() !== hold.expiresAt.getTime()) {
+      violations.push({
+        invariant: 'I4',
+        message: `told hold ${hold.reservationId} expires at ${hold.expiresAt.toISOString()}, Postgres says ${reservation.expiresAt.toISOString()}`,
+      })
+    }
+  }
+
+  for (const order of told.orders) {
+    const status = byId.get(order)?.status
+    if (status !== 'confirmed') violations.push({ invariant: 'I4', message: `told order ${order} is ${status ?? 'not in Postgres'}` })
+  }
+
+  const toldIds = new Set(told.holds.map((hold) => hold.reservationId))
+  const unknownOutcomes = reservations.filter((reservation) => !toldIds.has(reservation.id)).length
+  return { violations, unknownOutcomes }
+}

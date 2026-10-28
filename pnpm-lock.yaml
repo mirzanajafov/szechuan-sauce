@@ -69,6 +69,9 @@ importers:
       '@szechuan/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@szechuan/invariants':
+        specifier: workspace:*
+        version: link:../../packages/invariants
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
@@ -100,6 +103,25 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
+
+  packages/invariants:
+    dependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@24.19.2)(vite@8.3.5(@types/node@24.19.2)(jiti@2.7.0))
 
   tools/lab:
     dependencies:

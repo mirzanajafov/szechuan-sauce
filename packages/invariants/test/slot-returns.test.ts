@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+import type { SlotChange } from '../src/replay.ts'
+import { checkSlotReturns, type SlotSample } from '../src/slot-returns.ts'
+
+const stock = 2
+const t0 = Date.UTC(2026, 9, 28, 12)
+
+function samples(seconds: number, state: (at: number) => { free: number[]; pending?: [number, number][] }): SlotSample[] {
+  return Array.from({ length: seconds * 10 + 1 }, (_, index) => {
+    const at = t0 + index * 100
+    const { free, pending = [] } = state(at)
+    return { at, free: new Set(free), pending: new Map(pending) }
+  })
+}
+
+const change = (slot: number, seconds: number, live: boolean): SlotChange => ({ slot, at: new Date(t0 + seconds * 1000), live })
+
+describe('slots coming back to the set', () => {
+  it('passes a release whose slot is back by the next sample', () => {
+    const result = checkSlotReturns(
+      stock,
+      samples(3, (at) => ({ free: at < t0 + 1050 ? [2] : [1, 2] })),
+      [change(1, 0, true), change(1, 1, false)],
+      false,
+    )
+
+    expect(result.violations).toEqual([])
+  })
+
+  it('catches a release whose slot is still out two samples later, the way a release without its SADD looks', () => {
+    const result = checkSlotReturns(
+      stock,
+      samples(3, (at) => ({ free: at < t0 + 1250 ? [2] : [1, 2] })),
+      [change(1, 0, true), change(1, 1, false)],
+      false,
+    )
+
+    expect(result.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
+  })
+
+  it('passes a pop that the API gave back after waiting 5 s for a connection, which two samples would have failed', () => {
+    const popped = t0 + 500
+    const result = checkSlotReturns(
+      stock,
+      samples(7, (at) => (at >= popped && at < popped + 5000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
+      [],
+      false,
+    )
+
+    expect(result.violations).toEqual([])
+    expect(result.longestOutMs).toBe(5000)
+  })
+
+  it('catches a pop that is not given back within the longest a purchase may take', () => {
+    const popped = t0 + 500
+    const result = checkSlotReturns(
+      stock,
+      samples(10, (at) => (at >= popped && at < popped + 8000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
+      [],
+      false,
+    )
+
+    expect(result.violations.map((violation) => violation.message)).toEqual(['slot 1 was popped and not given back for 8.0 s, longer than a purchase may take'])
+  })
+
+  it('ignores a pop whose insert committed, however long the insert took', () => {
+    const popped = t0 + 500
+    const result = checkSlotReturns(
+      stock,
+      samples(8, (at) => (at < popped ? { free: [1, 2] } : at < t0 + 6500 ? { free: [2], pending: [[1, popped]] } : { free: [2] })),
+      [change(1, 6.5, true)],
+      false,
+    )
+
+    expect(result.violations).toEqual([])
+  })
+
+  it('catches a slot that leaves the set with no release and no claim, unless faults were injected', () => {
+    const state = (at: number) => ({ free: at >= t0 + 1000 && at < t0 + 2000 ? [2] : [1, 2] })
+
+    expect(checkSlotReturns(stock, samples(3, state), [], false).violations.map((violation) => violation.message)).toEqual([
+      'slot 1 left the set with no release and no claim in a run without faults',
+    ])
+    expect(checkSlotReturns(stock, samples(3, state), [], true).violations).toEqual([])
+  })
+
+  it('holds every run, faults or not, to the reconciler bound', () => {
+    const result = checkSlotReturns(
+      stock,
+      samples(15, (at) => ({ free: at < t0 + 13_500 ? [2] : [1, 2] })),
+      [change(1, 0, true), change(1, 0.5, false)],
+      true,
+    )
+
+    expect(result.violations.map((violation) => violation.message)).toEqual(["slot 1 was out of the set for 13.0 s, longer than the reconciler's bound"])
+  })
+})

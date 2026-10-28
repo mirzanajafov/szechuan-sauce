@@ -1,0 +1,95 @@
+import { longestPurchaseMs, type Violation } from './model.ts'
+import type { SlotChange } from './replay.ts'
+
+export interface SlotSample {
+  at: number
+  free: ReadonlySet<number>
+  pending: ReadonlyMap<number, number>
+}
+
+export interface SlotReturns {
+  violations: Violation[]
+  longestOutMs: number
+}
+
+export const anyRunBoundMs = 12_000
+
+type OutKind = 'release' | 'pop' | 'unexplained'
+
+interface OutInterval {
+  kind: OutKind
+  startedAt: number
+  samplesOut: number
+}
+
+interface SlotTrack {
+  changes: { at: number; live: boolean }[]
+  next: number
+  live: boolean
+  releasedAt: number | null
+  out: OutInterval | undefined
+}
+
+export function checkSlotReturns(stock: number, samples: readonly SlotSample[], changes: readonly SlotChange[], faults: boolean): SlotReturns {
+  const tracks = new Map<number, SlotTrack>()
+  for (let slot = 1; slot <= stock; slot += 1) tracks.set(slot, { changes: [], next: 0, live: false, releasedAt: null, out: undefined })
+  for (const change of [...changes].sort((a, b) => a.at.getTime() - b.at.getTime())) {
+    tracks.get(change.slot)?.changes.push({ at: change.at.getTime(), live: change.live })
+  }
+
+  const violations: Violation[] = []
+  let longestOutMs = 0
+  const close = (slot: number, out: OutInterval, endedAt: number) => {
+    const duration = endedAt - out.startedAt
+    longestOutMs = Math.max(longestOutMs, duration)
+    const problem = boundBroken(out, duration, faults)
+    if (problem) violations.push({ invariant: 'I2', message: `slot ${String(slot)} ${problem}` })
+  }
+
+  for (const sample of [...samples].sort((a, b) => a.at - b.at)) {
+    for (const [slot, track] of tracks) {
+      advance(track, sample.at)
+      const claimedAt = sample.pending.get(slot)
+      if (sample.free.has(slot) || track.live) {
+        if (track.out && !(track.out.kind === 'pop' && track.live)) close(slot, track.out, sample.at)
+        track.out = undefined
+        if (sample.free.has(slot)) track.releasedAt = null
+        continue
+      }
+      if (track.out?.kind === 'release' && claimedAt !== undefined) {
+        close(slot, track.out, sample.at)
+        track.out = undefined
+      }
+      track.out ??= startOut(track, claimedAt, sample.at)
+      track.out.samplesOut += 1
+    }
+  }
+
+  const last = samples.reduce((latest, sample) => Math.max(latest, sample.at), -Infinity)
+  for (const [slot, track] of tracks) if (track.out) close(slot, track.out, last)
+  return { violations, longestOutMs }
+}
+
+function advance(track: SlotTrack, until: number): void {
+  for (let change = track.changes[track.next]; change && change.at <= until; change = track.changes[track.next]) {
+    track.live = change.live
+    if (!change.live) track.releasedAt = change.at
+    track.next += 1
+  }
+}
+
+function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
+  if (claimedAt !== undefined) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
+  if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, samplesOut: 0 }
+  return { kind: 'unexplained', startedAt: seenAt, samplesOut: 0 }
+}
+
+function boundBroken(out: OutInterval, duration: number, faults: boolean): string | undefined {
+  const seconds = (duration / 1000).toFixed(1)
+  if (duration > anyRunBoundMs) return `was out of the set for ${seconds} s, longer than the reconciler's bound`
+  if (faults) return undefined
+  if (out.kind === 'release' && out.samplesOut > 1) return `was still out of the set two samples after its release`
+  if (out.kind === 'pop' && duration > longestPurchaseMs) return `was popped and not given back for ${seconds} s, longer than a purchase may take`
+  if (out.kind === 'unexplained') return `left the set with no release and no claim in a run without faults`
+  return undefined
+}

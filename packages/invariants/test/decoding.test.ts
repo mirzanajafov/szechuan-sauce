@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest'
+import { decodeTransactions, parseTimestamp } from '../src/decoding.ts'
+
+const stream = [
+  'BEGIN 901',
+  "table public.reservations: INSERT: id[uuid]:'6f1c' drop_id[bigint]:7 idempotency_key[text]:'it''s a key' slot[integer]:null expires_at[timestamp with time zone]:'2026-10-28 12:00:10.123456+00'",
+  'table public.drop_stock: UPDATE: drop_id[bigint]:7 available[integer]:999 version[bigint]:0',
+  'COMMIT 901 (at 2026-10-28 12:00:00.5+00)',
+  'BEGIN 902',
+  "table public.reservations: UPDATE: old-key: id[uuid]:'6f1c' new-tuple: id[uuid]:'6f1d' status[reservation_status]:'expired'",
+  "table public.payments: DELETE: id[uuid]:'aa'",
+  'COMMIT 902 (at 2026-10-28 12:00:01+00)',
+]
+
+describe('decoding the change stream', () => {
+  it('reads transactions in commit order with their commit times and every column', () => {
+    const [first, second] = decodeTransactions(stream)
+
+    expect(first?.xid).toBe('901')
+    expect(first?.committedAt).toEqual(new Date('2026-10-28T12:00:00.500Z'))
+    expect(Object.fromEntries(first?.changes[0]?.columns ?? [])).toEqual({
+      id: '6f1c',
+      drop_id: '7',
+      idempotency_key: "it's a key",
+      slot: null,
+      expires_at: '2026-10-28 12:00:10.123456+00',
+    })
+    expect(first?.changes[1]).toMatchObject({ table: 'drop_stock', kind: 'UPDATE' })
+    expect(second?.changes.map((change) => [change.table, change.kind])).toEqual([
+      ['reservations', 'UPDATE'],
+      ['payments', 'DELETE'],
+    ])
+    expect(second?.changes[0]?.columns.get('id')).toBe('6f1d')
+  })
+
+  it('refuses a stream that is cut in the middle of a transaction', () => {
+    expect(() => decodeTransactions(stream.slice(0, 3))).toThrow('transaction 901 never committed')
+  })
+
+  it.each([
+    ['2026-10-28 12:00:10.123456+00', '2026-10-28T12:00:10.123Z'],
+    ['2026-10-28 14:00:10+02', '2026-10-28T12:00:10.000Z'],
+    ['2026-10-28 06:30:10.5-05:30', '2026-10-28T12:00:10.500Z'],
+  ])('reads the timestamp %s', (text, iso) => {
+    expect(parseTimestamp(text).toISOString()).toBe(iso)
+  })
+})
