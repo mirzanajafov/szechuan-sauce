@@ -84,6 +84,18 @@ describe('slots coming back to the set', () => {
     expect(checkSlotReturns(stock, samples(3, state), [], true).violations).toEqual([])
   })
 
+  it('treats a claim left pending from before a release as stale, not as a pop that started back then', () => {
+    const popped = t0 + 100
+    const result = checkSlotReturns(
+      stock,
+      samples(3, (at) => (at < t0 + 1050 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
+      [change(1, 0.2, true), change(1, 1, false)],
+      false,
+    )
+
+    expect(result.violations).toEqual([])
+  })
+
   it('holds every run, faults or not, to the reconciler bound', () => {
     const result = checkSlotReturns(
       stock,

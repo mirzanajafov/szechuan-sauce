@@ -131,7 +131,42 @@ describe('replaying the stream in commit order', () => {
       committed(2, { table: 'reservations', kind: 'DELETE', columns: new Map([['id', 'a']]) }),
     ])
 
-    expect(result.violations.map((violation) => violation.message)).toEqual(['reservation a was deleted', expect.stringMatching(/^available 1 and taken 0/)])
+    expect(result.violations.map((violation) => violation.message)).toEqual([
+      'reservation a was deleted',
+      expect.stringMatching(/^the counter moved 1 out of step/),
+    ])
+  })
+
+  it('reports the counter coming back into step too, here because a release forgot its unit after an earlier lost update', () => {
+    const result = replay(aDrop({ stock: 5 }), [
+      committed(1, counter(4), inserted(aReservation('a'))),
+      committed(2, counter(4), inserted(aReservation('b'))),
+      committed(11, counter(4), updated(aReservation('a', { status: 'expired', releasedAt: at(11) }))),
+    ])
+
+    expect(invariantsOf(result)).toEqual(['I2', 'I2'])
+  })
+
+  it('catches a deadline moved, even when the confirm then lands before the new one', () => {
+    const result = replay(aDrop(), [
+      committed(1, counter(1), inserted(aReservation('a'))),
+      committed(11, updated(aReservation('a', { status: 'confirmed', confirmedAt: at(11), expiresAt: at(12) }))),
+    ])
+
+    expect(result.violations.map((violation) => violation.message)).toEqual([
+      'reservation a had its deadline moved',
+      'reservation a went from held to confirmed at or after its deadline',
+    ])
+  })
+
+  it('reports a hold committed after a drop that ended early, by sell-out, had ended', () => {
+    const result = replay(aDrop({ stock: 5, endedAt: at(30) }), [committed(38, counter(4), inserted(aReservation('a')))])
+
+    expect(invariantsOf(result)).toEqual(['schedule'])
+  })
+
+  it('catches a truncated reservations table', () => {
+    expect(invariantsOf(replay(aDrop(), [committed(1, { table: 'reservations', kind: 'TRUNCATE', columns: new Map() })]))).toEqual(['stream'])
   })
 
   it('reports holds committed before the start or after the end', () => {

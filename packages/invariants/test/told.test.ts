@@ -20,7 +20,7 @@ describe('what buyers were told against Postgres', () => {
   it('catches one key naming two reservations', () => {
     const result = checkTold({ holds: [hold('a'), hold('b', { accountId: 'account-a', idempotencyKey: 'key-a' })], orders: [] }, [
       aReservation('a'),
-      aReservation('b'),
+      aReservation('b', { accountId: 'account-a', idempotencyKey: 'key-a' }),
     ])
 
     expect(result.violations.map((violation) => violation.invariant)).toEqual(['I3'])
@@ -34,6 +34,11 @@ describe('what buyers were told against Postgres', () => {
       'told hold a expires at 2026-10-28T12:00:12.000Z, Postgres says 2026-10-28T12:00:10.000Z',
     ],
     ['an order that expired in Postgres', { holds: [hold('a')], orders: ['a'] }, 'told order a is expired'],
+    [
+      "another account's hold",
+      { holds: [hold('a', { accountId: 'account-b' })], orders: [] },
+      'told hold a belongs to account account-a with key key-a in Postgres',
+    ],
   ])('catches %s', (_, told, message) => {
     const result = checkTold(told, [aReservation('a', { status: 'expired', releasedAt: at(11) })])
 

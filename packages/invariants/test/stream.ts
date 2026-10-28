@@ -8,7 +8,7 @@ export function at(seconds: number): Date {
 }
 
 export function aDrop(overrides: Partial<DropFacts> = {}): DropFacts {
-  return { id: 7, stock: 2, approach: 'update', startsAt: start, endsAt: at(120), ...overrides }
+  return { id: 7, stock: 2, approach: 'update', startsAt: start, endsAt: at(120), endedAt: null, ...overrides }
 }
 
 export function aReservation(id: string, overrides: Partial<Reservation> = {}): Reservation {

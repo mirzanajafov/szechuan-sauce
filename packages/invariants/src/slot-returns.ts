@@ -56,7 +56,7 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
         if (sample.free.has(slot)) track.releasedAt = null
         continue
       }
-      if (track.out?.kind === 'release' && claimedAt !== undefined) {
+      if (track.out?.kind === 'release' && claimedAt !== undefined && claimedAt > track.out.startedAt) {
         close(slot, track.out, sample.at)
         track.out = undefined
       }
@@ -79,7 +79,7 @@ function advance(track: SlotTrack, until: number): void {
 }
 
 function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
-  if (claimedAt !== undefined) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
+  if (claimedAt !== undefined && (track.releasedAt === null || claimedAt > track.releasedAt)) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
   if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, samplesOut: 0 }
   return { kind: 'unexplained', startedAt: seenAt, samplesOut: 0 }
 }

@@ -35,7 +35,12 @@ export function checkTold(told: Told, reservations: readonly Reservation[]): Tol
 
     const reservation = byId.get(hold.reservationId)
     if (!reservation) violations.push({ invariant: 'I4', message: `told hold ${hold.reservationId} is not in Postgres` })
-    else if (reservation.expiresAt.getTime() !== hold.expiresAt.getTime()) {
+    else if (reservation.accountId !== hold.accountId || reservation.idempotencyKey !== hold.idempotencyKey) {
+      violations.push({
+        invariant: 'I4',
+        message: `told hold ${hold.reservationId} belongs to account ${reservation.accountId} with key ${reservation.idempotencyKey} in Postgres`,
+      })
+    } else if (reservation.expiresAt.getTime() !== hold.expiresAt.getTime()) {
       violations.push({
         invariant: 'I4',
         message: `told hold ${hold.reservationId} expires at ${hold.expiresAt.toISOString()}, Postgres says ${reservation.expiresAt.toISOString()}`,

@@ -17,6 +17,7 @@ export interface DropFacts {
   approach: Approach
   startsAt: Date
   endsAt: Date
+  endedAt: Date | null
 }
 
 export interface Reservation {

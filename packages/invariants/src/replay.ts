@@ -51,6 +51,10 @@ class Replayer {
   apply(transaction: Transaction): void {
     let touched = false
     for (const change of transaction.changes) {
+      if (change.kind === 'TRUNCATE' && (change.table === 'drop_stock' || change.table === 'reservations')) {
+        this.violate('stream', `${change.table} was truncated`)
+        continue
+      }
       if (change.table === 'drop_stock' && this.ours(change)) {
         touched = true
         this.applyStock(change)
@@ -74,10 +78,10 @@ class Replayer {
     }
     this.maxTaken = Math.max(this.maxTaken, this.taken)
     const gap = this.drop.approach === 'redis' ? 0 : stock - this.available - this.taken
-    if (gap !== 0 && gap !== this.lastGap) {
+    if (gap !== this.lastGap) {
       this.violate(
         'I2',
-        `available ${String(this.available)} and taken ${String(this.taken)} don't add up to ${String(stock)} after transaction ${transaction.xid}`,
+        `the counter moved ${String(gap - this.lastGap)} out of step with the holds in transaction ${transaction.xid}: available ${String(this.available)}, taken ${String(this.taken)}, stock ${String(stock)}`,
       )
     }
     this.lastGap = gap
@@ -118,8 +122,9 @@ class Replayer {
 
   private checkSchedule(id: string, committedAt: Date): void {
     if (committedAt < this.drop.startsAt) this.violate('schedule', `reservation ${id} committed before the start`)
-    if (committedAt.getTime() > this.drop.endsAt.getTime() + longestPurchaseMs) {
-      this.violate('schedule', `reservation ${id} committed after the end plus the longest a purchase may take`)
+    const end = Math.min(this.drop.endsAt.getTime(), this.drop.endedAt?.getTime() ?? Infinity)
+    if (committedAt.getTime() > end + longestPurchaseMs) {
+      this.violate('schedule', `reservation ${id} committed after the drop ended, plus the longest a purchase may take`)
     }
   }
 
@@ -135,9 +140,11 @@ class Replayer {
       if (!unchanged) this.violate('I4', `${moved} and was written again after it had ended`)
       return
     }
-    if (next.status === 'expired' && (next.releasedAt === null || next.releasedAt < next.expiresAt)) this.violate('I4', `${moved} before its deadline`)
-    if (next.status === 'confirmed' && (next.confirmedAt === null || next.confirmedAt >= next.expiresAt))
+    if (next.expiresAt !== previous.expiresAt) this.violate('I4', `reservation ${next.id} had its deadline moved`)
+    if (next.status === 'expired' && (next.releasedAt === null || next.releasedAt < previous.expiresAt)) this.violate('I4', `${moved} before its deadline`)
+    if (next.status === 'confirmed' && (next.confirmedAt === null || next.confirmedAt >= previous.expiresAt)) {
       this.violate('I4', `${moved} at or after its deadline`)
+    }
   }
 
   private enterLive(reservation: StreamReservation, at: Date): void {

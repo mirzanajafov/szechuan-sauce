@@ -47,6 +47,17 @@ describe('decoding the change stream', () => {
     })
   })
 
+  it('reads a truncate and passes over logical messages instead of failing the whole check', () => {
+    const [transaction] = decodeTransactions([
+      'BEGIN 8',
+      'message: transactional: 1 prefix: lab, sz: 2 content:hi',
+      'table public.payments: TRUNCATE: (no-flags)',
+      'COMMIT 8 (at 2026-10-28 12:00:00+00)',
+    ])
+
+    expect(transaction?.changes).toEqual([{ table: 'payments', kind: 'TRUNCATE', columns: new Map() }])
+  })
+
   it('refuses a stream that is cut in the middle of a transaction', () => {
     expect(() => decodeTransactions(stream.slice(0, 3))).toThrow('transaction 901 never committed')
   })

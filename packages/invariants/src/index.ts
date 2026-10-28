@@ -1,4 +1,4 @@
-export { checkRun, createChangeSlot, type RunToCheck, type Verdict } from './check-run.ts'
+export { checkRun, createChangeSlot, dropChangeSlot, type RunToCheck, type Verdict } from './check-run.ts'
 export { type ColumnValue, decodeTransactions, parseMicros, parseTimestamp, type RowChange, type Transaction } from './decoding.ts'
 export { checkEndState, type EndState, type FinalState, type Payment } from './end-state.ts'
 export { type Contender, earlierLoserShare, pairInversionRate } from './fairness.ts'
