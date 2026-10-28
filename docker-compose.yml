@@ -1,0 +1,59 @@
+name: szechuan
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  image: szechuan-api
+  init: true
+
+services:
+  postgres:
+    image: postgres:17.10-alpine
+    environment:
+      POSTGRES_USER: szechuan
+      POSTGRES_PASSWORD: szechuan
+      POSTGRES_DB: szechuan
+    ports:
+      - "127.0.0.1:5451:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "szechuan", "-d", "szechuan"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:8.10.2-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      - "127.0.0.1:6391:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:3150:3150"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3150/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      retries: 10
+
+  worker:
+    <<: *app
+    command: ["node", "dist/worker.js"]
+    ports:
+      - "127.0.0.1:3151:3151"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3151/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  redisdata:
