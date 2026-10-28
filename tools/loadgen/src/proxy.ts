@@ -31,7 +31,7 @@ interface Instance {
   waiting: (() => void)[]
 }
 
-const refusedCodes = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT'])
+const cannotConnect = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
 
 export class ProxyLayer {
   private readonly instances: Instance[]
@@ -44,23 +44,18 @@ export class ProxyLayer {
   }
 
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {
-    const first = this.pick()
-    const delivery = await this.sendTo(first, exchange, deadline, onLate)
-    if (delivery !== 'refused') return delivery
-    const other = this.instances.find((instance) => instance !== first)
-    const retried = other ? await this.sendTo(other, exchange, deadline, onLate) : 'refused'
-    return retried === 'refused' ? { kind: 'failed', leftQueueAt: now(), endedAt: now() } : retried
+    const first = this.turn
+    this.turn = (this.turn + 1) % this.instances.length
+    for (let tried = 0; tried < this.instances.length; tried += 1) {
+      const instance = this.instances[(first + tried) % this.instances.length]
+      const delivery = instance && (await this.sendTo(instance, exchange, deadline, onLate))
+      if (delivery && delivery !== 'refused') return delivery
+    }
+    return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
   }
 
   async close(): Promise<void> {
     await Promise.all(this.instances.map((instance) => instance.pool.close()))
-  }
-
-  private pick(): Instance {
-    const instance = this.instances[this.turn % this.instances.length]
-    if (!instance) throw new Error('the proxy layer has no instances')
-    this.turn += 1
-    return instance
   }
 
   private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'refused'> {
@@ -94,7 +89,7 @@ export class ProxyLayer {
       return { kind: 'answered', status: response.statusCode, body: parseBody(text), leftQueueAt, endedAt: now() }
     } catch (error) {
       const code = error instanceof Error && 'code' in error ? error.code : undefined
-      if (typeof code === 'string' && refusedCodes.has(code)) return 'refused'
+      if (typeof code === 'string' && cannotConnect.has(code)) return 'refused'
       return { kind: 'failed', leftQueueAt, endedAt: now() }
     }
   }

@@ -22,16 +22,16 @@ async function probe(recorder: Recorder, durationMs: number): Promise<void> {
 }
 
 await probe(new Recorder(proxy), 2000)
+process.stderr.write('recording\n')
 const recorder = new Recorder(proxy)
 await probe(recorder, Number(duration))
 await proxy.close()
 
-const answered = recorder.records.filter((record) => record.delivery === 'answered')
 process.stdout.write(
   JSON.stringify({
-    latency: summarize(answered.map(latencyFromSchedule)),
+    latency: summarize(recorder.records.map(latencyFromSchedule)),
     scheduleLag: summarize(recorder.records.map((record) => record.sentAt - record.scheduledAt)),
-    unanswered: recorder.records.length - answered.length,
-    records: answered.map((record) => [record.scheduledAt, record.endedAt]),
+    unanswered: recorder.records.filter((record) => record.delivery !== 'answered').length,
+    records: recorder.records.map((record) => [record.scheduledAt, record.endedAt]),
   }),
 )

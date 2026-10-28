@@ -56,11 +56,19 @@ describe('the proxy layer', () => {
     expect(late).toMatchObject({ kind: 'answered', status: 200, body: { ok: true } })
   })
 
-  it('tries the other instance only when a connection cannot be opened', async () => {
-    const closed = await startServer(() => undefined)
-    await closed.close()
+  it.each([
+    [
+      'refuses connections',
+      async () => {
+        const closed = await startServer(() => undefined)
+        await closed.close()
+        return closed.origin
+      },
+    ],
+    ['has left the network, so its name no longer resolves', () => Promise.resolve('http://gone.invalid:3150')],
+  ])('tries the next instance when one %s', async (_, unreachable) => {
     const open = await slowServer(0)
-    const proxy = new ProxyLayer([closed.origin, open.origin], 4)
+    const proxy = new ProxyLayer([await unreachable(), open.origin], 4)
     onTestFinished(() => proxy.close())
 
     const delivery = await proxy.send(probe, now() + 5000, ignoreLate)

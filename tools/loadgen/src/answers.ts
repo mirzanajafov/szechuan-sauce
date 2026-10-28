@@ -1,6 +1,16 @@
-import type { PayAnswer, PurchaseAnswer, ReservationView } from '@szechuan/contracts'
+import type { PayAnswer, PurchaseAnswer, ReservationStatus, ReservationView } from '@szechuan/contracts'
 
 type Fields = Record<string, unknown>
+
+const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }
+
+function isStatus(value: unknown): value is ReservationStatus {
+  return typeof value === 'string' && Object.hasOwn(statuses, value)
+}
+
+function isTime(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
 
 function fields(body: unknown): Fields | undefined {
   return typeof body === 'object' && body !== null ? Object.fromEntries(Object.entries(body)) : undefined
@@ -10,9 +20,8 @@ function reservation(value: unknown): ReservationView | undefined {
   const view = fields(value)
   if (!view) return undefined
   const { id, status, idempotencyKey, expiresAt, confirmedAt } = view
-  if (typeof id !== 'string' || typeof idempotencyKey !== 'string' || typeof expiresAt !== 'string') return undefined
-  if (status !== 'held' && status !== 'confirmed' && status !== 'expired' && status !== 'cancelled') return undefined
-  if (confirmedAt !== null && typeof confirmedAt !== 'string') return undefined
+  if (typeof id !== 'string' || typeof idempotencyKey !== 'string' || !isTime(expiresAt) || !isStatus(status)) return undefined
+  if (confirmedAt !== null && !isTime(confirmedAt)) return undefined
   return { id, status, idempotencyKey, expiresAt, confirmedAt }
 }
 
@@ -28,7 +37,11 @@ export function purchaseAnswer(body: unknown): PurchaseAnswer | undefined {
     case 'sold_out':
       return typeof answer.final === 'boolean' ? { outcome: 'sold_out', final: answer.final } : undefined
     case 'not_started':
-      return typeof answer.startsAt === 'string' ? { outcome: 'not_started', startsAt: answer.startsAt } : undefined
+      return isTime(answer.startsAt) ? { outcome: 'not_started', startsAt: answer.startsAt } : undefined
+    case 'queued':
+      return typeof answer.requestId === 'string' ? { outcome: 'queued', requestId: answer.requestId } : undefined
+    case 'not_admitted':
+      return { outcome: 'not_admitted' }
     case 'busy':
     case 'rate_limited':
       return typeof answer.retryAfterMs === 'number' ? { outcome: answer.outcome, retryAfterMs: answer.retryAfterMs } : undefined

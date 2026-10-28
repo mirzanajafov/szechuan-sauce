@@ -60,7 +60,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
         case 'already_reserved':
           return answer.reservation
         case 'not_started':
-          at = Date.parse(answer.startsAt) + random.lognormal(250, 0.5)
+          at = Math.max(Date.parse(answer.startsAt), now()) + random.lognormal(250, 0.5)
           break
         case 'sold_out':
           soldOutSince ??= now()
