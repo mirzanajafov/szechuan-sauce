@@ -82,8 +82,7 @@ try {
     docker([...lab, 'run', '--rm', '-T', '-e', `URL=http://api:3150${path}`, 'k6', 'run', '--quiet', '-'], constantRateScript(rate, warmUpMs, durationMs)),
   )
   const ours = parseRateRun(docker(probe(path)))
-  const k6Median = k6.medianMs
-  const medianGap = Math.abs(ours.medianMs - k6Median) / k6Median
+  const medianGap = Math.abs(ours.medianMs - k6.medianMs) / k6.medianMs
 
   const stall = await stalledRun()
   const caught = stall.records.filter(([scheduledAt, endedAt]) => endedAt - scheduledAt > 200)
@@ -99,7 +98,7 @@ try {
         constantRate: {
           path,
           rate,
-          k6MedianMs: k6Median,
+          k6MedianMs: k6.medianMs,
           oursMedianMs: ours.medianMs,
           gap: medianGap,
           ourFailures: ours.failures,

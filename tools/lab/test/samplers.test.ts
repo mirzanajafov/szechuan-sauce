@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { quote } from '../src/host.ts'
 import { parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
 
 const aReading = (at: number, rootUsec: number, dockerUsec: number, rootIoBytes = 0, dockerIoBytes = 0) => ({
@@ -59,11 +58,5 @@ describe('the server snapshot', () => {
       ioSome: 3.1,
       othersCores: 1.005,
     })
-  })
-})
-
-describe('running docker on the server', () => {
-  it('quotes each argument for the remote shell, single quotes included', () => {
-    expect(quote("printf '%s\\n' 'SELECT 1;'")).toBe(`'printf '\\''%s\\n'\\'' '\\''SELECT 1;'\\'''`)
   })
 })

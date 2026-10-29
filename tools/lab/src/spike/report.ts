@@ -1,23 +1,12 @@
-import type { VmSample, WindowsSample } from '../samplers.ts'
-import type { GeneratorStep, Timed } from './measures.ts'
+import type { ServerSnapshot, VmSample, WindowsSample } from '../samplers.ts'
+import type { Environment, LaptopEnvironment } from './environment.ts'
+import type { Floors, GeneratorStep, ReferenceCell, Repetition, Timed } from './measures.ts'
 
-export const spreadLimit = 0.1
-export const lagLimitMs = 20
+const spreadLimit = 0.1
+const lagLimitMs = 20
+const driftEdge = 3
 
-export interface Quiet {
-  samples: number
-  processorPerformanceMean: number
-  processorPerformanceMin: number
-  outsideVmMeanPercent: number
-  outsideVmMaxPercent: number
-  othersCoresMean: number
-  othersCoresMax: number
-  othersIoMBpsMax: number
-  cpuSomeMax: number
-  ioSomeMax: number
-}
-
-export interface Capacity {
+interface Capacity {
   vcpus: number
   rate: number
   passed: number
@@ -26,11 +15,32 @@ export interface Capacity {
   dispatchP50Ms: number
 }
 
-export function mean(values: readonly number[]): number {
+export interface LaptopRecord {
+  environment: LaptopEnvironment
+  settings: Readonly<Record<string, unknown>>
+  idleBefore: Timed
+  busiestAtIdle: unknown
+  calibration: number
+  rate: number
+  repetitions: readonly Repetition[]
+  idleAfter: Timed
+}
+
+export interface ServerRecord {
+  environment: Environment
+  settings: Readonly<Record<string, unknown>>
+  floors: Floors
+  calibration: number
+  rate: number
+  cells: readonly ReferenceCell[]
+  snapshots: readonly ServerSnapshot[]
+}
+
+function mean(values: readonly number[]): number {
   return values.reduce((total, value) => total + value, 0) / values.length
 }
 
-export function median(values: readonly number[]): number {
+function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = sorted.length / 2
   return Number.isInteger(middle) ? ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2 : (sorted[Math.floor(middle)] ?? 0)
@@ -40,19 +50,20 @@ export function spread(values: readonly number[]): number {
   return (Math.max(...values) - Math.min(...values)) / median(values)
 }
 
-export function firstToLast(values: readonly number[], edge = 3): number | null {
-  if (values.length < 2 * edge) return null
-  return mean(values.slice(-edge)) / mean(values.slice(0, edge)) - 1
+export function firstToLast(values: readonly number[]): number | null {
+  if (values.length < 2 * driftEdge) return null
+  return mean(values.slice(-driftEdge)) / mean(values.slice(0, driftEdge)) - 1
 }
 
-export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], { startedAt, endedAt }: Timed): Quiet {
+export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], { startedAt, endedAt }: Timed) {
   const inside = <T extends { at: number }>(samples: readonly T[]) => samples.filter((sample) => sample.at >= startedAt && sample.at <= endedAt)
   const windowsInside = inside(windows)
   const vmInside = inside(vm)
   if (windowsInside.length === 0 || vmInside.length === 0)
     throw new Error(`a sampler recorded nothing from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}`)
   return {
-    samples: Math.max(windowsInside.length, vmInside.length),
+    windowsSamples: windowsInside.length,
+    vmSamples: vmInside.length,
     processorPerformanceMean: mean(windowsInside.map((sample) => sample.processorPerformance)),
     processorPerformanceMin: Math.min(...windowsInside.map((sample) => sample.processorPerformance)),
     outsideVmMeanPercent: mean(windowsInside.map((sample) => sample.outsideVmPercent)),
@@ -89,7 +100,99 @@ export function sustained(capacity: readonly Capacity[]): { vcpus: number; rate:
   })
 }
 
-export function decide(throughputSpread: number, openLoopP50Spread: number, turboOff: boolean): 'laptop' | 'turbo_off' | 'stop_and_report' {
+export function turboOff(environment: Pick<LaptopEnvironment, 'maxProcessorState' | 'maxProcessorStateClass1'>): boolean {
+  return [environment.maxProcessorState, environment.maxProcessorStateClass1].every((limit) => limit !== null && limit < 100)
+}
+
+export function decide(throughputSpread: number, openLoopP50Spread: number, turboIsOff: boolean): 'laptop' | 'turbo_off' | 'stop_and_report' {
   if (throughputSpread < spreadLimit && openLoopP50Spread < spreadLimit) return 'laptop'
-  return turboOff ? 'stop_and_report' : 'turbo_off'
+  return turboIsOff ? 'stop_and_report' : 'turbo_off'
+}
+
+function floorsOf(floors: Floors) {
+  return {
+    fsyncUsecsPerOp: floors.fsync.usecsPerOp,
+    selectOne: { p50Ms: floors.selectOne.p50Ms, p99Ms: floors.selectOne.p99Ms },
+    emptyEndpoint: { p50Ms: floors.emptyEndpoint.p50Ms, p99Ms: floors.emptyEndpoint.p99Ms },
+    redis: { pingRoundTripMs: floors.redis.pingRoundTripMs, emptyLuaRoundTripMs: floors.redis.emptyLuaRoundTripMs },
+  }
+}
+
+function floorSpread(values: readonly number[]) {
+  return { median: median(values), spread: spread(values) }
+}
+
+function decidingNumbers(cells: readonly ReferenceCell[]) {
+  const throughputs = cells.map((cell) => cell.throughput)
+  const p50s = cells.map((cell) => cell.openLoop.p50Ms)
+  const p99s = cells.map((cell) => cell.openLoop.p99Ms)
+  return {
+    throughput: { median: median(throughputs), spread: spread(throughputs), firstToLast: firstToLast(throughputs) },
+    openLoopP50Ms: { median: median(p50s), spread: spread(p50s), firstToLast: firstToLast(p50s) },
+    openLoopP99Ms: { median: median(p99s), spread: spread(p99s) },
+  }
+}
+
+export function laptopSummary(record: LaptopRecord, windows: readonly WindowsSample[], others: readonly VmSample[]) {
+  const { environment, settings, idleBefore, busiestAtIdle, calibration, rate, repetitions, idleAfter } = record
+  const quiet = (window: Timed) => quietDuring(windows, others, window)
+  const pinned = decidingNumbers(repetitions.map((each) => each.reference.pinned))
+  const unpinned = decidingNumbers(repetitions.map((each) => each.reference.unpinned))
+  const performance = repetitions.map(
+    (each) =>
+      quiet({
+        startedAt: Math.min(each.reference.pinned.startedAt, each.reference.unpinned.startedAt),
+        endedAt: Math.max(each.reference.pinned.endedAt, each.reference.unpinned.endedAt),
+      }).processorPerformanceMean,
+  )
+  const capacity = generatorCapacity(repetitions.map((each) => each.generator))
+  const turboIsOff = turboOff(environment)
+  const placed = (cell: ReferenceCell) => ({ throughput: cell.throughput, openLoop: cell.openLoop, quiet: quiet(cell) })
+  return {
+    experiment: 'spike',
+    environment,
+    settings: { ...settings, calibrationThroughput: calibration, openLoopRate: rate },
+    idle: { before: quiet(idleBefore), after: quiet(idleAfter), busiestWindowsProcessesBefore: busiestAtIdle },
+    repetitions: repetitions.map((each, index) => ({
+      order: each.order,
+      ...floorsOf(each),
+      reference: { pinned: placed(each.reference.pinned), unpinned: placed(each.reference.unpinned) },
+      processorPerformanceMeanDuringCells: performance[index],
+      generator: each.generator,
+    })),
+    reference: { pinned, unpinned },
+    floors: {
+      fsyncUsecsPerOp: floorSpread(repetitions.map((each) => each.fsync.usecsPerOp)),
+      selectOneP50Ms: floorSpread(repetitions.map((each) => each.selectOne.p50Ms)),
+      emptyEndpointP50Ms: floorSpread(repetitions.map((each) => each.emptyEndpoint.p50Ms)),
+      redisPingRoundTripMs: floorSpread(repetitions.map((each) => each.redis.pingRoundTripMs)),
+      redisEmptyLuaRoundTripMs: floorSpread(repetitions.map((each) => each.redis.emptyLuaRoundTripMs)),
+    },
+    thermal: { processorPerformanceMeanFirstToLast: firstToLast(performance), processorPerformanceMeanLowest: Math.min(...performance) },
+    generator: { lagLimitMs, steps: capacity, sustained: sustained(capacity) },
+    decision: {
+      spreadLimit,
+      decidedOn: 'pinned',
+      turboOff: turboIsOff,
+      outcome: decide(pinned.throughput.spread, pinned.openLoopP50Ms.spread, turboIsOff),
+    },
+  }
+}
+
+export function serverSummary({ environment, settings, floors, calibration, rate, cells, snapshots }: ServerRecord) {
+  return {
+    experiment: 'spike',
+    environment,
+    settings: { ...settings, calibrationThroughput: calibration, openLoopRate: rate },
+    floors: floorsOf(floors),
+    repetitions: cells.map((cell) => ({ throughput: cell.throughput, openLoop: cell.openLoop })),
+    reference: decidingNumbers(cells),
+    busy: {
+      snapshots,
+      othersCoresMedian: median(snapshots.map((snapshot) => snapshot.othersCores)),
+      loadAverageMedian: median(snapshots.map((snapshot) => snapshot.loadAverage)),
+      cpuSomeMedian: median(snapshots.map((snapshot) => snapshot.cpuSome)),
+      ioSomeMedian: median(snapshots.map((snapshot) => snapshot.ioSome)),
+    },
+  }
 }

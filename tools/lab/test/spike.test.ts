@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseFsync, parseLatencyLog, parseRedisBenchmark, parseThroughput } from '../src/spike/measures.ts'
-import { decide, firstToLast, generatorCapacity, quietDuring, spread, sustained } from '../src/spike/report.ts'
+import { parseFsync, parseLatencyLog, parseRedisRoundTrip, parseThroughput } from '../src/spike/measures.ts'
+import { decide, firstToLast, generatorCapacity, quietDuring, spread, sustained, turboOff } from '../src/spike/report.ts'
 
 const fsyncOutput = `2 seconds per test
 O_DIRECT supported on this platform for open_datasync and open_sync.
@@ -34,20 +34,20 @@ describe('reading the spike tools', () => {
     expect(parseLatencyLog(`${log}\n`)).toEqual({ count: 3, p50Ms: 2, p99Ms: 2.1 })
   })
 
-  it('takes the median from the redis-benchmark CSV', () => {
+  it('takes the mean round trip of one redis-benchmark client from its rate, because its percentiles are histogram buckets', () => {
     const csv = [
       '"test","rps","avg_latency_ms","min_latency_ms","p50_latency_ms","p95_latency_ms","p99_latency_ms","max_latency_ms"',
       '"EVAL return 1 0","22727.27","0.041","0.024","0.039","0.063","0.095","0.311"',
     ].join('\n')
 
-    expect(parseRedisBenchmark(csv)).toBe(0.039)
+    expect(parseRedisRoundTrip(csv)).toBeCloseTo(0.044)
   })
 
   it('refuses output that holds no result instead of reporting zero', () => {
     expect(() => parseFsync('')).toThrow()
     expect(() => parseThroughput('connection refused')).toThrow()
     expect(() => parseLatencyLog('SELECT 1;\n')).toThrow()
-    expect(() => parseRedisBenchmark('"test","rps"\n"PING","1"')).toThrow()
+    expect(() => parseRedisRoundTrip('"test","p50_latency_ms"\n"PING","0.047"')).toThrow()
   })
 })
 
@@ -68,6 +68,12 @@ describe('the spike report', () => {
     expect(decide(0.04, 0.09, false)).toBe('laptop')
     expect(decide(0.04, 0.12, false)).toBe('turbo_off')
     expect(decide(0.11, 0.02, true)).toBe('stop_and_report')
+  })
+
+  it('counts turbo as off only when both core classes are held below 100%', () => {
+    expect(turboOff({ maxProcessorState: 99, maxProcessorStateClass1: 99 })).toBe(true)
+    expect(turboOff({ maxProcessorState: 99, maxProcessorStateClass1: 100 })).toBe(false)
+    expect(turboOff({ maxProcessorState: 99, maxProcessorStateClass1: null })).toBe(false)
   })
 
   it('counts a generator rate as sustained only when every repetition kept p99 lag under 20 ms without a failure', () => {
@@ -101,7 +107,8 @@ describe('the spike report', () => {
     const quiet = quietDuring(windows, vm, { startedAt: 15, endedAt: 30 })
 
     expect(quiet).toMatchObject({
-      samples: 2,
+      windowsSamples: 2,
+      vmSamples: 2,
       processorPerformanceMean: 75,
       processorPerformanceMin: 60,
       outsideVmMaxPercent: 3,

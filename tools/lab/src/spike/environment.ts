@@ -1,0 +1,69 @@
+import { availableParallelism } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { type Host, run } from '../host.ts'
+
+export const repo = fileURLToPath(new URL('../../../..', import.meta.url))
+
+const powerModes: Record<string, string> = {
+  'ded574b5-45a0-4f42-8737-46345c09c238': 'best performance',
+  '00000000-0000-0000-0000-000000000000': 'balanced',
+  '961cc777-2547-4f9d-8174-7d86181b8a7a': 'best power efficiency',
+}
+
+export interface Environment {
+  commit: string
+  docker: Record<string, string>
+}
+
+export interface WindowsEnvironment {
+  cpu: unknown
+  logicalProcessors: number
+  pluggedIn: unknown
+  powerMode: string
+  maxProcessorState: number
+  maxProcessorStateClass1: number | null
+}
+
+export type LaptopEnvironment = Environment & WindowsEnvironment
+
+export async function committedCode(): Promise<string> {
+  const changed = await run('git', ['-C', repo, 'status', '--porcelain', '--', '.', ':(exclude)bench'])
+  if (changed.trim() !== '') throw new Error(`the spike records the commit it measured, so commit these first:\n${changed}`)
+  return (await run('git', ['-C', repo, 'rev-parse', 'HEAD'])).trim()
+}
+
+export async function dockerEnvironment(host: Host, used: readonly string[]): Promise<Record<string, string>> {
+  const info = await host.docker(['info', '--format', '{{.NCPU}}|{{.MemTotal}}|{{.KernelVersion}}|{{.ServerVersion}}|{{.OperatingSystem}}'])
+  const [cpus = '', memoryBytes = '', kernel = '', version = '', system = ''] = info.trim().split('|')
+  const ids = (await host.docker(['image', 'inspect', '--format', '{{.Id}}', ...used])).trim().split('\n')
+  return { cpus, memoryBytes, kernel, version, system, ...Object.fromEntries(used.map((image, index) => [image, ids[index] ?? ''])) }
+}
+
+async function processorStateLimit(setting: string): Promise<number> {
+  const query = await run('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting])
+  const match = /Current AC Power Setting Index: 0x([0-9a-f]+)/i.exec(query)
+  if (!match?.[1]) throw new Error(`powercfg printed no AC value for ${setting}: ${query}`)
+  return Number.parseInt(match[1], 16)
+}
+
+export async function windowsEnvironment(): Promise<WindowsEnvironment> {
+  const script =
+    "[pscustomobject]@{ cpu = (Get-CimInstance Win32_Processor).Name; pluggedIn = (Get-CimInstance -Namespace root\\wmi -ClassName BatteryStatus).PowerOnline; overlay = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes').ActiveOverlayAcPowerScheme } | ConvertTo-Json -Compress"
+  const parsed: unknown = JSON.parse(await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]))
+  const facts = typeof parsed === 'object' && parsed !== null ? Object.fromEntries(Object.entries(parsed)) : {}
+  const overlay = typeof facts.overlay === 'string' ? facts.overlay : ''
+  return {
+    cpu: facts.cpu,
+    logicalProcessors: availableParallelism(),
+    pluggedIn: facts.pluggedIn,
+    powerMode: powerModes[overlay] ?? overlay,
+    maxProcessorState: await processorStateLimit('PROCTHROTTLEMAX'),
+    maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1').catch(() => null),
+  }
+}
+
+export async function busiestWindowsProcesses(): Promise<unknown> {
+  const processors = String(availableParallelism())
+  const script = `ConvertTo-Json -Compress -InputObject @((Get-Counter '\\Process(*)\\% Processor Time' -SampleInterval 10 -MaxSamples 1).CounterSamples | Where-Object { $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue / ${processors} -gt 1 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`
+  return JSON.parse((await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim() || '[]')
+}

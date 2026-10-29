@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { summarize } from '@szechuan/loadgen'
-import { type Host, succeeds } from '../host.ts'
+import type { Host } from '../host.ts'
 import { constantRateScript, parseK6Run } from '../k6.ts'
 import { parseRateRun } from '../rate-run.ts'
 
@@ -42,8 +42,8 @@ export interface Latency {
 }
 
 export interface Redis {
-  pingP50Ms: number
-  emptyLuaP50Ms: number
+  pingRoundTripMs: number
+  emptyLuaRoundTripMs: number
 }
 
 export interface ReferenceCell extends Timed {
@@ -59,6 +59,21 @@ export interface GeneratorStep {
   failures: number
 }
 
+export type Placement = 'pinned' | 'unpinned'
+
+export interface Floors {
+  fsync: Fsync & Timed
+  selectOne: Latency & Timed
+  emptyEndpoint: Latency & Timed
+  redis: Redis & Timed
+}
+
+export interface Repetition extends Floors {
+  order: readonly [Placement, Placement]
+  reference: Record<Placement, ReferenceCell>
+  generator: GeneratorStep[]
+}
+
 export async function timed<T>(measure: () => Promise<T>): Promise<T & Timed> {
   const startedAt = Date.now()
   const measured = await measure()
@@ -71,11 +86,15 @@ function sql(host: Host, ...statements: string[]): Promise<string> {
 
 async function until(what: string, ready: () => Promise<unknown>): Promise<void> {
   const deadline = Date.now() + 60_000
-  while (Date.now() < deadline) {
-    if (await succeeds(ready)) return
+  for (;;) {
+    try {
+      await ready()
+      return
+    } catch (error) {
+      if (Date.now() > deadline) throw new Error(`${what} did not become ready in a minute`, { cause: error })
+    }
     await sleep(250)
   }
-  throw new Error(`${what} did not become ready in a minute`)
 }
 
 export async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
@@ -167,13 +186,13 @@ export function parseLatencyLog(log: string): Latency & { count: number } {
   return { count, p50Ms: p50 / 1000, p99Ms: p99 / 1000 }
 }
 
-export function parseRedisBenchmark(csv: string): number {
+export function parseRedisRoundTrip(csv: string): number {
   const [header = '', ...rows] = csv.trim().split('\n')
   const fields = (row: string) => [...row.matchAll(/"([^"]*)"/g)].map((match) => match[1] ?? '')
-  const column = fields(header).indexOf('p50_latency_ms')
-  const p50 = Number.parseFloat(fields(rows.at(-1) ?? '')[column] ?? '')
-  if (column < 0 || Number.isNaN(p50)) throw new Error(`redis-benchmark printed no p50: ${csv}`)
-  return p50
+  const column = fields(header).indexOf('rps')
+  const perSecond = Number.parseFloat(fields(rows.at(-1) ?? '')[column] ?? '')
+  if (column < 0 || !(perSecond > 0)) throw new Error(`redis-benchmark printed no rate: ${csv}`)
+  return 1000 / perSecond
 }
 
 export async function fsyncFloor(host: Host, secondsPerTest: number): Promise<Fsync> {
@@ -193,9 +212,9 @@ export async function emptyEndpointFloor(host: Host, cpus?: string): Promise<Lat
 }
 
 export async function redisFloors(host: Host, cpus?: string): Promise<Redis> {
-  const benchmark = async (command: string[]) =>
-    parseRedisBenchmark(await client(host, cpus, images.redis, ['redis-benchmark', '-h', redis, '-c', '1', '-n', '20000', '--csv', ...command]))
-  return { pingP50Ms: await benchmark(['PING']), emptyLuaP50Ms: await benchmark(['EVAL', 'return 1', '0']) }
+  const roundTrip = async (command: string[]) =>
+    parseRedisRoundTrip(await client(host, cpus, images.redis, ['redis-benchmark', '-h', redis, '-c', '1', '-n', '20000', '--csv', ...command]))
+  return { pingRoundTripMs: await roundTrip(['PING']), emptyLuaRoundTripMs: await roundTrip(['EVAL', 'return 1', '0']) }
 }
 
 async function freshCell(host: Host): Promise<void> {
