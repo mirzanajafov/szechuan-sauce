@@ -10,9 +10,9 @@
       "postgres:17.10-alpine": "sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193",
       "redis:8.10.2-alpine": "sha256:9f8d2d789b9a1d1e3f283f979aa9cbf393373806472e1ccd460e2f9c869b833b",
       "grafana/k6:1.8.2": "sha256:00fdcebafbc86cb0137d429529b1caa401a02e09025f02fc74866fa6e2b004d8",
-      "szechuan-spike-api": "sha256:3074f9dcb236898bca0071ab2f98d8facff57782b89cb620afe85ecc33b10542"
+      "szechuan-spike-api": "sha256:7e3cb76b0634fcfe0ab22e9e29c3f88b6042409faa066e6244b3d795d8482587"
     },
-    "commit": "0cc24dea8d95130e6050e56dee335d16342555b8"
+    "commit": "9479dd0558849c2c44f9c7037149d1f7cf72f2a9"
   },
   "settings": {
     "postgres": {
@@ -34,18 +34,18 @@
       "probeMs": 8000
     },
     "endpointRate": 1000,
-    "calibrationThroughput": 152.587917,
-    "openLoopRate": 76
+    "calibrationThroughput": 260.769976,
+    "openLoopRate": 130
   },
   "floors": {
-    "fsyncUsecsPerOp": 3585,
+    "fsyncUsecsPerOp": 1251,
     "selectOne": {
-      "p50Ms": 0.055,
-      "p99Ms": 1.671
+      "p50Ms": 0.054,
+      "p99Ms": 1.37
     },
     "emptyEndpoint": {
-      "p50Ms": 13.82345,
-      "p99Ms": 407.79347668000077
+      "p50Ms": 4.053972,
+      "p99Ms": 76.70035853999859
     },
     "redis": {
       "pingP50Ms": 0.047,
@@ -54,90 +54,90 @@
   },
   "repetitions": [
     {
-      "throughput": 166.599148,
+      "throughput": 281.588706,
       "openLoop": {
-        "rate": 76,
-        "count": 2241,
-        "p50Ms": 31.475,
-        "p99Ms": 2810.277
+        "rate": 130,
+        "count": 3816,
+        "p50Ms": 165.074,
+        "p99Ms": 1368.248
       }
     },
     {
-      "throughput": 302.967382,
+      "throughput": 198.588626,
       "openLoop": {
-        "rate": 76,
-        "count": 2188,
-        "p50Ms": 19.683,
-        "p99Ms": 633.536
+        "rate": 130,
+        "count": 3996,
+        "p50Ms": 64.16,
+        "p99Ms": 1369.516
       }
     },
     {
-      "throughput": 195.135727,
+      "throughput": 255.244338,
       "openLoop": {
-        "rate": 76,
-        "count": 2237,
-        "p50Ms": 53.486,
-        "p99Ms": 1541.948
+        "rate": 130,
+        "count": 3836,
+        "p50Ms": 55.609,
+        "p99Ms": 4380.644
       }
     }
   ],
   "reference": {
     "throughput": {
-      "median": 195.135727,
-      "spread": 0.6988378606855523,
-      "firstToLast": 0
+      "median": 255.244338,
+      "spread": 0.32517892718153063,
+      "firstToLast": null
     },
     "openLoopP50Ms": {
-      "median": 31.475,
-      "spread": 1.0739634630659252,
-      "firstToLast": 0
+      "median": 64.16,
+      "spread": 1.7061253117206985,
+      "firstToLast": null
     },
     "openLoopP99Ms": {
-      "median": 1541.948,
-      "spread": 1.4116824951295373
+      "median": 1369.516,
+      "spread": 2.19960628426393
     }
   },
   "busy": {
     "snapshots": [
       {
-        "at": 1793288667052,
-        "loadAverage": 9.89,
-        "cpuSome": 65.21,
-        "ioSome": 14.23,
-        "othersCores": 2.2223000000000006
+        "at": 1793289914898,
+        "loadAverage": 9.32,
+        "cpuSome": 60.05,
+        "ioSome": 7.05,
+        "othersCores": 3.9266
       },
       {
-        "at": 1793288795779,
-        "loadAverage": 13.34,
-        "cpuSome": 68.58,
-        "ioSome": 11.67,
-        "othersCores": 2.6508999999999996
+        "at": 1793290042979,
+        "loadAverage": 13.07,
+        "cpuSome": 58.79,
+        "ioSome": 11.33,
+        "othersCores": 2.1176000000000004
       },
       {
-        "at": 1793288917702,
-        "loadAverage": 14.07,
-        "cpuSome": 64.62,
-        "ioSome": 13.35,
-        "othersCores": 3.860699999999998
+        "at": 1793290167420,
+        "loadAverage": 13.3,
+        "cpuSome": 65.65,
+        "ioSome": 17.03,
+        "othersCores": 1.962999999999999
       },
       {
-        "at": 1793289000152,
-        "loadAverage": 10.13,
-        "cpuSome": 58.72,
-        "ioSome": 12.47,
-        "othersCores": 3.4850999999999988
+        "at": 1793290272175,
+        "loadAverage": 11.28,
+        "cpuSome": 53.4,
+        "ioSome": 15.37,
+        "othersCores": 5.254499999999999
       },
       {
-        "at": 1793289090851,
-        "loadAverage": 11.66,
-        "cpuSome": 64.73,
-        "ioSome": 17.1,
-        "othersCores": 4.2567
+        "at": 1793290358077,
+        "loadAverage": 14.96,
+        "cpuSome": 56.31,
+        "ioSome": 11.47,
+        "othersCores": 2.5632
       }
     ],
-    "othersCoresMedian": 3.4850999999999988,
-    "loadAverageMedian": 11.66,
-    "cpuSomeMedian": 64.73,
-    "ioSomeMedian": 13.35
+    "othersCoresMedian": 2.5632,
+    "loadAverageMedian": 13.07,
+    "cpuSomeMedian": 58.79,
+    "ioSomeMedian": 11.47
   }
 }
