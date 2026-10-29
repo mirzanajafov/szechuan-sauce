@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { longestGap, parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
 
-const aReading = (at: number, rootUsec: number, dockerUsec: number, rootIoBytes = 0, dockerIoBytes = 0) => ({
+const aReading = (at: number, uptimeSeconds: number, rootUsec: number, dockerUsec: number, rootIoBytes = 0, dockerIoBytes = 0) => ({
   at,
+  uptimeSeconds,
   rootUsec,
   dockerUsec,
   rootIoBytes,
@@ -35,14 +36,20 @@ describe('watching a sampler', () => {
 
 describe('the sampler of the cgroups outside the lab', () => {
   it('reads one line of the VM script', () => {
-    expect(parseVmReading('1000 600 5000 3000 0.50 1.50 ', 7)).toEqual(aReading(7, 1000, 600, 5000, 3000))
-    expect(parseVmReading('1000 600', 7)).toBeUndefined()
+    expect(parseVmReading('12.34 1000 600 5000 3000 0.50 1.50 ', 7)).toEqual(aReading(7, 12.34, 1000, 600, 5000, 3000))
+    expect(parseVmReading('12.34 1000 600', 7)).toBeUndefined()
   })
 
   it('counts as others whatever the VM used beyond Docker containers between two readings', () => {
-    const readings = [aReading(0, 10_000_000, 4_000_000, 0, 0), aReading(5000, 13_000_000, 6_500_000, 9_000_000, 4_000_000)]
+    const readings = [aReading(0, 100, 10_000_000, 4_000_000, 0, 0), aReading(5000, 105, 13_000_000, 6_500_000, 9_000_000, 4_000_000)]
 
     expect(vmSamples(readings)).toEqual([{ at: 5000, othersCores: 0.1, othersIoMBps: 1, cpuSome: 0.5, ioSome: 1.5 }])
+  })
+
+  it("times each interval by the VM's own clock, so readings that reach the host together still give their real rate", () => {
+    const readings = [aReading(5000, 100, 10_000_000, 4_000_000), aReading(5000, 105, 13_000_000, 6_500_000)]
+
+    expect(vmSamples(readings)[0]?.othersCores).toBeCloseTo(0.1)
   })
 })
 

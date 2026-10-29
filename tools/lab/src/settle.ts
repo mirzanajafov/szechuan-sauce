@@ -8,8 +8,13 @@ export async function allSucceeded(steps: readonly Promise<unknown>[]): Promise<
 }
 
 export async function cleaningUp<T>(body: () => Promise<T>, cleanups: readonly (() => Promise<unknown>)[]): Promise<T> {
-  const [outcome] = await Promise.allSettled([body()])
-  const failures: unknown[] = outcome.status === 'rejected' ? [outcome.reason] : []
+  const failures: unknown[] = []
+  let outcome: { value: T } | undefined
+  try {
+    outcome = { value: await body() }
+  } catch (error) {
+    failures.push(error)
+  }
   for (const cleanup of cleanups) {
     try {
       await cleanup()
@@ -17,6 +22,6 @@ export async function cleaningUp<T>(body: () => Promise<T>, cleanups: readonly (
       failures.push(error)
     }
   }
-  if (outcome.status === 'fulfilled' && failures.length === 0) return outcome.value
+  if (outcome && failures.length === 0) return outcome.value
   throw combined(failures)
 }

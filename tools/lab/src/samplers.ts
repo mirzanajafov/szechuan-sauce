@@ -18,6 +18,7 @@ export interface WindowsSample {
 
 export interface VmReading {
   at: number
+  uptimeSeconds: number
   rootUsec: number
   dockerUsec: number
   rootIoBytes: number
@@ -113,6 +114,7 @@ export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSam
 const ioBytes = `awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[rw]bytes=/) { split($i, kv, "="); total += kv[2] } } END { printf "%.0f ", total }'`
 
 const vmScript = (intervalSeconds: number) => `while :; do
+awk '{ printf "%s ", $1 }' /proc/uptime
 awk '/^usage_usec/ { printf "%s ", $2 }' /cg/cpu.stat /cg/docker/cpu.stat
 ${ioBytes} /cg/io.stat
 ${ioBytes} /cg/docker/io.stat
@@ -123,16 +125,16 @@ done`
 
 export function parseVmReading(line: string, at: number): VmReading | undefined {
   const values = line.trim().split(/\s+/).map(Number)
-  if (values.length !== 6 || values.some(Number.isNaN)) return undefined
-  const [rootUsec = 0, dockerUsec = 0, rootIoBytes = 0, dockerIoBytes = 0, cpuSome = 0, ioSome = 0] = values
-  return { at, rootUsec, dockerUsec, rootIoBytes, dockerIoBytes, cpuSome, ioSome }
+  if (values.length !== 7 || values.some(Number.isNaN)) return undefined
+  const [uptimeSeconds = 0, rootUsec = 0, dockerUsec = 0, rootIoBytes = 0, dockerIoBytes = 0, cpuSome = 0, ioSome = 0] = values
+  return { at, uptimeSeconds, rootUsec, dockerUsec, rootIoBytes, dockerIoBytes, cpuSome, ioSome }
 }
 
 export function vmSamples(readings: readonly VmReading[]): VmSample[] {
   return readings.slice(1).flatMap((next, index) => {
     const previous = readings[index]
     if (!previous) return []
-    const seconds = (next.at - previous.at) / 1000
+    const seconds = next.uptimeSeconds - previous.uptimeSeconds
     const othersUsec = next.rootUsec - previous.rootUsec - (next.dockerUsec - previous.dockerUsec)
     const othersBytes = next.rootIoBytes - previous.rootIoBytes - (next.dockerIoBytes - previous.dockerIoBytes)
     return [{ at: next.at, othersCores: othersUsec / 1e6 / seconds, othersIoMBps: othersBytes / 1e6 / seconds, cpuSome: next.cpuSome, ioSome: next.ioSome }]

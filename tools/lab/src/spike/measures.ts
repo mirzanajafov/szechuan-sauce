@@ -149,15 +149,12 @@ export async function pinPostgres(host: Host, cpus: string): Promise<void> {
 
 function client(host: Host, cpus: string | undefined, image: string, command: readonly string[], input?: string): Promise<string> {
   const pinned = cpus ? ['--cpuset-cpus', cpus] : []
-  return host.docker(
-    ['run', '--rm', '-i', '--label', label, '--network', network, '--memory', '1g', ...pinned, '-e', 'PGPASSWORD=spike', image, ...command],
-    input,
-  )
+  return host.docker(['run', '--rm', '-i', '--label', label, '--network', network, '--memory', '1g', ...pinned, image, ...command], input)
 }
 
 function pgbench(host: Host, cpus: string | undefined, statement: string, options: readonly string[], log: boolean): Promise<string> {
   const logging = log ? ['-l', '--log-prefix=/tmp/latency'] : []
-  const command = ['pgbench', '-n', '-h', postgres, '-U', 'spike', '-f', '/tmp/script.sql', ...options, ...logging, 'spike'].join(' ')
+  const command = ['PGPASSWORD=spike', 'pgbench', '-n', '-h', postgres, '-U', 'spike', '-f', '/tmp/script.sql', ...options, ...logging, 'spike'].join(' ')
   const script = `printf '%s\\n' ${quote(statement)} > /tmp/script.sql &&${log ? `${command} >&2 && cat /tmp/latency.*` : command}`
   return client(host, cpus, images.postgres, ['sh', '-c', script])
 }
