@@ -70,7 +70,8 @@ function sql(host: Host, ...statements: string[]): Promise<string> {
 }
 
 async function until(what: string, ready: () => Promise<unknown>): Promise<void> {
-  for (let attempt = 0; attempt < 240; attempt += 1) {
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
     if (await succeeds(ready)) return
     await sleep(250)
   }

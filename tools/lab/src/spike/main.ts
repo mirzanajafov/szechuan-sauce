@@ -1,10 +1,9 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { createGzip } from 'node:zlib'
 import { type Host, laptop, overSsh, run } from '../host.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, type VmSample, vmSamples, type WindowsSample } from '../samplers.ts'
 import {
@@ -83,7 +82,7 @@ interface WindowsEnvironment {
   logicalProcessors: number
   pluggedIn: unknown
   powerMode: string
-  maxProcessorState: number | null
+  maxProcessorState: number
   maxProcessorStateClass1: number | null
 }
 
@@ -97,27 +96,35 @@ function writeInto(directory: string, file: string, contents: string): void {
   writeFileSync(join(path, file), contents)
 }
 
-function writeSamples(name: string, samples: unknown): void {
-  writeInto('bench/raw/spike', `${name}-samples.json`, JSON.stringify(samples))
+function writeRaw(name: string, measured: unknown): void {
+  writeInto('bench/raw/spike', `${name}.json`, JSON.stringify(measured))
 }
 
 function writeSummary(name: string, summary: unknown): void {
   writeInto('bench/results/spike', `${name}.json`, `${JSON.stringify(summary, null, 2)}\n`)
 }
 
-async function streamInto(source: NodeJS.ReadableStream, program: string, args: readonly string[]): Promise<void> {
-  const sink = spawn(program, args, { stdio: ['pipe', 'ignore', 'inherit'] })
-  source.pipe(sink.stdin)
-  const status = await new Promise<number | null>((resolve, reject) => {
-    sink.on('close', resolve)
-    sink.on('error', reject)
+function finished(child: ChildProcess, command: readonly string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    child.on('error', reject)
+    child.on('close', (status) => {
+      if (status === 0) resolve()
+      else reject(new Error(`${command.join(' ')} failed with ${String(status)}`))
+    })
   })
-  if (status !== 0) throw new Error(`${program} ${args.join(' ')} failed with ${String(status)}`)
+}
+
+async function pipe(source: readonly string[], sink: readonly string[]): Promise<void> {
+  const [sourceProgram = '', ...sourceArgs] = source
+  const [sinkProgram = '', ...sinkArgs] = sink
+  const from = spawn(sourceProgram, sourceArgs, { cwd: repo, stdio: ['ignore', 'pipe', 'inherit'] })
+  const to = spawn(sinkProgram, sinkArgs, { stdio: ['pipe', 'ignore', 'inherit'] })
+  from.stdout.pipe(to.stdin)
+  await Promise.all([finished(from, source), finished(to, sink)])
 }
 
 async function buildFromHead(image: string, dockerfile: string): Promise<void> {
-  const tree = spawn('git', ['-c', 'core.autocrlf=false', 'archive', '--format=tar', 'HEAD'], { cwd: repo })
-  await streamInto(tree.stdout, 'docker', ['build', '--quiet', '--tag', image, '--file', dockerfile, '-'])
+  await pipe(['git', '-c', 'core.autocrlf=false', 'archive', '--format=tar', 'HEAD'], ['docker', 'build', '--quiet', '--tag', image, '--file', dockerfile, '-'])
 }
 
 async function dockerEnvironment(host: Host, used: readonly string[]): Promise<Record<string, string>> {
@@ -127,13 +134,11 @@ async function dockerEnvironment(host: Host, used: readonly string[]): Promise<R
   return { cpus, memoryBytes, kernel, version, system, ...Object.fromEntries(used.map((image, index) => [image, ids[index] ?? ''])) }
 }
 
-async function processorStateLimit(setting: string): Promise<number | null> {
-  try {
-    const match = /Current AC Power Setting Index: 0x([0-9a-f]+)/i.exec(await run('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting]))
-    return match?.[1] ? Number.parseInt(match[1], 16) : null
-  } catch {
-    return null
-  }
+async function processorStateLimit(setting: string): Promise<number> {
+  const query = await run('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting])
+  const match = /Current AC Power Setting Index: 0x([0-9a-f]+)/i.exec(query)
+  if (!match?.[1]) throw new Error(`powercfg printed no AC value for ${setting}: ${query}`)
+  return Number.parseInt(match[1], 16)
 }
 
 async function windowsEnvironment(): Promise<WindowsEnvironment> {
@@ -148,7 +153,7 @@ async function windowsEnvironment(): Promise<WindowsEnvironment> {
     pluggedIn: facts.pluggedIn,
     powerMode: powerModes[overlay] ?? overlay,
     maxProcessorState: await processorStateLimit('PROCTHROTTLEMAX'),
-    maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1'),
+    maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1').catch(() => null),
   }
 }
 
@@ -303,15 +308,15 @@ async function onLaptop(): Promise<void> {
   } finally {
     await windows.stop()
     await vm.stop()
+    writeRaw('laptop', { windows: windows.samples, vm: vm.samples, repetitions })
     await removeSystem(host)
   }
-  writeSamples('laptop', { windows: windows.samples, vm: vm.samples })
   writeSummary('laptop', laptopSummary({ ...measured, environment, repetitions, windows: windows.samples, others: vmSamples(vm.samples) }))
   progress('written')
 }
 
 async function upload(server: string, image: string): Promise<void> {
-  await streamInto(spawn('docker', ['save', image]).stdout.pipe(createGzip()), 'ssh', [server, 'gunzip | docker load'])
+  await pipe(['docker', 'save', image], ['ssh', '-C', server, 'docker load'])
 }
 
 function busy(snapshots: readonly ServerSnapshot[]) {
@@ -353,7 +358,7 @@ async function onServer(server: string): Promise<void> {
       snapshots.push(await serverSnapshot(server, ours))
       progress(`server repetition ${String(index + 1)} of ${String(serverRepetitions)} done`)
     }
-    writeSamples('server', { snapshots })
+    writeRaw('server', { snapshots })
     writeSummary('server', {
       experiment: 'spike',
       environment,
@@ -374,8 +379,11 @@ async function onServer(server: string): Promise<void> {
     })
     progress('written')
   } finally {
-    await removeSystem(host)
-    for (const image of [images.api, ...missing]) if (await present(host, image)) await host.docker(['rmi', image])
+    try {
+      await removeSystem(host)
+    } finally {
+      for (const image of [images.api, ...missing]) if (await present(host, image)) await host.docker(['rmi', image])
+    }
   }
 }
 

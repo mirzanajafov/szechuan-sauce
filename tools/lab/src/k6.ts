@@ -1,4 +1,4 @@
-import { numberIn } from './rate-run.ts'
+import { numberIn } from './json.ts'
 
 export interface K6Run {
   medianMs: number

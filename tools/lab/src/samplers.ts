@@ -1,6 +1,7 @@
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
+import type { Readable } from 'node:stream'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -46,9 +47,9 @@ const windowsCounters = [
   String.raw`\Process(vmmemWSL)\% Processor Time`,
 ]
 
-function collect<T>(child: ChildProcessWithoutNullStreams, parse: (line: string, at: number) => T | undefined): T[] {
+function collect<T>(output: Readable, parse: (line: string, at: number) => T | undefined): T[] {
   const samples: T[] = []
-  createInterface({ input: child.stdout }).on('line', (line) => {
+  createInterface({ input: output }).on('line', (line) => {
     const parsed = parse(line, Date.now())
     if (parsed) samples.push(parsed)
   })
@@ -59,14 +60,14 @@ export function parseTypeperf(line: string, at: number, logicalProcessors: numbe
   const values = [...line.matchAll(/"([^"]*)"/g)].slice(1).map((match) => Number.parseFloat(match[1] ?? ''))
   if (values.length !== 3 || values.some((value) => Number.isNaN(value) || value < 0)) return undefined
   const [performance = 0, total = 0, vm = 0] = values
-  return { at, processorPerformance: performance, outsideVmPercent: Math.max(0, total - vm / logicalProcessors) }
+  return { at, processorPerformance: performance, outsideVmPercent: total - vm / logicalProcessors }
 }
 
 export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSample> {
   const logicalProcessors = availableParallelism()
-  const typeperf = spawn('typeperf', [...windowsCounters, '-si', String(intervalSeconds)])
+  const typeperf = spawn('typeperf', [...windowsCounters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
   return {
-    samples: collect(typeperf, (line, at) => parseTypeperf(line, at, logicalProcessors)),
+    samples: collect(typeperf.stdout, (line, at) => parseTypeperf(line, at, logicalProcessors)),
     stop: () => {
       typeperf.kill()
       return Promise.resolve()
@@ -119,9 +120,9 @@ export function startVmSampler(container: { name: string; label: string; image: 
     '-c',
     vmScript(intervalSeconds),
   ]
-  const sampler = spawn('docker', args)
+  const sampler = spawn('docker', args, { stdio: ['ignore', 'pipe', 'inherit'] })
   return {
-    samples: collect(sampler, parseVmReading),
+    samples: collect(sampler.stdout, parseVmReading),
     stop: async () => {
       await run('docker', ['rm', '-f', container.name])
       sampler.kill()
