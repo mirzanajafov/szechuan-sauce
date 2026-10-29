@@ -1,0 +1,1742 @@
+{
+  "experiment": "spike",
+  "environment": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-1270P",
+    "logicalProcessors": 16,
+    "pluggedIn": true,
+    "powerMode": "best performance",
+    "maxProcessorState": 100,
+    "maxProcessorStateClass1": null,
+    "docker": {
+      "cpus": "16",
+      "memoryBytes": "8325324800",
+      "kernel": "6.18.33.2-microsoft-standard-WSL2",
+      "version": "29.6.2",
+      "system": "Docker Desktop",
+      "postgres:17.10-alpine": "sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193",
+      "redis:8.10.2-alpine": "sha256:9f8d2d789b9a1d1e3f283f979aa9cbf393373806472e1ccd460e2f9c869b833b",
+      "grafana/k6:1.8.2": "sha256:00fdcebafbc86cb0137d429529b1caa401a02e09025f02fc74866fa6e2b004d8",
+      "szechuan-spike-api": "sha256:3074f9dcb236898bca0071ab2f98d8facff57782b89cb620afe85ecc33b10542",
+      "szechuan-loadgen": "sha256:b64e5eb1ea9d31496143084ea6dab598a40bed673800db2ccb6e3ca9a69d9b9a"
+    },
+    "commit": "382b4660151cfcd1b1c0fdc8def45b3c839bca3a"
+  },
+  "settings": {
+    "postgres": {
+      "synchronous_commit": "on",
+      "fsync": "on",
+      "wal_level": "logical",
+      "shared_buffers": "256MB",
+      "max_connections": "200"
+    },
+    "cpusets": {
+      "system": "0-11",
+      "clients": "12-15",
+      "unpinned": "0-15"
+    },
+    "apiInstances": 4,
+    "repetitions": 10,
+    "fsyncSecondsPerTest": 2,
+    "durations": {
+      "cellSeconds": 30,
+      "selectOneSeconds": 10,
+      "endpointWarmUpMs": 2000,
+      "endpointMs": 10000,
+      "probeWarmUpMs": 2000,
+      "probeMs": 8000
+    },
+    "endpointRate": 1000,
+    "calibrationThroughput": 503.348773,
+    "openLoopRate": 252,
+    "sampleSeconds": 5
+  },
+  "idle": {
+    "before": {
+      "samples": 12,
+      "processorPerformanceMean": 120.09203081818183,
+      "processorPerformanceMin": 89.914181,
+      "outsideVmMeanPercent": 8.97675872159091,
+      "outsideVmMaxPercent": 23.830033687500002,
+      "othersCoresMean": 0.5538862303516158,
+      "othersCoresMax": 2.499468731268731,
+      "othersIoMBpsMax": 2.500974225774226,
+      "cpuSomeMax": 0.3,
+      "ioSomeMax": 1.01
+    },
+    "after": {
+      "samples": 12,
+      "processorPerformanceMean": 111.85401333333333,
+      "processorPerformanceMin": 75.66776,
+      "outsideVmMeanPercent": 6.477314145833333,
+      "outsideVmMaxPercent": 16.7723270625,
+      "othersCoresMean": 0.4888989111972318,
+      "othersCoresMax": 1.8926619408945686,
+      "othersIoMBpsMax": 0.03925878594249201,
+      "cpuSomeMax": 15.37,
+      "ioSomeMax": 0.18
+    },
+    "busiestWindowsProcessesBefore": [
+      {
+        "name": "vmmemwsl",
+        "percentOfMachine": 2.9
+      },
+      {
+        "name": "docker desktop",
+        "percentOfMachine": 1.1
+      }
+    ]
+  },
+  "repetitions": [
+    {
+      "order": ["pinned", "unpinned"],
+      "fsyncUsecsPerOp": 1933,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.207
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.206335,
+        "p99Ms": 0.987032
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 498.426593,
+          "openLoop": {
+            "rate": 252,
+            "count": 7581,
+            "p50Ms": 3.424,
+            "p99Ms": 15.075
+          },
+          "quiet": {
+            "samples": 12,
+            "processorPerformanceMean": 125.65686933333336,
+            "processorPerformanceMin": -1,
+            "outsideVmMeanPercent": 8.434674901041666,
+            "outsideVmMaxPercent": 17.927038375000002,
+            "othersCoresMean": 0.6626535428646366,
+            "othersCoresMax": 1.1173733759744153,
+            "othersIoMBpsMax": 0.7782809190809191,
+            "cpuSomeMax": 0.4,
+            "ioSomeMax": 8.08
+          }
+        },
+        "unpinned": {
+          "throughput": 504.685459,
+          "openLoop": {
+            "rate": 252,
+            "count": 7471,
+            "p50Ms": 3.528,
+            "p99Ms": 16.06
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 125.39308546153846,
+            "processorPerformanceMin": -1,
+            "outsideVmMeanPercent": 7.594977778846153,
+            "outsideVmMaxPercent": 13.822429499999998,
+            "othersCoresMean": 0.5861983801424775,
+            "othersCoresMax": 1.1113282717282718,
+            "othersIoMBpsMax": 0.7389986013986014,
+            "cpuSomeMax": 0.46,
+            "ioSomeMax": 8.62
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 125.51970172,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 6.4658203125,
+          "dispatchP50Ms": 0.36083984375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 15.319580078125,
+          "dispatchP50Ms": 0.416259765625,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 65.217529296875,
+          "dispatchP50Ms": 0.493408203125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 116.0634765625,
+          "dispatchP50Ms": 0.6455078125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 9.113037109375,
+          "dispatchP50Ms": 0.334716796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 20.226318359375,
+          "dispatchP50Ms": 0.40576171875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 58.2705078125,
+          "dispatchP50Ms": 0.51904296875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 154.22119140625,
+          "dispatchP50Ms": 0.791259765625,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 13.562255859375,
+          "dispatchP50Ms": 0.316162109375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 47.8740234375,
+          "dispatchP50Ms": 0.571533203125,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 163.06591796875,
+          "dispatchP50Ms": 0.94580078125,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 247.952392578125,
+          "dispatchP50Ms": 93.67529296875,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["unpinned", "pinned"],
+      "fsyncUsecsPerOp": 1917,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.21
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.197457,
+        "p99Ms": 1.028388
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 500.33133,
+          "openLoop": {
+            "rate": 252,
+            "count": 7556,
+            "p50Ms": 3.312,
+            "p99Ms": 15.07
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 134.74133807692309,
+            "processorPerformanceMin": 106.861431,
+            "outsideVmMeanPercent": 7.25454875,
+            "outsideVmMaxPercent": 16.8018198125,
+            "othersCoresMean": 0.6280321564462003,
+            "othersCoresMax": 1.7194806155075941,
+            "othersIoMBpsMax": 0.697400479616307,
+            "cpuSomeMax": 0.41,
+            "ioSomeMax": 8.91
+          }
+        },
+        "unpinned": {
+          "throughput": 502.240045,
+          "openLoop": {
+            "rate": 252,
+            "count": 7445,
+            "p50Ms": 3.491,
+            "p99Ms": 12.89
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 136.07843408333335,
+            "processorPerformanceMin": 97.677624,
+            "outsideVmMeanPercent": 8.251177098958332,
+            "outsideVmMaxPercent": 20.88831775,
+            "othersCoresMean": 0.7004768088974853,
+            "othersCoresMax": 1.8444893106893108,
+            "othersIoMBpsMax": 1.1530997002997003,
+            "cpuSomeMax": 0.61,
+            "ioSomeMax": 8.14
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 135.38314416,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 4.297607421875,
+          "dispatchP50Ms": 0.3193359375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 22.985595703125,
+          "dispatchP50Ms": 0.40576171875,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 46.3662109375,
+          "dispatchP50Ms": 0.4853515625,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 32.260009765625,
+          "dispatchP50Ms": 0.540771484375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 8.3798828125,
+          "dispatchP50Ms": 0.332763671875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 20.225341796875,
+          "dispatchP50Ms": 0.423828125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 71.50341796875,
+          "dispatchP50Ms": 0.521240234375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 43.011962890625,
+          "dispatchP50Ms": 0.59521484375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 9.786865234375,
+          "dispatchP50Ms": 0.32373046875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 49.646240234375,
+          "dispatchP50Ms": 0.544921875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 140.3828125,
+          "dispatchP50Ms": 1.19091796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 382.196044921875,
+          "dispatchP50Ms": 94.011962890625,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["pinned", "unpinned"],
+      "fsyncUsecsPerOp": 2095,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.205
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.20041,
+        "p99Ms": 0.873699
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 504.357575,
+          "openLoop": {
+            "rate": 252,
+            "count": 7447,
+            "p50Ms": 3.421,
+            "p99Ms": 13.719
+          },
+          "quiet": {
+            "samples": 12,
+            "processorPerformanceMean": 134.69235941666668,
+            "processorPerformanceMin": 100.280405,
+            "outsideVmMeanPercent": 8.111727791666667,
+            "outsideVmMaxPercent": 21.7697141875,
+            "othersCoresMean": 0.667717337706354,
+            "othersCoresMax": 2.161319280719281,
+            "othersIoMBpsMax": 0.8756683316683317,
+            "cpuSomeMax": 0.57,
+            "ioSomeMax": 8.79
+          }
+        },
+        "unpinned": {
+          "throughput": 504.926975,
+          "openLoop": {
+            "rate": 252,
+            "count": 7565,
+            "p50Ms": 3.505,
+            "p99Ms": 17.337
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 132.10025423076922,
+            "processorPerformanceMin": 103.318153,
+            "outsideVmMeanPercent": 6.508964649038462,
+            "outsideVmMaxPercent": 14.3893029375,
+            "othersCoresMean": 0.6345718152934293,
+            "othersCoresMax": 1.6364593406593406,
+            "othersIoMBpsMax": 0.73326993006993,
+            "cpuSomeMax": 0.24,
+            "ioSomeMax": 8.15
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 133.34446472000002,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 6.4208984375,
+          "dispatchP50Ms": 0.348388671875,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 13.33740234375,
+          "dispatchP50Ms": 0.40625,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 24.423828125,
+          "dispatchP50Ms": 0.5126953125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 46.02880859375,
+          "dispatchP50Ms": 0.6064453125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 8.265380859375,
+          "dispatchP50Ms": 0.336181640625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 67.40234375,
+          "dispatchP50Ms": 0.410400390625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 52.443603515625,
+          "dispatchP50Ms": 0.49658203125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 73.94970703125,
+          "dispatchP50Ms": 0.66455078125,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 18.145751953125,
+          "dispatchP50Ms": 0.325927734375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 45.714111328125,
+          "dispatchP50Ms": 0.532470703125,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 160.85986328125,
+          "dispatchP50Ms": 1.303466796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 293.841064453125,
+          "dispatchP50Ms": 95.1171875,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["unpinned", "pinned"],
+      "fsyncUsecsPerOp": 1829,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.206
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.198254,
+        "p99Ms": 1.204161
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 502.754707,
+          "openLoop": {
+            "rate": 252,
+            "count": 7510,
+            "p50Ms": 3.312,
+            "p99Ms": 13.3
+          },
+          "quiet": {
+            "samples": 12,
+            "processorPerformanceMean": 133.1526068333333,
+            "processorPerformanceMin": 100.12143,
+            "outsideVmMeanPercent": 7.814459791666667,
+            "outsideVmMaxPercent": 15.006968937500002,
+            "othersCoresMean": 0.5844640957466676,
+            "othersCoresMax": 1.0232781774580337,
+            "othersIoMBpsMax": 0.7366906474820144,
+            "cpuSomeMax": 0.23,
+            "ioSomeMax": 8.25
+          }
+        },
+        "unpinned": {
+          "throughput": 502.742743,
+          "openLoop": {
+            "rate": 252,
+            "count": 7452,
+            "p50Ms": 3.61,
+            "p99Ms": 15.025
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 139.0312364615385,
+            "processorPerformanceMin": 105.768604,
+            "outsideVmMeanPercent": 7.4693246826923065,
+            "outsideVmMaxPercent": 21.755407124999998,
+            "othersCoresMean": 0.6278317291831889,
+            "othersCoresMax": 1.0639958033573143,
+            "othersIoMBpsMax": 0.6237314148681056,
+            "cpuSomeMax": 0.52,
+            "ioSomeMax": 7.57
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 136.20949424000003,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 5.685546875,
+          "dispatchP50Ms": 0.329833984375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 16.26318359375,
+          "dispatchP50Ms": 0.405517578125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 20.30224609375,
+          "dispatchP50Ms": 0.50048828125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 51.490234375,
+          "dispatchP50Ms": 0.62109375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 7.699951171875,
+          "dispatchP50Ms": 0.323486328125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 39.013427734375,
+          "dispatchP50Ms": 0.421630859375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 32.0078125,
+          "dispatchP50Ms": 0.499755859375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 109.92578125,
+          "dispatchP50Ms": 0.706787109375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 13.302734375,
+          "dispatchP50Ms": 0.303466796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 120.58642578125,
+          "dispatchP50Ms": 0.557373046875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 132.89453125,
+          "dispatchP50Ms": 1.430908203125,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 306.11083984375,
+          "dispatchP50Ms": 98.45263671875,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["pinned", "unpinned"],
+      "fsyncUsecsPerOp": 1987,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.218
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.194208,
+        "p99Ms": 0.967748
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 504.775901,
+          "openLoop": {
+            "rate": 252,
+            "count": 7558,
+            "p50Ms": 3.256,
+            "p99Ms": 14.602
+          },
+          "quiet": {
+            "samples": 12,
+            "processorPerformanceMean": 136.95295966666666,
+            "processorPerformanceMin": 101.936636,
+            "outsideVmMeanPercent": 8.005681994791667,
+            "outsideVmMaxPercent": 17.794557875,
+            "othersCoresMean": 0.650836250178986,
+            "othersCoresMax": 1.5111978417266188,
+            "othersIoMBpsMax": 1.0477378097521983,
+            "cpuSomeMax": 0.73,
+            "ioSomeMax": 8.63
+          }
+        },
+        "unpinned": {
+          "throughput": 503.85573,
+          "openLoop": {
+            "rate": 252,
+            "count": 7471,
+            "p50Ms": 3.415,
+            "p99Ms": 13.139
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 132.85129799999999,
+            "processorPerformanceMin": 99.307721,
+            "outsideVmMeanPercent": 7.0398425468750006,
+            "outsideVmMaxPercent": 12.264971812499999,
+            "othersCoresMean": 0.5854548180185734,
+            "othersCoresMax": 1.456314811113332,
+            "othersIoMBpsMax": 0.5736855144855145,
+            "cpuSomeMax": 0.53,
+            "ioSomeMax": 8.32
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 134.90212883333336,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 1.99462890625,
+          "dispatchP50Ms": 0.346923828125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 15.349365234375,
+          "dispatchP50Ms": 0.427490234375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 36.33349609375,
+          "dispatchP50Ms": 0.51220703125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 33.803466796875,
+          "dispatchP50Ms": 0.5712890625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 7.648193359375,
+          "dispatchP50Ms": 0.314697265625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 20.341796875,
+          "dispatchP50Ms": 0.40625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 67.39208984375,
+          "dispatchP50Ms": 0.5126953125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 52.446044921875,
+          "dispatchP50Ms": 0.632568359375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 9.46435546875,
+          "dispatchP50Ms": 0.3125,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 75.5302734375,
+          "dispatchP50Ms": 0.56396484375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 77.500244140625,
+          "dispatchP50Ms": 0.990234375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 341.340087890625,
+          "dispatchP50Ms": 97.39990234375,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["unpinned", "pinned"],
+      "fsyncUsecsPerOp": 1896,
+      "selectOne": {
+        "p50Ms": 0.046,
+        "p99Ms": 0.197
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.203895,
+        "p99Ms": 0.901926
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 501.653942,
+          "openLoop": {
+            "rate": 252,
+            "count": 7621,
+            "p50Ms": 3.57,
+            "p99Ms": 21.078
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 135.82973533333333,
+            "processorPerformanceMin": 100.113943,
+            "outsideVmMeanPercent": 7.043676328124999,
+            "outsideVmMaxPercent": 14.726044875000001,
+            "othersCoresMean": 0.6312936882200252,
+            "othersCoresMax": 1.5583419264588332,
+            "othersIoMBpsMax": 0.7694324540367706,
+            "cpuSomeMax": 0.41,
+            "ioSomeMax": 8.48
+          }
+        },
+        "unpinned": {
+          "throughput": 503.96803,
+          "openLoop": {
+            "rate": 252,
+            "count": 7676,
+            "p50Ms": 3.655,
+            "p99Ms": 14.693
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 137.58224553846154,
+            "processorPerformanceMin": 102.017385,
+            "outsideVmMeanPercent": 8.1195834375,
+            "outsideVmMaxPercent": 22.398765499999996,
+            "othersCoresMean": 0.7136971569803138,
+            "othersCoresMax": 1.8264542366107115,
+            "othersIoMBpsMax": 0.6450135891286971,
+            "cpuSomeMax": 0.54,
+            "ioSomeMax": 7.9
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 136.74104064,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 2.815673828125,
+          "dispatchP50Ms": 0.329833984375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 14.579345703125,
+          "dispatchP50Ms": 0.4091796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 40.5625,
+          "dispatchP50Ms": 0.5068359375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 37.47021484375,
+          "dispatchP50Ms": 0.559326171875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 8.8154296875,
+          "dispatchP50Ms": 0.34814453125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 73.531982421875,
+          "dispatchP50Ms": 0.41552734375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 30.71484375,
+          "dispatchP50Ms": 0.488525390625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 62.599853515625,
+          "dispatchP50Ms": 0.64599609375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 13.242431640625,
+          "dispatchP50Ms": 0.334228515625,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 45.99951171875,
+          "dispatchP50Ms": 0.508056640625,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 143.174072265625,
+          "dispatchP50Ms": 1.365966796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 302.68994140625,
+          "dispatchP50Ms": 98.0498046875,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["pinned", "unpinned"],
+      "fsyncUsecsPerOp": 1936,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.199
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.195017,
+        "p99Ms": 1.563091
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 505.078592,
+          "openLoop": {
+            "rate": 252,
+            "count": 7498,
+            "p50Ms": 3.258,
+            "p99Ms": 13.436
+          },
+          "quiet": {
+            "samples": 12,
+            "processorPerformanceMean": 139.06695324999998,
+            "processorPerformanceMin": 102.19048,
+            "outsideVmMeanPercent": 7.7349034166666675,
+            "outsideVmMaxPercent": 20.3637148125,
+            "othersCoresMean": 0.6600842272101742,
+            "othersCoresMax": 1.3823796962430057,
+            "othersIoMBpsMax": 0.5760255693168198,
+            "cpuSomeMax": 0.47,
+            "ioSomeMax": 7.78
+          }
+        },
+        "unpinned": {
+          "throughput": 500.679463,
+          "openLoop": {
+            "rate": 252,
+            "count": 7623,
+            "p50Ms": 3.327,
+            "p99Ms": 17.203
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 137.02241807692306,
+            "processorPerformanceMin": 103.84138,
+            "outsideVmMeanPercent": 8.014522129807693,
+            "outsideVmMaxPercent": 18.8606970625,
+            "othersCoresMean": 0.6582015697198228,
+            "othersCoresMax": 1.2212058353317348,
+            "othersIoMBpsMax": 0.7563357314148682,
+            "cpuSomeMax": 0.23,
+            "ioSomeMax": 8.45
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 138.00379496000002,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 3.6513671875,
+          "dispatchP50Ms": 0.32177734375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 17.779296875,
+          "dispatchP50Ms": 0.404296875,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 21.408935546875,
+          "dispatchP50Ms": 0.49169921875,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 46.076904296875,
+          "dispatchP50Ms": 0.58251953125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 4.735107421875,
+          "dispatchP50Ms": 0.321044921875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 26.02734375,
+          "dispatchP50Ms": 0.44873046875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 73.26025390625,
+          "dispatchP50Ms": 0.558837890625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 221.302734375,
+          "dispatchP50Ms": 25.7841796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 15.441162109375,
+          "dispatchP50Ms": 0.352294921875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 77.09033203125,
+          "dispatchP50Ms": 0.708984375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 69.42626953125,
+          "dispatchP50Ms": 1.41162109375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 371.058837890625,
+          "dispatchP50Ms": 106.510009765625,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["unpinned", "pinned"],
+      "fsyncUsecsPerOp": 1941,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.21
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.20603100000000002,
+        "p99Ms": 1.5810619299999988
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 504.696133,
+          "openLoop": {
+            "rate": 252,
+            "count": 7633,
+            "p50Ms": 3.526,
+            "p99Ms": 14.588
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 135.28337224999999,
+            "processorPerformanceMin": 97.383343,
+            "outsideVmMeanPercent": 7.157979656249999,
+            "outsideVmMaxPercent": 17.3726574375,
+            "othersCoresMean": 0.6289036052762135,
+            "othersCoresMax": 1.3806871128871128,
+            "othersIoMBpsMax": 0.6628891108891108,
+            "cpuSomeMax": 0.32,
+            "ioSomeMax": 8.98
+          }
+        },
+        "unpinned": {
+          "throughput": 503.224359,
+          "openLoop": {
+            "rate": 252,
+            "count": 7494,
+            "p50Ms": 3.468,
+            "p99Ms": 15.365
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 134.12593446153846,
+            "processorPerformanceMin": 93.861335,
+            "outsideVmMeanPercent": 7.934276620192308,
+            "outsideVmMaxPercent": 20.398938,
+            "othersCoresMean": 0.6902755258016094,
+            "othersCoresMax": 2.376134892086331,
+            "othersIoMBpsMax": 1.0518305355715427,
+            "cpuSomeMax": 0.92,
+            "ioSomeMax": 8.51
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 134.6815046,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 5.211181640625,
+          "dispatchP50Ms": 0.326904296875,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 17.105224609375,
+          "dispatchP50Ms": 0.405517578125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 27.812744140625,
+          "dispatchP50Ms": 0.49462890625,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 99.34619140625,
+          "dispatchP50Ms": 0.656494140625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 56.603759765625,
+          "dispatchP50Ms": 0.338134765625,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 79.064697265625,
+          "dispatchP50Ms": 0.404296875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 36.48681640625,
+          "dispatchP50Ms": 0.53173828125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 104.958984375,
+          "dispatchP50Ms": 0.712890625,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 9.82666015625,
+          "dispatchP50Ms": 0.325439453125,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 43.474609375,
+          "dispatchP50Ms": 0.55859375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 150.30859375,
+          "dispatchP50Ms": 2.364990234375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 286.997314453125,
+          "dispatchP50Ms": 93.4541015625,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["pinned", "unpinned"],
+      "fsyncUsecsPerOp": 1983,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.203
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.199904,
+        "p99Ms": 1.097156
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 502.518617,
+          "openLoop": {
+            "rate": 252,
+            "count": 7621,
+            "p50Ms": 3.49,
+            "p99Ms": 15.932
+          },
+          "quiet": {
+            "samples": 12,
+            "processorPerformanceMean": 135.27392433333333,
+            "processorPerformanceMin": 101.052788,
+            "outsideVmMeanPercent": 8.104127953125,
+            "outsideVmMaxPercent": 19.452186937500002,
+            "othersCoresMean": 0.6255801096162831,
+            "othersCoresMax": 1.0828607114308555,
+            "othersIoMBpsMax": 0.5844412470023982,
+            "cpuSomeMax": 0.47,
+            "ioSomeMax": 8.04
+          }
+        },
+        "unpinned": {
+          "throughput": 508.341923,
+          "openLoop": {
+            "rate": 252,
+            "count": 7554,
+            "p50Ms": 3.418,
+            "p99Ms": 16.417
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 136.6041273076923,
+            "processorPerformanceMin": 101.342938,
+            "outsideVmMeanPercent": 7.2289056249999994,
+            "outsideVmMaxPercent": 16.3637545,
+            "othersCoresMean": 0.6456476623329044,
+            "othersCoresMax": 1.1430331800919447,
+            "othersIoMBpsMax": 0.7709154845154845,
+            "cpuSomeMax": 0.41,
+            "ioSomeMax": 8.43
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 135.96562988,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 4.074462890625,
+          "dispatchP50Ms": 0.34521484375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 19.050048828125,
+          "dispatchP50Ms": 0.41650390625,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 43.134033203125,
+          "dispatchP50Ms": 0.504150390625,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 38.12451171875,
+          "dispatchP50Ms": 0.633544921875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 7.95068359375,
+          "dispatchP50Ms": 0.327880859375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 39.229248046875,
+          "dispatchP50Ms": 0.415283203125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 33.11669921875,
+          "dispatchP50Ms": 0.502685546875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 101.2783203125,
+          "dispatchP50Ms": 0.7216796875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 12.888427734375,
+          "dispatchP50Ms": 0.313232421875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 69.160888671875,
+          "dispatchP50Ms": 0.69677734375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 192.395751953125,
+          "dispatchP50Ms": 1.17919921875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 270.877197265625,
+          "dispatchP50Ms": 92.06298828125,
+          "failures": 0
+        }
+      ]
+    },
+    {
+      "order": ["unpinned", "pinned"],
+      "fsyncUsecsPerOp": 1975,
+      "selectOne": {
+        "p50Ms": 0.047,
+        "p99Ms": 0.216
+      },
+      "emptyEndpoint": {
+        "p50Ms": 0.1999965,
+        "p99Ms": 1.0987324499999997
+      },
+      "redis": {
+        "pingP50Ms": 0.047,
+        "emptyLuaP50Ms": 0.047
+      },
+      "reference": {
+        "pinned": {
+          "throughput": 509.044414,
+          "openLoop": {
+            "rate": 252,
+            "count": 7518,
+            "p50Ms": 3.3,
+            "p99Ms": 13.85
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 136.64507791666668,
+            "processorPerformanceMin": 108.129073,
+            "outsideVmMeanPercent": 7.5793046041666665,
+            "outsideVmMaxPercent": 18.1986781875,
+            "othersCoresMean": 0.5753066553961672,
+            "othersCoresMax": 1.5247246203037572,
+            "othersIoMBpsMax": 0.6677994005994006,
+            "cpuSomeMax": 0.41,
+            "ioSomeMax": 8.98
+          }
+        },
+        "unpinned": {
+          "throughput": 507.922717,
+          "openLoop": {
+            "rate": 252,
+            "count": 7673,
+            "p50Ms": 3.153,
+            "p99Ms": 15.913
+          },
+          "quiet": {
+            "samples": 13,
+            "processorPerformanceMean": 142.63624615384617,
+            "processorPerformanceMin": 117.51758,
+            "outsideVmMeanPercent": 8.825407384615385,
+            "outsideVmMaxPercent": 22.870433250000005,
+            "othersCoresMean": 0.7138655873355817,
+            "othersCoresMax": 1.5940259844093543,
+            "othersIoMBpsMax": 1.0373040175894461,
+            "cpuSomeMax": 0.56,
+            "ioSomeMax": 8.35
+          }
+        }
+      },
+      "processorPerformanceDuringCells": 139.76048540000002,
+      "generator": [
+        {
+          "vcpus": 1,
+          "rate": 2500,
+          "scheduleLagP99Ms": 2.19482421875,
+          "dispatchP50Ms": 0.33935546875,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 5000,
+          "scheduleLagP99Ms": 22.70751953125,
+          "dispatchP50Ms": 0.39990234375,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 7500,
+          "scheduleLagP99Ms": 40.4384765625,
+          "dispatchP50Ms": 0.49267578125,
+          "failures": 0
+        },
+        {
+          "vcpus": 1,
+          "rate": 10000,
+          "scheduleLagP99Ms": 37.01416015625,
+          "dispatchP50Ms": 0.560546875,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 5000,
+          "scheduleLagP99Ms": 8.577880859375,
+          "dispatchP50Ms": 0.33349609375,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 10000,
+          "scheduleLagP99Ms": 18.610595703125,
+          "dispatchP50Ms": 0.391845703125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 15000,
+          "scheduleLagP99Ms": 59.8369140625,
+          "dispatchP50Ms": 0.50439453125,
+          "failures": 0
+        },
+        {
+          "vcpus": 2,
+          "rate": 20000,
+          "scheduleLagP99Ms": 49.17431640625,
+          "dispatchP50Ms": 0.615234375,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 10000,
+          "scheduleLagP99Ms": 10.6708984375,
+          "dispatchP50Ms": 0.332275390625,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 20000,
+          "scheduleLagP99Ms": 97.939208984375,
+          "dispatchP50Ms": 0.56884765625,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 30000,
+          "scheduleLagP99Ms": 105.9072265625,
+          "dispatchP50Ms": 1.15576171875,
+          "failures": 0
+        },
+        {
+          "vcpus": 4,
+          "rate": 40000,
+          "scheduleLagP99Ms": 320.985107421875,
+          "dispatchP50Ms": 97.33642578125,
+          "failures": 0
+        }
+      ]
+    }
+  ],
+  "reference": {
+    "pinned": {
+      "throughput": {
+        "median": 503.556141,
+        "spread": 0.02108567473512351,
+        "firstToLast": 0.008744282137659098
+      },
+      "openLoopP50Ms": {
+        "median": 3.3665,
+        "spread": 0.09327194415565129,
+        "firstToLast": 0.015654228610810117
+      },
+      "openLoopP99Ms": {
+        "median": 14.594999999999999,
+        "spread": 0.532922233641658
+      }
+    },
+    "unpinned": {
+      "throughput": {
+        "median": 503.91188,
+        "spread": 0.015205952278799242,
+        "firstToLast": 0.005051101285391768
+      },
+      "openLoopP50Ms": {
+        "median": 3.4795,
+        "spread": 0.14427360252909896,
+        "firstToLast": -0.04608513873052078
+      },
+      "openLoopP99Ms": {
+        "median": 15.639,
+        "spread": 0.2843532195153142
+      }
+    }
+  },
+  "floors": {
+    "fsyncUsecsPerOp": {
+      "median": 1938.5,
+      "spread": 0.13721949961310292
+    },
+    "selectOneP50Ms": {
+      "median": 0.047,
+      "spread": 0.02127659574468087
+    },
+    "emptyEndpointP50Ms": {
+      "median": 0.19995025,
+      "spread": 0.06065008670906888
+    },
+    "redisPingP50Ms": {
+      "median": 0.047,
+      "spread": 0
+    },
+    "redisEmptyLuaP50Ms": {
+      "median": 0.047,
+      "spread": 0
+    }
+  },
+  "thermal": {
+    "processorPerformanceFirstToLast": 0.0409902841325811,
+    "processorPerformanceMin": 125.51970172
+  },
+  "generator": {
+    "lagLimitMs": 20,
+    "steps": [
+      {
+        "vcpus": 1,
+        "rate": 2500,
+        "passed": 10,
+        "of": 10,
+        "scheduleLagP99Ms": 4.18603515625,
+        "dispatchP50Ms": 0.3345947265625
+      },
+      {
+        "vcpus": 1,
+        "rate": 5000,
+        "passed": 8,
+        "of": 10,
+        "scheduleLagP99Ms": 16.6842041015625,
+        "dispatchP50Ms": 0.406005859375
+      },
+      {
+        "vcpus": 1,
+        "rate": 7500,
+        "passed": 0,
+        "of": 10,
+        "scheduleLagP99Ms": 38.385986328125,
+        "dispatchP50Ms": 0.49755859375
+      },
+      {
+        "vcpus": 1,
+        "rate": 10000,
+        "passed": 0,
+        "of": 10,
+        "scheduleLagP99Ms": 42.07666015625,
+        "dispatchP50Ms": 0.594482421875
+      },
+      {
+        "vcpus": 2,
+        "rate": 5000,
+        "passed": 9,
+        "of": 10,
+        "scheduleLagP99Ms": 8.3226318359375,
+        "dispatchP50Ms": 0.3331298828125
+      },
+      {
+        "vcpus": 2,
+        "rate": 10000,
+        "passed": 1,
+        "of": 10,
+        "scheduleLagP99Ms": 32.5203857421875,
+        "dispatchP50Ms": 0.412841796875
+      },
+      {
+        "vcpus": 2,
+        "rate": 15000,
+        "passed": 0,
+        "of": 10,
+        "scheduleLagP99Ms": 55.3570556640625,
+        "dispatchP50Ms": 0.508544921875
+      },
+      {
+        "vcpus": 2,
+        "rate": 20000,
+        "passed": 0,
+        "of": 10,
+        "scheduleLagP99Ms": 87.614013671875,
+        "dispatchP50Ms": 0.6856689453125
+      },
+      {
+        "vcpus": 4,
+        "rate": 10000,
+        "passed": 10,
+        "of": 10,
+        "scheduleLagP99Ms": 13.0654296875,
+        "dispatchP50Ms": 0.3245849609375
+      },
+      {
+        "vcpus": 4,
+        "rate": 20000,
+        "passed": 0,
+        "of": 10,
+        "scheduleLagP99Ms": 59.403564453125,
+        "dispatchP50Ms": 0.561279296875
+      },
+      {
+        "vcpus": 4,
+        "rate": 30000,
+        "passed": 0,
+        "of": 10,
+        "scheduleLagP99Ms": 141.7784423828125,
+        "dispatchP50Ms": 1.2471923828125
+      },
+      {
+        "vcpus": 4,
+        "rate": 40000,
+        "passed": 0,
+        "of": 10,
+        "scheduleLagP99Ms": 304.400390625,
+        "dispatchP50Ms": 96.226806640625
+      }
+    ],
+    "sustained": [
+      {
+        "vcpus": 1,
+        "rate": 2500
+      },
+      {
+        "vcpus": 2,
+        "rate": null
+      },
+      {
+        "vcpus": 4,
+        "rate": 10000
+      }
+    ]
+  },
+  "decision": {
+    "spreadLimit": 0.1,
+    "decidedOn": "pinned",
+    "turboOff": false,
+    "outcome": "laptop"
+  }
+}
