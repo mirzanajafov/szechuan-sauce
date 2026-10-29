@@ -48,7 +48,7 @@ export interface Redis {
 
 export interface ReferenceCell extends Timed {
   throughput: number
-  openLoop: Latency & { rate: number; count: number }
+  openLoop: Latency & { rate: number; scheduled: number; count: number }
 }
 
 export interface GeneratorStep {
@@ -207,7 +207,8 @@ export async function selectOneFloor(host: Host, cpus?: string): Promise<Latency
 export async function emptyEndpointFloor(host: Host, cpus?: string): Promise<Latency> {
   const script = constantRateScript(endpointRate, durations.endpointWarmUpMs, durations.endpointMs)
   const run = parseK6Run(await client(host, cpus, images.k6, ['run', '--quiet', '-e', `URL=http://${apiName(1)}:3150/health`, '-'], script))
-  if (run.failed > 0) throw new Error(`${String(run.failed)} requests to the empty endpoint failed`)
+  if (run.failed > 0 || run.dropped > 0)
+    throw new Error(`${String(run.failed)} requests to the empty endpoint failed and k6 dropped ${String(run.dropped)} arrivals`)
   return { p50Ms: run.medianMs, p99Ms: run.p99Ms }
 }
 
@@ -231,7 +232,7 @@ export function referenceCell(host: Host, rate: number, cpus?: string): Promise<
     const throughput = await closedLoopThroughput(host, cpus)
     await freshCell(host)
     const openLoop = parseLatencyLog(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds), '-R', String(rate)], true))
-    return { throughput, openLoop: { rate, ...openLoop } }
+    return { throughput, openLoop: { rate, scheduled: rate * durations.cellSeconds, ...openLoop } }
   })
 }
 

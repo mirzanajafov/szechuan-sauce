@@ -87,7 +87,7 @@ describe('the spike report', () => {
       [aStep(2500, 3), aStep(5000, 12), aStep(7500, 19)],
     ])
 
-    expect(capacity.map((step) => [step.rate, step.passed, step.of, step.worstScheduleLagP99Ms])).toEqual([
+    expect(capacity.map((step) => [step.rate, step.passed, step.of, step.medianWorstScheduleLagP99Ms])).toEqual([
       [2500, 3, 3, 3],
       [5000, 2, 3, 15],
       [7500, 1, 3, 30],

@@ -4,6 +4,7 @@ export interface K6Run {
   medianMs: number
   p99Ms: number
   failed: number
+  dropped: number
 }
 
 const scenario = (rate: number, durationMs: number, startTimeMs: number) =>
@@ -20,12 +21,12 @@ export const options = {
 export default function () { http.get(__ENV.URL) }
 export function handleSummary(data) {
   const duration = data.metrics['http_req_duration{scenario:measured}'].values
-  return { stdout: JSON.stringify({ med: duration.med, p99: duration['p(99)'], failed: data.metrics['http_req_failed{scenario:measured}'].values.passes }) }
+  return { stdout: JSON.stringify({ med: duration.med, p99: duration['p(99)'], failed: data.metrics['http_req_failed{scenario:measured}'].values.passes, dropped: data.metrics.dropped_iterations ? data.metrics.dropped_iterations.values.count : 0 }) }
 }
 `
 }
 
 export function parseK6Run(output: string): K6Run {
   const parsed: unknown = JSON.parse(output)
-  return { medianMs: numberIn(parsed, 'med'), p99Ms: numberIn(parsed, 'p99'), failed: numberIn(parsed, 'failed') }
+  return { medianMs: numberIn(parsed, 'med'), p99Ms: numberIn(parsed, 'p99'), failed: numberIn(parsed, 'failed'), dropped: numberIn(parsed, 'dropped') }
 }

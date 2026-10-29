@@ -11,8 +11,8 @@ interface Capacity {
   rate: number
   passed: number
   of: number
-  worstScheduleLagP99Ms: number
-  worstDispatchP50Ms: number
+  medianWorstScheduleLagP99Ms: number
+  medianWorstDispatchP50Ms: number
 }
 
 export interface LaptopRecord {
@@ -84,8 +84,8 @@ export function generatorCapacity(repetitions: readonly (readonly GeneratorStep[
       rate: step.rate,
       passed: across.filter((each) => each.worstScheduleLagP99Ms < lagLimitMs && each.failures === 0).length,
       of: across.length,
-      worstScheduleLagP99Ms: median(across.map((each) => each.worstScheduleLagP99Ms)),
-      worstDispatchP50Ms: median(across.map((each) => each.worstDispatchP50Ms)),
+      medianWorstScheduleLagP99Ms: median(across.map((each) => each.worstScheduleLagP99Ms)),
+      medianWorstDispatchP50Ms: median(across.map((each) => each.worstDispatchP50Ms)),
     }
   })
 }

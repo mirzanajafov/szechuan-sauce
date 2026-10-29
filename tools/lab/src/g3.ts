@@ -87,7 +87,7 @@ try {
   const finishes = caught.map(([, endedAt]) => endedAt)
   const latencies = caught.map(([scheduledAt, endedAt]) => endedAt - scheduledAt)
 
-  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && k6.failed === 0
+  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && k6.failed === 0 && k6.dropped === 0
   const stallPasses = stall.failures === 0 && caught.length > rate * 0.7 && Math.max(...latencies) > 800 && Math.max(...finishes) - Math.min(...finishes) < 150
   process.exitCode = constantRatePasses && stallPasses ? 0 : 1
   console.log(
@@ -101,6 +101,7 @@ try {
           gap: medianGap,
           ourFailures: ours.failures,
           k6Failures: k6.failed,
+          k6Dropped: k6.dropped,
           passes: constantRatePasses,
           ourScheduleLagP99Ms: ours.scheduleLagP99Ms,
         },
