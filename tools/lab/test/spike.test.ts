@@ -85,6 +85,15 @@ describe('the spike report', () => {
     expect(sustained(capacity)).toEqual([{ vcpus: 1, rate: 2500 }])
   })
 
+  it('sustains no rate above one that failed, even when a higher rate passed', () => {
+    const capacity = generatorCapacity([
+      [aStep(2500, 25), aStep(5000, 15)],
+      [aStep(2500, 3), aStep(5000, 12)],
+    ])
+
+    expect(sustained(capacity)).toEqual([{ vcpus: 1, rate: null }])
+  })
+
   it('summarizes only the samples taken inside a window', () => {
     const windows = [10, 20, 30].map((at) => ({ at, processorPerformance: at * 3, outsideVmPercent: at / 10 }))
     const vm = [10, 20, 30].map((at) => ({ at, othersCores: at / 100, othersIoMBps: 0, cpuSome: 0, ioSome: at }))
@@ -101,7 +110,11 @@ describe('the spike report', () => {
     })
   })
 
-  it('reports no reading rather than zero for a window with no samples', () => {
-    expect(quietDuring([], [], { startedAt: 0, endedAt: 1 })).toMatchObject({ samples: 0, processorPerformanceMean: null, othersCoresMax: null })
+  it('refuses a window that either sampler recorded nothing in, instead of reporting it as quiet', () => {
+    const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
+    const vm = [{ at: 10, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]
+
+    expect(() => quietDuring(windows, [], { startedAt: 0, endedAt: 20 })).toThrow()
+    expect(() => quietDuring([], vm, { startedAt: 0, endedAt: 20 })).toThrow()
   })
 })

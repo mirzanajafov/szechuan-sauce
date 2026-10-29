@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { createGzip } from 'node:zlib'
-import { type Host, laptop, overSsh, run, succeeds } from '../host.ts'
+import { type Host, laptop, overSsh, run } from '../host.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, type VmSample, vmSamples, type WindowsSample } from '../samplers.ts'
 import {
   apiOrigins,
@@ -91,13 +91,33 @@ function progress(message: string): void {
   process.stderr.write(`${new Date().toISOString()} ${message}\n`)
 }
 
-function write(name: string, summary: unknown, samples: unknown): void {
-  const results = join(repo, 'bench/results/spike', day)
-  const raw = join(repo, 'bench/raw/spike', day)
-  mkdirSync(results, { recursive: true })
-  mkdirSync(raw, { recursive: true })
-  writeFileSync(join(results, `${name}.json`), `${JSON.stringify(summary, null, 2)}\n`)
-  writeFileSync(join(raw, `${name}-samples.json`), JSON.stringify(samples))
+function writeInto(directory: string, file: string, contents: string): void {
+  const path = join(repo, directory, day)
+  mkdirSync(path, { recursive: true })
+  writeFileSync(join(path, file), contents)
+}
+
+function writeSamples(name: string, samples: unknown): void {
+  writeInto('bench/raw/spike', `${name}-samples.json`, JSON.stringify(samples))
+}
+
+function writeSummary(name: string, summary: unknown): void {
+  writeInto('bench/results/spike', `${name}.json`, `${JSON.stringify(summary, null, 2)}\n`)
+}
+
+async function streamInto(source: NodeJS.ReadableStream, program: string, args: readonly string[]): Promise<void> {
+  const sink = spawn(program, args, { stdio: ['pipe', 'ignore', 'inherit'] })
+  source.pipe(sink.stdin)
+  const status = await new Promise<number | null>((resolve, reject) => {
+    sink.on('close', resolve)
+    sink.on('error', reject)
+  })
+  if (status !== 0) throw new Error(`${program} ${args.join(' ')} failed with ${String(status)}`)
+}
+
+async function buildFromHead(image: string, dockerfile: string): Promise<void> {
+  const tree = spawn('git', ['-c', 'core.autocrlf=false', 'archive', '--format=tar', 'HEAD'], { cwd: repo })
+  await streamInto(tree.stdout, 'docker', ['build', '--quiet', '--tag', image, '--file', dockerfile, '-'])
 }
 
 async function dockerEnvironment(host: Host, used: readonly string[]): Promise<Record<string, string>> {
@@ -118,7 +138,7 @@ async function processorStateLimit(setting: string): Promise<number | null> {
 
 async function windowsEnvironment(): Promise<WindowsEnvironment> {
   const script =
-    "[pscustomobject]@{ cpu = (Get-CimInstance Win32_Processor).Name; pluggedIn = ((Get-CimInstance Win32_Battery).BatteryStatus -eq 2); overlay = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes').ActiveOverlayAcPowerScheme } | ConvertTo-Json -Compress"
+    "[pscustomobject]@{ cpu = (Get-CimInstance Win32_Processor).Name; pluggedIn = (Get-CimInstance -Namespace root\\wmi -ClassName BatteryStatus).PowerOnline; overlay = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes').ActiveOverlayAcPowerScheme } | ConvertTo-Json -Compress"
   const parsed: unknown = JSON.parse(await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]))
   const facts = typeof parsed === 'object' && parsed !== null ? Object.fromEntries(Object.entries(parsed)) : {}
   const overlay = typeof facts.overlay === 'string' ? facts.overlay : ''
@@ -211,7 +231,7 @@ function laptopSummary({ environment, calibration, rate, idleBefore, idleAfter, 
       quiet({
         startedAt: Math.min(each.reference.pinned.startedAt, each.reference.unpinned.startedAt),
         endedAt: Math.max(each.reference.pinned.endedAt, each.reference.unpinned.endedAt),
-      }).processorPerformanceMean ?? Number.NaN,
+      }).processorPerformanceMean,
   )
   const capacity = generatorCapacity(repetitions.map((each) => each.generator))
   const turboOff = [environment.maxProcessorState, environment.maxProcessorStateClass1].some((limit) => limit !== null && limit < 100)
@@ -256,13 +276,15 @@ function laptopSummary({ environment, calibration, rate, idleBefore, idleAfter, 
 async function onLaptop(): Promise<void> {
   const host = laptop
   await removeSystem(host)
+  await buildFromHead(images.api, 'apps/api/Dockerfile')
+  await buildFromHead(images.loadgen, 'tools/loadgen/Dockerfile')
   const environment = {
     ...(await windowsEnvironment()),
     docker: await dockerEnvironment(host, Object.values(images)),
     commit: (await run('git', ['rev-parse', 'HEAD'])).trim(),
   }
   const windows = startWindowsSampler(sampleSeconds)
-  const vm = startVmSampler(host, { name: 'szechuan-spike-sampler', label, image: images.postgres }, sampleSeconds)
+  const vm = startVmSampler({ name: 'szechuan-spike-sampler', label, image: images.postgres }, sampleSeconds)
   const repetitions: Repetition[] = []
   let measured: Omit<LaptopRun, 'environment' | 'repetitions' | 'windows' | 'others'>
   try {
@@ -283,22 +305,13 @@ async function onLaptop(): Promise<void> {
     await vm.stop()
     await removeSystem(host)
   }
-  write('laptop', laptopSummary({ ...measured, environment, repetitions, windows: windows.samples, others: vmSamples(vm.samples) }), {
-    windows: windows.samples,
-    vm: vm.samples,
-  })
+  writeSamples('laptop', { windows: windows.samples, vm: vm.samples })
+  writeSummary('laptop', laptopSummary({ ...measured, environment, repetitions, windows: windows.samples, others: vmSamples(vm.samples) }))
   progress('written')
 }
 
 async function upload(server: string, image: string): Promise<void> {
-  const save = spawn('docker', ['save', image])
-  const load = spawn('ssh', [server, 'gunzip | docker load'])
-  save.stdout.pipe(createGzip()).pipe(load.stdin)
-  const status = await new Promise<number | null>((resolve, reject) => {
-    load.on('close', resolve)
-    load.on('error', reject)
-  })
-  if (status !== 0) throw new Error(`loading ${image} on ${server} failed with ${String(status)}`)
+  await streamInto(spawn('docker', ['save', image]).stdout.pipe(createGzip()), 'ssh', [server, 'gunzip | docker load'])
 }
 
 function busy(snapshots: readonly ServerSnapshot[]) {
@@ -311,19 +324,22 @@ function busy(snapshots: readonly ServerSnapshot[]) {
   }
 }
 
+async function present(host: Host, image: string): Promise<boolean> {
+  return (await host.docker(['image', 'ls', '-q', image])).trim() !== ''
+}
+
 async function onServer(server: string): Promise<void> {
   const host = overSsh(server)
   const ours = (container: string) => container.startsWith(label)
   await removeSystem(host)
-  const needed = Object.values(images).filter((image) => image !== images.loadgen)
-  const added: string[] = []
-  for (const image of needed) if (!(await succeeds(() => host.docker(['image', 'inspect', image])))) added.push(image)
+  const pulled = [images.postgres, images.redis, images.k6]
+  const missing: string[] = []
+  for (const image of pulled) if (!(await present(host, image))) missing.push(image)
   try {
-    for (const image of added) {
-      if (image === images.api) await upload(server, image)
-      else await host.docker(['pull', '-q', image])
-    }
-    const environment = { docker: await dockerEnvironment(host, needed), commit: (await run('git', ['rev-parse', 'HEAD'])).trim() }
+    await buildFromHead(images.api, 'apps/api/Dockerfile')
+    await upload(server, images.api)
+    for (const image of missing) await host.docker(['pull', '-q', image])
+    const environment = { docker: await dockerEnvironment(host, [...pulled, images.api]), commit: (await run('git', ['rev-parse', 'HEAD'])).trim() }
     const snapshots = [await serverSnapshot(server, ours)]
     await startSystem(host, 1)
     progress('system up on the server')
@@ -337,32 +353,29 @@ async function onServer(server: string): Promise<void> {
       snapshots.push(await serverSnapshot(server, ours))
       progress(`server repetition ${String(index + 1)} of ${String(serverRepetitions)} done`)
     }
-    write(
-      'server',
-      {
-        experiment: 'spike',
-        environment,
-        settings: {
-          postgres: postgresSettings,
-          cpusets: null,
-          repetitions: serverRepetitions,
-          fsyncSecondsPerTest,
-          durations,
-          endpointRate,
-          calibrationThroughput: calibration,
-          openLoopRate: rate,
-        },
-        floors: floorsOf(measuredFloors),
-        repetitions: cells.map((cell) => ({ throughput: cell.throughput, openLoop: cell.openLoop })),
-        reference: decidingNumbers(cells),
-        busy: busy(snapshots),
+    writeSamples('server', { snapshots })
+    writeSummary('server', {
+      experiment: 'spike',
+      environment,
+      settings: {
+        postgres: postgresSettings,
+        cpusets: null,
+        repetitions: serverRepetitions,
+        fsyncSecondsPerTest,
+        durations,
+        endpointRate,
+        calibrationThroughput: calibration,
+        openLoopRate: rate,
       },
-      { snapshots },
-    )
+      floors: floorsOf(measuredFloors),
+      repetitions: cells.map((cell) => ({ throughput: cell.throughput, openLoop: cell.openLoop })),
+      reference: decidingNumbers(cells),
+      busy: busy(snapshots),
+    })
     progress('written')
   } finally {
     await removeSystem(host)
-    if (added.length > 0) await host.docker(['rmi', ...added])
+    for (const image of [images.api, ...missing]) if (await present(host, image)) await host.docker(['rmi', image])
   }
 }
 

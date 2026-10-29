@@ -1,9 +1,7 @@
-import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 
 export interface Host {
-  name: string
   docker(args: readonly string[], input?: string): Promise<string>
-  stream(args: readonly string[]): ChildProcessWithoutNullStreams
 }
 
 export function quote(arg: string): string {
@@ -36,16 +34,12 @@ export async function succeeds(attempt: () => Promise<unknown>): Promise<boolean
 }
 
 export const laptop: Host = {
-  name: 'laptop',
   docker: (args, input) => run('docker', args, input),
-  stream: (args) => spawn('docker', args),
 }
 
 export function overSsh(server: string): Host {
   const remote = (args: readonly string[]) => [server, ['docker', ...args].map(quote).join(' ')]
   return {
-    name: server,
     docker: (args, input) => run('ssh', remote(args), input),
-    stream: (args) => spawn('ssh', remote(args)),
   }
 }

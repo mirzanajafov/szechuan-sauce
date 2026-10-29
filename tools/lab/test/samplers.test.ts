@@ -40,10 +40,17 @@ describe('the sampler of the cgroups outside the lab', () => {
 })
 
 describe('the server snapshot', () => {
-  it('adds up the CPU of every container that is not the lab and keeps the load and pressure', () => {
-    const output = ['8.84 8.50 8.91 10/453 20', '61.20', '3.10', 'portalgun-web-1 70.5%', 'matchium-api-1 30.0%', 'szechuan-spike-postgres 95.0%', ''].join(
-      '\n',
-    )
+  it('adds up the CPU of every container that is not the lab, skips one that is stopping, and keeps the load and pressure', () => {
+    const output = [
+      '8.84 8.50 8.91 10/453 20',
+      '61.20',
+      '3.10',
+      'portalgun-web-1 70.5%',
+      'matchium-api-1 30.0%',
+      'poof-web --',
+      'szechuan-spike-postgres 95.0%',
+      '',
+    ].join('\n')
 
     expect(parseServerSnapshot(output, 9, (name) => name.startsWith('szechuan-spike'))).toEqual({
       at: 9,

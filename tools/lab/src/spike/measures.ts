@@ -10,7 +10,7 @@ export const images = {
   redis: 'redis:8.10.2-alpine',
   k6: 'grafana/k6:1.8.2',
   api: 'szechuan-spike-api',
-  loadgen: 'szechuan-loadgen',
+  loadgen: 'szechuan-spike-loadgen',
 }
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 

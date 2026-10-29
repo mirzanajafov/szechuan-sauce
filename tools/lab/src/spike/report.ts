@@ -6,15 +6,15 @@ export const lagLimitMs = 20
 
 export interface Quiet {
   samples: number
-  processorPerformanceMean: number | null
-  processorPerformanceMin: number | null
-  outsideVmMeanPercent: number | null
-  outsideVmMaxPercent: number | null
-  othersCoresMean: number | null
-  othersCoresMax: number | null
-  othersIoMBpsMax: number | null
-  cpuSomeMax: number | null
-  ioSomeMax: number | null
+  processorPerformanceMean: number
+  processorPerformanceMin: number
+  outsideVmMeanPercent: number
+  outsideVmMaxPercent: number
+  othersCoresMean: number
+  othersCoresMax: number
+  othersIoMBpsMax: number
+  cpuSomeMax: number
+  ioSomeMax: number
 }
 
 export interface Capacity {
@@ -45,25 +45,23 @@ export function firstToLast(values: readonly number[], edge = 3): number | null 
   return mean(values.slice(-edge)) / mean(values.slice(0, edge)) - 1
 }
 
-const meanOrNull = (values: readonly number[]) => (values.length > 0 ? mean(values) : null)
-const maxOrNull = (values: readonly number[]) => (values.length > 0 ? Math.max(...values) : null)
-const minOrNull = (values: readonly number[]) => (values.length > 0 ? Math.min(...values) : null)
-
 export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], { startedAt, endedAt }: Timed): Quiet {
   const inside = <T extends { at: number }>(samples: readonly T[]) => samples.filter((sample) => sample.at >= startedAt && sample.at <= endedAt)
   const windowsInside = inside(windows)
   const vmInside = inside(vm)
+  if (windowsInside.length === 0 || vmInside.length === 0)
+    throw new Error(`a sampler recorded nothing from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}`)
   return {
     samples: Math.max(windowsInside.length, vmInside.length),
-    processorPerformanceMean: meanOrNull(windowsInside.map((sample) => sample.processorPerformance)),
-    processorPerformanceMin: minOrNull(windowsInside.map((sample) => sample.processorPerformance)),
-    outsideVmMeanPercent: meanOrNull(windowsInside.map((sample) => sample.outsideVmPercent)),
-    outsideVmMaxPercent: maxOrNull(windowsInside.map((sample) => sample.outsideVmPercent)),
-    othersCoresMean: meanOrNull(vmInside.map((sample) => sample.othersCores)),
-    othersCoresMax: maxOrNull(vmInside.map((sample) => sample.othersCores)),
-    othersIoMBpsMax: maxOrNull(vmInside.map((sample) => sample.othersIoMBps)),
-    cpuSomeMax: maxOrNull(vmInside.map((sample) => sample.cpuSome)),
-    ioSomeMax: maxOrNull(vmInside.map((sample) => sample.ioSome)),
+    processorPerformanceMean: mean(windowsInside.map((sample) => sample.processorPerformance)),
+    processorPerformanceMin: Math.min(...windowsInside.map((sample) => sample.processorPerformance)),
+    outsideVmMeanPercent: mean(windowsInside.map((sample) => sample.outsideVmPercent)),
+    outsideVmMaxPercent: Math.max(...windowsInside.map((sample) => sample.outsideVmPercent)),
+    othersCoresMean: mean(vmInside.map((sample) => sample.othersCores)),
+    othersCoresMax: Math.max(...vmInside.map((sample) => sample.othersCores)),
+    othersIoMBpsMax: Math.max(...vmInside.map((sample) => sample.othersIoMBps)),
+    cpuSomeMax: Math.max(...vmInside.map((sample) => sample.cpuSome)),
+    ioSomeMax: Math.max(...vmInside.map((sample) => sample.ioSome)),
   }
 }
 
@@ -83,10 +81,12 @@ export function generatorCapacity(repetitions: readonly (readonly GeneratorStep[
 
 export function sustained(capacity: readonly Capacity[]): { vcpus: number; rate: number | null }[] {
   const vcpus = [...new Set(capacity.map((step) => step.vcpus))]
-  return vcpus.map((count) => ({
-    vcpus: count,
-    rate: maxOrNull(capacity.filter((step) => step.vcpus === count && step.passed === step.of).map((step) => step.rate)),
-  }))
+  return vcpus.map((count) => {
+    const steps = capacity.filter((step) => step.vcpus === count).sort((a, b) => a.rate - b.rate)
+    const firstFailed = steps.findIndex((step) => step.passed < step.of)
+    const held = firstFailed === -1 ? steps : steps.slice(0, firstFailed)
+    return { vcpus: count, rate: held.at(-1)?.rate ?? null }
+  })
 }
 
 export function decide(throughputSpread: number, openLoopP50Spread: number, turboOff: boolean): 'laptop' | 'turbo_off' | 'stop_and_report' {

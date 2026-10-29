@@ -1,7 +1,7 @@
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
-import { type Host, run } from './host.ts'
+import { run } from './host.ts'
 
 export interface Sampler<T> {
   samples: T[]
@@ -103,7 +103,7 @@ export function vmSamples(readings: readonly VmReading[]): VmSample[] {
   })
 }
 
-export function startVmSampler(host: Host, container: { name: string; label: string; image: string }, intervalSeconds: number): Sampler<VmReading> {
+export function startVmSampler(container: { name: string; label: string; image: string }, intervalSeconds: number): Sampler<VmReading> {
   const args = [
     'run',
     '--rm',
@@ -119,11 +119,11 @@ export function startVmSampler(host: Host, container: { name: string; label: str
     '-c',
     vmScript(intervalSeconds),
   ]
-  const sampler = host.stream(args)
+  const sampler = spawn('docker', args)
   return {
     samples: collect(sampler, parseVmReading),
     stop: async () => {
-      await host.docker(['rm', '-f', container.name])
+      await run('docker', ['rm', '-f', container.name])
       sampler.kill()
     },
   }
@@ -136,7 +136,9 @@ export function parseServerSnapshot(output: string, at: number, ours: (container
   const othersPercent = containers
     .map((line) => line.trim().split(/\s+/))
     .filter(([name = '']) => !ours(name))
-    .reduce((total, [, percent = '']) => total + Number.parseFloat(percent), 0)
+    .map(([, percent = '']) => Number.parseFloat(percent))
+    .filter((percent) => !Number.isNaN(percent))
+    .reduce((total, percent) => total + percent, 0)
   const values = [Number.parseFloat(load), Number.parseFloat(cpuSome), Number.parseFloat(ioSome), othersPercent / 100]
   if (values.some(Number.isNaN)) throw new Error(`cannot read the server snapshot: ${output}`)
   const [loadAverage = 0, cpu = 0, io = 0, othersCores = 0] = values
