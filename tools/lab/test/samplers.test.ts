@@ -24,6 +24,10 @@ describe('the Windows sampler', () => {
     expect(parseTypeperf('"10/29/2026 18:05:04.667"," ","25.0","200.0"', 0, 16)).toBeUndefined()
     expect(parseTypeperf('"10/29/2026 18:05:04.667","-1","25.0","200.0"', 0, 16)).toBeUndefined()
   })
+
+  it('refuses a value written with a decimal comma instead of reading only its whole part', () => {
+    expect(parseTypeperf('"29.10.2026 18:05:04.667","92,5","25,0","200,0"', 0, 16)).toBeUndefined()
+  })
 })
 
 describe('watching a sampler', () => {

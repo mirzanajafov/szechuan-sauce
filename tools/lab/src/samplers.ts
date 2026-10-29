@@ -90,7 +90,7 @@ function sampler<T extends { at: number }>(
 }
 
 export function parseTypeperf(line: string, at: number, logicalProcessors: number): WindowsSample | undefined {
-  const values = [...line.matchAll(/"([^"]*)"/g)].slice(1).map((match) => Number.parseFloat(match[1] ?? ''))
+  const values = [...line.matchAll(/"([^"]*)"/g)].slice(1).map((match) => (match[1]?.trim() ? Number(match[1]) : Number.NaN))
   if (values.length !== 3 || values.some((value) => Number.isNaN(value) || value < 0)) return undefined
   const [performance = 0, total = 0, vm = 0] = values
   return { at, processorPerformance: performance, outsideVmPercent: total - vm / logicalProcessors }

@@ -108,11 +108,11 @@ describe('the spike report', () => {
     expect(sustained(capacity)).toEqual([{ vcpus: 1, rate: null }])
   })
 
-  it('summarizes only the samples taken inside a window', () => {
+  it('summarizes only the samples whose whole interval lies inside a window', () => {
     const windows = [10, 20, 30].map((at) => ({ at, processorPerformance: at * 3, outsideVmPercent: at / 10 }))
     const vm = [10, 20, 30].map((at) => ({ at, othersCores: at / 100, othersIoMBps: 0, cpuSome: 0, ioSome: at }))
 
-    const quiet = quietDuring(windows, vm, { startedAt: 15, endedAt: 30 })
+    const quiet = quietDuring(windows, vm, { startedAt: 15, endedAt: 30 }, 5)
 
     expect(quiet).toMatchObject({
       windowsSamples: 2,
@@ -129,7 +129,7 @@ describe('the spike report', () => {
     const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
     const vm = [{ at: 10, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]
 
-    expect(() => quietDuring(windows, [], { startedAt: 0, endedAt: 20 })).toThrow()
-    expect(() => quietDuring([], vm, { startedAt: 0, endedAt: 20 })).toThrow()
+    expect(() => quietDuring(windows, [], { startedAt: 0, endedAt: 20 }, 5)).toThrow()
+    expect(() => quietDuring([], vm, { startedAt: 0, endedAt: 20 }, 5)).toThrow()
   })
 })

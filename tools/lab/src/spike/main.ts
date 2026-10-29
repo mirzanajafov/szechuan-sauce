@@ -5,7 +5,15 @@ import { type Host, laptop, overSsh } from '../host.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { repo } from '../repo.ts'
 import { cleaningUp } from '../settle.ts'
-import { busiestWindowsProcesses, committedCode, dockerInfo, imageIds, type LaptopEnvironment, windowsEnvironment } from './environment.ts'
+import {
+  busiestWindowsProcesses,
+  committedCode,
+  dockerInfo,
+  imageIds,
+  type LaptopEnvironment,
+  type WindowsEnvironment,
+  windowsEnvironment,
+} from './environment.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from './images.ts'
 import {
   apiOrigins,
@@ -105,6 +113,11 @@ async function repetition(index: number, rate: number): Promise<Repetition> {
   return { ...measuredFloors, order, reference, generator }
 }
 
+function requirePower({ pluggedIn, powerMode }: WindowsEnvironment): void {
+  if (!pluggedIn || powerMode !== 'best performance')
+    throw new Error(`the spike runs plugged in and in best performance, and the laptop is ${pluggedIn ? 'plugged in' : 'on battery'} in ${powerMode}`)
+}
+
 async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
   const settings = {
     postgres: postgresSettings,
@@ -135,12 +148,13 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)
     sampledSince(idleBefore.startedAt)
     const repetitions: Repetition[] = []
-    const record = { environment, settings, idleBefore, busiestAtIdle, calibration, rate, repetitions }
+    const record = { environment, sampleSeconds, settings, idleBefore, busiestAtIdle, calibration, rate, repetitions }
     for (let index = 0; index < laptopRepetitions; index += 1) {
       const startedAt = Date.now()
       repetitions.push(await repetition(index, rate))
       saveRaw(record)
       sampledSince(startedAt)
+      requirePower(await windowsEnvironment())
       progress(`repetition ${String(index + 1)} of ${String(laptopRepetitions)} done`)
     }
     const finished = { ...record, idleAfter: await idleWindow() }
@@ -154,10 +168,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
 async function onLaptop(): Promise<void> {
   const commit = await committedCode()
   const windowsFacts = await windowsEnvironment()
-  if (!windowsFacts.pluggedIn || windowsFacts.powerMode !== 'best performance')
-    throw new Error(
-      `the spike runs plugged in and in best performance, and the laptop is ${windowsFacts.pluggedIn ? 'plugged in' : 'on battery'} in ${windowsFacts.powerMode}`,
-    )
+  requirePower(windowsFacts)
   const info = await dockerInfo(laptop)
   if (info.cpus !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(info.cpus)}`)
   await removeSystem(laptop)

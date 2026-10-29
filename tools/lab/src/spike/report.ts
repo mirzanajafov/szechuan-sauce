@@ -18,6 +18,7 @@ interface Capacity {
 
 export interface LaptopRecord {
   environment: LaptopEnvironment
+  sampleSeconds: number
   settings: Readonly<Record<string, unknown>>
   idleBefore: Timed
   busiestAtIdle: readonly BusyProcess[]
@@ -56,8 +57,8 @@ export function firstToLast(values: readonly number[]): number | null {
   return mean(values.slice(-driftEdge)) / mean(values.slice(0, driftEdge)) - 1
 }
 
-export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], { startedAt, endedAt }: Timed) {
-  const inside = <T extends { at: number }>(samples: readonly T[]) => samples.filter((sample) => sample.at >= startedAt && sample.at <= endedAt)
+export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], { startedAt, endedAt }: Timed, intervalMs: number) {
+  const inside = <T extends { at: number }>(samples: readonly T[]) => samples.filter((sample) => sample.at - intervalMs >= startedAt && sample.at <= endedAt)
   const windowsInside = inside(windows)
   const vmInside = inside(vm)
   if (windowsInside.length === 0 || vmInside.length === 0)
@@ -143,7 +144,7 @@ function decidingNumbers(cells: readonly ReferenceCell[]) {
 
 export function laptopSummary(record: LaptopRecord, windows: readonly WindowsSample[], others: readonly VmSample[]) {
   const { environment, settings, idleBefore, busiestAtIdle, calibration, rate, repetitions, idleAfter } = record
-  const quiet = (window: Timed) => quietDuring(windows, others, window)
+  const quiet = (window: Timed) => quietDuring(windows, others, window, record.sampleSeconds * 1000)
   const pinned = decidingNumbers(repetitions.map((each) => each.reference.pinned))
   const unpinned = decidingNumbers(repetitions.map((each) => each.reference.unpinned))
   const performance = repetitions.map(
