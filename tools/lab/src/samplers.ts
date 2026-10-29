@@ -1,0 +1,188 @@
+import { type ChildProcessByStdio, spawn } from 'node:child_process'
+import { availableParallelism } from 'node:os'
+import { createInterface } from 'node:readline'
+import type { Readable } from 'node:stream'
+import { run } from './host.ts'
+
+export interface Sampler<T> {
+  samples: T[]
+  checkSince(time: number): void
+  stop(): Promise<void>
+}
+
+export interface WindowsSample {
+  at: number
+  processorPerformance: number
+  outsideVmPercent: number
+}
+
+export interface VmReading {
+  at: number
+  uptimeSeconds: number
+  rootUsec: number
+  dockerUsec: number
+  rootIoBytes: number
+  dockerIoBytes: number
+  cpuSome: number
+  ioSome: number
+}
+
+export interface VmSample {
+  at: number
+  othersCores: number
+  othersIoMBps: number
+  cpuSome: number
+  ioSome: number
+}
+
+export interface ServerSnapshot {
+  at: number
+  loadAverage: number
+  cpuSome: number
+  ioSome: number
+  othersCores: number
+}
+
+const windowsCounters = [
+  String.raw`\Processor Information(_Total)\% Processor Performance`,
+  String.raw`\Processor(_Total)\% Processor Time`,
+  String.raw`\Process(vmmemWSL)\% Processor Time`,
+]
+
+export function longestGap(times: readonly number[], from: number, to: number): number {
+  const bounds = [from, ...times.filter((time) => time > from && time < to), to]
+  return Math.max(...bounds.slice(1).map((time, index) => time - (bounds[index] ?? time)))
+}
+
+function sampler<T extends { at: number }>(
+  name: string,
+  intervalSeconds: number,
+  child: ChildProcessByStdio<null, Readable, null>,
+  parse: (line: string, at: number) => T | undefined,
+  stop: () => Promise<void>,
+): Sampler<T> {
+  const samples: T[] = []
+  let failure: Error | undefined
+  child.on('error', (error) => {
+    failure = error
+  })
+  child.on('exit', (status, signal) => {
+    failure ??= new Error(`the process exited with ${String(status ?? signal)}`)
+  })
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const parsed = parse(line, Date.now())
+    if (parsed) samples.push(parsed)
+  })
+  return {
+    samples,
+    checkSince: (time) => {
+      if (failure) throw new Error(`the ${name} sampler failed`, { cause: failure })
+      const gap = longestGap(
+        samples.map((sample) => sample.at),
+        time,
+        Date.now(),
+      )
+      if (gap > 3 * intervalSeconds * 1000)
+        throw new Error(`the ${name} sampler went ${String(Math.round(gap / 1000))} s without a reading since ${new Date(time).toISOString()}`)
+    },
+    stop,
+  }
+}
+
+export function parseTypeperf(line: string, at: number, logicalProcessors: number): WindowsSample | undefined {
+  const values = [...line.matchAll(/"([^"]*)"/g)].slice(1).map((match) => (match[1]?.trim() ? Number(match[1]) : Number.NaN))
+  if (values.length !== 3 || values.some((value) => Number.isNaN(value) || value < 0)) return undefined
+  const [performance = 0, total = 0, vm = 0] = values
+  return { at, processorPerformance: performance, outsideVmPercent: total - vm / logicalProcessors }
+}
+
+export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSample> {
+  const logicalProcessors = availableParallelism()
+  const typeperf = spawn('typeperf', [...windowsCounters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
+  return sampler(
+    'Windows',
+    intervalSeconds,
+    typeperf,
+    (line, at) => parseTypeperf(line, at, logicalProcessors),
+    () => {
+      typeperf.kill()
+      return Promise.resolve()
+    },
+  )
+}
+
+const ioBytes = `awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[rw]bytes=/) { split($i, kv, "="); total += kv[2] } } END { printf "%.0f ", total }'`
+
+const vmScript = (intervalSeconds: number) => `while :; do
+awk '{ printf "%s ", $1 }' /proc/uptime
+awk '/^usage_usec/ { printf "%s ", $2 }' /cg/cpu.stat /cg/docker/cpu.stat
+${ioBytes} /cg/io.stat
+${ioBytes} /cg/docker/io.stat
+awk '/^some/ { split($2, kv, "="); printf "%s ", kv[2] }' /proc/pressure/cpu /proc/pressure/io
+echo
+sleep ${String(intervalSeconds)}
+done`
+
+export function parseVmReading(line: string, at: number): VmReading | undefined {
+  const values = line.trim().split(/\s+/).map(Number)
+  if (values.length !== 7 || values.some(Number.isNaN)) return undefined
+  const [uptimeSeconds = 0, rootUsec = 0, dockerUsec = 0, rootIoBytes = 0, dockerIoBytes = 0, cpuSome = 0, ioSome = 0] = values
+  return { at, uptimeSeconds, rootUsec, dockerUsec, rootIoBytes, dockerIoBytes, cpuSome, ioSome }
+}
+
+export function vmSamples(readings: readonly VmReading[]): VmSample[] {
+  return readings.slice(1).flatMap((next, index) => {
+    const previous = readings[index]
+    if (!previous) return []
+    const seconds = next.uptimeSeconds - previous.uptimeSeconds
+    const othersUsec = next.rootUsec - previous.rootUsec - (next.dockerUsec - previous.dockerUsec)
+    const othersBytes = next.rootIoBytes - previous.rootIoBytes - (next.dockerIoBytes - previous.dockerIoBytes)
+    return [{ at: next.at, othersCores: othersUsec / 1e6 / seconds, othersIoMBps: othersBytes / 1e6 / seconds, cpuSome: next.cpuSome, ioSome: next.ioSome }]
+  })
+}
+
+export function startVmSampler(container: { name: string; label: string; image: string }, intervalSeconds: number): Sampler<VmReading> {
+  const args = [
+    'run',
+    '--rm',
+    '--name',
+    container.name,
+    '--label',
+    container.label,
+    '--cgroupns=host',
+    '-v',
+    '/sys/fs/cgroup:/cg:ro',
+    container.image,
+    'sh',
+    '-c',
+    vmScript(intervalSeconds),
+  ]
+  const docker = spawn('docker', args, { stdio: ['ignore', 'pipe', 'inherit'] })
+  return sampler('VM', intervalSeconds, docker, parseVmReading, async () => {
+    try {
+      await run('docker', ['rm', '-f', container.name])
+    } finally {
+      docker.kill()
+    }
+  })
+}
+
+const snapshotScript = `cat /proc/loadavg; awk '/^some/ { split($2, kv, "="); print kv[2] }' /proc/pressure/cpu /proc/pressure/io; docker stats --no-stream --format '{{.Name}} {{.CPUPerc}}'`
+
+export function parseServerSnapshot(output: string, at: number, ours: (container: string) => boolean): ServerSnapshot {
+  const [load = '', cpuSome = '', ioSome = '', ...containers] = output.trim().split('\n')
+  const othersPercent = containers
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([name = '']) => !ours(name))
+    .map(([, percent = '']) => Number.parseFloat(percent))
+    .filter((percent) => !Number.isNaN(percent))
+    .reduce((total, percent) => total + percent, 0)
+  const values = [Number.parseFloat(load), Number.parseFloat(cpuSome), Number.parseFloat(ioSome), othersPercent / 100]
+  if (values.some(Number.isNaN)) throw new Error(`cannot read the server snapshot: ${output}`)
+  const [loadAverage = 0, cpu = 0, io = 0, othersCores = 0] = values
+  return { at, loadAverage, cpuSome: cpu, ioSome: io, othersCores }
+}
+
+export async function serverSnapshot(server: string, ours: (container: string) => boolean): Promise<ServerSnapshot> {
+  return parseServerSnapshot(await run('ssh', [server, snapshotScript]), Date.now(), ours)
+}

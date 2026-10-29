@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-
-const repo = fileURLToPath(new URL('../../..', import.meta.url))
+import { constantRateScript, parseK6Run } from './k6.ts'
+import { parseRateRun, type RateRun } from './rate-run.ts'
+import { repo } from './repo.ts'
 
 const rate = 300
 const warmUpMs = 2000
@@ -25,13 +25,6 @@ const probe = (target: string, ...options: string[]) => [
   String(durationMs),
 ]
 
-interface RateRun {
-  medianMs: number
-  failures: number
-  scheduleLagP99Ms: number
-  records: [number, number][]
-}
-
 function docker(args: string[], input?: string): string {
   const result = spawnSync('docker', args, { cwd: repo, input, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
   if (result.status !== 0) throw new Error(`docker ${args.join(' ')} failed: ${result.stderr}`)
@@ -41,45 +34,6 @@ function docker(args: string[], input?: string): string {
 function sql(statement: string): string {
   return docker([...lab, 'exec', '-T', 'postgres', 'psql', '-U', 'szechuan', '-d', 'szechuan', '-qtAc', statement]).trim()
 }
-
-function field(value: unknown, name: string): unknown {
-  return typeof value === 'object' && value !== null && name in value ? Object.fromEntries(Object.entries(value))[name] : undefined
-}
-
-function numberIn(value: unknown, ...path: string[]): number {
-  const found = path.reduce(field, value)
-  if (typeof found !== 'number') throw new Error(`no number at ${path.join('.')}`)
-  return found
-}
-
-function parseRun(output: string): RateRun {
-  const parsed: unknown = JSON.parse(output)
-  const records = field(parsed, 'records')
-  if (!Array.isArray(records)) throw new Error('the generator printed no records')
-  return {
-    medianMs: numberIn(parsed, 'latencyFromDispatch', 'p50'),
-    failures: numberIn(parsed, 'unanswered') + numberIn(parsed, 'notOk'),
-    scheduleLagP99Ms: numberIn(parsed, 'scheduleLag', 'p99'),
-    records: records.map((record): [number, number] => [numberIn(record, '0'), numberIn(record, '1')]),
-  }
-}
-
-const scenario = (duration: number, startTime: number) =>
-  `{ executor: 'constant-arrival-rate', rate: ${String(rate)}, timeUnit: '1s', duration: '${String(duration)}ms', startTime: '${String(startTime)}ms', preAllocatedVUs: 100, maxVUs: 1000 }`
-
-const k6Script = `
-import http from 'k6/http'
-export const options = {
-  scenarios: { warmUp: ${scenario(warmUpMs, 0)}, measured: ${scenario(durationMs, warmUpMs)} },
-  thresholds: { 'http_req_duration{scenario:measured}': ['max>=0'], 'http_req_failed{scenario:measured}': ['rate>=0'] },
-  summaryTrendStats: ['med', 'p(99)'],
-}
-export default function () { http.get('http://api:3150' + __ENV.TARGET) }
-export function handleSummary(data) {
-  const duration = data.metrics['http_req_duration{scenario:measured}'].values
-  return { stdout: JSON.stringify({ med: duration.med, failed: data.metrics['http_req_failed{scenario:measured}'].values.passes }) }
-}
-`
 
 async function stalledRun(): Promise<RateRun> {
   const stalled = spawn('docker', probe('/health', '--name', stallProbe), { cwd: repo })
@@ -108,7 +62,7 @@ async function stalledRun(): Promise<RateRun> {
     }
     const status = await exited
     if (status !== 0) throw new Error(`the stalled run failed with ${String(status)}: ${errors}`)
-    return parseRun(output)
+    return parseRateRun(output)
   } finally {
     if (stalled.exitCode === null) spawnSync('docker', ['rm', '-f', stallProbe], { cwd: repo })
   }
@@ -122,17 +76,18 @@ const dropId = sql(
 const path = `/drops/${dropId}`
 
 try {
-  const k6: unknown = JSON.parse(docker([...lab, 'run', '--rm', '-T', '-e', `TARGET=${path}`, 'k6', 'run', '--quiet', '-'], k6Script))
-  const ours = parseRun(docker(probe(path)))
-  const k6Median = numberIn(k6, 'med')
-  const medianGap = Math.abs(ours.medianMs - k6Median) / k6Median
+  const k6 = parseK6Run(
+    docker([...lab, 'run', '--rm', '-T', '-e', `URL=http://api:3150${path}`, 'k6', 'run', '--quiet', '-'], constantRateScript(rate, warmUpMs, durationMs)),
+  )
+  const ours = parseRateRun(docker(probe(path)))
+  const medianGap = Math.abs(ours.medianMs - k6.medianMs) / k6.medianMs
 
   const stall = await stalledRun()
   const caught = stall.records.filter(([scheduledAt, endedAt]) => endedAt - scheduledAt > 200)
   const finishes = caught.map(([, endedAt]) => endedAt)
   const latencies = caught.map(([scheduledAt, endedAt]) => endedAt - scheduledAt)
 
-  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && numberIn(k6, 'failed') === 0
+  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && k6.failed === 0 && k6.dropped === 0
   const stallPasses = stall.failures === 0 && caught.length > rate * 0.7 && Math.max(...latencies) > 800 && Math.max(...finishes) - Math.min(...finishes) < 150
   process.exitCode = constantRatePasses && stallPasses ? 0 : 1
   console.log(
@@ -141,11 +96,12 @@ try {
         constantRate: {
           path,
           rate,
-          k6MedianMs: k6Median,
+          k6MedianMs: k6.medianMs,
           oursMedianMs: ours.medianMs,
           gap: medianGap,
           ourFailures: ours.failures,
-          k6Failures: numberIn(k6, 'failed'),
+          k6Failures: k6.failed,
+          k6Dropped: k6.dropped,
           passes: constantRatePasses,
           ourScheduleLagP99Ms: ours.scheduleLagP99Ms,
         },
