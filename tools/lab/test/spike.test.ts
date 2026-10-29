@@ -15,7 +15,7 @@ Compare file sync methods using two 8kB writes:
         fdatasync                           400.000 ops/sec    2500 usecs/op
 `
 
-const aStep = (rate: number, scheduleLagP99Ms: number, failures = 0) => ({ vcpus: 1, rate, scheduleLagP99Ms, dispatchP50Ms: 0.4, failures })
+const aStep = (rate: number, worstScheduleLagP99Ms: number, failures = 0) => ({ vcpus: 1, rate, worstScheduleLagP99Ms, worstDispatchP50Ms: 0.4, failures })
 
 describe('reading the spike tools', () => {
   it('takes the fdatasync result for one 8kB write, the method Postgres uses on Linux', () => {
@@ -83,7 +83,7 @@ describe('the spike report', () => {
       [aStep(2500, 3), aStep(5000, 12), aStep(7500, 19)],
     ])
 
-    expect(capacity.map((step) => [step.rate, step.passed, step.of, step.scheduleLagP99Ms])).toEqual([
+    expect(capacity.map((step) => [step.rate, step.passed, step.of, step.worstScheduleLagP99Ms])).toEqual([
       [2500, 3, 3, 3],
       [5000, 2, 3, 15],
       [7500, 1, 3, 30],

@@ -156,16 +156,17 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
 
 async function onLaptop(): Promise<void> {
   const commit = await committedCode()
+  const windowsFacts = await windowsEnvironment()
+  if (!windowsFacts.pluggedIn || windowsFacts.powerMode !== 'best performance')
+    throw new Error(
+      `the spike runs plugged in and in best performance, and the laptop is ${windowsFacts.pluggedIn ? 'plugged in' : 'on battery'} in ${windowsFacts.powerMode}`,
+    )
   await removeSystem(laptop)
   try {
     await pull(laptop, await missingImages(laptop, publicImages))
     await buildFromHead(images.api, dockerfiles.api)
     await buildFromHead(images.loadgen, dockerfiles.loadgen)
-    const environment = { ...(await windowsEnvironment()), docker: await dockerEnvironment(laptop, Object.values(images)), commit }
-    if (environment.pluggedIn !== true || environment.powerMode !== 'best performance')
-      throw new Error(
-        `the spike runs plugged in and in best performance, and the laptop is ${environment.pluggedIn === true ? 'plugged in' : 'not plugged in'} in ${environment.powerMode}`,
-      )
+    const environment = { ...windowsFacts, docker: await dockerEnvironment(laptop, Object.values(images)), commit }
     if (Number(environment.docker.cpus) !== vcpus)
       throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(environment.docker.cpus)}`)
     await laptopSeries(environment)
@@ -211,8 +212,11 @@ async function onServer(server: string): Promise<void> {
     try {
       await removeSystem(host)
     } finally {
-      await removeImages(host, [images.api, ...missing])
-      await removeImages(laptop, [images.api])
+      try {
+        await removeImages(host, [images.api, ...missing])
+      } finally {
+        await removeImages(laptop, [images.api])
+      }
     }
   }
 }

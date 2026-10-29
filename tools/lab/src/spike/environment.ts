@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { type Host, run } from '../host.ts'
+import { field } from '../json.ts'
 
 export const repo = fileURLToPath(new URL('../../../..', import.meta.url))
 
@@ -16,9 +17,9 @@ export interface Environment {
 }
 
 export interface WindowsEnvironment {
-  cpu: unknown
+  cpu: string
   logicalProcessors: number
-  pluggedIn: unknown
+  pluggedIn: boolean
   powerMode: string
   maxProcessorState: number
   maxProcessorStateClass1: number
@@ -49,13 +50,15 @@ async function processorStateLimit(setting: string): Promise<number> {
 export async function windowsEnvironment(): Promise<WindowsEnvironment> {
   const script =
     "[pscustomobject]@{ cpu = (Get-CimInstance Win32_Processor).Name; pluggedIn = (Get-CimInstance -Namespace root\\wmi -ClassName BatteryStatus).PowerOnline; overlay = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes').ActiveOverlayAcPowerScheme } | ConvertTo-Json -Compress"
-  const parsed: unknown = JSON.parse(await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]))
-  const facts = typeof parsed === 'object' && parsed !== null ? Object.fromEntries(Object.entries(parsed)) : {}
-  const overlay = typeof facts.overlay === 'string' ? facts.overlay : ''
+  const output = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])
+  const parsed: unknown = JSON.parse(output)
+  const [cpu, pluggedIn, overlay] = ['cpu', 'pluggedIn', 'overlay'].map((name) => field(parsed, name))
+  if (typeof cpu !== 'string' || typeof pluggedIn !== 'boolean' || typeof overlay !== 'string')
+    throw new Error(`cannot read the Windows environment: ${output}`)
   return {
-    cpu: facts.cpu,
+    cpu,
     logicalProcessors: availableParallelism(),
-    pluggedIn: facts.pluggedIn,
+    pluggedIn,
     powerMode: powerModes[overlay] ?? overlay,
     maxProcessorState: await processorStateLimit('PROCTHROTTLEMAX'),
     maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1'),

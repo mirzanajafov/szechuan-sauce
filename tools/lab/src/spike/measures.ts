@@ -54,8 +54,8 @@ export interface ReferenceCell extends Timed {
 export interface GeneratorStep {
   vcpus: number
   rate: number
-  scheduleLagP99Ms: number
-  dispatchP50Ms: number
+  worstScheduleLagP99Ms: number
+  worstDispatchP50Ms: number
   failures: number
 }
 
@@ -242,8 +242,8 @@ export async function generatorStep(host: Host, cpus: readonly number[], rate: n
   return {
     vcpus: cpus.length,
     rate,
-    scheduleLagP99Ms: Math.max(...runs.map((run) => run.scheduleLagP99Ms)),
-    dispatchP50Ms: Math.max(...runs.map((run) => run.medianMs)),
+    worstScheduleLagP99Ms: Math.max(...runs.map((run) => run.scheduleLagP99Ms)),
+    worstDispatchP50Ms: Math.max(...runs.map((run) => run.medianMs)),
     failures: runs.reduce((total, run) => total + run.failures, 0),
   }
 }

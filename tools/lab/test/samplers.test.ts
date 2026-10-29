@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
+import { longestGap, parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
 
 const aReading = (at: number, rootUsec: number, dockerUsec: number, rootIoBytes = 0, dockerIoBytes = 0) => ({
   at,
@@ -22,6 +22,14 @@ describe('the Windows sampler', () => {
     expect(parseTypeperf('"(PDH-CSV 4.0)","\\\\HOST\\Processor Information(_Total)\\% Processor Performance","a","b"', 0, 16)).toBeUndefined()
     expect(parseTypeperf('"10/29/2026 18:05:04.667"," ","25.0","200.0"', 0, 16)).toBeUndefined()
     expect(parseTypeperf('"10/29/2026 18:05:04.667","-1","25.0","200.0"', 0, 16)).toBeUndefined()
+  })
+})
+
+describe('watching a sampler', () => {
+  it('finds the longest stretch without a reading, counting from the start of the window to now', () => {
+    expect(longestGap([105, 110, 115], 100, 120)).toBe(5)
+    expect(longestGap([105, 110], 100, 140)).toBe(30)
+    expect(longestGap([90], 100, 140)).toBe(40)
   })
 })
 

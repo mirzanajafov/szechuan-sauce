@@ -48,8 +48,14 @@ const windowsCounters = [
   String.raw`\Process(vmmemWSL)\% Processor Time`,
 ]
 
+export function longestGap(times: readonly number[], from: number, to: number): number {
+  const bounds = [from, ...times.filter((time) => time > from && time < to), to]
+  return Math.max(...bounds.slice(1).map((time, index) => time - (bounds[index] ?? time)))
+}
+
 function sampler<T extends { at: number }>(
   name: string,
+  intervalSeconds: number,
   child: ChildProcessByStdio<null, Readable, null>,
   parse: (line: string, at: number) => T | undefined,
   stop: () => Promise<void>,
@@ -67,7 +73,13 @@ function sampler<T extends { at: number }>(
     samples,
     checkSince: (time) => {
       if (failure) throw new Error(`the ${name} sampler failed`, { cause: failure })
-      if (!samples.some((sample) => sample.at > time)) throw new Error(`the ${name} sampler has recorded nothing since ${new Date(time).toISOString()}`)
+      const gap = longestGap(
+        samples.map((sample) => sample.at),
+        time,
+        Date.now(),
+      )
+      if (gap > 3 * intervalSeconds * 1000)
+        throw new Error(`the ${name} sampler went ${String(Math.round(gap / 1000))} s without a reading since ${new Date(time).toISOString()}`)
     },
     stop,
   }
@@ -85,6 +97,7 @@ export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSam
   const typeperf = spawn('typeperf', [...windowsCounters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
   return sampler(
     'Windows',
+    intervalSeconds,
     typeperf,
     (line, at) => parseTypeperf(line, at, logicalProcessors),
     () => {
@@ -140,9 +153,12 @@ export function startVmSampler(container: { name: string; label: string; image: 
     vmScript(intervalSeconds),
   ]
   const docker = spawn('docker', args, { stdio: ['ignore', 'pipe', 'inherit'] })
-  return sampler('VM', docker, parseVmReading, async () => {
-    await run('docker', ['rm', '-f', container.name])
-    docker.kill()
+  return sampler('VM', intervalSeconds, docker, parseVmReading, async () => {
+    try {
+      await run('docker', ['rm', '-f', container.name])
+    } finally {
+      docker.kill()
+    }
   })
 }
 
