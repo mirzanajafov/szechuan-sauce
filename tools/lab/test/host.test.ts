@@ -15,8 +15,6 @@ describe('running commands', () => {
   })
 
   it('fails with the exit status of a pipe whose end quits before reading everything, instead of crashing', async () => {
-    const source = ['node', '-e', 'process.stdout.write("x".repeat(4_000_000))']
-
-    await expect(pipe(source, ['node', '-e', 'process.exit(3)'])).rejects.toThrow('failed with 3')
+    await expect(pipe(['node', '-e', 'process.stdout.write("x".repeat(4_000_000))'], ['node', '-e', 'process.exit(3)'])).rejects.toThrow('failed with 3')
   })
 })

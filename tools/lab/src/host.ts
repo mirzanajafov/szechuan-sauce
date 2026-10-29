@@ -31,9 +31,11 @@ export async function run(program: string, args: readonly string[], input?: stri
   return stdout
 }
 
-export async function pipe(source: readonly string[], sink: readonly string[]): Promise<void> {
-  const [sourceProgram = '', ...sourceArgs] = source
-  const [sinkProgram = '', ...sinkArgs] = sink
+type Command = readonly [string, ...string[]]
+
+export async function pipe(source: Command, sink: Command): Promise<void> {
+  const [sourceProgram, ...sourceArgs] = source
+  const [sinkProgram, ...sinkArgs] = sink
   const from = spawn(sourceProgram, sourceArgs, { stdio: ['ignore', 'pipe', 'inherit'] })
   const to = spawn(sinkProgram, sinkArgs, { stdio: ['pipe', 'ignore', 'inherit'] })
   await allSucceeded([exited(from, source), exited(to, sink), pipeline(from.stdout, to.stdin)])
