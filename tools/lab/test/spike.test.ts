@@ -60,6 +60,10 @@ describe('the spike report', () => {
     expect(firstToLast([100, 100, 100, 95, 92, 90, 90, 90])).toBeCloseTo(-0.1)
   })
 
+  it('reads no drift from too few repetitions to keep the first three apart from the last three', () => {
+    expect(firstToLast([100, 120, 140, 160, 180])).toBeNull()
+  })
+
   it('keeps the laptop when both deciding numbers spread under 10%, asks for turbo off otherwise, and stops when turbo is already off', () => {
     expect(decide(0.04, 0.09, false)).toBe('laptop')
     expect(decide(0.04, 0.12, false)).toBe('turbo_off')

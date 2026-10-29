@@ -40,7 +40,8 @@ export function spread(values: readonly number[]): number {
   return (Math.max(...values) - Math.min(...values)) / median(values)
 }
 
-export function firstToLast(values: readonly number[], edge = 3): number {
+export function firstToLast(values: readonly number[], edge = 3): number | null {
+  if (values.length < 2 * edge) return null
   return mean(values.slice(-edge)) / mean(values.slice(0, edge)) - 1
 }
 
