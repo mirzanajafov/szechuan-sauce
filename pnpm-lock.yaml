@@ -146,6 +146,9 @@ importers:
       '@szechuan/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@szechuan/loadgen':
+        specifier: workspace:*
+        version: link:../loadgen
       pg:
         specifier: ^8.23.1
         version: 8.23.1

@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import { quote } from '../src/host.ts'
+import { parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
+
+const aReading = (at: number, rootUsec: number, dockerUsec: number, rootIoBytes = 0, dockerIoBytes = 0) => ({
+  at,
+  rootUsec,
+  dockerUsec,
+  rootIoBytes,
+  dockerIoBytes,
+  cpuSome: 0.5,
+  ioSome: 1.5,
+})
+
+describe('the Windows sampler', () => {
+  it('takes the clock and the share of the machine used outside the VM from a typeperf line', () => {
+    const line = '"10/29/2026 18:05:04.667","92.5","25.0","200.0"'
+
+    expect(parseTypeperf(line, 1000, 16)).toEqual({ at: 1000, processorPerformance: 92.5, outsideVmPercent: 12.5 })
+  })
+
+  it('skips the header and lines with a missing value', () => {
+    expect(parseTypeperf('"(PDH-CSV 4.0)","\\\\HOST\\Processor Information(_Total)\\% Processor Performance","a","b"', 0, 16)).toBeUndefined()
+    expect(parseTypeperf('"10/29/2026 18:05:04.667"," ","25.0","200.0"', 0, 16)).toBeUndefined()
+  })
+})
+
+describe('the sampler of the cgroups outside the lab', () => {
+  it('reads one line of the VM script', () => {
+    expect(parseVmReading('1000 600 5000 3000 0.50 1.50 ', 7)).toEqual(aReading(7, 1000, 600, 5000, 3000))
+    expect(parseVmReading('1000 600', 7)).toBeUndefined()
+  })
+
+  it('counts as others whatever the VM used beyond Docker containers between two readings', () => {
+    const readings = [aReading(0, 10_000_000, 4_000_000, 0, 0), aReading(5000, 13_000_000, 6_500_000, 9_000_000, 4_000_000)]
+
+    expect(vmSamples(readings)).toEqual([{ at: 5000, othersCores: 0.1, othersIoMBps: 1, cpuSome: 0.5, ioSome: 1.5 }])
+  })
+})
+
+describe('the server snapshot', () => {
+  it('adds up the CPU of every container that is not the lab and keeps the load and pressure', () => {
+    const output = ['8.84 8.50 8.91 10/453 20', '61.20', '3.10', 'portalgun-web-1 70.5%', 'matchium-api-1 30.0%', 'szechuan-spike-postgres 95.0%', ''].join(
+      '\n',
+    )
+
+    expect(parseServerSnapshot(output, 9, (name) => name.startsWith('szechuan-spike'))).toEqual({
+      at: 9,
+      loadAverage: 8.84,
+      cpuSome: 61.2,
+      ioSome: 3.1,
+      othersCores: 1.005,
+    })
+  })
+})
+
+describe('running docker on the server', () => {
+  it('quotes each argument for the remote shell, single quotes included', () => {
+    expect(quote("printf '%s\\n' 'SELECT 1;'")).toBe(`'printf '\\''%s\\n'\\'' '\\''SELECT 1;'\\'''`)
+  })
+})
