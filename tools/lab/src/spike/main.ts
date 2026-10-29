@@ -107,19 +107,19 @@ async function dockerEnvironment(host: Host, used: readonly string[]): Promise<R
   return { cpus, memoryBytes, kernel, version, system, ...Object.fromEntries(used.map((image, index) => [image, ids[index] ?? ''])) }
 }
 
-function processorStateLimit(setting: string): number | null {
+async function processorStateLimit(setting: string): Promise<number | null> {
   try {
-    const match = /Current AC Power Setting Index: 0x([0-9a-f]+)/i.exec(run('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting]))
+    const match = /Current AC Power Setting Index: 0x([0-9a-f]+)/i.exec(await run('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting]))
     return match?.[1] ? Number.parseInt(match[1], 16) : null
   } catch {
     return null
   }
 }
 
-function windowsEnvironment(): WindowsEnvironment {
+async function windowsEnvironment(): Promise<WindowsEnvironment> {
   const script =
     "[pscustomobject]@{ cpu = (Get-CimInstance Win32_Processor).Name; pluggedIn = ((Get-CimInstance Win32_Battery).BatteryStatus -eq 2); overlay = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes').ActiveOverlayAcPowerScheme } | ConvertTo-Json -Compress"
-  const parsed: unknown = JSON.parse(run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]))
+  const parsed: unknown = JSON.parse(await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]))
   const facts = typeof parsed === 'object' && parsed !== null ? Object.fromEntries(Object.entries(parsed)) : {}
   const overlay = typeof facts.overlay === 'string' ? facts.overlay : ''
   return {
@@ -127,15 +127,15 @@ function windowsEnvironment(): WindowsEnvironment {
     logicalProcessors: availableParallelism(),
     pluggedIn: facts.pluggedIn,
     powerMode: powerModes[overlay] ?? overlay,
-    maxProcessorState: processorStateLimit('PROCTHROTTLEMAX'),
-    maxProcessorStateClass1: processorStateLimit('PROCTHROTTLEMAX1'),
+    maxProcessorState: await processorStateLimit('PROCTHROTTLEMAX'),
+    maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1'),
   }
 }
 
-function busiestWindowsProcesses(): unknown {
+async function busiestWindowsProcesses(): Promise<unknown> {
   const processors = String(availableParallelism())
   const script = `ConvertTo-Json -Compress -InputObject @((Get-Counter '\\Process(*)\\% Processor Time' -SampleInterval 10 -MaxSamples 1).CounterSamples | Where-Object { $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue / ${processors} -gt 1 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`
-  return JSON.parse(run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]).trim() || '[]')
+  return JSON.parse((await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim() || '[]')
 }
 
 async function idleWindow(): Promise<Timed> {
@@ -257,9 +257,9 @@ async function onLaptop(): Promise<void> {
   const host = laptop
   await removeSystem(host)
   const environment = {
-    ...windowsEnvironment(),
+    ...(await windowsEnvironment()),
     docker: await dockerEnvironment(host, Object.values(images)),
-    commit: run('git', ['rev-parse', 'HEAD']).trim(),
+    commit: (await run('git', ['rev-parse', 'HEAD'])).trim(),
   }
   const windows = startWindowsSampler(sampleSeconds)
   const vm = startVmSampler(host, { name: 'szechuan-spike-sampler', label, image: images.postgres }, sampleSeconds)
@@ -269,7 +269,7 @@ async function onLaptop(): Promise<void> {
     await startSystem(host, apiInstances, systemCpus)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
-    const busiestAtIdle = busiestWindowsProcesses()
+    const busiestAtIdle = await busiestWindowsProcesses()
     const calibration = await closedLoopThroughput(host, clientCpus)
     const rate = Math.round(calibration / 2)
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)
@@ -323,18 +323,18 @@ async function onServer(server: string): Promise<void> {
       if (image === images.api) await upload(server, image)
       else await host.docker(['pull', '-q', image])
     }
-    const environment = { docker: await dockerEnvironment(host, needed), commit: run('git', ['rev-parse', 'HEAD']).trim() }
-    const snapshots = [serverSnapshot(server, ours)]
+    const environment = { docker: await dockerEnvironment(host, needed), commit: (await run('git', ['rev-parse', 'HEAD'])).trim() }
+    const snapshots = [await serverSnapshot(server, ours)]
     await startSystem(host, 1)
     progress('system up on the server')
     const measuredFloors = await floors(host)
-    snapshots.push(serverSnapshot(server, ours))
+    snapshots.push(await serverSnapshot(server, ours))
     const calibration = await closedLoopThroughput(host)
     const rate = Math.round(calibration / 2)
     const cells: ReferenceCell[] = []
     for (let index = 0; index < serverRepetitions; index += 1) {
       cells.push(await referenceCell(host, rate))
-      snapshots.push(serverSnapshot(server, ours))
+      snapshots.push(await serverSnapshot(server, ours))
       progress(`server repetition ${String(index + 1)} of ${String(serverRepetitions)} done`)
     }
     write(

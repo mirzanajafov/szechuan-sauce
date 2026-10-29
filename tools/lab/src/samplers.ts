@@ -57,7 +57,7 @@ function collect<T>(child: ChildProcessWithoutNullStreams, parse: (line: string,
 
 export function parseTypeperf(line: string, at: number, logicalProcessors: number): WindowsSample | undefined {
   const values = [...line.matchAll(/"([^"]*)"/g)].slice(1).map((match) => Number.parseFloat(match[1] ?? ''))
-  if (values.length !== 3 || values.some(Number.isNaN)) return undefined
+  if (values.length !== 3 || values.some((value) => Number.isNaN(value) || value < 0)) return undefined
   const [performance = 0, total = 0, vm = 0] = values
   return { at, processorPerformance: performance, outsideVmPercent: Math.max(0, total - vm / logicalProcessors) }
 }
@@ -143,6 +143,6 @@ export function parseServerSnapshot(output: string, at: number, ours: (container
   return { at, loadAverage, cpuSome: cpu, ioSome: io, othersCores }
 }
 
-export function serverSnapshot(server: string, ours: (container: string) => boolean): ServerSnapshot {
-  return parseServerSnapshot(run('ssh', [server, snapshotScript]), Date.now(), ours)
+export async function serverSnapshot(server: string, ours: (container: string) => boolean): Promise<ServerSnapshot> {
+  return parseServerSnapshot(await run('ssh', [server, snapshotScript]), Date.now(), ours)
 }

@@ -19,9 +19,10 @@ describe('the Windows sampler', () => {
     expect(parseTypeperf(line, 1000, 16)).toEqual({ at: 1000, processorPerformance: 92.5, outsideVmPercent: 12.5 })
   })
 
-  it('skips the header and lines with a missing value', () => {
+  it('skips the header and lines with a value missing or one typeperf could not read', () => {
     expect(parseTypeperf('"(PDH-CSV 4.0)","\\\\HOST\\Processor Information(_Total)\\% Processor Performance","a","b"', 0, 16)).toBeUndefined()
     expect(parseTypeperf('"10/29/2026 18:05:04.667"," ","25.0","200.0"', 0, 16)).toBeUndefined()
+    expect(parseTypeperf('"10/29/2026 18:05:04.667","-1","25.0","200.0"', 0, 16)).toBeUndefined()
   })
 })
 
