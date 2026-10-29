@@ -30,8 +30,8 @@ export async function run(program: string, args: readonly string[], input?: stri
   const child = spawn(program, args)
   let stdout = ''
   let stderr = ''
-  child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()))
-  child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
   await allSucceeded([exited(child, [program, ...args], () => stderr), pipeline(Readable.from(input === undefined ? [] : [input]), child.stdin)])
   return stdout
 }

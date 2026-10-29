@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Host, laptop, overSsh } from '../host.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
-import { busiestWindowsProcesses, committedCode, dockerEnvironment, repo, windowsEnvironment } from './environment.ts'
-import { buildFromHead, present, removeImages, upload } from './images.ts'
+import { busiestWindowsProcesses, committedCode, dockerEnvironment, type LaptopEnvironment, repo, windowsEnvironment } from './environment.ts'
+import { buildFromHead, missingImages, pull, removeImages, upload } from './images.ts'
 import {
   apiOrigins,
   closedLoopThroughput,
@@ -52,6 +52,7 @@ const fsyncSecondsPerTest = 2
 const idleMs = 60_000
 const sampleSeconds = 5
 const dockerfiles = { api: 'apps/api/Dockerfile', loadgen: 'tools/loadgen/Dockerfile' }
+const publicImages = [images.postgres, images.redis, images.k6]
 
 function progress(message: string): void {
   process.stderr.write(`${new Date().toISOString()} ${message}\n`)
@@ -102,14 +103,7 @@ async function repetition(index: number, rate: number): Promise<Repetition> {
   return { ...measuredFloors, order, reference, generator }
 }
 
-async function onLaptop(): Promise<void> {
-  const commit = await committedCode()
-  await removeSystem(laptop)
-  await buildFromHead(images.api, dockerfiles.api)
-  await buildFromHead(images.loadgen, dockerfiles.loadgen)
-  const environment = { ...(await windowsEnvironment()), docker: await dockerEnvironment(laptop, Object.values(images)), commit }
-  if (Number(environment.docker.cpus) !== vcpus)
-    throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(environment.docker.cpus)}`)
+async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
   const settings = {
     postgres: postgresSettings,
     cpusets: { system: systemCpus, clients: clientCpus, unpinned: allCpus },
@@ -122,10 +116,15 @@ async function onLaptop(): Promise<void> {
   }
   const windows = startWindowsSampler(sampleSeconds)
   const vm = startVmSampler({ name: 'szechuan-spike-sampler', label, image: images.postgres }, sampleSeconds)
+  const sampledSince = (time: number) => {
+    windows.checkSince(time)
+    vm.checkSince(time)
+  }
   try {
     await startSystem(laptop, apiInstances, systemCpus)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
+    sampledSince(idleBefore.startedAt)
     const busiestAtIdle = await busiestWindowsProcesses()
     const calibration = await closedLoopThroughput(laptop, clientCpus)
     const rate = Math.round(calibration / 2)
@@ -136,8 +135,10 @@ async function onLaptop(): Promise<void> {
       writeRaw('laptop', { ...measured, windows: windows.samples, vm: vm.samples })
     }
     for (let index = 0; index < laptopRepetitions; index += 1) {
+      const startedAt = Date.now()
       repetitions.push(await repetition(index, rate))
       saveRaw(record)
+      sampledSince(startedAt)
       progress(`repetition ${String(index + 1)} of ${String(laptopRepetitions)} done`)
     }
     const finished = { ...record, idleAfter: await idleWindow() }
@@ -145,10 +146,35 @@ async function onLaptop(): Promise<void> {
     writeSummary('laptop', laptopSummary(finished, windows.samples, vmSamples(vm.samples)))
     progress('written')
   } finally {
-    await windows.stop()
-    await vm.stop()
-    await removeSystem(laptop)
-    await removeImages(laptop, [images.api, images.loadgen])
+    try {
+      await windows.stop()
+    } finally {
+      await vm.stop()
+    }
+  }
+}
+
+async function onLaptop(): Promise<void> {
+  const commit = await committedCode()
+  await removeSystem(laptop)
+  try {
+    await pull(laptop, await missingImages(laptop, publicImages))
+    await buildFromHead(images.api, dockerfiles.api)
+    await buildFromHead(images.loadgen, dockerfiles.loadgen)
+    const environment = { ...(await windowsEnvironment()), docker: await dockerEnvironment(laptop, Object.values(images)), commit }
+    if (environment.pluggedIn !== true || environment.powerMode !== 'best performance')
+      throw new Error(
+        `the spike runs plugged in and in best performance, and the laptop is ${environment.pluggedIn === true ? 'plugged in' : 'not plugged in'} in ${environment.powerMode}`,
+      )
+    if (Number(environment.docker.cpus) !== vcpus)
+      throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(environment.docker.cpus)}`)
+    await laptopSeries(environment)
+  } finally {
+    try {
+      await removeSystem(laptop)
+    } finally {
+      await removeImages(laptop, [images.api, images.loadgen])
+    }
   }
 }
 
@@ -157,14 +183,12 @@ async function onServer(server: string): Promise<void> {
   const host = overSsh(server)
   const ours = (container: string) => container.startsWith(label)
   await removeSystem(host)
-  const pulled = [images.postgres, images.redis, images.k6]
-  const missing: string[] = []
-  for (const image of pulled) if (!(await present(host, image))) missing.push(image)
+  const missing = await missingImages(host, publicImages)
   try {
     await buildFromHead(images.api, dockerfiles.api)
     await upload(server, images.api)
-    for (const image of missing) await host.docker(['pull', '-q', image])
-    const environment = { docker: await dockerEnvironment(host, [...pulled, images.api]), commit }
+    await pull(host, missing)
+    const environment = { docker: await dockerEnvironment(host, [...publicImages, images.api]), commit }
     const settings = { postgres: postgresSettings, cpusets: null, repetitions: serverRepetitions, fsyncSecondsPerTest, durations, endpointRate }
     const snapshots: ServerSnapshot[] = [await serverSnapshot(server, ours)]
     await startSystem(host, 1)

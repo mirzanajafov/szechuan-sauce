@@ -12,8 +12,18 @@ export async function upload(server: string, image: string): Promise<void> {
   await pipe(['docker', 'save', image], ['ssh', '-C', server, 'docker load'])
 }
 
-export async function present(host: Host, image: string): Promise<boolean> {
+async function present(host: Host, image: string): Promise<boolean> {
   return (await host.docker(['image', 'ls', '-q', image])).trim() !== ''
+}
+
+export async function missingImages(host: Host, images: readonly string[]): Promise<string[]> {
+  const missing: string[] = []
+  for (const image of images) if (!(await present(host, image))) missing.push(image)
+  return missing
+}
+
+export async function pull(host: Host, images: readonly string[]): Promise<void> {
+  for (const image of images) await host.docker(['pull', '-q', image])
 }
 
 export async function removeImages(host: Host, images: readonly string[]): Promise<void> {

@@ -101,7 +101,7 @@ export function sustained(capacity: readonly Capacity[]): { vcpus: number; rate:
 }
 
 export function turboOff(environment: Pick<LaptopEnvironment, 'maxProcessorState' | 'maxProcessorStateClass1'>): boolean {
-  return [environment.maxProcessorState, environment.maxProcessorStateClass1].every((limit) => limit !== null && limit < 100)
+  return environment.maxProcessorState < 100 && environment.maxProcessorStateClass1 < 100
 }
 
 export function decide(throughputSpread: number, openLoopP50Spread: number, turboIsOff: boolean): 'laptop' | 'turbo_off' | 'stop_and_report' {

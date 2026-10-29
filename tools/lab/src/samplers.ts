@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
@@ -6,6 +6,7 @@ import { run } from './host.ts'
 
 export interface Sampler<T> {
   samples: T[]
+  checkSince(time: number): void
   stop(): Promise<void>
 }
 
@@ -47,13 +48,29 @@ const windowsCounters = [
   String.raw`\Process(vmmemWSL)\% Processor Time`,
 ]
 
-function collect<T>(output: Readable, parse: (line: string, at: number) => T | undefined): T[] {
+function sampler<T extends { at: number }>(
+  name: string,
+  child: ChildProcessByStdio<null, Readable, null>,
+  parse: (line: string, at: number) => T | undefined,
+  stop: () => Promise<void>,
+): Sampler<T> {
   const samples: T[] = []
-  createInterface({ input: output }).on('line', (line) => {
+  let failure: Error | undefined
+  child.on('error', (error) => {
+    failure = error
+  })
+  createInterface({ input: child.stdout }).on('line', (line) => {
     const parsed = parse(line, Date.now())
     if (parsed) samples.push(parsed)
   })
-  return samples
+  return {
+    samples,
+    checkSince: (time) => {
+      if (failure) throw new Error(`the ${name} sampler failed`, { cause: failure })
+      if (!samples.some((sample) => sample.at > time)) throw new Error(`the ${name} sampler has recorded nothing since ${new Date(time).toISOString()}`)
+    },
+    stop,
+  }
 }
 
 export function parseTypeperf(line: string, at: number, logicalProcessors: number): WindowsSample | undefined {
@@ -66,13 +83,15 @@ export function parseTypeperf(line: string, at: number, logicalProcessors: numbe
 export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSample> {
   const logicalProcessors = availableParallelism()
   const typeperf = spawn('typeperf', [...windowsCounters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
-  return {
-    samples: collect(typeperf.stdout, (line, at) => parseTypeperf(line, at, logicalProcessors)),
-    stop: () => {
+  return sampler(
+    'Windows',
+    typeperf,
+    (line, at) => parseTypeperf(line, at, logicalProcessors),
+    () => {
       typeperf.kill()
       return Promise.resolve()
     },
-  }
+  )
 }
 
 const ioBytes = `awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[rw]bytes=/) { split($i, kv, "="); total += kv[2] } } END { printf "%.0f ", total }'`
@@ -120,14 +139,11 @@ export function startVmSampler(container: { name: string; label: string; image: 
     '-c',
     vmScript(intervalSeconds),
   ]
-  const sampler = spawn('docker', args, { stdio: ['ignore', 'pipe', 'inherit'] })
-  return {
-    samples: collect(sampler.stdout, parseVmReading),
-    stop: async () => {
-      await run('docker', ['rm', '-f', container.name])
-      sampler.kill()
-    },
-  }
+  const docker = spawn('docker', args, { stdio: ['ignore', 'pipe', 'inherit'] })
+  return sampler('VM', docker, parseVmReading, async () => {
+    await run('docker', ['rm', '-f', container.name])
+    docker.kill()
+  })
 }
 
 const snapshotScript = `cat /proc/loadavg; awk '/^some/ { split($2, kv, "="); print kv[2] }' /proc/pressure/cpu /proc/pressure/io; docker stats --no-stream --format '{{.Name}} {{.CPUPerc}}'`

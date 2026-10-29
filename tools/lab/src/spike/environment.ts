@@ -21,7 +21,7 @@ export interface WindowsEnvironment {
   pluggedIn: unknown
   powerMode: string
   maxProcessorState: number
-  maxProcessorStateClass1: number | null
+  maxProcessorStateClass1: number
 }
 
 export type LaptopEnvironment = Environment & WindowsEnvironment
@@ -40,7 +40,7 @@ export async function dockerEnvironment(host: Host, used: readonly string[]): Pr
 }
 
 async function processorStateLimit(setting: string): Promise<number> {
-  const query = await run('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting])
+  const query = await run('powercfg', ['/qh', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting])
   const match = /Current AC Power Setting Index: 0x([0-9a-f]+)/i.exec(query)
   if (!match?.[1]) throw new Error(`powercfg printed no AC value for ${setting}: ${query}`)
   return Number.parseInt(match[1], 16)
@@ -58,7 +58,7 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
     pluggedIn: facts.pluggedIn,
     powerMode: powerModes[overlay] ?? overlay,
     maxProcessorState: await processorStateLimit('PROCTHROTTLEMAX'),
-    maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1').catch(() => null),
+    maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1'),
   }
 }
 

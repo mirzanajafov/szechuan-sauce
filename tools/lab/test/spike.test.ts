@@ -73,7 +73,7 @@ describe('the spike report', () => {
   it('counts turbo as off only when both core classes are held below 100%', () => {
     expect(turboOff({ maxProcessorState: 99, maxProcessorStateClass1: 99 })).toBe(true)
     expect(turboOff({ maxProcessorState: 99, maxProcessorStateClass1: 100 })).toBe(false)
-    expect(turboOff({ maxProcessorState: 99, maxProcessorStateClass1: null })).toBe(false)
+    expect(turboOff({ maxProcessorState: 100, maxProcessorStateClass1: 99 })).toBe(false)
   })
 
   it('counts a generator rate as sustained only when every repetition kept p99 lag under 20 ms without a failure', () => {
