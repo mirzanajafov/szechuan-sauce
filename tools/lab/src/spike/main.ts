@@ -129,11 +129,11 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     await startSystem(laptop, apiInstances, systemCpus)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
-    sampledSince(idleBefore.startedAt)
     const busiestAtIdle = await busiestWindowsProcesses()
     const calibration = await closedLoopThroughput(laptop, clientCpus)
     const rate = Math.round(calibration / 2)
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)
+    sampledSince(idleBefore.startedAt)
     const repetitions: Repetition[] = []
     const record = { environment, settings, idleBefore, busiestAtIdle, calibration, rate, repetitions }
     for (let index = 0; index < laptopRepetitions; index += 1) {
@@ -159,13 +159,13 @@ async function onLaptop(): Promise<void> {
       `the spike runs plugged in and in best performance, and the laptop is ${windowsFacts.pluggedIn ? 'plugged in' : 'on battery'} in ${windowsFacts.powerMode}`,
     )
   const info = await dockerInfo(laptop)
-  if (Number(info.cpus) !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(info.cpus)}`)
+  if (info.cpus !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(info.cpus)}`)
   await removeSystem(laptop)
   await cleaningUp(async () => {
     await pull(laptop, await missingImages(laptop, publicImages))
     await buildFromCommit(images.api, dockerfiles.api, commit)
     await buildFromCommit(images.loadgen, dockerfiles.loadgen, commit)
-    await laptopSeries({ ...windowsFacts, docker: { ...info, ...(await imageIds(laptop, Object.values(images))) }, commit })
+    await laptopSeries({ ...windowsFacts, docker: info, images: await imageIds(laptop, Object.values(images)), commit })
   }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
 }
 
@@ -179,7 +179,7 @@ async function onServer(server: string): Promise<void> {
     await buildFromCommit(images.api, dockerfiles.api, commit)
     await upload(server, images.api)
     await pull(host, missing)
-    const environment = { docker: { ...(await dockerInfo(host)), ...(await imageIds(host, [...publicImages, images.api])) }, commit }
+    const environment = { docker: await dockerInfo(host), images: await imageIds(host, [...publicImages, images.api]), commit }
     const settings = { postgres: postgresSettings, cpusets: null, repetitions: serverRepetitions, fsyncSecondsPerTest, durations, endpointRate }
     const snapshots: ServerSnapshot[] = [await serverSnapshot(server, ours)]
     await startSystem(host, 1)

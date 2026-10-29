@@ -9,9 +9,23 @@ const powerModes: Record<string, string> = {
   '961cc777-2547-4f9d-8174-7d86181b8a7a': 'best power efficiency',
 }
 
+export interface DockerInfo {
+  cpus: number
+  memoryBytes: number
+  kernel: string
+  version: string
+  system: string
+}
+
 export interface Environment {
   commit: string
-  docker: Record<string, string>
+  docker: DockerInfo
+  images: Record<string, string>
+}
+
+export interface BusyProcess {
+  name: string
+  percentOfMachine: number
 }
 
 export interface WindowsEnvironment {
@@ -31,10 +45,12 @@ export async function committedCode(): Promise<string> {
   return (await run('git', ['-C', repo, 'rev-parse', 'HEAD'])).trim()
 }
 
-export async function dockerInfo(host: Host): Promise<Record<string, string>> {
+export async function dockerInfo(host: Host): Promise<DockerInfo> {
   const info = await host.docker(['info', '--format', '{{.NCPU}}|{{.MemTotal}}|{{.KernelVersion}}|{{.ServerVersion}}|{{.OperatingSystem}}'])
   const [cpus = '', memoryBytes = '', kernel = '', version = '', system = ''] = info.trim().split('|')
-  return { cpus, memoryBytes, kernel, version, system }
+  const docker = { cpus: Number(cpus), memoryBytes: Number(memoryBytes), kernel, version, system }
+  if (!(docker.cpus > 0 && docker.memoryBytes > 0)) throw new Error(`cannot read docker info: ${info}`)
+  return docker
 }
 
 export async function imageIds(host: Host, images: readonly string[]): Promise<Record<string, string>> {
@@ -67,8 +83,16 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
   }
 }
 
-export async function busiestWindowsProcesses(): Promise<unknown> {
+export async function busiestWindowsProcesses(): Promise<BusyProcess[]> {
   const processors = String(availableParallelism())
   const script = `ConvertTo-Json -Compress -InputObject @((Get-Counter '\\Process(*)\\% Processor Time' -SampleInterval 10 -MaxSamples 1).CounterSamples | Where-Object { $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue / ${processors} -gt 1 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`
-  return JSON.parse((await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim() || '[]')
+  const output = (await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim()
+  const parsed: unknown = JSON.parse(output || '[]')
+  if (!Array.isArray(parsed)) throw new Error(`cannot read the busiest Windows processes: ${output}`)
+  return parsed.map((entry: unknown) => {
+    const name = field(entry, 'name')
+    const percentOfMachine = field(entry, 'percentOfMachine')
+    if (typeof name !== 'string' || typeof percentOfMachine !== 'number') throw new Error(`cannot read the busiest Windows processes: ${output}`)
+    return { name, percentOfMachine }
+  })
 }

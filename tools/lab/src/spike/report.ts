@@ -1,5 +1,5 @@
 import type { ServerSnapshot, VmSample, WindowsSample } from '../samplers.ts'
-import type { Environment, LaptopEnvironment } from './environment.ts'
+import type { BusyProcess, Environment, LaptopEnvironment } from './environment.ts'
 import type { Floors, GeneratorStep, ReferenceCell, Repetition, Timed } from './measures.ts'
 
 const spreadLimit = 0.1
@@ -19,7 +19,7 @@ export interface LaptopRecord {
   environment: LaptopEnvironment
   settings: Readonly<Record<string, unknown>>
   idleBefore: Timed
-  busiestAtIdle: unknown
+  busiestAtIdle: readonly BusyProcess[]
   calibration: number
   rate: number
   repetitions: readonly Repetition[]
