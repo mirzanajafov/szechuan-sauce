@@ -48,7 +48,7 @@ export interface Redis {
 
 export interface ReferenceCell extends Timed {
   throughput: number
-  openLoop: Latency & { rate: number; scheduled: number; count: number }
+  openLoop: Latency & { rate: number; expected: number; count: number }
 }
 
 export interface GeneratorStep {
@@ -232,7 +232,7 @@ export function referenceCell(host: Host, rate: number, cpus?: string): Promise<
     const throughput = await closedLoopThroughput(host, cpus)
     await freshCell(host)
     const openLoop = parseLatencyLog(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds), '-R', String(rate)], true))
-    return { throughput, openLoop: { rate, scheduled: rate * durations.cellSeconds, ...openLoop } }
+    return { throughput, openLoop: { rate, expected: rate * durations.cellSeconds, ...openLoop } }
   })
 }
 

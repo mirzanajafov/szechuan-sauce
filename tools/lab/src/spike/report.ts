@@ -3,6 +3,7 @@ import type { BusyProcess, Environment, LaptopEnvironment } from './environment.
 import type { Floors, GeneratorStep, ReferenceCell, Repetition, Timed } from './measures.ts'
 
 const spreadLimit = 0.1
+const keptUpShare = 0.95
 const lagLimitMs = 20
 const driftEdge = 3
 
@@ -104,8 +105,14 @@ export function turboOff(environment: Pick<LaptopEnvironment, 'maxProcessorState
   return environment.maxProcessorState < 100 && environment.maxProcessorStateClass1 < 100
 }
 
-export function decide(throughputSpread: number, openLoopP50Spread: number, turboIsOff: boolean): 'laptop' | 'turbo_off' | 'stop_and_report' {
-  if (throughputSpread < spreadLimit && openLoopP50Spread < spreadLimit) return 'laptop'
+interface Deciding {
+  throughputSpread: number
+  openLoopP50Spread: number
+  cellsBehind: number
+}
+
+export function decide({ throughputSpread, openLoopP50Spread, cellsBehind }: Deciding, turboIsOff: boolean): 'laptop' | 'turbo_off' | 'stop_and_report' {
+  if (throughputSpread < spreadLimit && openLoopP50Spread < spreadLimit && cellsBehind === 0) return 'laptop'
   return turboIsOff ? 'stop_and_report' : 'turbo_off'
 }
 
@@ -130,6 +137,7 @@ function decidingNumbers(cells: readonly ReferenceCell[]) {
     throughput: { median: median(throughputs), spread: spread(throughputs), firstToLast: firstToLast(throughputs) },
     openLoopP50Ms: { median: median(p50s), spread: spread(p50s), firstToLast: firstToLast(p50s) },
     openLoopP99Ms: { median: median(p99s), spread: spread(p99s) },
+    cellsBehind: cells.filter((cell) => cell.openLoop.count < keptUpShare * cell.openLoop.expected).length,
   }
 }
 
@@ -174,7 +182,10 @@ export function laptopSummary(record: LaptopRecord, windows: readonly WindowsSam
       spreadLimit,
       decidedOn: 'pinned',
       turboOff: turboIsOff,
-      outcome: decide(pinned.throughput.spread, pinned.openLoopP50Ms.spread, turboIsOff),
+      outcome: decide(
+        { throughputSpread: pinned.throughput.spread, openLoopP50Spread: pinned.openLoopP50Ms.spread, cellsBehind: pinned.cellsBehind },
+        turboIsOff,
+      ),
     },
   }
 }

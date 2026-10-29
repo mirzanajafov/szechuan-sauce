@@ -69,9 +69,13 @@ describe('the spike report', () => {
   })
 
   it('keeps the laptop when both deciding numbers spread under 10%, asks for turbo off otherwise, and stops when turbo is already off', () => {
-    expect(decide(0.04, 0.09, false)).toBe('laptop')
-    expect(decide(0.04, 0.12, false)).toBe('turbo_off')
-    expect(decide(0.11, 0.02, true)).toBe('stop_and_report')
+    expect(decide({ throughputSpread: 0.04, openLoopP50Spread: 0.09, cellsBehind: 0 }, false)).toBe('laptop')
+    expect(decide({ throughputSpread: 0.04, openLoopP50Spread: 0.12, cellsBehind: 0 }, false)).toBe('turbo_off')
+    expect(decide({ throughputSpread: 0.11, openLoopP50Spread: 0.02, cellsBehind: 0 }, true)).toBe('stop_and_report')
+  })
+
+  it('does not keep the laptop when an open-loop cell fell behind its schedule, because its latencies miss the slowest transactions', () => {
+    expect(decide({ throughputSpread: 0.04, openLoopP50Spread: 0.09, cellsBehind: 1 }, false)).toBe('turbo_off')
   })
 
   it('counts turbo as off only when both core classes are held below 100%', () => {
