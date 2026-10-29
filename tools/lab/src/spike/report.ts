@@ -1,3 +1,4 @@
+import { summarize } from '@szechuan/loadgen'
 import type { ServerSnapshot, VmSample, WindowsSample } from '../samplers.ts'
 import type { Environment, LaptopEnvironment } from './environment.ts'
 import type { Floors, GeneratorStep, ReferenceCell, Repetition, Timed } from './measures.ts'
@@ -41,9 +42,7 @@ function mean(values: readonly number[]): number {
 }
 
 function median(values: readonly number[]): number {
-  const sorted = [...values].sort((a, b) => a - b)
-  const middle = sorted.length / 2
-  return Number.isInteger(middle) ? ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2 : (sorted[Math.floor(middle)] ?? 0)
+  return summarize(values).p50
 }
 
 export function spread(values: readonly number[]): number {

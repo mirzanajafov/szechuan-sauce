@@ -1,9 +1,7 @@
 import { availableParallelism } from 'node:os'
-import { fileURLToPath } from 'node:url'
 import { type Host, run } from '../host.ts'
 import { field } from '../json.ts'
-
-export const repo = fileURLToPath(new URL('../../../..', import.meta.url))
+import { repo } from '../repo.ts'
 
 const powerModes: Record<string, string> = {
   'ded574b5-45a0-4f42-8737-46345c09c238': 'best performance',
@@ -33,11 +31,15 @@ export async function committedCode(): Promise<string> {
   return (await run('git', ['-C', repo, 'rev-parse', 'HEAD'])).trim()
 }
 
-export async function dockerEnvironment(host: Host, used: readonly string[]): Promise<Record<string, string>> {
+export async function dockerInfo(host: Host): Promise<Record<string, string>> {
   const info = await host.docker(['info', '--format', '{{.NCPU}}|{{.MemTotal}}|{{.KernelVersion}}|{{.ServerVersion}}|{{.OperatingSystem}}'])
   const [cpus = '', memoryBytes = '', kernel = '', version = '', system = ''] = info.trim().split('|')
-  const ids = (await host.docker(['image', 'inspect', '--format', '{{.Id}}', ...used])).trim().split('\n')
-  return { cpus, memoryBytes, kernel, version, system, ...Object.fromEntries(used.map((image, index) => [image, ids[index] ?? ''])) }
+  return { cpus, memoryBytes, kernel, version, system }
+}
+
+export async function imageIds(host: Host, images: readonly string[]): Promise<Record<string, string>> {
+  const ids = (await host.docker(['image', 'inspect', '--format', '{{.Id}}', ...images])).trim().split('\n')
+  return Object.fromEntries(images.map((image, index) => [image, ids[index] ?? '']))
 }
 
 async function processorStateLimit(setting: string): Promise<number> {

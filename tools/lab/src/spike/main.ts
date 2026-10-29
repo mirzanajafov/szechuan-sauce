@@ -3,8 +3,10 @@ import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Host, laptop, overSsh } from '../host.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
-import { busiestWindowsProcesses, committedCode, dockerEnvironment, type LaptopEnvironment, repo, windowsEnvironment } from './environment.ts'
-import { buildFromHead, missingImages, pull, removeImages, upload } from './images.ts'
+import { repo } from '../repo.ts'
+import { cleaningUp } from '../settle.ts'
+import { busiestWindowsProcesses, committedCode, dockerInfo, imageIds, type LaptopEnvironment, windowsEnvironment } from './environment.ts'
+import { buildFromCommit, missingImages, pull, removeImages, upload } from './images.ts'
 import {
   apiOrigins,
   closedLoopThroughput,
@@ -120,7 +122,10 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     windows.checkSince(time)
     vm.checkSince(time)
   }
-  try {
+  const saveRaw = (measured: object) => {
+    writeRaw('laptop', { ...measured, windows: windows.samples, vm: vm.samples })
+  }
+  await cleaningUp(async () => {
     await startSystem(laptop, apiInstances, systemCpus)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
@@ -131,9 +136,6 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)
     const repetitions: Repetition[] = []
     const record = { environment, settings, idleBefore, busiestAtIdle, calibration, rate, repetitions }
-    const saveRaw = (measured: object) => {
-      writeRaw('laptop', { ...measured, windows: windows.samples, vm: vm.samples })
-    }
     for (let index = 0; index < laptopRepetitions; index += 1) {
       const startedAt = Date.now()
       repetitions.push(await repetition(index, rate))
@@ -143,15 +145,10 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     }
     const finished = { ...record, idleAfter: await idleWindow() }
     saveRaw(finished)
+    sampledSince(finished.idleAfter.startedAt)
     writeSummary('laptop', laptopSummary(finished, windows.samples, vmSamples(vm.samples)))
     progress('written')
-  } finally {
-    try {
-      await windows.stop()
-    } finally {
-      await vm.stop()
-    }
-  }
+  }, [() => windows.stop(), () => vm.stop()])
 }
 
 async function onLaptop(): Promise<void> {
@@ -161,22 +158,15 @@ async function onLaptop(): Promise<void> {
     throw new Error(
       `the spike runs plugged in and in best performance, and the laptop is ${windowsFacts.pluggedIn ? 'plugged in' : 'on battery'} in ${windowsFacts.powerMode}`,
     )
+  const info = await dockerInfo(laptop)
+  if (Number(info.cpus) !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(info.cpus)}`)
   await removeSystem(laptop)
-  try {
+  await cleaningUp(async () => {
     await pull(laptop, await missingImages(laptop, publicImages))
-    await buildFromHead(images.api, dockerfiles.api)
-    await buildFromHead(images.loadgen, dockerfiles.loadgen)
-    const environment = { ...windowsFacts, docker: await dockerEnvironment(laptop, Object.values(images)), commit }
-    if (Number(environment.docker.cpus) !== vcpus)
-      throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(environment.docker.cpus)}`)
-    await laptopSeries(environment)
-  } finally {
-    try {
-      await removeSystem(laptop)
-    } finally {
-      await removeImages(laptop, [images.api, images.loadgen])
-    }
-  }
+    await buildFromCommit(images.api, dockerfiles.api, commit)
+    await buildFromCommit(images.loadgen, dockerfiles.loadgen, commit)
+    await laptopSeries({ ...windowsFacts, docker: { ...info, ...(await imageIds(laptop, Object.values(images))) }, commit })
+  }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
 }
 
 async function onServer(server: string): Promise<void> {
@@ -185,11 +175,11 @@ async function onServer(server: string): Promise<void> {
   const ours = (container: string) => container.startsWith(label)
   await removeSystem(host)
   const missing = await missingImages(host, publicImages)
-  try {
-    await buildFromHead(images.api, dockerfiles.api)
+  await cleaningUp(async () => {
+    await buildFromCommit(images.api, dockerfiles.api, commit)
     await upload(server, images.api)
     await pull(host, missing)
-    const environment = { docker: await dockerEnvironment(host, [...publicImages, images.api]), commit }
+    const environment = { docker: { ...(await dockerInfo(host)), ...(await imageIds(host, [...publicImages, images.api])) }, commit }
     const settings = { postgres: postgresSettings, cpusets: null, repetitions: serverRepetitions, fsyncSecondsPerTest, durations, endpointRate }
     const snapshots: ServerSnapshot[] = [await serverSnapshot(server, ours)]
     await startSystem(host, 1)
@@ -208,17 +198,7 @@ async function onServer(server: string): Promise<void> {
     }
     writeSummary('server', serverSummary(record))
     progress('written')
-  } finally {
-    try {
-      await removeSystem(host)
-    } finally {
-      try {
-        await removeImages(host, [images.api, ...missing])
-      } finally {
-        await removeImages(laptop, [images.api])
-      }
-    }
-  }
+  }, [() => removeSystem(host), () => removeImages(host, [images.api, ...missing]), () => removeImages(laptop, [images.api])])
 }
 
 const [where, server] = process.argv.slice(2)

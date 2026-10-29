@@ -1,10 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
 import { constantRateScript, parseK6Run } from './k6.ts'
 import { parseRateRun, type RateRun } from './rate-run.ts'
-
-const repo = fileURLToPath(new URL('../../..', import.meta.url))
+import { repo } from './repo.ts'
 
 const rate = 300
 const warmUpMs = 2000

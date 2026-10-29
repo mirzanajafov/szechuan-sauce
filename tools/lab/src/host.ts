@@ -1,6 +1,7 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { allSucceeded } from './settle.ts'
 
 export interface Host {
   docker(args: readonly string[], input?: string): Promise<string>
@@ -18,12 +19,6 @@ function exited(child: ChildProcess, command: readonly string[], stderr = () => 
       else reject(new Error(`${command.join(' ')} failed with ${String(status)}: ${stderr()}`))
     })
   })
-}
-
-async function allSucceeded(steps: readonly Promise<unknown>[]): Promise<void> {
-  const failures = (await Promise.allSettled(steps)).flatMap((step): unknown[] => (step.status === 'rejected' ? [step.reason] : []))
-  if (failures.length === 1) throw failures[0]
-  if (failures.length > 1) throw new AggregateError(failures, failures.map(String).join('\n'))
 }
 
 export async function run(program: string, args: readonly string[], input?: string): Promise<string> {

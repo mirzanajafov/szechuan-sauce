@@ -1,9 +1,9 @@
 import { type Host, pipe } from '../host.ts'
-import { repo } from './environment.ts'
+import { repo } from '../repo.ts'
 
-export async function buildFromHead(image: string, dockerfile: string): Promise<void> {
+export async function buildFromCommit(image: string, dockerfile: string, commit: string): Promise<void> {
   await pipe(
-    ['git', '-C', repo, '-c', 'core.autocrlf=false', 'archive', '--format=tar', 'HEAD'],
+    ['git', '-C', repo, '-c', 'core.autocrlf=false', 'archive', '--format=tar', commit],
     ['docker', 'build', '--quiet', '--tag', image, '--file', dockerfile, '-'],
   )
 }
