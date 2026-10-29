@@ -65,6 +65,9 @@ function sampler<T extends { at: number }>(
   child.on('error', (error) => {
     failure = error
   })
+  child.on('exit', (status, signal) => {
+    failure ??= new Error(`the process exited with ${String(status ?? signal)}`)
+  })
   createInterface({ input: child.stdout }).on('line', (line) => {
     const parsed = parse(line, Date.now())
     if (parsed) samples.push(parsed)

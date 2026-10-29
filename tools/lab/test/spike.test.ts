@@ -56,6 +56,10 @@ describe('the spike report', () => {
     expect(spread([100, 95, 105, 98, 102])).toBeCloseTo(0.1)
   })
 
+  it('takes the median of an even number of repetitions halfway between the middle two', () => {
+    expect(spread([100, 104, 106, 110])).toBeCloseTo(10 / 105)
+  })
+
   it('reads drift as the last three repetitions against the first three', () => {
     expect(firstToLast([100, 100, 100, 95, 92, 90, 90, 90])).toBeCloseTo(-0.1)
   })

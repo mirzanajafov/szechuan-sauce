@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { summarize } from '@szechuan/loadgen'
-import type { Host } from '../host.ts'
+import { type Host, quote } from '../host.ts'
 import { constantRateScript, parseK6Run } from '../k6.ts'
-import { parseRateRun } from '../rate-run.ts'
+import { parseRateSummary } from '../rate-run.ts'
 
 export const label = 'szechuan-spike'
 export const images = {
@@ -158,7 +158,7 @@ function client(host: Host, cpus: string | undefined, image: string, command: re
 function pgbench(host: Host, cpus: string | undefined, statement: string, options: readonly string[], log: boolean): Promise<string> {
   const logging = log ? ['-l', '--log-prefix=/tmp/latency'] : []
   const command = ['pgbench', '-n', '-h', postgres, '-U', 'spike', '-f', '/tmp/script.sql', ...options, ...logging, 'spike'].join(' ')
-  const script = `printf '%s\\n' '${statement}' > /tmp/script.sql && ${log ? `${command} >&2 && cat /tmp/latency.*` : command}`
+  const script = `printf '%s\\n' ${quote(statement)} > /tmp/script.sql &&${log ? `${command} >&2 && cat /tmp/latency.*` : command}`
   return client(host, cpus, images.postgres, ['sh', '-c', script])
 }
 
@@ -238,7 +238,7 @@ export function referenceCell(host: Host, rate: number, cpus?: string): Promise<
 export async function generatorStep(host: Host, cpus: readonly number[], rate: number, origins: string): Promise<GeneratorStep> {
   const share = String(Math.round(rate / cpus.length))
   const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs)]
-  const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map(parseRateRun)
+  const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map(parseRateSummary)
   return {
     vcpus: cpus.length,
     rate,
