@@ -1,5 +1,5 @@
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
-import { capacityWindow, type LatencySummary, purchaseAnswer, type RequestRecord, summarize } from '@szechuan/loadgen'
+import { capacityWindow, isHold, type LatencySummary, latencyFromSchedule, purchaseAnswer, type RequestRecord, summarize } from '@szechuan/loadgen'
 
 export interface Fairness {
   earlierLoserShare: number
@@ -10,7 +10,6 @@ export interface Requests {
   count: number
   errorShare: number
   busyShare: number
-  scheduleLagP99Ms: number
 }
 
 export interface DropMetrics {
@@ -24,6 +23,7 @@ export interface DropMetrics {
   purchase: { winners: LatencySummary; losers: LatencySummary; queue: LatencySummary }
   pay: LatencySummary
   requests: Requests
+  scheduleLagP99Ms: number
   fairness: { arrival: Fairness; firstRequest: Fairness }
 }
 
@@ -35,6 +35,7 @@ export interface CapacityMetrics {
   notHeld: { busy: number; failed: number; refused: number }
   sustained: boolean
   requests: Requests
+  scheduleLagP99Ms: number
 }
 
 interface Buyer {
@@ -47,17 +48,12 @@ const lagLimitMs = 20
 const sustainedP99Ms = 100
 const sustainedShare = 0.95
 
-function outcomeOf(record: RequestRecord): string | undefined {
-  return record.delivery === 'answered' ? purchaseAnswer(record.answer)?.outcome : undefined
-}
-
-function holds(record: RequestRecord): boolean {
-  const outcome = outcomeOf(record)
-  return outcome === 'held' || outcome === 'replay' || outcome === 'already_reserved'
+function answerOf(record: RequestRecord) {
+  return record.delivery === 'answered' ? purchaseAnswer(record.answer) : undefined
 }
 
 function toldNo(record: RequestRecord): boolean {
-  const answer = record.delivery === 'answered' ? purchaseAnswer(record.answer) : undefined
+  const answer = answerOf(record)
   return (answer?.outcome === 'sold_out' && answer.final) || answer?.outcome === 'ended'
 }
 
@@ -74,31 +70,34 @@ function share(records: readonly RequestRecord[], matches: (record: RequestRecor
 }
 
 function latencies(records: readonly RequestRecord[]): LatencySummary {
-  return summarize(records.map((record) => record.endedAt - record.scheduledAt))
+  return summarize(records.map(latencyFromSchedule))
 }
 
 function queueWaits(records: readonly RequestRecord[]): LatencySummary {
-  return summarize(records.flatMap((record) => (record.leftQueueAt === null ? [] : [record.leftQueueAt - record.scheduledAt])))
+  return summarize(records.map((record) => (record.leftQueueAt ?? record.endedAt) - record.sentAt))
+}
+
+function scheduleLagP99Ms(purchases: readonly RequestRecord[]): number {
+  return summarize(purchases.map((record) => record.sentAt - record.scheduledAt)).p99
 }
 
 function requests(records: readonly RequestRecord[]): Requests {
-  return {
-    count: records.length,
-    errorShare: share(records, failed),
-    busyShare: share(records, busy),
-    scheduleLagP99Ms: summarize(records.map((record) => record.sentAt - record.scheduledAt)).p99,
-  }
+  return { count: records.length, errorShare: share(records, failed), busyShare: share(records, busy) }
 }
 
 function fairness(contenders: readonly Contender[]): Fairness {
   return { earlierLoserShare: earlierLoserShare(contenders), pairInversionRate: pairInversionRate(contenders) }
 }
 
+function reachedTheApi(record: RequestRecord): boolean {
+  return record.delivery === 'answered' || record.delivery === 'timed_out'
+}
+
 function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] {
   const byBuyer = Map.groupBy(purchases, (record) => record.buyer)
   return [...byBuyer.values()].map((own) => {
-    const fate = own.some(holds) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
-    const heard = own.flatMap((record) => (record.leftQueueAt !== null && record.leftQueueAt >= startsAt ? [record.leftQueueAt] : []))
+    const fate = own.some((record) => isHold(answerOf(record))) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
+    const heard = own.flatMap((record) => (reachedTheApi(record) && record.leftQueueAt !== null && record.leftQueueAt >= startsAt ? [record.leftQueueAt] : []))
     return {
       fate,
       arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
@@ -120,12 +119,13 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     timeToSellOutMs: soldOutAt === null ? null : soldOutAt - startsAt,
     timeToEndMs: endedAt - startsAt,
     purchase: {
-      winners: latencies(purchases.filter((record) => outcomeOf(record) === 'held')),
-      losers: latencies(purchases.filter((record) => outcomeOf(record) === 'sold_out')),
+      winners: latencies(purchases.filter((record) => answerOf(record)?.outcome === 'held')),
+      losers: latencies(purchases.filter((record) => answerOf(record)?.outcome === 'sold_out')),
       queue: queueWaits(purchases),
     },
     pay: latencies(records.filter((record) => record.type === 'pay')),
     requests: requests(records),
+    scheduleLagP99Ms: scheduleLagP99Ms(purchases),
     fairness: {
       arrival: fairness(contending.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
       firstRequest: fairness(contending.flatMap((buyer) => (buyer.firstHeardAt === undefined ? [] : [{ at: buyer.firstHeardAt, won: buyer.fate === 'won' }]))),
@@ -135,23 +135,25 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
 
 export function capacityMetrics(records: readonly RequestRecord[], startsAt: number, offered: number): CapacityMetrics {
   const from = startsAt + capacityWindow.warmUpMs
-  const measured = records.filter((record) => record.scheduledAt >= from && record.scheduledAt < from + capacityWindow.measuredMs)
-  const held = measured.filter((record) => outcomeOf(record) === 'held').length
+  const to = from + capacityWindow.measuredMs
+  const held = records.filter((record) => answerOf(record)?.outcome === 'held')
+  const measured = records.filter((record) => record.scheduledAt >= from && record.scheduledAt < to)
+  const measuredHeld = measured.filter((record) => answerOf(record)?.outcome === 'held').length
   const notHeld = { busy: measured.filter(busy).length, failed: measured.filter(failed).length }
   const latency = latencies(measured)
-  const achieved = held / (capacityWindow.measuredMs / 1000)
+  const achieved = held.filter((record) => record.endedAt >= from && record.endedAt < to).length / (capacityWindow.measuredMs / 1000)
   return {
     offered,
     achieved,
     latency,
     queue: queueWaits(measured),
-    notHeld: { ...notHeld, refused: measured.length - held - notHeld.busy - notHeld.failed },
-    sustained: latency.p99 < sustainedP99Ms && held === measured.length && achieved >= sustainedShare * offered,
+    notHeld: { ...notHeld, refused: measured.length - measuredHeld - notHeld.busy - notHeld.failed },
+    sustained: latency.p99 < sustainedP99Ms && measuredHeld === measured.length && achieved >= sustainedShare * offered,
     requests: requests(records),
+    scheduleLagP99Ms: scheduleLagP99Ms(records),
   }
 }
 
-export function lagged(metrics: { requests: Requests }): string[] {
-  const lag = metrics.requests.scheduleLagP99Ms
+export function lagged({ scheduleLagP99Ms: lag }: { scheduleLagP99Ms: number }): string[] {
   return lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]
 }

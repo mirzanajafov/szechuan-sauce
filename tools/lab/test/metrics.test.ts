@@ -43,6 +43,25 @@ describe('a drop run', () => {
     })
   })
 
+  it('counts a purchase dropped in the proxy queue as waiting there until its buyer gave up', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, leftQueueAt: 3, endedAt: 9 }),
+      soldOut(2, true, { scheduledAt: 0, sentAt: 0, leftQueueAt: null, endedAt: 10_000, delivery: 'dropped', status: null, answer: null }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 20_000).purchase.queue).toMatchObject({ count: 2, max: 10_000 })
+  })
+
+  it('does not count a purchase that no instance accepted as the system hearing from its buyer', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      soldOut(2, true, { scheduledAt: 200, sentAt: 200, leftQueueAt: 210, delivery: 'failed', status: null, answer: null }),
+      soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
   it('counts busy answers apart from errors, and timeouts and cut connections as errors', () => {
     const records = [
       aRecord({ buyer: 1 }),
@@ -56,16 +75,17 @@ describe('a drop run', () => {
 })
 
 describe('a capacity cell', () => {
-  const window = (count: number, latencyMs: number) =>
-    Array.from({ length: count }, (_, index) => {
-      const scheduledAt = 3000 + (index * 10_000) / count
-      return aRecord({ buyer: index, scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt: scheduledAt + latencyMs })
+  const stream = (perSecond: number, latencyMs: (scheduledAt: number) => number) =>
+    Array.from({ length: (perSecond * 13_000) / 1000 }, (_, index) => {
+      const scheduledAt = (index * 1000) / perSecond
+      return aRecord({ buyer: index, scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt: scheduledAt + latencyMs(scheduledAt) })
     })
 
   it('counts only the purchases scheduled in the measured window, and sustains a step when all of them hold quickly', () => {
-    const warmUp = aRecord({ buyer: 9999, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, scheduledAt: 2999 })
+    const [first, ...rest] = stream(100, () => 20)
+    const busyInWarmUp = aRecord({ ...first, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } })
 
-    expect(capacityMetrics([warmUp, ...window(1000, 20)], 0, 100)).toMatchObject({
+    expect(capacityMetrics([busyInWarmUp, ...rest], 0, 100)).toMatchObject({
       offered: 100,
       achieved: 100,
       sustained: true,
@@ -73,16 +93,32 @@ describe('a capacity cell', () => {
     })
   })
 
-  it('does not sustain a step whose p99 reaches 100 ms, or that holds less than 95% of the offered rate', () => {
-    expect(capacityMetrics(window(1000, 100), 0, 100).sustained).toBe(false)
-    expect(capacityMetrics(window(940, 20), 0, 100).sustained).toBe(false)
+  it('takes the achieved rate from the holds that completed in the window, so a growing backlog cannot pass as throughput', () => {
+    const backlogged = capacityMetrics(
+      stream(100, (scheduledAt) => scheduledAt / 2),
+      0,
+      100,
+    )
+
+    expect(backlogged.achieved).toBeLessThan(70)
+    expect(backlogged.sustained).toBe(false)
   })
 
-  it('does not sustain a step with a single purchase answered busy', () => {
-    const [first, ...rest] = window(1000, 20)
-    const busy = aRecord({ ...first, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } })
+  it('does not sustain a step whose p99 reaches 100 ms', () => {
+    expect(
+      capacityMetrics(
+        stream(100, () => 100),
+        0,
+        100,
+      ).sustained,
+    ).toBe(false)
+  })
 
-    expect(capacityMetrics([busy, ...rest], 0, 100)).toMatchObject({ sustained: false, notHeld: { busy: 1, failed: 0, refused: 0 } })
+  it('does not sustain a step with a single purchase in the window answered busy', () => {
+    const records = stream(100, () => 20)
+    const busy = records.map((record) => (record.buyer === 500 ? aRecord({ ...record, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }) : record))
+
+    expect(capacityMetrics(busy, 0, 100)).toMatchObject({ sustained: false, notHeld: { busy: 1, failed: 0, refused: 0 } })
   })
 })
 
