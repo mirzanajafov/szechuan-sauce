@@ -21,7 +21,7 @@ if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
 
 const sampleSeconds = 5
 const settleMs = 30_000
-const retries = 3
+const retries = rehearsal ? 0 : 3
 
 interface Attempt {
   database: string
