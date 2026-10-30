@@ -1,14 +1,25 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
+import { busiestWindowsProcesses, dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
-import { busyNoise, noiseDuring, pressureNoise, quietDuring, quietLimits, setupNoise } from '../quiet.ts'
+import { noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, quietLimits, turboNoise } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
 import { startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { cleaningUp } from '../settle.ts'
-import { containers, cpusets, defaultDatabase, images, labVmSampler, postgresSettings, removeApps, startApis, startRedis } from '../system.ts'
+import {
+  containers,
+  cpusets,
+  defaultDatabase,
+  foreignContainers,
+  images,
+  labVmSampler,
+  postgresSettings,
+  removeApps,
+  startApis,
+  startRedis,
+} from '../system.ts'
 import type { Timed } from '../timed.ts'
 import { anchorDrift, anchorNumbers, type Attempt, type PastSession, pastSession, referenceAnchor, rotated, tryAgain } from './rules.ts'
 import { type Series, series } from './series.ts'
@@ -23,11 +34,16 @@ const sampleSeconds = 5
 const settleMs = 30_000
 const retries = rehearsal ? 0 : 3
 
+async function setupNoise(): Promise<string[]> {
+  const [environment, foreign] = await Promise.all([windowsEnvironment(), foreignContainers(laptop)])
+  return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((container) => `container ${container} is running`)]
+}
+
 function requireQuiet(what: string, noise: readonly string[]): void {
   if (noise.length > 0 && !rehearsal) throw new Error(`${what}: ${noise.join('; ')}`)
 }
 
-async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[]) {
+async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[]): Promise<boolean> {
   const windows = startWindowsSampler(sampleSeconds)
   const vm = startVmSampler(labVmSampler, sampleSeconds)
   let sessionClock: number | undefined
@@ -43,9 +59,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     for (;;) {
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
       const quiet = quietIn(run.load)
-      const setup = await setupNoise(laptop)
+      const setup = await setupNoise()
       requireQuiet('the laptop changed during the session', setup)
-      const found = [...problems(run, measured.metrics), ...noiseDuring(quiet, sessionClock), ...setup, ...(await busyNoise())]
+      const found = [...problems(run, measured.metrics), ...noiseDuring(quiet, sessionClock), ...setup]
       if (found.length === 0) sessionClock ??= quiet.processorPerformanceMean
       const verdict = reportedVerdict(run.verdict)
       const expected = asExpected(plan.approach, run.verdict)
@@ -53,6 +69,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const reasons = [...found, ...(expected ? [] : ["the verdict isn't what this approach gives"])]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
       if (!tryAgain(attempts, retries)) return { plan, attempts, used: found.length === 0, asExpected: expected, verdict, measured }
+      await sleep(settleMs)
     }
   }
 
@@ -63,7 +80,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     await sleep(settleMs)
     const pressure = vmSamples(vm.samples).at(-1)
     if (!pressure) throw new Error('the VM sampler had no reading by the time the lab settled')
-    const before = [...(await setupNoise(laptop)), ...(await busyNoise()), ...pressureNoise(pressure)]
+    const before = [...(await setupNoise()), ...processNoise(await busiestWindowsProcesses(quietLimits.busyProcessPercent)), ...pressureNoise(pressure)]
     requireQuiet("the laptop isn't quiet", before)
     const floors = await measureFloors(laptop, cpusets.clients)
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
@@ -85,7 +102,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     else progress(`the anchor sends this session back, so its cells don't run${drift.length > 0 ? `: ${drift.join('; ')}` : ''}`)
 
     const runs = [anchor, ...cells].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
-    return {
+    const summary = {
       series: name,
       session: number,
       commit: lab.commit,
@@ -99,6 +116,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       runAgain: !anchorStands || runs.some((run) => !run.used || !run.asExpected),
       runs,
     }
+    if (number === null) writeRaw(name, `session-rehearsal-${String(Date.now())}`, summary)
+    else writeSummary(name, `session-${String(number)}`, summary)
+    return summary.runAgain
   }, [
     () => windows.stop(),
     () => vm.stop(),
@@ -113,9 +133,7 @@ await withLab(async (lab) => {
   const past = readSummaries(name, 'session-').map(pastSession)
   const number = rehearsal ? null : Math.max(0, ...past.map(({ session }) => session)) + 1
   progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}`)
-  const summary = await session(lab, chosen, number, past)
-  if (number === null) writeRaw(name, `session-rehearsal-${String(Date.now())}`, summary)
-  else writeSummary(name, `session-${String(number)}`, summary)
-  progress(summary.runAgain ? 'this session has to be run again' : 'written')
-  process.exitCode = summary.runAgain ? 1 : 0
+  const runAgain = await session(lab, chosen, number, past)
+  progress(runAgain ? 'this session has to be run again' : 'written')
+  process.exitCode = runAgain ? 1 : 0
 })

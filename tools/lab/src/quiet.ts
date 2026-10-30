@@ -1,8 +1,6 @@
-import { type BusyProcess, busiestWindowsProcesses, type WindowsEnvironment, windowsEnvironment } from './environment.ts'
-import type { Host } from './host.ts'
+import type { BusyProcess, WindowsEnvironment } from './environment.ts'
 import type { VmSample, WindowsSample } from './samplers.ts'
 import { mean } from './statistics.ts'
-import { foreignContainers } from './system.ts'
 import type { Timed } from './timed.ts'
 
 export const quietLimits = {
@@ -55,7 +53,7 @@ export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPer
     ...(stats.othersIoMBpsMax < quietLimits.othersIoMaxMBps ? [] : [`the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`]),
     ...(drift <= quietLimits.clockDrift
       ? []
-      : [`the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the session's first run`]),
+      : [`the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the session's first clean run`]),
   ]
 }
 
@@ -83,14 +81,4 @@ export function pressureNoise({ cpuSome, ioSome }: Pick<VmSample, 'cpuSome' | 'i
     ...(cpuSome < quietLimits.pressurePercent ? [] : [`cpu some avg10 is ${String(cpuSome)}%`]),
     ...(ioSome < quietLimits.pressurePercent ? [] : [`io some avg10 is ${String(ioSome)}%`]),
   ]
-}
-
-export async function setupNoise(host: Host): Promise<string[]> {
-  const environment = await windowsEnvironment()
-  const foreign = await foreignContainers(host)
-  return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((name) => `container ${name} is running`)]
-}
-
-export async function busyNoise(): Promise<string[]> {
-  return processNoise(await busiestWindowsProcesses(quietLimits.busyProcessPercent))
 }
