@@ -4,7 +4,8 @@ import { type Approach, checkRun, createChangeSlot, type Verdict } from '@szechu
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
-import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics } from './metrics.ts'
+import type { Timed } from './measures.ts'
+import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity } from './metrics.ts'
 import { writeRaw } from './output.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
@@ -41,6 +42,7 @@ export interface CapacityPlan {
 export interface Run {
   database: string
   dropId: number
+  load: Timed
   startsAt: number
   endedAt: number
   settledAt: number
@@ -163,8 +165,10 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
+    const loadStartedAt = Date.now()
     const { records, failures } = await generate(host, generator, drop.id)
-    keep({ dropId: drop.id, startsAt: drop.startsAt, records })
+    const load = { startedAt: loadStartedAt, endedAt: Date.now() }
+    keep({ dropId: drop.id, load, startsAt: drop.startsAt, records })
     try {
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
@@ -173,6 +177,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       const done = {
         database,
         dropId: drop.id,
+        load,
         startsAt: drop.startsAt,
         endedAt,
         settledAt,
@@ -186,7 +191,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     } catch (error) {
       const unread = (reason: unknown) => `could not be read: ${String(reason)}`
       const stopped = await stoppedContainers(host).catch(unread)
-      keep({ dropId: drop.id, startsAt: drop.startsAt, records, changes: await changes().catch(unread), stopped, failure: String(error) })
+      keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, changes: await changes().catch(unread), stopped, failure: String(error) })
       throw error
     }
   }, [() => removeApps(host), () => clearRuns(lab.admin)])
@@ -207,4 +212,18 @@ export async function capacityCell(host: Host, lab: Lab, experiment: string, pla
   }
   const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate })
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
+}
+
+export type Plan = DropPlan | CapacityPlan
+
+export type Outcome = { kind: 'drop'; run: Run; metrics: DropMetrics } | { kind: 'capacity'; run: Run; metrics: CapacityMetrics }
+
+export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Plan): Promise<Outcome> {
+  return plan.kind === 'drop'
+    ? { kind: 'drop', ...(await dropRun(host, lab, experiment, plan)) }
+    : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan)) }
+}
+
+export function problems({ run, metrics }: Outcome): string[] {
+  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`)]
 }

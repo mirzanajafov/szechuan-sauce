@@ -7,6 +7,7 @@
     "typecheck": "tsc",
     "g3": "node src/g3.ts",
     "once": "node src/once.ts",
+    "session": "node src/session.ts",
     "spike": "node src/spike/main.ts"
   },
   "dependencies": {

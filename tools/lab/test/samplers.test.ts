@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { longestGap, parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
 
-const aReading = (at: number, uptimeSeconds: number, rootUsec: number, dockerUsec: number, rootIoBytes = 0, dockerIoBytes = 0) => ({
+const aReading = (at: number, uptimeSeconds: number, rootUsec: number, labUsec: number, rootIoBytes = 0, labIoBytes = 0) => ({
   at,
   uptimeSeconds,
   rootUsec,
-  dockerUsec,
+  labUsec,
   rootIoBytes,
-  dockerIoBytes,
+  labIoBytes,
   cpuSome: 0.5,
   ioSome: 1.5,
 })

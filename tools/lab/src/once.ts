@@ -1,9 +1,8 @@
 import { positive } from '@szechuan/loadgen'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
-import { invalidity, type Signals } from './metrics.ts'
 import { progress } from './output.ts'
-import { approaches, capacityCell, capacityPlan, dropPlan, dropRun, type LabApproach, type Run } from './runs.ts'
+import { approaches, capacityPlan, dropPlan, type LabApproach, type Outcome, problems, runPlan } from './runs.ts'
 
 const usage = 'usage: once.ts drop <approach> <burst> <stock> | once.ts capacity <approach other than naive> <rate>'
 const [kind, approachArg, sizeArg, stockArg, ...rest] = process.argv.slice(2)
@@ -14,9 +13,10 @@ if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
 const plan = asDrop ? dropPlan(approach, size, positive(stockArg, usage)) : capacityPlan(approach, size)
 
-function report(lab: Lab, { run, metrics }: { run: Run; metrics: Signals }): void {
+function report(lab: Lab, outcome: Outcome): void {
+  const { run, metrics } = outcome
   const { violations, ...verdict } = run.verdict
-  const invalid = [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`)]
+  const invalid = problems(outcome)
   console.log(
     JSON.stringify(
       {
@@ -38,5 +38,5 @@ function report(lab: Lab, { run, metrics }: { run: Run; metrics: Signals }): voi
 
 await withLab(async (lab) => {
   progress(`lab up at ${lab.commit}`)
-  report(lab, plan.kind === 'drop' ? await dropRun(laptop, lab, 'once', plan) : await capacityCell(laptop, lab, 'once', plan))
+  report(lab, await runPlan(laptop, lab, 'once', plan))
 })

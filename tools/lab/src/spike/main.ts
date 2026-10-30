@@ -23,6 +23,7 @@ import {
   defaultDatabase,
   images,
   label,
+  labCgroup,
   pinPostgres,
   postgresSettings,
   removeSystem,
@@ -35,22 +36,16 @@ import {
   closedLoopThroughput,
   createReferenceTable,
   durations,
-  emptyEndpointFloor,
   endpointRate,
-  type Floors,
-  fsyncFloor,
+  fsyncSecondsPerTest,
   type GeneratorStep,
   generatorStep,
-  type Placement,
-  redisFloors,
+  measureFloors,
   type ReferenceCell,
   referenceCell,
-  type Repetition,
-  selectOneFloor,
   type Timed,
-  timed,
-} from './measures.ts'
-import { laptopSummary, serverSummary } from './report.ts'
+} from '../measures.ts'
+import { laptopSummary, type Placement, type Repetition, serverSummary } from './report.ts'
 
 const probeSteps: [number[], number[]][] = [
   [clientVcpus.slice(-1), [1250, 2500, 5000, 7500]],
@@ -60,7 +55,6 @@ const probeSteps: [number[], number[]][] = [
 const apiInstances = 4
 const laptopRepetitions = 10
 const serverRepetitions = 3
-const fsyncSecondsPerTest = 2
 const idleMs = 60_000
 const sampleSeconds = 5
 const publicImages = [images.postgres, images.redis, images.k6]
@@ -79,17 +73,8 @@ async function idleWindow(): Promise<Timed> {
   return { startedAt, endedAt: Date.now() }
 }
 
-async function floors(host: Host, cpus?: string): Promise<Floors> {
-  return {
-    fsync: await timed(() => fsyncFloor(host, fsyncSecondsPerTest)),
-    selectOne: await timed(() => selectOneFloor(host, cpus)),
-    emptyEndpoint: await timed(() => emptyEndpointFloor(host, cpus)),
-    redis: await timed(() => redisFloors(host, cpus)),
-  }
-}
-
 async function repetition(index: number, rate: number): Promise<Repetition> {
-  const measuredFloors = await floors(laptop, cpusets.clients)
+  const measuredFloors = await measureFloors(laptop, cpusets.clients)
   const order = index % 2 === 0 ? (['pinned', 'unpinned'] as const) : (['unpinned', 'pinned'] as const)
   const cell = async (placement: Placement) => {
     await pinPostgres(laptop, placement === 'pinned' ? cpusets.system : cpusets.unpinned)
@@ -121,7 +106,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     sampleSeconds,
   }
   const windows = startWindowsSampler(sampleSeconds)
-  const vm = startVmSampler({ name: containers.sampler, label, image: images.postgres }, sampleSeconds)
+  const vm = startVmSampler({ name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }, sampleSeconds)
   const sampledSince = (time: number) => {
     windows.checkSince(time)
     vm.checkSince(time)
@@ -185,7 +170,7 @@ async function onServer(server: string): Promise<void> {
     const snapshots: ServerSnapshot[] = [await serverSnapshot(server, ours)]
     await startSystem(host, 1)
     progress('system up on the server')
-    const measuredFloors = await floors(host)
+    const measuredFloors = await measureFloors(host)
     snapshots.push(await serverSnapshot(server, ours))
     const calibration = await closedLoopThroughput(host)
     const rate = Math.round(calibration / 2)
