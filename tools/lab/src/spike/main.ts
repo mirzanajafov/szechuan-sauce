@@ -12,7 +12,7 @@ import {
 } from '../environment.ts'
 import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
-import { holding } from '../lock.ts'
+import { holdingLab } from '../lock.ts'
 import { repo } from '../repo.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
@@ -225,6 +225,6 @@ async function onServer(server: string): Promise<void> {
 }
 
 const [where, server] = process.argv.slice(2)
-if (where === 'laptop') await holding(onLaptop)
-else if (where === 'server' && server) await holding(() => onServer(server))
+if (where === 'laptop') await holdingLab(onLaptop)
+else if (where === 'server' && server) await holdingLab(() => onServer(server))
 else throw new Error('usage: main.ts laptop | main.ts server <ssh host>')

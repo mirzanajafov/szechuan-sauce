@@ -4,7 +4,7 @@ import { committedCode, dockerInfo } from './environment.ts'
 import { laptop, runWithCue } from './host.ts'
 import { buildFromCommit, removeImages } from './images.ts'
 import { constantRateScript, type K6Run, parseK6Run } from './k6.ts'
-import { holding } from './lock.ts'
+import { holdingLab } from './lock.ts'
 import { parseRateRun, type RateRun } from './rate-run.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
@@ -57,8 +57,10 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
   const caught = stall.records.filter(([scheduledAt, endedAt]) => endedAt - scheduledAt > 200)
   const finishes = caught.map(([, endedAt]) => endedAt)
   const latencies = caught.map(([scheduledAt, endedAt]) => endedAt - scheduledAt)
+  const longestMs = Math.max(...latencies)
+  const finishSpreadMs = Math.max(...finishes) - Math.min(...finishes)
   const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && k6.failed === 0 && k6.dropped === 0
-  const stallPasses = stall.failures === 0 && caught.length > rate * 0.7 && Math.max(...latencies) > 800 && Math.max(...finishes) - Math.min(...finishes) < 150
+  const stallPasses = stall.failures === 0 && caught.length > rate * 0.7 && longestMs > 800 && finishSpreadMs < 150
   return {
     commit,
     passes: constantRatePasses && stallPasses,
@@ -76,16 +78,16 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
     },
     plantedStall: {
       caught: caught.length,
-      longestMs: Math.max(...latencies),
+      longestMs,
       shortestMs: Math.min(...latencies),
-      finishSpreadMs: Math.max(...finishes) - Math.min(...finishes),
+      finishSpreadMs,
       failures: stall.failures,
       passes: stallPasses,
     },
   }
 }
 
-const result = await holding(async () => {
+const result = await holdingLab(async () => {
   const commit = await committedCode()
   requireLayout(await dockerInfo(laptop))
   await removeSystem(laptop)

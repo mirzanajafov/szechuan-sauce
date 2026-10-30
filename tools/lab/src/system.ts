@@ -30,6 +30,7 @@ export const defaultDatabase = 'szechuan'
 const network = label
 const volume = `${label}-pgdata`
 const login = `${postgresUser}:${postgresPassword}`
+const networkAdminUrl = `postgresql://${login}@${containers.postgres}:5432/postgres`
 const apiPort = 3150
 const sessionKeys = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
 
@@ -97,7 +98,7 @@ export async function startApis(host: Host, count: number, database: string, cpu
       ...detached(containers.api(index), '256m', cpus),
       '--init',
       '-e',
-      `DATABASE_URL=${databaseUrl(`postgresql://${login}@${containers.postgres}:5432/postgres`, database)}`,
+      `DATABASE_URL=${databaseUrl(networkAdminUrl, database)}`,
       '-e',
       `SESSION_KEYS=${sessionKeys}`,
       images.api,
