@@ -28,6 +28,6 @@ export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers): string[] 
 }
 
 export function rotated<T>(items: readonly T[], by: number): T[] {
-  const start = items.length === 0 ? 0 : by % items.length
+  const start = by % items.length
   return [...items.slice(start), ...items.slice(0, start)]
 }
