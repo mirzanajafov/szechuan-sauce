@@ -6,7 +6,7 @@ import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import { cleaningUp } from './settle.ts'
+import { allSucceeded, cleaningUp } from './settle.ts'
 import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
 import { labTemplate } from './template.ts'
 
@@ -154,8 +154,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     writeRaw(experiment, database, { commit: lab.commit, setup, generator, ...measured })
   }
   return cleaningUp(async () => {
-    await startApis(host, apiInstances, database, cpusets.system)
-    await startWorkers(host, workers, database, cpusets.system)
+    await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
     const { records, failures } = await generate(host, generator, drop.id)
@@ -179,7 +178,8 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       keep(done)
       return done
     } catch (error) {
-      keep({ dropId: drop.id, startsAt: drop.startsAt, records, changes: await changes().catch(() => null), failure: String(error) })
+      const stopped = await stoppedContainers(host).catch(() => null)
+      keep({ dropId: drop.id, startsAt: drop.startsAt, records, changes: await changes().catch(() => null), stopped, failure: String(error) })
       throw error
     }
   }, [() => removeApps(host), () => clearRuns(lab.admin)])

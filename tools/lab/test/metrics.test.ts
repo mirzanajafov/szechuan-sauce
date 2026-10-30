@@ -197,11 +197,11 @@ describe('a run that cannot be used', () => {
     expect(invalidity(dropMetrics(late, 0, 0, 1000))).toEqual(["the generator's schedule lag was 25.0 ms at p99, over 20 ms"])
   })
 
-  it('is one where the API refused requests as malformed or unauthorized, because then the harness sent them wrong', () => {
+  it('is one where the API refused requests as malformed, unauthorized or not found, because then the harness sent them wrong', () => {
     const records = [aRecord({ buyer: 1 }), aRecord({ buyer: 2, status: 401, answer: { message: 'Unauthorized' } })]
 
     expect(invalidity(dropMetrics(records, 0, 0, 1000))).toEqual([
-      'the API refused 1 requests as malformed or unauthorized, so the harness sent something wrong',
+      'the API refused 1 requests as malformed, unauthorized or not found, so the harness sent something wrong',
     ])
   })
 })
