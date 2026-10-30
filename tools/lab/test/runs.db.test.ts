@@ -3,7 +3,7 @@ import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { clearRuns } from '../src/runs.ts'
 
-describe('clearing what a dead run left behind', () => {
+describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
     const run = uniqueDatabaseName('szechuan_run')
     const other = uniqueDatabaseName('szechuan_test')

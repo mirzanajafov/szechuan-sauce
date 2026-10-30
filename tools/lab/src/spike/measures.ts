@@ -110,9 +110,9 @@ export function parseLatencyLog(log: string): Latency & { count: number } {
 
 export function parseRedisRoundTrip(csv: string): number {
   const [header = '', ...rows] = csv.trim().split('\n')
-  const fields = (row: string) => [...row.matchAll(/"([^"]*)"/g)].map((match) => match[1] ?? '')
-  const column = fields(header).indexOf('rps')
-  const perSecond = Number.parseFloat(fields(rows.at(-1) ?? '')[column] ?? '')
+  const cells = (row: string) => [...row.matchAll(/"([^"]*)"/g)].map((match) => match[1] ?? '')
+  const column = cells(header).indexOf('rps')
+  const perSecond = Number.parseFloat(cells(rows.at(-1) ?? '')[column] ?? '')
   if (column < 0 || !(perSecond > 0)) throw new Error(`redis-benchmark printed no rate: ${csv}`)
   return 1000 / perSecond
 }
