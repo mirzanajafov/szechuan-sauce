@@ -106,16 +106,15 @@ function fairness(contenders: readonly Contender[]): Fairness {
   return { earlierLoserShare: earlierLoserShare(contenders), pairInversionRate: pairInversionRate(contenders) }
 }
 
-function heardAfterTheStart(record: RequestRecord): boolean {
-  const answer = heardAnswerOf(record)
-  return answer !== undefined && answer.outcome !== 'not_started'
+function decided(record: RequestRecord): boolean {
+  return gotHold(record) || toldNo(record)
 }
 
 function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] {
   const byBuyer = Map.groupBy(purchases, (record) => record.buyer)
   return [...byBuyer.values()].map((own) => {
     const fate = own.some(gotHold) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
-    const heard = own.flatMap((record) => (heardAfterTheStart(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
+    const heard = own.flatMap((record) => (decided(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
     return {
       fate,
       arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
