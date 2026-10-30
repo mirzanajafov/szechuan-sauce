@@ -16,7 +16,8 @@ export function owns(shard: Shard, buyer: number): boolean {
 }
 
 function shardProxy(origins: string, shard: Shard): ProxyLayer {
-  return new ProxyLayer(origins.split(','), Math.floor(connectionsPerInstance / shard.of))
+  if (connectionsPerInstance % shard.of !== 0) throw new Error(`${String(shard.of)} shards cannot split ${String(connectionsPerInstance)} connections evenly`)
+  return new ProxyLayer(origins.split(','), connectionsPerInstance / shard.of)
 }
 
 function readDrop(recorder: Recorder, dropId: number, at: number) {

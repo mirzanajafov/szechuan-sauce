@@ -21,7 +21,7 @@ export interface DropMetrics {
   purchasesPerHuman: number
   timeToSellOutMs: number | null
   timeToEndMs: number
-  purchase: { winners: LatencySummary; losers: LatencySummary; queue: LatencySummary }
+  purchase: { all: LatencySummary; winners: LatencySummary; losers: LatencySummary; queue: LatencySummary }
   pay: LatencySummary
   requests: Requests
   scheduleLagP99Ms: number
@@ -55,6 +55,10 @@ function answerOf(record: RequestRecord) {
 
 function heardAnswerOf(record: RequestRecord) {
   return answerOf(record) ?? (record.late ? purchaseAnswer(record.late.answer) : undefined)
+}
+
+function heldNow(record: RequestRecord): boolean {
+  return answerOf(record)?.outcome === 'held'
 }
 
 function gotHold(record: RequestRecord): boolean {
@@ -132,7 +136,8 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     timeToSellOutMs: soldOutAt === null ? null : soldOutAt - startsAt,
     timeToEndMs: endedAt - startsAt,
     purchase: {
-      winners: latencies(purchases.filter((record) => answerOf(record)?.outcome === 'held')),
+      all: latencies(purchases),
+      winners: latencies(purchases.filter(heldNow)),
       losers: latencies(purchases.filter((record) => record.delivery === 'answered' && toldNo(record))),
       queue: queueWaits(purchases),
     },
@@ -149,9 +154,9 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
 export function capacityMetrics(records: readonly RequestRecord[], startsAt: number, offered: number): CapacityMetrics {
   const from = startsAt + capacityWindow.warmUpMs
   const to = from + capacityWindow.measuredMs
-  const held = records.filter((record) => answerOf(record)?.outcome === 'held')
+  const held = records.filter(heldNow)
   const measured = records.filter((record) => record.scheduledAt >= from && record.scheduledAt < to)
-  const measuredHeld = measured.filter((record) => answerOf(record)?.outcome === 'held').length
+  const measuredHeld = measured.filter(heldNow).length
   const notHeld = { busy: measured.filter(busy).length, failed: measured.filter(failed).length }
   const latency = latencies(measured)
   const achieved = held.filter((record) => record.endedAt >= from && record.endedAt < to).length / (capacityWindow.measuredMs / 1000)

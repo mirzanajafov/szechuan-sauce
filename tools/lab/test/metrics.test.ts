@@ -71,6 +71,7 @@ describe('a drop run', () => {
     const records = [aRecord({ buyer: 1, scheduledAt: 0, leftQueueAt: 40, endedAt: 50 }), soldOut(2, true, { scheduledAt: 0, leftQueueAt: 5, endedAt: 7 })]
 
     expect(dropMetrics(records, 0, 0, 1000).purchase).toEqual({
+      all: { count: 2, p50: 7, p99: 50, p999: 50, max: 50 },
       winners: { count: 1, p50: 50, p99: 50, p999: 50, max: 50 },
       losers: { count: 1, p50: 7, p99: 7, p999: 7, max: 7 },
       queue: { count: 2, p50: 5, p99: 40, p999: 40, max: 40 },
