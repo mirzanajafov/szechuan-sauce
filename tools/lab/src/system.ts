@@ -12,6 +12,7 @@ export const images = {
   api: `${label}-api`,
   loadgen: `${label}-loadgen`,
 }
+export const publicImages = [images.postgres, images.redis, images.k6]
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 
 const vcpus = 16
@@ -30,6 +31,8 @@ export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
 export const defaultDatabase = 'szechuan'
 const network = label
+const labCgroup = `/${label}`
+export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
@@ -65,22 +68,12 @@ async function until(what: string, ready: () => Promise<unknown>): Promise<void>
   }
 }
 
-function detached(name: string, memory: string, cpus: string | undefined): string[] {
-  return [
-    'run',
-    '-d',
-    '--label',
-    label,
-    '--label',
-    systemLabel,
-    '--network',
-    network,
-    '--name',
-    name,
-    '--memory',
-    memory,
-    ...(cpus ? ['--cpuset-cpus', cpus] : []),
-  ]
+function inLab(host: Host): string[] {
+  return ['--label', label, ...(host.local ? ['--cgroup-parent', labCgroup] : []), '--network', network]
+}
+
+function detached(host: Host, name: string, memory: string, cpus: string | undefined): string[] {
+  return ['run', '-d', ...inLab(host), '--label', systemLabel, '--name', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
 }
 
 export async function createNetwork(host: Host): Promise<void> {
@@ -91,7 +84,7 @@ export async function startPostgres(host: Host, cpus?: string): Promise<void> {
   const settings = Object.entries(postgresSettings).flatMap(([name, value]) => ['-c', `${name}=${value}`])
   await host.docker(['volume', 'create', '--label', label, volume])
   await host.docker([
-    ...detached(containers.postgres, '768m', cpus),
+    ...detached(host, containers.postgres, '768m', cpus),
     ...(host.local ? ['--publish', '127.0.0.1::5432'] : []),
     '-e',
     `POSTGRES_USER=${postgresUser}`,
@@ -109,7 +102,7 @@ export async function startPostgres(host: Host, cpus?: string): Promise<void> {
 }
 
 export async function startRedis(host: Host, cpus?: string): Promise<void> {
-  await host.docker([...detached(containers.redis, '256m', cpus), images.redis, 'redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec'])
+  await host.docker([...detached(host, containers.redis, '256m', cpus), images.redis, 'redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec'])
   await until('Redis', () => host.docker(['exec', containers.redis, 'redis-cli', 'ping']))
 }
 
@@ -118,7 +111,9 @@ async function startApps(host: Host, app: keyof typeof apps, count: number, envi
   const settings = Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`])
   const health = `fetch('http://127.0.0.1:${String(port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   const names = Array.from({ length: count }, (_, index) => containers[app](index + 1))
-  await allSucceeded(names.map((name) => host.docker([...detached(name, memory, cpus), '--init', '--label', appLabel, ...settings, images.api, ...command])))
+  await allSucceeded(
+    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...settings, images.api, ...command])),
+  )
   await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
 }
 
@@ -132,6 +127,15 @@ export function startWorkers(host: Host, count: number, database: string, cpus?:
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {
   return (await host.docker([...kind, '-q', '--filter', `label=${name}`])).split('\n').filter(Boolean)
+}
+
+export async function foreignContainers(host: Host): Promise<string[]> {
+  const ours = new Set(await labelled(host, ['ps'], label))
+  const running = (await host.docker(['ps', '--format', '{{.ID}} {{.Names}}'])).split('\n').filter(Boolean)
+  return running.flatMap((line) => {
+    const [id = '', name = ''] = line.split(' ')
+    return ours.has(id) ? [] : [name]
+  })
 }
 
 export async function removeApps(host: Host): Promise<void> {
@@ -195,10 +199,10 @@ export function psql(host: Host, ...statements: string[]): Promise<string> {
   ])
 }
 
-export function clientCommand(cpus: string | undefined, image: string, command: readonly string[]): string[] {
-  return ['run', '--rm', '-i', '--init', '--label', label, '--network', network, '--memory', '1g', ...(cpus ? ['--cpuset-cpus', cpus] : []), image, ...command]
+export function clientCommand(host: Host, cpus: string | undefined, image: string, command: readonly string[]): string[] {
+  return ['run', '--rm', '-i', '--init', ...inLab(host), '--memory', '1g', ...(cpus ? ['--cpuset-cpus', cpus] : []), image, ...command]
 }
 
 export function client(host: Host, cpus: string | undefined, image: string, command: readonly string[], input?: string): Promise<string> {
-  return host.docker(clientCommand(cpus, image, command), input)
+  return host.docker(clientCommand(host, cpus, image, command), input)
 }

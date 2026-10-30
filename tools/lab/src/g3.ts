@@ -14,7 +14,7 @@ const database = 'g3'
 const probe = (path: string) => ['node', 'src/rate.ts', apiOrigin(1), path, String(rate), String(warmUpMs), String(durationMs)]
 
 async function stalledRun(): Promise<RateRun> {
-  const output = await runWithCue('docker', clientCommand(cpusets.clients, images.loadgen, probe('/health')), 'recording', async () => {
+  const output = await runWithCue('docker', clientCommand(laptop, cpusets.clients, images.loadgen, probe('/health')), 'recording', async () => {
     await sleep(4000)
     await laptop.docker(['pause', containers.api(1)])
     try {

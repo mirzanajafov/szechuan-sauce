@@ -1,56 +1,45 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import {
-  busiestWindowsProcesses,
-  committedCode,
-  dockerInfo,
-  imageIds,
-  type LaptopEnvironment,
-  type WindowsEnvironment,
-  windowsEnvironment,
-} from '../environment.ts'
+import { committedCode, dockerInfo, imageIds, type LaptopEnvironment, type WindowsEnvironment, windowsEnvironment, windowsProcesses } from '../environment.ts'
 import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
 import { holdingLab } from '../lock.ts'
 import { progress, writeRaw, writeSummary } from '../output.ts'
+import { busyProcesses, powerNoise } from '../quiet.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
   apiOrigins,
   clientVcpus,
-  containers,
   cpusets,
   createNetwork,
   defaultDatabase,
   images,
   label,
+  labVmSampler,
   pinPostgres,
   postgresSettings,
+  publicImages,
   removeSystem,
   requireLayout,
   startApis,
   startPostgres,
   startRedis,
 } from '../system.ts'
+import type { Timed } from '../timed.ts'
 import {
   closedLoopThroughput,
   createReferenceTable,
   durations,
-  emptyEndpointFloor,
   endpointRate,
-  type Floors,
-  fsyncFloor,
+  fsyncSecondsPerTest,
   type GeneratorStep,
   generatorStep,
-  type Placement,
-  redisFloors,
+  measureFloors,
   type ReferenceCell,
   referenceCell,
-  type Repetition,
-  selectOneFloor,
-  type Timed,
-  timed,
-} from './measures.ts'
-import { laptopSummary, serverSummary } from './report.ts'
+  referenceRate,
+} from '../measures.ts'
+import { laptopSummary, type Placement, type Repetition, serverSummary } from './report.ts'
 
 const probeSteps: [number[], number[]][] = [
   [clientVcpus.slice(-1), [1250, 2500, 5000, 7500]],
@@ -60,10 +49,8 @@ const probeSteps: [number[], number[]][] = [
 const apiInstances = 4
 const laptopRepetitions = 10
 const serverRepetitions = 3
-const fsyncSecondsPerTest = 2
 const idleMs = 60_000
 const sampleSeconds = 5
-const publicImages = [images.postgres, images.redis, images.k6]
 
 async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
   await createNetwork(host)
@@ -79,17 +66,8 @@ async function idleWindow(): Promise<Timed> {
   return { startedAt, endedAt: Date.now() }
 }
 
-async function floors(host: Host, cpus?: string): Promise<Floors> {
-  return {
-    fsync: await timed(() => fsyncFloor(host, fsyncSecondsPerTest)),
-    selectOne: await timed(() => selectOneFloor(host, cpus)),
-    emptyEndpoint: await timed(() => emptyEndpointFloor(host, cpus)),
-    redis: await timed(() => redisFloors(host, cpus)),
-  }
-}
-
 async function repetition(index: number, rate: number): Promise<Repetition> {
-  const measuredFloors = await floors(laptop, cpusets.clients)
+  const measuredFloors = await measureFloors(laptop, cpusets.clients)
   const order = index % 2 === 0 ? (['pinned', 'unpinned'] as const) : (['unpinned', 'pinned'] as const)
   const cell = async (placement: Placement) => {
     await pinPostgres(laptop, placement === 'pinned' ? cpusets.system : cpusets.unpinned)
@@ -104,9 +82,9 @@ async function repetition(index: number, rate: number): Promise<Repetition> {
   return { ...measuredFloors, order, reference, generator }
 }
 
-function requirePower({ pluggedIn, powerMode }: WindowsEnvironment): void {
-  if (!pluggedIn || powerMode !== 'best performance')
-    throw new Error(`the spike runs plugged in and in best performance, and the laptop is ${pluggedIn ? 'plugged in' : 'on battery'} in ${powerMode}`)
+function requirePower(environment: WindowsEnvironment): void {
+  const noise = powerNoise(environment)
+  if (noise.length > 0) throw new Error(`the spike runs plugged in and in best performance: ${noise.join('; ')}`)
 }
 
 async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
@@ -121,7 +99,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     sampleSeconds,
   }
   const windows = startWindowsSampler(sampleSeconds)
-  const vm = startVmSampler({ name: containers.sampler, label, image: images.postgres }, sampleSeconds)
+  const vm = startVmSampler(labVmSampler, sampleSeconds)
   const sampledSince = (time: number) => {
     windows.checkSince(time)
     vm.checkSince(time)
@@ -133,9 +111,9 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     await startSystem(laptop, apiInstances, cpusets.system)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
-    const busiestAtIdle = await busiestWindowsProcesses()
+    const busiestAtIdle = busyProcesses(await windowsProcesses())
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
-    const rate = Math.round(calibration / 2)
+    const rate = referenceRate(calibration)
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)
     sampledSince(idleBefore.startedAt)
     const repetitions: Repetition[] = []
@@ -185,10 +163,10 @@ async function onServer(server: string): Promise<void> {
     const snapshots: ServerSnapshot[] = [await serverSnapshot(server, ours)]
     await startSystem(host, 1)
     progress('system up on the server')
-    const measuredFloors = await floors(host)
+    const measuredFloors = await measureFloors(host)
     snapshots.push(await serverSnapshot(server, ours))
     const calibration = await closedLoopThroughput(host)
-    const rate = Math.round(calibration / 2)
+    const rate = referenceRate(calibration)
     const cells: ReferenceCell[] = []
     const record = { environment, settings, floors: measuredFloors, calibration, rate, cells, snapshots }
     for (let index = 0; index < serverRepetitions; index += 1) {

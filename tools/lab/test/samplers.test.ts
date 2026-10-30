@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { longestGap, parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
 
-const aReading = (at: number, uptimeSeconds: number, rootUsec: number, dockerUsec: number, rootIoBytes = 0, dockerIoBytes = 0) => ({
+const aReading = (at: number, uptimeSeconds: number, rootUsec: number, labUsec: number, rootIoBytes = 0, labIoBytes = 0) => ({
   at,
   uptimeSeconds,
   rootUsec,
-  dockerUsec,
+  labUsec,
   rootIoBytes,
-  dockerIoBytes,
+  labIoBytes,
   cpuSome: 0.5,
   ioSome: 1.5,
 })
@@ -44,7 +44,7 @@ describe('the sampler of the cgroups outside the lab', () => {
     expect(parseVmReading('12.34 1000 600', 7)).toBeUndefined()
   })
 
-  it('counts as others whatever the VM used beyond Docker containers between two readings', () => {
+  it("counts as others whatever the VM used outside the lab's cgroup between two readings", () => {
     const readings = [aReading(0, 100, 10_000_000, 4_000_000, 0, 0), aReading(5000, 105, 13_000_000, 6_500_000, 9_000_000, 4_000_000)]
 
     expect(vmSamples(readings)).toEqual([{ at: 5000, othersCores: 0.1, othersIoMBps: 1, cpuSome: 0.5, ioSome: 1.5 }])

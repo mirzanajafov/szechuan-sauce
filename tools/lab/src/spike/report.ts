@@ -1,6 +1,17 @@
+import { quietDuring } from '../quiet.ts'
+import { mean, median } from '../statistics.ts'
 import type { ServerSnapshot, VmSample, WindowsSample } from '../samplers.ts'
 import type { BusyProcess, Environment, LaptopEnvironment } from '../environment.ts'
-import type { Floors, GeneratorStep, ReferenceCell, Repetition, Timed } from './measures.ts'
+import type { Floors, GeneratorStep, ReferenceCell } from '../measures.ts'
+import type { Timed } from '../timed.ts'
+
+export type Placement = 'pinned' | 'unpinned'
+
+export interface Repetition extends Floors {
+  order: readonly [Placement, Placement]
+  reference: Record<Placement, ReferenceCell>
+  generator: GeneratorStep[]
+}
 
 const spreadLimit = 0.1
 const keptUpShare = 0.95
@@ -38,16 +49,6 @@ export interface ServerRecord {
   snapshots: readonly ServerSnapshot[]
 }
 
-function mean(values: readonly number[]): number {
-  return values.reduce((total, value) => total + value, 0) / values.length
-}
-
-function median(values: readonly number[]): number {
-  const sorted = [...values].sort((a, b) => a - b)
-  const middle = sorted.length / 2
-  return Number.isInteger(middle) ? ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2 : (sorted[Math.floor(middle)] ?? 0)
-}
-
 export function spread(values: readonly number[]): number {
   return (Math.max(...values) - Math.min(...values)) / median(values)
 }
@@ -55,27 +56,6 @@ export function spread(values: readonly number[]): number {
 export function firstToLast(values: readonly number[]): number | null {
   if (values.length < 2 * driftEdge) return null
   return mean(values.slice(-driftEdge)) / mean(values.slice(0, driftEdge)) - 1
-}
-
-export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], { startedAt, endedAt }: Timed, intervalMs: number) {
-  const inside = <T extends { at: number }>(samples: readonly T[]) => samples.filter((sample) => sample.at - intervalMs >= startedAt && sample.at <= endedAt)
-  const windowsInside = inside(windows)
-  const vmInside = inside(vm)
-  if (windowsInside.length === 0 || vmInside.length === 0)
-    throw new Error(`a sampler recorded nothing from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}`)
-  return {
-    windowsSamples: windowsInside.length,
-    vmSamples: vmInside.length,
-    processorPerformanceMean: mean(windowsInside.map((sample) => sample.processorPerformance)),
-    processorPerformanceMin: Math.min(...windowsInside.map((sample) => sample.processorPerformance)),
-    outsideVmMeanPercent: mean(windowsInside.map((sample) => sample.outsideVmPercent)),
-    outsideVmMaxPercent: Math.max(...windowsInside.map((sample) => sample.outsideVmPercent)),
-    othersCoresMean: mean(vmInside.map((sample) => sample.othersCores)),
-    othersCoresMax: Math.max(...vmInside.map((sample) => sample.othersCores)),
-    othersIoMBpsMax: Math.max(...vmInside.map((sample) => sample.othersIoMBps)),
-    cpuSomeMax: Math.max(...vmInside.map((sample) => sample.cpuSome)),
-    ioSomeMax: Math.max(...vmInside.map((sample) => sample.ioSome)),
-  }
 }
 
 export function generatorCapacity(repetitions: readonly (readonly GeneratorStep[])[]): Capacity[] {

@@ -1,19 +1,16 @@
 import { summarize } from '@szechuan/loadgen'
-import { type Host, quote } from '../host.ts'
-import { constantRateScript, parseK6Run } from '../k6.ts'
-import { parseRateSummary } from '../rate-run.ts'
-import { apiOrigin, client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from '../system.ts'
+import { type Host, quote } from './host.ts'
+import { constantRateScript, parseK6Run } from './k6.ts'
+import { parseRateSummary } from './rate-run.ts'
+import { apiOrigin, client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from './system.ts'
+import { type Timed, timed } from './timed.ts'
 
 const update = 'UPDATE reference SET n = n + 1 WHERE id = 1;'
 
 export const durations = { cellSeconds: 30, selectOneSeconds: 10, endpointWarmUpMs: 2000, endpointMs: 10_000, probeWarmUpMs: 2000, probeMs: 8000 }
 export const endpointRate = 1000
+export const fsyncSecondsPerTest = 2
 const cellClients = ['-c', '8', '-j', '4']
-
-export interface Timed {
-  startedAt: number
-  endedAt: number
-}
 
 export interface Fsync {
   opsPerSecond: number
@@ -43,25 +40,11 @@ export interface GeneratorStep {
   failures: number
 }
 
-export type Placement = 'pinned' | 'unpinned'
-
 export interface Floors {
   fsync: Fsync & Timed
   selectOne: Latency & Timed
   emptyEndpoint: Latency & Timed
   redis: Redis & Timed
-}
-
-export interface Repetition extends Floors {
-  order: readonly [Placement, Placement]
-  reference: Record<Placement, ReferenceCell>
-  generator: GeneratorStep[]
-}
-
-export async function timed<T>(measure: () => Promise<T>): Promise<T & Timed> {
-  const startedAt = Date.now()
-  const measured = await measure()
-  return { ...measured, startedAt, endedAt: Date.now() }
 }
 
 function pgbench(host: Host, cpus: string | undefined, statement: string, options: readonly string[], log: boolean): Promise<string> {
@@ -155,6 +138,10 @@ export async function closedLoopThroughput(host: Host, cpus?: string): Promise<n
   return parseThroughput(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds)], false))
 }
 
+export function referenceRate(closedLoop: number): number {
+  return Math.round(closedLoop / 2)
+}
+
 export function referenceCell(host: Host, rate: number, cpus?: string): Promise<ReferenceCell> {
   return timed(async () => {
     const throughput = await closedLoopThroughput(host, cpus)
@@ -174,5 +161,14 @@ export async function generatorStep(host: Host, cpus: readonly number[], rate: n
     worstScheduleLagP99Ms: Math.max(...runs.map((run) => run.scheduleLagP99Ms)),
     worstDispatchP50Ms: Math.max(...runs.map((run) => run.medianMs)),
     failures: runs.reduce((total, run) => total + run.failures, 0),
+  }
+}
+
+export async function measureFloors(host: Host, cpus?: string): Promise<Floors> {
+  return {
+    fsync: await timed(() => fsyncFloor(host, fsyncSecondsPerTest)),
+    selectOne: await timed(() => selectOneFloor(host, cpus)),
+    emptyEndpoint: await timed(() => emptyEndpointFloor(host, cpus)),
+    redis: await timed(() => redisFloors(host, cpus)),
   }
 }

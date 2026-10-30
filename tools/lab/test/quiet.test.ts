@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest'
+import { noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from '../src/quiet.ts'
+import { aQuietRun } from './builders.ts'
+
+describe('the quiet rules during a run', () => {
+  it('summarize only the samples whose whole interval lies inside a window', () => {
+    const windows = [10, 20, 30].map((at) => ({ at, processorPerformance: at * 3, outsideVmPercent: at / 10 }))
+    const vm = [10, 20, 30].map((at) => ({ at, othersCores: at / 100, othersIoMBps: 0, cpuSome: 0, ioSome: at }))
+
+    const quiet = quietDuring(windows, vm, { startedAt: 15, endedAt: 30 }, 5)
+
+    expect(quiet).toMatchObject({
+      windowsSamples: 2,
+      vmSamples: 2,
+      processorPerformanceMean: 75,
+      processorPerformanceMin: 60,
+      outsideVmMaxPercent: 3,
+      othersCoresMax: 0.3,
+      ioSomeMax: 30,
+    })
+  })
+
+  it('refuse a window that either sampler recorded nothing in, instead of reporting it as quiet', () => {
+    const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
+    const vm = [{ at: 10, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]
+
+    expect(() => quietDuring(windows, [], { startedAt: 0, endedAt: 20 }, 5)).toThrow()
+    expect(() => quietDuring([], vm, { startedAt: 0, endedAt: 20 }, 5)).toThrow()
+  })
+
+  it('let a run through when everything stayed under the idle readings', () => {
+    expect(noiseDuring(aQuietRun(), 140)).toEqual([])
+  })
+
+  it.each([
+    [{ outsideVmMeanPercent: 12 }, 'Windows outside the VM averaged 12.0% of the machine'],
+    [{ outsideVmMaxPercent: 30 }, 'Windows outside the VM reached 30.0% of the machine'],
+    [{ othersCoresMean: 1 }, 'the VM outside the lab averaged 1.00 cores'],
+    [{ othersCoresMax: 3 }, 'the VM outside the lab reached 3.00 cores'],
+    [{ othersIoMBpsMax: 3 }, 'the VM outside the lab reached 3.0 MB/s of IO'],
+  ])('mark a run contaminated when %o', (breach, reason) => {
+    expect(noiseDuring(aQuietRun(breach), 136)).toEqual([reason])
+  })
+
+  it('leave the clock out when there is no clean run to compare it with yet', () => {
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 90 }))).toEqual([])
+  })
+
+  it("mark a run contaminated when its clock moved more than 10% from the session's first clean run", () => {
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 120 }), 136)).toEqual([
+      "the clock averaged 120% of base against 136% in the session's first clean run",
+    ])
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 125 }), 136)).toEqual([])
+  })
+})
+
+describe('the quiet rules before a session and after each run', () => {
+  it('want the laptop plugged in and in best performance', () => {
+    expect(powerNoise({ pluggedIn: true, powerMode: 'best performance' })).toEqual([])
+    expect(powerNoise({ pluggedIn: false, powerMode: 'balanced' })).toEqual(['the laptop is on battery', 'the power mode is balanced'])
+  })
+
+  it('want turbo on, with both processor limits at 100%', () => {
+    expect(turboNoise({ maxProcessorState: 100, maxProcessorStateClass1: 100 })).toEqual([])
+    expect(turboNoise({ maxProcessorState: 100, maxProcessorStateClass1: 99 })).toEqual([
+      'the maximum processor state is 100% and 99% for class 1, so turbo is limited',
+    ])
+  })
+
+  it("let Docker's VM, Docker Desktop and the terminal through, and no other process above 1% of the machine", () => {
+    const busy = ['vmmemWSL', 'com.docker.backend', 'Docker Desktop', 'WindowsTerminal', 'OpenConsole', 'MsMpEng'].map((name) => ({
+      name,
+      percentOfMachine: 3,
+    }))
+
+    expect(processNoise([...busy, { name: 'chrome', percentOfMachine: 1 }])).toEqual(['MsMpEng uses 3% of the machine'])
+  })
+
+  it("want the VM's cpu and io pressure under 5%", () => {
+    expect(pressureNoise({ cpuSome: 4.9, ioSome: 0 })).toEqual([])
+    expect(pressureNoise({ cpuSome: 5, ioSome: 12.5 })).toEqual(['cpu some avg10 is 5%', 'io some avg10 is 12.5%'])
+  })
+})

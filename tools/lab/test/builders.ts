@@ -1,4 +1,6 @@
+import type { Verdict } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
+import type { QuietStats } from '../src/quiet.ts'
 
 export function aHold(buyer: number) {
   return {
@@ -37,4 +39,35 @@ export function notStarted(buyer: number, overrides: Partial<RequestRecord> = {}
 
 export function soldOut(buyer: number, final: boolean, overrides: Partial<RequestRecord> = {}): RequestRecord {
   return aRecord({ buyer, status: 409, answer: { outcome: 'sold_out', final }, ...overrides })
+}
+
+export function aQuietRun(overrides: Partial<QuietStats> = {}): QuietStats {
+  return {
+    windowsSamples: 12,
+    vmSamples: 12,
+    processorPerformanceMean: 136,
+    processorPerformanceMin: 120,
+    outsideVmMeanPercent: 8,
+    outsideVmMaxPercent: 20,
+    othersCoresMean: 0.6,
+    othersCoresMax: 2,
+    othersIoMBpsMax: 1,
+    cpuSomeMax: 0,
+    ioSomeMax: 0,
+    ...overrides,
+  }
+}
+
+export function aVerdict(violated: boolean): Verdict {
+  return {
+    violations: violated ? [{ invariant: 'I1', message: 'unit 1,001 was held' }] : [],
+    maxOversell: violated ? 1 : 0,
+    oversellAtEnd: 0,
+    unsold: 0,
+    stuck: 0,
+    longestOverdueMs: 0,
+    soldOutAt: null,
+    unknownOutcomes: 0,
+    longestSlotOutMs: null,
+  }
 }

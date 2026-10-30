@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { repo } from './repo.ts'
 
@@ -20,4 +20,13 @@ export function writeSummary(experiment: string, name: string, summary: unknown)
 
 export function progress(message: string): void {
   process.stderr.write(`${new Date().toISOString()} ${message}\n`)
+}
+
+export function readSummaries(experiment: string, prefix: string): unknown[] {
+  const directory = join(repo, 'bench/results', experiment)
+  if (!existsSync(directory)) return []
+  return readdirSync(directory, { recursive: true, encoding: 'utf8' })
+    .map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => file.split('/').at(-1)?.startsWith(prefix) === true && file.endsWith('.json'))
+    .map((file): unknown => JSON.parse(readFileSync(join(directory, file), 'utf8')))
 }
