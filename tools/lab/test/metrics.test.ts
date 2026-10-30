@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { capacityMetrics, dropMetrics, lagged } from '../src/metrics.ts'
-import { aRecord, soldOut } from './builders.ts'
+import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
+import { aHold, aRecord, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
   it('counts a buyer with a hold as a winner, one told a final sold out as a loser, and one who gave up as neither', () => {
@@ -13,6 +13,15 @@ describe('a drop run', () => {
     ]
 
     expect(dropMetrics(records, 0, 500, 60_000)).toMatchObject({ humans: 3, winners: 1, losers: 1, gaveUp: 1, timeToSellOutMs: 500, timeToEndMs: 60_000 })
+  })
+
+  it('counts a buyer whose hold was granted after they stopped waiting for it as a winner', () => {
+    const records = [
+      aRecord({ buyer: 1, delivery: 'timed_out', status: null, answer: null, endedAt: 10_000, late: { status: 201, answer: aHold(1) } }),
+      soldOut(2, true),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 20_000)).toMatchObject({ winners: 1, losers: 1, gaveUp: 0 })
   })
 
   it('ties everyone who arrived before the start at the start, so the order among them is no inversion', () => {
@@ -122,10 +131,18 @@ describe('a capacity cell', () => {
   })
 })
 
-describe('the generator', () => {
-  it('invalidates a run whose schedule lag reached 20 ms at p99', () => {
+describe('a run that cannot be used', () => {
+  it('is one whose schedule lag reached 20 ms at p99', () => {
     const late = Array.from({ length: 100 }, (_, buyer) => aRecord({ buyer, scheduledAt: 0, sentAt: buyer < 98 ? 1 : 25 }))
 
-    expect(lagged(dropMetrics(late, 0, 0, 1000))).toEqual(["the generator's schedule lag was 25.0 ms at p99, over 20 ms"])
+    expect(invalidity(dropMetrics(late, 0, 0, 1000))).toEqual(["the generator's schedule lag was 25.0 ms at p99, over 20 ms"])
+  })
+
+  it('is one where the API refused requests as malformed or unauthorized, because then the harness sent them wrong', () => {
+    const records = [aRecord({ buyer: 1 }), aRecord({ buyer: 2, status: 401, answer: { message: 'Unauthorized' } })]
+
+    expect(invalidity(dropMetrics(records, 0, 0, 1000))).toEqual([
+      'the API refused 1 requests as malformed or unauthorized, so the harness sent something wrong',
+    ])
   })
 })

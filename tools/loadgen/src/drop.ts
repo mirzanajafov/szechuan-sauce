@@ -22,7 +22,7 @@ const humans = arrivals.flatMap((offset, buyer) =>
     ? [{ buyer, token: sign(labBuyer(buyer)), dropId, arrivesAt: startsAt + offset, random: seededRandom(Math.imul(buyers, 0x9e3779b1) + buyer) }]
     : [],
 )
-await warmUp(proxy, inFlight, dropId, Math.min(...humans.map((human) => human.arrivesAt)))
+await warmUp(proxy, inFlight, dropId, startsAt + (arrivals[0] ?? 0))
 const recorder = new Recorder(proxy)
 await Promise.all(humans.map((human) => actAsHuman(human, recorder)))
 await proxy.close()

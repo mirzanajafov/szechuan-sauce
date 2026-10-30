@@ -1,12 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { checkRun, createChangeSlot, dropChangeSlot, type Verdict } from '@szechuan/invariants'
-import { capacityWindow, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, tailShare, toldFrom } from '@szechuan/loadgen'
+import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics } from './metrics.ts'
 import { writeRaw } from './results.ts'
-import { allSucceeded, cleaningUp } from './settle.ts'
+import { cleaningUp } from './settle.ts'
 import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
 import { labTemplate } from './template.ts'
 
@@ -107,11 +107,12 @@ async function settled(url: string, dropId: number): Promise<{ endedAt: number; 
   }
 }
 
-function requireHumans(buyers: number): void {
+export function requireHumans(plan: DropPlan | CapacityPlan): void {
+  const buyers = 'burst' in plan ? burstBuyers(plan.burst) : constantCount(plan.rate, capacityMs)
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
 }
 
-async function generate(host: Host, { script, size }: Generator, dropId: number): Promise<RequestRecord[]> {
+async function generate(host: Host, { script, size }: Generator, dropId: number): Promise<{ records: RequestRecord[]; failures: unknown[] }> {
   const shards = clientVcpus.map((cpu, index) =>
     client(host, String(cpu), images.loadgen, [
       'node',
@@ -123,8 +124,11 @@ async function generate(host: Host, { script, size }: Generator, dropId: number)
       sessionKey,
     ]),
   )
-  await allSucceeded(shards)
-  return (await Promise.all(shards)).flatMap(parseRecords)
+  const outputs = await Promise.allSettled(shards)
+  return {
+    records: outputs.flatMap((output) => (output.status === 'fulfilled' ? parseRecords(output.value) : [])),
+    failures: outputs.flatMap((output): unknown[] => (output.status === 'rejected' ? [output.reason] : [])),
+  }
 }
 
 async function run(host: Host, lab: Lab, experiment: string, setup: DropSetup, generator: Generator): Promise<Run> {
@@ -142,8 +146,9 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSetup, g
     await startWorkers(host, workers, database, cpusets.system)
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
-    const records = await generate(host, generator, drop.id)
-    keep({ dropId: drop.id, startsAt: drop.startsAt, records })
+    const { records, failures } = await generate(host, generator, drop.id)
+    keep({ dropId: drop.id, startsAt: drop.startsAt, records, ...(failures.length > 0 && { failure: failures.map(String) }) })
+    if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed`)
     try {
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
@@ -177,7 +182,7 @@ export async function dropRun(
   experiment: string,
   { approach, burst, stock, poolSize }: DropPlan,
 ): Promise<{ run: Run; metrics: DropMetrics }> {
-  requireHumans(burst + Math.round(burst * tailShare))
+  requireHumans({ approach, burst, stock, poolSize })
   const setup = { approach, stock, holdSeconds: 10, sellingSeconds: 120, poolSize }
   const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: burst })
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
@@ -189,7 +194,7 @@ export async function capacityCell(
   experiment: string,
   { approach, rate, poolSize }: CapacityPlan,
 ): Promise<{ run: Run; metrics: CapacityMetrics }> {
-  requireHumans(Math.floor((rate * capacityMs) / 1000))
+  requireHumans({ approach, rate, poolSize })
   const setup = {
     approach,
     stock: Math.ceil((1.2 * rate * capacityMs) / 1000),

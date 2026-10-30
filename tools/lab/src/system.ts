@@ -128,13 +128,13 @@ export async function removeApps(host: Host): Promise<void> {
 export async function stoppedContainers(host: Host): Promise<string[]> {
   const ids = await labelled(host, ['ps', '-a'], label)
   if (ids.length === 0) return []
-  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}} {{.RestartCount}}', ...ids])
+  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}}', ...ids])
   return states
     .split('\n')
     .filter(Boolean)
     .filter((state) => {
-      const [, running, oomKilled, restarts] = state.split(' ')
-      return running !== 'true' || oomKilled !== 'false' || restarts !== '0'
+      const [, running, oomKilled] = state.split(' ')
+      return running !== 'true' || oomKilled !== 'false'
     })
 }
 

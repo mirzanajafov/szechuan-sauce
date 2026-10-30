@@ -10,6 +10,7 @@ export interface Requests {
   count: number
   errorShare: number
   busyShare: number
+  rejected: number
 }
 
 export interface DropMetrics {
@@ -52,6 +53,10 @@ function answerOf(record: RequestRecord) {
   return record.delivery === 'answered' ? purchaseAnswer(record.answer) : undefined
 }
 
+function gotHold(record: RequestRecord): boolean {
+  return isHold(answerOf(record)) || isHold(record.late ? purchaseAnswer(record.late.answer) : undefined)
+}
+
 function toldNo(record: RequestRecord): boolean {
   const answer = answerOf(record)
   return (answer?.outcome === 'sold_out' && answer.final) || answer?.outcome === 'ended'
@@ -63,6 +68,10 @@ function busy(record: RequestRecord): boolean {
 
 function failed(record: RequestRecord): boolean {
   return record.delivery !== 'answered' || (record.status !== null && record.status >= 500 && record.status !== 503)
+}
+
+function rejected(record: RequestRecord): boolean {
+  return record.delivery === 'answered' && (record.status === 400 || record.status === 401 || record.status === 404)
 }
 
 function share(records: readonly RequestRecord[], matches: (record: RequestRecord) => boolean): number {
@@ -82,7 +91,7 @@ function scheduleLagP99Ms(purchases: readonly RequestRecord[]): number {
 }
 
 function requests(records: readonly RequestRecord[]): Requests {
-  return { count: records.length, errorShare: share(records, failed), busyShare: share(records, busy) }
+  return { count: records.length, errorShare: share(records, failed), busyShare: share(records, busy), rejected: records.filter(rejected).length }
 }
 
 function fairness(contenders: readonly Contender[]): Fairness {
@@ -96,7 +105,7 @@ function reachedTheApi(record: RequestRecord): boolean {
 function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] {
   const byBuyer = Map.groupBy(purchases, (record) => record.buyer)
   return [...byBuyer.values()].map((own) => {
-    const fate = own.some((record) => isHold(answerOf(record))) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
+    const fate = own.some(gotHold) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
     const heard = own.flatMap((record) => (reachedTheApi(record) && record.leftQueueAt !== null && record.leftQueueAt >= startsAt ? [record.leftQueueAt] : []))
     return {
       fate,
@@ -154,6 +163,9 @@ export function capacityMetrics(records: readonly RequestRecord[], startsAt: num
   }
 }
 
-export function lagged({ scheduleLagP99Ms: lag }: { scheduleLagP99Ms: number }): string[] {
-  return lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]
+export function invalidity({ scheduleLagP99Ms: lag, requests: { rejected: refused } }: { scheduleLagP99Ms: number; requests: Requests }): string[] {
+  return [
+    ...(lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]),
+    ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed or unauthorized, so the harness sent something wrong`]),
+  ]
 }

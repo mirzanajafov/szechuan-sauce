@@ -1,9 +1,9 @@
 import { positive } from '@szechuan/loadgen'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
-import { lagged } from './metrics.ts'
+import { invalidity, type Requests } from './metrics.ts'
 import { progress } from './results.ts'
-import { type Approach, approaches, type CapacityPlan, capacityCell, type DropPlan, dropRun, type Run } from './runs.ts'
+import { type Approach, approaches, type CapacityPlan, capacityCell, type DropPlan, dropRun, requireHumans, type Run } from './runs.ts'
 
 const usage = 'usage: once.ts drop <approach> <burst> <stock> | once.ts capacity <approach> <rate>'
 const [kind, approachArg, sizeArg, stockArg] = process.argv.slice(2)
@@ -14,9 +14,11 @@ const poolSize = 20
 const plan: DropPlan | CapacityPlan =
   kind === 'drop' ? { approach, burst: size, stock: positive(stockArg, usage), poolSize } : { approach, rate: size, poolSize }
 
-function report(lab: Lab, { run, metrics }: { run: Run; metrics: { scheduleLagP99Ms: number } }): void {
+requireHumans(plan)
+
+function report(lab: Lab, { run, metrics }: { run: Run; metrics: { scheduleLagP99Ms: number; requests: Requests } }): void {
   const { violations, ...verdict } = run.verdict
-  const invalid = [...lagged(metrics), ...run.stopped.map((state) => `container ${state}`)]
+  const invalid = [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`)]
   console.log(
     JSON.stringify(
       {
@@ -32,7 +34,8 @@ function report(lab: Lab, { run, metrics }: { run: Run; metrics: { scheduleLagP9
       2,
     ),
   )
-  process.exitCode = invalid.length > 0 || (plan.approach !== 'naive' && violations.length > 0) ? 1 : 0
+  const asExpected = plan.approach === 'naive' ? violations.length > 0 : violations.length === 0
+  process.exitCode = invalid.length === 0 && asExpected ? 0 : 1
 }
 
 await withLab(async (lab) => {
