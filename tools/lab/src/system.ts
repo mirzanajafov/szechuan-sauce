@@ -65,16 +65,16 @@ export async function createNetwork(host: Host): Promise<void> {
   await host.docker(['network', 'create', '--label', label, network])
 }
 
-interface Placement {
+interface Pinning {
   cpus?: string | undefined
 }
 
-export async function startPostgres(host: Host, { cpus, published = false }: Placement & { published?: boolean }): Promise<void> {
+export async function startPostgres(host: Host, { cpus }: Pinning): Promise<void> {
   const settings = Object.entries(postgresSettings).flatMap(([name, value]) => ['-c', `${name}=${value}`])
   await host.docker(['volume', 'create', '--label', label, volume])
   await host.docker([
     ...detached(containers.postgres, '768m', cpus),
-    ...(published ? ['--publish', '127.0.0.1::5432'] : []),
+    ...(host === laptop ? ['--publish', '127.0.0.1::5432'] : []),
     '-e',
     `POSTGRES_USER=${postgresUser}`,
     '-e',
@@ -90,12 +90,12 @@ export async function startPostgres(host: Host, { cpus, published = false }: Pla
   await until('Postgres', () => host.docker(['exec', containers.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', postgresUser, '-d', defaultDatabase]))
 }
 
-export async function startRedis(host: Host, { cpus }: Placement): Promise<void> {
+export async function startRedis(host: Host, { cpus }: Pinning): Promise<void> {
   await host.docker([...detached(containers.redis, '256m', cpus), images.redis, 'redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec'])
   await until('Redis', () => host.docker(['exec', containers.redis, 'redis-cli', 'ping']))
 }
 
-export async function startApis(host: Host, count: number, { database, cpus }: Placement & { database: string }): Promise<void> {
+export async function startApis(host: Host, count: number, { database, cpus }: Pinning & { database: string }): Promise<void> {
   const health = `fetch('http://127.0.0.1:${String(apiPort)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   for (let index = 1; index <= count; index += 1)
     await host.docker([

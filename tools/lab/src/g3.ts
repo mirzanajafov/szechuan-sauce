@@ -94,7 +94,7 @@ const outcome = await holdingLab(async () => {
   return cleaningUp(async () => {
     await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
     await createNetwork(laptop)
-    await startPostgres(laptop, { cpus: cpusets.system, published: true })
+    await startPostgres(laptop, { cpus: cpusets.system })
     const admin = await adminUrl()
     await ensureMigratedDatabase(admin, database)
     await startApis(laptop, 1, { database, cpus: cpusets.system })
