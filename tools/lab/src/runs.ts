@@ -148,9 +148,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const template = await labTemplate(lab.admin)
   await clearRuns(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
-  await createDatabase(lab.admin, database, template)
   const url = databaseUrl(lab.admin, database)
-  await withClient(url, (db) => db.query('CHECKPOINT'))
   const changes = async () => {
     const { rows } = await withClient(url, (db) =>
       db.query<{ data: string }>("SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')", [database]),
@@ -161,6 +159,8 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     writeRaw(experiment, database, { commit: lab.commit, setup, generator, ...measured })
   }
   return cleaningUp(async () => {
+    await createDatabase(lab.admin, database, template)
+    await withClient(url, (db) => db.query('CHECKPOINT'))
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)

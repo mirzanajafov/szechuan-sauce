@@ -15,10 +15,8 @@ export function owns(shard: Shard, buyer: number): boolean {
   return buyer % shard.of === shard.index
 }
 
-function shardProxy(origins: string, shard: Shard): { proxy: ProxyLayer; inFlight: number } {
-  const instances = origins.split(',')
-  const connections = Math.floor(connectionsPerInstance / shard.of)
-  return { proxy: new ProxyLayer(instances, connections), inFlight: connections * instances.length }
+function shardProxy(origins: string, shard: Shard): ProxyLayer {
+  return new ProxyLayer(origins.split(','), Math.floor(connectionsPerInstance / shard.of))
 }
 
 function readDrop(recorder: Recorder, dropId: number, at: number) {
@@ -33,7 +31,7 @@ async function startOf(proxy: ProxyLayer, dropId: number): Promise<number> {
   return at
 }
 
-async function warmUp(proxy: ProxyLayer, inFlight: number, dropId: number, firstArrival: number): Promise<void> {
+async function warmUp(proxy: ProxyLayer, dropId: number, firstArrival: number): Promise<void> {
   const recorder = new Recorder(proxy)
   const startsAt = firstArrival - warmUpLeadMs
   const reads = constantArrivals(warmUpRate, warmUpMs).filter((offset) => startsAt + offset >= now())
@@ -43,7 +41,7 @@ async function warmUp(proxy: ProxyLayer, inFlight: number, dropId: number, first
       await readDrop(recorder, dropId, startsAt + offset)
     }),
   )
-  if (now() < firstArrival - poolRoundMs) await Promise.all(Array.from({ length: inFlight }, () => readDrop(recorder, dropId, now())))
+  if (now() < firstArrival - poolRoundMs) await Promise.all(Array.from({ length: proxy.connectionCount }, () => readDrop(recorder, dropId, now())))
 }
 
 export interface ShardContext {
@@ -64,10 +62,10 @@ export async function runShard(usage: string, plan: (context: ShardContext) => S
   if (!origins || !sessionKey) throw new Error(usage)
   const dropId = positive(drop, usage)
   const shard = shardOf(shardArg, usage)
-  const { proxy, inFlight } = shardProxy(origins, shard)
+  const proxy = shardProxy(origins, shard)
   const startsAt = await startOf(proxy, dropId)
   const { firstArrival, send } = plan({ dropId, size: positive(size, usage), shard, startsAt, sign: labTokens(sessionKey) })
-  await warmUp(proxy, inFlight, dropId, firstArrival)
+  await warmUp(proxy, dropId, firstArrival)
   const recorder = new Recorder(proxy)
   await send(recorder)
   await proxy.close()

@@ -91,6 +91,10 @@ export class ProxyLayer {
     return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
   }
 
+  get connectionCount(): number {
+    return this.connections * this.instances.length
+  }
+
   async close(): Promise<void> {
     await Promise.all(this.lateAnswers)
     await Promise.all(this.instances.map((instance) => instance.pool.close()))
