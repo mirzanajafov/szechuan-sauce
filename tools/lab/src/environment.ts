@@ -25,6 +25,7 @@ export interface Environment {
 
 export interface BusyProcess {
   name: string
+  pid: number
   percentOfMachine: number
 }
 
@@ -83,15 +84,29 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
   }
 }
 
+export async function runningWslDistros(): Promise<string[]> {
+  const output = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$env:WSL_UTF8 = '1'; wsl.exe --list --running --quiet"])
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
 export async function windowsProcesses(): Promise<BusyProcess[]> {
   const processors = String(availableParallelism())
-  const script = `ConvertTo-Json -Compress -InputObject @((Get-Counter '\\Process(*)\\% Processor Time' -SampleInterval 10 -MaxSamples 1).CounterSamples | Where-Object { $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue -gt 0 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`
+  const script = [
+    "$samples = (Get-Counter '\\Process(*)\\% Processor Time', '\\Process(*)\\ID Process' -SampleInterval 10 -MaxSamples 1).CounterSamples",
+    '$ids = @{}',
+    "$samples | Where-Object { $_.Path -like '*\\id process' } | ForEach-Object { $ids[($_.Path -split '\\\\')[-2]] = [int]$_.CookedValue }",
+    `ConvertTo-Json -Compress -InputObject @($samples | Where-Object { $_.Path -like '*\\% processor time' -and $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue -gt 0 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; pid = $ids[($_.Path -split '\\\\')[-2]]; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`,
+  ].join('; ')
   const output = (await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim()
   const parsed: unknown = JSON.parse(output || '[]')
   if (!Array.isArray(parsed)) throw new Error(`cannot read the busiest Windows processes: ${output}`)
   return parsed.map((entry: unknown) => {
-    const { name, percentOfMachine } = fields(entry) ?? {}
-    if (typeof name !== 'string' || typeof percentOfMachine !== 'number') throw new Error(`cannot read the busiest Windows processes: ${output}`)
-    return { name, percentOfMachine }
+    const { name, pid, percentOfMachine } = fields(entry) ?? {}
+    if (typeof name !== 'string' || typeof pid !== 'number' || typeof percentOfMachine !== 'number')
+      throw new Error(`cannot read the busiest Windows processes: ${output}`)
+    return { name, pid, percentOfMachine }
   })
 }

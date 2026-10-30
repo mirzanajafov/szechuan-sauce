@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseFsync, parseLatencyLog, parseRedisRoundTrip, parseThroughput } from '../src/measures.ts'
 import { decide, firstToLast, generatorCapacity, spread, sustained, turboOff } from '../src/spike/report.ts'
+import { aGeneratorStep } from './builders.ts'
 
 const fsyncOutput = `2 seconds per test
 O_DIRECT supported on this platform for open_datasync and open_sync.
@@ -15,7 +16,7 @@ Compare file sync methods using two 8kB writes:
         fdatasync                           400.000 ops/sec    2500 usecs/op
 `
 
-const aStep = (rate: number, worstScheduleLagP99Ms: number, failures = 0) => ({ vcpus: 1, rate, worstScheduleLagP99Ms, worstDispatchP50Ms: 0.4, failures })
+const aStep = (rate: number, worstScheduleLagP99Ms: number, failures = 0) => aGeneratorStep({ vcpus: 1, rate, worstScheduleLagP99Ms, failures })
 
 describe('reading the spike tools', () => {
   it('takes the fdatasync result for one 8kB write, the method Postgres uses on Linux', () => {

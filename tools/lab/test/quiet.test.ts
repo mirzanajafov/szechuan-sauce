@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from '../src/quiet.ts'
+import { brokenRules, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from '../src/quiet.ts'
 import { aQuietRun } from './builders.ts'
 
 describe('the quiet rules during a run', () => {
+  it("refuse a window in which a cgroup outside the lab went away, since its sum can't be read across that", () => {
+    const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
+    const vm = [{ at: 10, othersCores: -40, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]
+
+    expect(() => quietDuring(windows, vm, { startedAt: 0, endedAt: 20 }, 5)).toThrow()
+  })
+
   it('summarize only the samples whose whole interval lies inside a window', () => {
     const windows = [10, 20, 30].map((at) => ({ at, processorPerformance: at * 3, outsideVmPercent: at / 10 }))
     const vm = [10, 20, 30].map((at) => ({ at, othersCores: at / 100, othersIoMBps: 0, cpuSome: 0, ioSome: at }))
@@ -42,13 +49,18 @@ describe('the quiet rules during a run', () => {
     expect(noiseDuring(aQuietRun(breach), 136)).toEqual([reason])
   })
 
+  it('name the rule each breach broke, so a planted load can be matched to the rule it has to break', () => {
+    expect(brokenRules(aQuietRun({ othersCoresMean: 2 }))).toEqual(['othersMean'])
+    expect(brokenRules(aQuietRun({ outsideVmMeanPercent: 20, othersIoMBpsMax: 50 }))).toEqual(['windowsMean', 'othersIo'])
+  })
+
   it('leave the clock out when there is no clean run to compare it with yet', () => {
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 90 }))).toEqual([])
   })
 
   it("mark a run contaminated when its clock moved more than 10% from the session's first clean run", () => {
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 120 }), 136)).toEqual([
-      "the clock averaged 120% of base against 136% in the session's first clean run",
+      'the clock averaged 120% of base against 136% in the first clean run it is compared with',
     ])
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 125 }), 136)).toEqual([])
   })
@@ -68,12 +80,20 @@ describe('the quiet rules before a session and after each run', () => {
   })
 
   it("let Docker's VM, Docker Desktop and the terminal through, and no other process above 1% of the machine", () => {
-    const busy = ['vmmemWSL', 'com.docker.backend', 'Docker Desktop', 'WindowsTerminal', 'OpenConsole', 'MsMpEng'].map((name) => ({
+    const busy = ['vmmemWSL', 'com.docker.backend', 'Docker Desktop', 'WindowsTerminal', 'OpenConsole', 'MsMpEng'].map((name, pid) => ({
       name,
+      pid,
       percentOfMachine: 3,
     }))
 
-    expect(processNoise([...busy, { name: 'chrome', percentOfMachine: 1 }])).toEqual(['MsMpEng uses 3% of the machine'])
+    expect(processNoise([...busy, { name: 'chrome', pid: 9, percentOfMachine: 1 }])).toEqual(['MsMpEng uses 3% of the machine'])
+  })
+
+  it("let Docker Desktop's own WSL distros through, and no other, since another distro runs in the same VM outside Docker's cgroups", () => {
+    expect(distroNoise(['docker-desktop', 'docker-desktop-data', 'docker-desktop-dev', 'Ubuntu'])).toEqual([
+      'WSL distro docker-desktop-dev is running',
+      'WSL distro Ubuntu is running',
+    ])
   })
 
   it("want the VM's cpu and io pressure under 5%", () => {

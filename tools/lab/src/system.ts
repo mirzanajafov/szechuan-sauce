@@ -80,8 +80,8 @@ export async function createNetwork(host: Host): Promise<void> {
   await host.docker(['network', 'create', '--label', label, network])
 }
 
-export async function startPostgres(host: Host, cpus?: string): Promise<void> {
-  const settings = Object.entries(postgresSettings).flatMap(([name, value]) => ['-c', `${name}=${value}`])
+export async function startPostgres(host: Host, cpus?: string, settings = postgresSettings): Promise<void> {
+  const options = Object.entries(settings).flatMap(([name, value]) => ['-c', `${name}=${value}`])
   await host.docker(['volume', 'create', '--label', label, volume])
   await host.docker([
     ...detached(host, containers.postgres, '768m', cpus),
@@ -96,7 +96,7 @@ export async function startPostgres(host: Host, cpus?: string): Promise<void> {
     `${volume}:/var/lib/postgresql/data`,
     images.postgres,
     'postgres',
-    ...settings,
+    ...options,
   ])
   await until('Postgres', () => host.docker(['exec', containers.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', postgresUser, '-d', defaultDatabase]))
 }

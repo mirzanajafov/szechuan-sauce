@@ -37,6 +37,7 @@ export interface GeneratorStep {
   rate: number
   worstScheduleLagP99Ms: number
   worstDispatchP50Ms: number
+  worstQueueWaitP99Ms: number
   failures: number
 }
 
@@ -142,24 +143,33 @@ export function referenceRate(closedLoop: number): number {
   return Math.round(closedLoop / 2)
 }
 
+async function openLoopCell(host: Host, rate: number, cpus?: string): Promise<ReferenceCell['openLoop']> {
+  await freshCell(host)
+  const latency = parseLatencyLog(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds), '-R', String(rate)], true))
+  return { rate, expected: rate * durations.cellSeconds, ...latency }
+}
+
 export function referenceCell(host: Host, rate: number, cpus?: string): Promise<ReferenceCell> {
+  return timed(async () => ({ throughput: await closedLoopThroughput(host, cpus), openLoop: await openLoopCell(host, rate, cpus) }))
+}
+
+export function calibratedReferenceCell(host: Host, cpus?: string): Promise<ReferenceCell> {
   return timed(async () => {
     const throughput = await closedLoopThroughput(host, cpus)
-    await freshCell(host)
-    const openLoop = parseLatencyLog(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds), '-R', String(rate)], true))
-    return { throughput, openLoop: { rate, expected: rate * durations.cellSeconds, ...openLoop } }
+    return { throughput, openLoop: await openLoopCell(host, referenceRate(throughput), cpus) }
   })
 }
 
-export async function generatorStep(host: Host, cpus: readonly number[], rate: number, origins: string): Promise<GeneratorStep> {
+export async function generatorStep(host: Host, cpus: readonly number[], rate: number, origins: string, connectionsPerProcess: number): Promise<GeneratorStep> {
   const share = String(Math.round(rate / cpus.length))
-  const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs)]
+  const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs), String(connectionsPerProcess)]
   const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map(parseRateSummary)
   return {
     vcpus: cpus.length,
     rate,
     worstScheduleLagP99Ms: Math.max(...runs.map((run) => run.scheduleLagP99Ms)),
     worstDispatchP50Ms: Math.max(...runs.map((run) => run.medianMs)),
+    worstQueueWaitP99Ms: Math.max(...runs.map((run) => run.queueWaitP99Ms)),
     failures: runs.reduce((total, run) => total + run.failures, 0),
   }
 }

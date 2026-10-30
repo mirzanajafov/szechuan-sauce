@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc",
-    "g3": "node src/g3.ts",
+    "e0": "node src/e0/main.ts",
     "once": "node src/once.ts",
     "session": "node src/session/main.ts",
     "spike": "node src/spike/main.ts"
