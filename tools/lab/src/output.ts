@@ -28,6 +28,6 @@ export function committedSummaries(experiment: string, prefix: string): unknown[
   const files = readdirSync(directory, { recursive: true, encoding: 'utf8' })
     .map((file) => file.replaceAll('\\', '/'))
     .filter((file) => file.split('/').at(-1)?.startsWith(prefix) === true && file.endsWith('.json'))
-    .sort()
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
   return files.map((file): unknown => JSON.parse(readFileSync(join(directory, file), 'utf8')))
 }
