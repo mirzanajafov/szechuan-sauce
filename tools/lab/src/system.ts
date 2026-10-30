@@ -12,7 +12,7 @@ export const images = {
 }
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 
-export const vcpus = 16
+const vcpus = 16
 const clientVcpuCount = 4
 export const clientVcpus = Array.from({ length: clientVcpuCount }, (_, index) => vcpus - clientVcpuCount + index)
 export const cpusets = { system: `0-${String(vcpus - clientVcpuCount - 1)}`, clients: clientVcpus.join(','), all: `0-${String(vcpus - 1)}` }
@@ -24,7 +24,8 @@ export const containers = {
   sampler: `${label}-sampler`,
 }
 export const postgresUser = 'szechuan'
-export const defaultDatabase = postgresUser
+export const postgresPassword = 'szechuan'
+export const defaultDatabase = 'szechuan'
 const network = label
 const volume = `${label}-pgdata`
 const sessionKeys = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
@@ -34,13 +35,13 @@ export function requireLayout(docker: DockerInfo): void {
 }
 
 export function labDatabaseUrl(database: string): string {
-  return `postgresql://${postgresUser}:${postgresUser}@${containers.postgres}:5432/${database}`
+  return `postgresql://${postgresUser}:${postgresPassword}@${containers.postgres}:5432/${database}`
 }
 
 export async function adminUrl(host: Host): Promise<string> {
   const published = (await host.docker(['port', containers.postgres, '5432/tcp'])).trim().split('\n')[0] ?? ''
   if (!/^127\.0\.0\.1:\d+$/.test(published)) throw new Error(`Postgres is published at "${published}", not on the loopback address`)
-  return `postgresql://${postgresUser}:${postgresUser}@${published}/postgres`
+  return `postgresql://${postgresUser}:${postgresPassword}@${published}/postgres`
 }
 
 async function until(what: string, ready: () => Promise<unknown>): Promise<void> {
@@ -74,14 +75,16 @@ export async function startPostgres(host: Host, cpus?: string): Promise<void> {
     '-e',
     `POSTGRES_USER=${postgresUser}`,
     '-e',
-    `POSTGRES_PASSWORD=${postgresUser}`,
+    `POSTGRES_PASSWORD=${postgresPassword}`,
+    '-e',
+    `POSTGRES_DB=${defaultDatabase}`,
     '-v',
     `${volume}:/var/lib/postgresql/data`,
     images.postgres,
     'postgres',
     ...settings,
   ])
-  await until('Postgres', () => host.docker(['exec', containers.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', postgresUser]))
+  await until('Postgres', () => host.docker(['exec', containers.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', postgresUser, '-d', defaultDatabase]))
 }
 
 export async function startRedis(host: Host, cpus?: string): Promise<void> {
@@ -106,7 +109,7 @@ export async function startApis(host: Host, count: number, database: string, cpu
 export async function removeSystem(host: Host): Promise<void> {
   const listed = async (kind: string[]) => (await host.docker([...kind, '-q', '--filter', `label=${label}`])).split('\n').filter(Boolean)
   const running = await listed(['ps', '-a'])
-  if (running.length > 0) await host.docker(['rm', '-f', '-v', ...running])
+  if (running.length > 0) await host.docker(['rm', '-f', ...running])
   for (const id of await listed(['network', 'ls'])) await host.docker(['network', 'rm', id])
   for (const id of await listed(['volume', 'ls'])) await host.docker(['volume', 'rm', id])
 }

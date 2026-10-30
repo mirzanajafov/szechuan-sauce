@@ -2,7 +2,7 @@ import { summarize } from '@szechuan/loadgen'
 import { type Host, quote } from '../host.ts'
 import { constantRateScript, parseK6Run } from '../k6.ts'
 import { parseRateSummary } from '../rate-run.ts'
-import { client, containers, defaultDatabase, images, postgresUser, psql } from '../system.ts'
+import { client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from '../system.ts'
 
 const update = 'UPDATE reference SET n = n + 1 WHERE id = 1;'
 
@@ -67,7 +67,7 @@ export async function timed<T>(measure: () => Promise<T>): Promise<T & Timed> {
 function pgbench(host: Host, cpus: string | undefined, statement: string, options: readonly string[], log: boolean): Promise<string> {
   const logging = log ? ['-l', '--log-prefix=/tmp/latency'] : []
   const command = [
-    `PGPASSWORD=${postgresUser}`,
+    `PGPASSWORD=${postgresPassword}`,
     'pgbench',
     '-n',
     '-h',
