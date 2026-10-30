@@ -224,6 +224,14 @@ export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Pl
     : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan)) }
 }
 
+export function asExpected(approach: LabApproach, { violations }: Verdict): boolean {
+  return approach === 'naive' ? violations.length > 0 : violations.length === 0
+}
+
+export function reportedVerdict({ violations, ...verdict }: Verdict) {
+  return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
+}
+
 export function problems({ run, metrics }: Outcome): string[] {
   return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`)]
 }

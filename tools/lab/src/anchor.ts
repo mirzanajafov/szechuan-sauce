@@ -11,11 +11,28 @@ export function anchorNumbers(outcome: Outcome): AnchorNumbers {
     : { achieved: outcome.metrics.achieved }
 }
 
-export function anchorOf(summary: unknown): AnchorNumbers | undefined {
+export interface PastSession {
+  session: number
+  stood: boolean
+  anchor: AnchorNumbers | undefined
+}
+
+function anchorOf(summary: unknown): AnchorNumbers | undefined {
   const numbers = fields(fields(summary)?.anchor)?.numbers
   const entries = Object.entries(fields(numbers) ?? {})
   if (entries.length === 0 || entries.some(([, value]) => value !== null && typeof value !== 'number')) return undefined
   return Object.fromEntries(entries.map(([name, value]) => [name, typeof value === 'number' ? value : null]))
+}
+
+export function pastSession(summary: unknown): PastSession {
+  const { session, runAgain } = fields(summary) ?? {}
+  if (typeof session !== 'number' || typeof runAgain !== 'boolean') throw new Error('a session summary lacks its session number or its runAgain flag')
+  return { session, stood: !runAgain, anchor: anchorOf(summary) }
+}
+
+export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers | undefined {
+  const first = past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
+  return first ? first.anchor : now
 }
 
 export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers): string[] {

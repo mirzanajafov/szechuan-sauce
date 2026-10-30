@@ -41,7 +41,7 @@ export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSa
   }
 }
 
-export function noiseDuring(stats: QuietStats, sessionClock: number): string[] {
+export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPerformanceMean): string[] {
   const drift = Math.abs(stats.processorPerformanceMean / sessionClock - 1)
   return [
     ...(stats.outsideVmMeanPercent < quietLimits.windowsMeanPercent
@@ -59,16 +59,22 @@ export function noiseDuring(stats: QuietStats, sessionClock: number): string[] {
   ]
 }
 
-export async function noiseBefore(host: Host, pressure: Pick<VmSample, 'cpuSome' | 'ioSome'>): Promise<string[]> {
+export async function setupNoise(host: Host): Promise<string[]> {
   const { pluggedIn, powerMode } = await windowsEnvironment()
   const foreign = await foreignContainers(host)
-  const busy = (await busiestWindowsProcesses()).filter(
-    (process) => process.percentOfMachine > quietLimits.busyProcessPercent && !expectedProcesses.test(process.name),
-  )
   return [
     ...(pluggedIn ? [] : ['the laptop is on battery']),
     ...(powerMode === 'best performance' ? [] : [`the power mode is ${powerMode}`]),
     ...foreign.map((name) => `container ${name} is running`),
+  ]
+}
+
+export async function noiseBefore(host: Host, pressure: Pick<VmSample, 'cpuSome' | 'ioSome'>): Promise<string[]> {
+  const busy = (await busiestWindowsProcesses()).filter(
+    (process) => process.percentOfMachine > quietLimits.busyProcessPercent && !expectedProcesses.test(process.name),
+  )
+  return [
+    ...(await setupNoise(host)),
     ...busy.map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`),
     ...(pressure.cpuSome < quietLimits.pressurePercent ? [] : [`cpu some avg10 is ${String(pressure.cpuSome)}%`]),
     ...(pressure.ioSome < quietLimits.pressurePercent ? [] : [`io some avg10 is ${String(pressure.ioSome)}%`]),

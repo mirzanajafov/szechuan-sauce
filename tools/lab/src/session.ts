@@ -1,13 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { fields } from '@szechuan/loadgen'
-import { anchorDrift, anchorNumbers, anchorOf, rotated } from './anchor.ts'
+import { anchorDrift, anchorNumbers, type PastSession, pastSession, referenceAnchor, rotated } from './anchor.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from './environment.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
-import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell } from './measures.ts'
-import { committedSummaries, progress, writeRaw, writeSummary } from './output.ts'
-import { noiseBefore, noiseDuring, quietDuring, quietLimits, type QuietStats } from './quiet.ts'
-import { type Outcome, type Plan, problems, runPlan } from './runs.ts'
+import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell, type Timed } from './measures.ts'
+import { progress, readSummaries, writeRaw, writeSummary } from './output.ts'
+import { noiseBefore, noiseDuring, quietDuring, quietLimits, type QuietStats, setupNoise } from './quiet.ts'
+import { asExpected, type Plan, problems, reportedVerdict, runPlan } from './runs.ts'
 import { startVmSampler, startWindowsSampler, vmSamples } from './samplers.ts'
 import { type Series, series } from './series.ts'
 import { cleaningUp } from './settle.ts'
@@ -29,25 +28,24 @@ interface Attempt {
   quiet: QuietStats
 }
 
-function summarized(outcome: Outcome) {
-  const { violations, ...verdict } = outcome.run.verdict
-  return { verdict: { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }, metrics: outcome.metrics }
-}
-
-async function session(lab: Lab, measured: Series, number: number | null) {
+async function session(lab: Lab, measured: Series, number: number | null, past: readonly PastSession[]) {
   const windows = startWindowsSampler(sampleSeconds)
   const vm = startVmSampler({ name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }, sampleSeconds)
   let sessionClock: number | undefined
+
+  const quietIn = (window: Timed) => {
+    windows.checkSince(window.startedAt)
+    vm.checkSince(window.startedAt)
+    return quietDuring(windows.samples, vmSamples(vm.samples), window, sampleSeconds * 1000)
+  }
 
   const attempt = async (plan: Plan) => {
     const attempts: Attempt[] = []
     for (;;) {
       const outcome = await runPlan(laptop, lab, name, plan)
-      windows.checkSince(outcome.run.load.startedAt)
-      vm.checkSince(outcome.run.load.startedAt)
-      const quiet = quietDuring(windows.samples, vmSamples(vm.samples), outcome.run.load, sampleSeconds * 1000)
-      sessionClock ??= quiet.processorPerformanceMean
-      const found = [...problems(outcome), ...noiseDuring(quiet, sessionClock)]
+      const quiet = quietIn(outcome.run.load)
+      const found = [...problems(outcome), ...noiseDuring(quiet, sessionClock), ...(await setupNoise(laptop))]
+      if (found.length === 0) sessionClock ??= quiet.processorPerformanceMean
       attempts.push({ database: outcome.run.database, problems: found, quiet })
       progress(`${JSON.stringify(plan)}: ${found.length === 0 ? 'valid' : found.join('; ')}`)
       if (found.length === 0 || attempts.length > retries) return { plan, attempts, outcome }
@@ -66,7 +64,11 @@ async function session(lab: Lab, measured: Series, number: number | null) {
     const floors = await measureFloors(laptop, cpusets.clients)
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
     const reference = await referenceCell(laptop, Math.round(calibration / 2), cpusets.clients)
+    const floorsQuiet = quietIn({ startedAt: floors.fsync.startedAt, endedAt: reference.endedAt })
+    const floorsNoise = noiseDuring(floorsQuiet)
+    if (floorsNoise.length > 0 && !rehearsal) throw new Error(`the floors weren't measured quietly: ${floorsNoise.join('; ')}`)
     await removeApps(laptop)
+    await laptop.docker(['rm', '-f', containers.redis])
     progress('floors measured')
 
     const anchor = await attempt(measured.anchor)
@@ -74,15 +76,15 @@ async function session(lab: Lab, measured: Series, number: number | null) {
     for (const plan of rotated(measured.cells, (number ?? 1) - 1)) cells.push(await attempt(plan))
 
     const numbers = anchorNumbers(anchor.outcome)
-    const firstStanding = committedSummaries(name, 'session-').find((summary) => fields(summary)?.runAgain === false)
-    const first = firstStanding === undefined ? numbers : anchorOf(firstStanding)
+    const first = referenceAnchor(past, numbers)
     const drift = first ? anchorDrift(first, numbers) : ["the series' first session has no anchor numbers"]
-    const naiveOversold = cells.some(({ plan, outcome }) => plan.approach === 'naive' && outcome.run.verdict.maxOversell > 0)
     const runs = [anchor, ...cells].map(({ plan, attempts, outcome }) => ({
       plan,
       attempts,
       used: attempts.at(-1)?.problems.length === 0,
-      ...summarized(outcome),
+      asExpected: asExpected(plan.approach, outcome.run.verdict),
+      verdict: reportedVerdict(outcome.run.verdict),
+      metrics: outcome.metrics,
     }))
     return {
       series: name,
@@ -93,18 +95,19 @@ async function session(lab: Lab, measured: Series, number: number | null) {
       before,
       floors,
       reference: { calibration, ...reference },
+      floorsQuiet: { stats: floorsQuiet, noise: floorsNoise },
       anchor: { numbers, first: first ?? null, drift },
-      naiveOversold,
-      runAgain: drift.length > 0 || !naiveOversold || runs.some((run) => !run.used),
+      runAgain: drift.length > 0 || runs.some((run) => !run.used || !run.asExpected),
       runs,
     }
   }, [() => windows.stop(), () => vm.stop()])
 }
 
 await withLab(async (lab) => {
-  const number = rehearsal ? null : committedSummaries(name, 'session-').length + 1
+  const past = readSummaries(name, 'session-').map(pastSession)
+  const number = rehearsal ? null : Math.max(0, ...past.map(({ session }) => session)) + 1
   progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}`)
-  const summary = await session(lab, chosen, number)
+  const summary = await session(lab, chosen, number, past)
   if (number === null) writeRaw(name, `session-rehearsal-${String(Date.now())}`, summary)
   else writeSummary(name, `session-${String(number)}`, summary)
   progress(summary.runAgain ? 'this session has to be run again' : 'written')

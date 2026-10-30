@@ -22,12 +22,11 @@ export function progress(message: string): void {
   process.stderr.write(`${new Date().toISOString()} ${message}\n`)
 }
 
-export function committedSummaries(experiment: string, prefix: string): unknown[] {
+export function readSummaries(experiment: string, prefix: string): unknown[] {
   const directory = join(repo, 'bench/results', experiment)
   if (!existsSync(directory)) return []
-  const files = readdirSync(directory, { recursive: true, encoding: 'utf8' })
+  return readdirSync(directory, { recursive: true, encoding: 'utf8' })
     .map((file) => file.replaceAll('\\', '/'))
     .filter((file) => file.split('/').at(-1)?.startsWith(prefix) === true && file.endsWith('.json'))
-    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-  return files.map((file): unknown => JSON.parse(readFileSync(join(directory, file), 'utf8')))
+    .map((file): unknown => JSON.parse(readFileSync(join(directory, file), 'utf8')))
 }
