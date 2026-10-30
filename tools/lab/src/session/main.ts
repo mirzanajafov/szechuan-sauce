@@ -30,7 +30,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     await createReferenceTable(laptop)
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
-    const before = await watch.noiseBefore(laptop)
+    const before = await watch.noiseBefore()
     refuseNoise("the laptop isn't quiet", before, rehearsal)
     const floors = await measureFloors(laptop, cpusets.clients)
     const reference = await calibratedReferenceCell(laptop, cpusets.clients)
@@ -46,9 +46,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const attempts: Attempt[] = []
     for (;;) {
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
-      const quiet = watch.quietIn(run.load)
-      const setup = await setupNoise(laptop)
-      const found = [...problems(run, measured.metrics), ...noiseDuring(quiet, sessionClock), ...setup]
+      const { stats: quiet, setup, noise } = await watch.judge(run.load, sessionClock)
+      const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
       const expected = asExpected(plan.approach, run.verdict)
       const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet }
@@ -103,7 +102,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
   ])
 }
 
-refuseNoise("the laptop isn't set up for a session", await setupNoise(laptop), rehearsal)
+refuseNoise("the laptop isn't set up for a session", await setupNoise(), rehearsal)
 
 await withLab(async (lab) => {
   const past = readSummaries(name, 'session-').map(pastSession)

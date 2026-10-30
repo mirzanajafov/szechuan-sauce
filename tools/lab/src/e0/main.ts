@@ -1,11 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { connectionsPerInstance, connectionsPerShard, fields } from '@szechuan/loadgen'
+import { connectionsPerInstance, connectionsPerShard } from '@szechuan/loadgen'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
+import { numberIn } from '../json.ts'
 import { withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, generatorStep } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
-import { noiseDuring, quietLimits } from '../quiet.ts'
+import { quietLimits } from '../quiet.ts'
 import { cleaningUp } from '../settle.ts'
 import { mean } from '../statistics.ts'
 import { apiOrigins, clientVcpus, containers, cpusets, defaultDatabase, images, postgresSettings, removeApps, startApis, startPostgres } from '../system.ts'
@@ -13,48 +14,50 @@ import { type Timed, timed } from '../timed.ts'
 import { refuseNoise, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
+import { poolPasses } from './rules.ts'
+
+type WalLevel = 'replica' | 'logical'
 
 const usage = 'usage: e0/main.ts [--rehearsal]'
 const [flag] = process.argv.slice(2)
 const rehearsal = flag === '--rehearsal'
 if (flag !== undefined && !rehearsal) throw new Error(usage)
 
-const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024, queueWaitLimitMs: 1 }
+const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024 }
 
-function e0Number(summary: unknown): number {
-  const number = fields(summary)?.number
-  if (typeof number !== 'number') throw new Error('an E0 summary lacks its number')
-  return number
-}
-
-refuseNoise("the laptop isn't set up for E0", await setupNoise(laptop), rehearsal)
-const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map(e0Number)) + 1
+refuseNoise("the laptop isn't set up for E0", await setupNoise(), rehearsal)
+const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map((summary) => numberIn(summary, 'number'))) + 1
 
 const passes = await withLab(async (lab) => {
   const watch = watchQuiet()
-  const judged = async <T extends Timed>(measured: T, clock?: number) => {
-    refuseNoise('the laptop changed during E0', await setupNoise(laptop), rehearsal)
-    const stats = watch.quietIn(measured)
-    return { ...measured, clock: stats.processorPerformanceMean, noise: noiseDuring(stats, clock) }
+  const steps: unknown[] = []
+  const judged = async <T extends Timed>(step: string, measured: T, clock?: number) => {
+    const { stats, setup, noise } = await watch.judge(measured, clock)
+    const result = { ...measured, clock: stats.processorPerformanceMean, noise }
+    steps.push({ step, ...result })
+    refuseNoise('the laptop changed during E0', setup, rehearsal)
+    return result
   }
 
   return cleaningUp(async () => {
     await createReferenceTable(laptop)
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
-    const before = await watch.noiseBefore(laptop)
+    const before = await watch.noiseBefore()
     refuseNoise("the laptop isn't quiet", before, rehearsal)
     const planted = await plantedInterference(watch)
+    steps.push({ step: 'planted', ...planted })
     await removeApps(laptop)
     progress('planted interference done')
 
-    const generator = await judged(await g3(lab))
+    const generator = await judged('g3', await g3(lab))
     progress('G3 done')
 
     await startApis(laptop, pool.apiInstances, defaultDatabase, cpusets.system)
     const poolOf = (size: number) =>
       generatorStep(laptop, clientVcpus, pool.ratePerVcpu * clientVcpus.length, apiOrigins(pool.apiInstances), connectionsPerShard(size, clientVcpus.length))
     const pools = await judged(
+      'pools',
       await timed(async () => ({
         coldStart: await poolOf(connectionsPerInstance),
         chosen: await poolOf(connectionsPerInstance),
@@ -62,24 +65,19 @@ const passes = await withLab(async (lab) => {
       })),
     )
     await removeApps(laptop)
-    const poolPasses = pools.chosen.failures === 0 && pools.chosen.worstQueueWaitP99Ms < pool.queueWaitLimitMs
     progress('pools done')
 
-    const atWalLevel = async (walLevel: string, clock?: number) => {
+    const atWalLevel = async (walLevel: WalLevel, clock?: number) => {
       await laptop.docker(['stop', containers.postgres])
       await laptop.docker(['rm', containers.postgres])
       await startPostgres(laptop, cpusets.system, { ...postgresSettings, wal_level: walLevel })
       const measured = await timed(async () => ({ walLevel, ...(await calibratedReferenceCell(laptop, cpusets.clients)) }))
-      return judged(measured, clock)
+      return judged(`wal ${walLevel}`, measured, clock)
     }
     const firstReplica = await atWalLevel('replica')
-    const walRuns = [
-      firstReplica,
-      await atWalLevel('logical', firstReplica.clock),
-      await atWalLevel('logical', firstReplica.clock),
-      await atWalLevel('replica', firstReplica.clock),
-    ]
-    const atLevel = (walLevel: string) => {
+    const reference = firstReplica.noise.length === 0 ? firstReplica.clock : undefined
+    const walRuns = [firstReplica, await atWalLevel('logical', reference), await atWalLevel('logical', reference), await atWalLevel('replica', reference)]
+    const atLevel = (walLevel: WalLevel) => {
       const runs = walRuns.filter((run) => run.walLevel === walLevel)
       return { throughput: mean(runs.map((run) => run.throughput)), openLoopP50Ms: mean(runs.map((run) => run.openLoop.p50Ms)) }
     }
@@ -87,6 +85,7 @@ const passes = await withLab(async (lab) => {
 
     const quietSteps = [generator, pools, ...walRuns].every(({ noise }) => noise.length === 0)
     const plantedPasses = Object.values(planted).every((window) => window.passes)
+    const poolPassed = poolPasses(pools.chosen)
     const summary = {
       number,
       commit: lab.commit,
@@ -95,9 +94,9 @@ const passes = await withLab(async (lab) => {
       before,
       planted,
       g3: generator,
-      pool: { ...pools, passes: poolPasses },
+      pool: { ...pools, passes: poolPassed },
       walLevels: { runs: walRuns, replica: atLevel('replica'), logical: atLevel('logical') },
-      passes: plantedPasses && generator.passes && poolPasses && quietSteps,
+      passes: plantedPasses && generator.passes && poolPassed && quietSteps,
     }
     if (number === null) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)
     else writeSummary('e0', `e0-${String(number)}`, summary)
@@ -105,7 +104,7 @@ const passes = await withLab(async (lab) => {
   }, [
     () => watch.stop(),
     () => {
-      writeRaw('e0', `e0-raw-${String(Date.now())}`, watch.readings())
+      writeRaw('e0', `e0-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { steps, ...watch.readings() })
       return Promise.resolve()
     },
   ])

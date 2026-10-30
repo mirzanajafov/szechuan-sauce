@@ -60,7 +60,7 @@ export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPer
     othersMean: `the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`,
     othersMax: `the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`,
     othersIo: `the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`,
-    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the session's first clean run`,
+    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the first clean run it is compared with`,
   }
   return brokenRules(stats, sessionClock).map((rule) => reasons[rule])
 }
@@ -82,10 +82,12 @@ export function busyProcesses(processes: readonly BusyProcess[]): BusyProcess[] 
   return processes.filter((process) => process.percentOfMachine > quietLimits.busyProcessPercent)
 }
 
+export function noisyProcesses(processes: readonly BusyProcess[]): BusyProcess[] {
+  return busyProcesses(processes).filter((process) => !expectedProcesses.test(process.name))
+}
+
 export function processNoise(processes: readonly BusyProcess[]): string[] {
-  return busyProcesses(processes)
-    .filter((process) => !expectedProcesses.test(process.name))
-    .map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`)
+  return noisyProcesses(processes).map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`)
 }
 
 export function distroNoise(distros: readonly string[]): string[] {
