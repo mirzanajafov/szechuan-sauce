@@ -1,5 +1,5 @@
 import type { ServerSnapshot, VmSample, WindowsSample } from '../samplers.ts'
-import type { BusyProcess, Environment, LaptopEnvironment } from './environment.ts'
+import type { BusyProcess, Environment, LaptopEnvironment } from '../environment.ts'
 import type { Floors, GeneratorStep, ReferenceCell, Repetition, Timed } from './measures.ts'
 
 const spreadLimit = 0.1

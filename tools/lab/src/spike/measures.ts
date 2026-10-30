@@ -1,25 +1,9 @@
-import { setTimeout as sleep } from 'node:timers/promises'
 import { summarize } from '@szechuan/loadgen'
 import { type Host, quote } from '../host.ts'
 import { constantRateScript, parseK6Run } from '../k6.ts'
 import { parseRateSummary } from '../rate-run.ts'
+import { apiOrigin, client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from '../system.ts'
 
-export const label = 'szechuan-spike'
-export const images = {
-  postgres: 'postgres:17.10-alpine',
-  redis: 'redis:8.10.2-alpine',
-  k6: 'grafana/k6:1.8.2',
-  api: 'szechuan-spike-api',
-  loadgen: 'szechuan-spike-loadgen',
-}
-export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
-
-const network = 'szechuan-spike'
-const volume = 'szechuan-spike-pgdata'
-const postgres = 'szechuan-spike-postgres'
-const redis = 'szechuan-spike-redis'
-const apiName = (index: number) => `szechuan-spike-api-${String(index)}`
-const sessionKeys = 'spike:c3Bpa2Utb25seS1zZXNzaW9uLWtleS1ub3QtYS1zZWNyZXQ='
 const update = 'UPDATE reference SET n = n + 1 WHERE id = 1;'
 
 export const durations = { cellSeconds: 30, selectOneSeconds: 10, endpointWarmUpMs: 2000, endpointMs: 10_000, probeWarmUpMs: 2000, probeMs: 8000 }
@@ -80,81 +64,22 @@ export async function timed<T>(measure: () => Promise<T>): Promise<T & Timed> {
   return { ...measured, startedAt, endedAt: Date.now() }
 }
 
-function sql(host: Host, ...statements: string[]): Promise<string> {
-  return host.docker(['exec', postgres, 'psql', '-U', 'spike', '-d', 'spike', '-qtAX', ...statements.flatMap((statement) => ['-c', statement])])
-}
-
-async function until(what: string, ready: () => Promise<unknown>): Promise<void> {
-  const deadline = Date.now() + 60_000
-  for (;;) {
-    try {
-      await ready()
-      return
-    } catch (error) {
-      if (Date.now() > deadline) throw new Error(`${what} did not become ready in a minute`, { cause: error })
-    }
-    await sleep(250)
-  }
-}
-
-export async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
-  const common = ['run', '-d', '--label', label, '--network', network, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
-  const settings = Object.entries(postgresSettings).flatMap(([name, value]) => ['-c', `${name}=${value}`])
-  await host.docker(['network', 'create', '--label', label, network])
-  await host.docker(['volume', 'create', '--label', label, volume])
-  await host.docker([
-    ...common,
-    '--name',
-    postgres,
-    '--memory',
-    '768m',
-    '-e',
-    'POSTGRES_USER=spike',
-    '-e',
-    'POSTGRES_PASSWORD=spike',
-    '-e',
-    'POSTGRES_DB=spike',
-    '-v',
-    `${volume}:/var/lib/postgresql/data`,
-    images.postgres,
-    'postgres',
-    ...settings,
-  ])
-  await host.docker([...common, '--name', redis, '--memory', '256m', images.redis, 'redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec'])
-  await until('Postgres', () => host.docker(['exec', postgres, 'pg_isready', '-h', '127.0.0.1', '-U', 'spike', '-d', 'spike']))
-  const database = `DATABASE_URL=postgresql://spike:spike@${postgres}:5432/spike`
-  const health = "fetch('http://127.0.0.1:3150/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
-  for (let index = 1; index <= apiInstances; index += 1)
-    await host.docker([...common, '--name', apiName(index), '--memory', '256m', '-e', database, '-e', `SESSION_KEYS=${sessionKeys}`, images.api])
-  for (let index = 1; index <= apiInstances; index += 1) await until(apiName(index), () => host.docker(['exec', apiName(index), 'node', '-e', health]))
-  await until('Redis', () => host.docker(['exec', redis, 'redis-cli', 'ping']))
-  await sql(host, 'CREATE TABLE reference (id int PRIMARY KEY, n bigint NOT NULL)', 'INSERT INTO reference VALUES (1, 0)')
-}
-
-export async function removeSystem(host: Host): Promise<void> {
-  const listed = async (kind: string[]) => (await host.docker([...kind, '-q', '--filter', `label=${label}`])).split('\n').filter(Boolean)
-  const containers = await listed(['ps', '-a'])
-  if (containers.length > 0) await host.docker(['rm', '-f', ...containers])
-  for (const id of await listed(['network', 'ls'])) await host.docker(['network', 'rm', id])
-  for (const id of await listed(['volume', 'ls'])) await host.docker(['volume', 'rm', id])
-}
-
-export function apiOrigins(apiInstances: number): string {
-  return Array.from({ length: apiInstances }, (_, index) => `http://${apiName(index + 1)}:3150`).join(',')
-}
-
-export async function pinPostgres(host: Host, cpus: string): Promise<void> {
-  await host.docker(['update', '--cpuset-cpus', cpus, postgres])
-}
-
-function client(host: Host, cpus: string | undefined, image: string, command: readonly string[], input?: string): Promise<string> {
-  const pinned = cpus ? ['--cpuset-cpus', cpus] : []
-  return host.docker(['run', '--rm', '-i', '--label', label, '--network', network, '--memory', '1g', ...pinned, image, ...command], input)
-}
-
 function pgbench(host: Host, cpus: string | undefined, statement: string, options: readonly string[], log: boolean): Promise<string> {
   const logging = log ? ['-l', '--log-prefix=/tmp/latency'] : []
-  const command = ['PGPASSWORD=spike', 'pgbench', '-n', '-h', postgres, '-U', 'spike', '-f', '/tmp/script.sql', ...options, ...logging, 'spike'].join(' ')
+  const command = [
+    `PGPASSWORD=${postgresPassword}`,
+    'pgbench',
+    '-n',
+    '-h',
+    containers.postgres,
+    '-U',
+    postgresUser,
+    '-f',
+    '/tmp/script.sql',
+    ...options,
+    ...logging,
+    defaultDatabase,
+  ].join(' ')
   const script = `printf '%s\\n' ${quote(statement)} > /tmp/script.sql &&${log ? `${command} >&2 && cat /tmp/latency.*` : command}`
   return client(host, cpus, images.postgres, ['sh', '-c', script])
 }
@@ -193,7 +118,9 @@ export function parseRedisRoundTrip(csv: string): number {
 }
 
 export async function fsyncFloor(host: Host, secondsPerTest: number): Promise<Fsync> {
-  return parseFsync(await host.docker(['exec', postgres, 'pg_test_fsync', '-s', String(secondsPerTest), '-f', '/var/lib/postgresql/data/pg_test_fsync.out']))
+  return parseFsync(
+    await host.docker(['exec', containers.postgres, 'pg_test_fsync', '-s', String(secondsPerTest), '-f', '/var/lib/postgresql/data/pg_test_fsync.out']),
+  )
 }
 
 export async function selectOneFloor(host: Host, cpus?: string): Promise<Latency> {
@@ -203,7 +130,7 @@ export async function selectOneFloor(host: Host, cpus?: string): Promise<Latency
 
 export async function emptyEndpointFloor(host: Host, cpus?: string): Promise<Latency> {
   const script = constantRateScript(endpointRate, durations.endpointWarmUpMs, durations.endpointMs)
-  const run = parseK6Run(await client(host, cpus, images.k6, ['run', '--quiet', '-e', `URL=http://${apiName(1)}:3150/health`, '-'], script))
+  const run = parseK6Run(await client(host, cpus, images.k6, ['run', '--quiet', '-e', `URL=${apiOrigin(1)}/health`, '-'], script))
   if (run.failed > 0 || run.dropped > 0)
     throw new Error(`${String(run.failed)} requests to the empty endpoint failed and k6 dropped ${String(run.dropped)} arrivals`)
   return { p50Ms: run.medianMs, p99Ms: run.p99Ms }
@@ -211,12 +138,16 @@ export async function emptyEndpointFloor(host: Host, cpus?: string): Promise<Lat
 
 export async function redisFloors(host: Host, cpus?: string): Promise<Redis> {
   const roundTrip = async (command: string[]) =>
-    parseRedisRoundTrip(await client(host, cpus, images.redis, ['redis-benchmark', '-h', redis, '-c', '1', '-n', '20000', '--csv', ...command]))
+    parseRedisRoundTrip(await client(host, cpus, images.redis, ['redis-benchmark', '-h', containers.redis, '-c', '1', '-n', '20000', '--csv', ...command]))
   return { pingRoundTripMs: await roundTrip(['PING']), emptyLuaRoundTripMs: await roundTrip(['EVAL', 'return 1', '0']) }
 }
 
+export async function createReferenceTable(host: Host): Promise<void> {
+  await psql(host, 'CREATE TABLE reference (id int PRIMARY KEY, n bigint NOT NULL)', 'INSERT INTO reference VALUES (1, 0)')
+}
+
 async function freshCell(host: Host): Promise<void> {
-  await sql(host, 'VACUUM reference', 'CHECKPOINT')
+  await psql(host, 'VACUUM reference', 'CHECKPOINT')
 }
 
 export async function closedLoopThroughput(host: Host, cpus?: string): Promise<number> {

@@ -5,18 +5,15 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc",
-    "template": "node src/create-template.ts",
     "g3": "node src/g3.ts",
     "spike": "node src/spike/main.ts"
   },
   "dependencies": {
     "@szechuan/db": "workspace:*",
-    "@szechuan/loadgen": "workspace:*",
-    "pg": "^8.23.1"
+    "@szechuan/loadgen": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",
-    "@types/pg": "^8.23.1",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

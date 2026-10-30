@@ -1,10 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { type Host, laptop, overSsh } from '../host.ts'
-import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
-import { repo } from '../repo.ts'
-import { cleaningUp } from '../settle.ts'
 import {
   busiestWindowsProcesses,
   committedCode,
@@ -13,11 +9,33 @@ import {
   type LaptopEnvironment,
   type WindowsEnvironment,
   windowsEnvironment,
-} from './environment.ts'
-import { buildFromCommit, missingImages, pull, removeImages, upload } from './images.ts'
+} from '../environment.ts'
+import { type Host, laptop, overSsh } from '../host.ts'
+import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
+import { holdingLab } from '../lock.ts'
+import { repo } from '../repo.ts'
+import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
+import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
   apiOrigins,
+  clientVcpus,
+  containers,
+  cpusets,
+  createNetwork,
+  defaultDatabase,
+  images,
+  label,
+  pinPostgres,
+  postgresSettings,
+  removeSystem,
+  requireLayout,
+  startApis,
+  startPostgres,
+  startRedis,
+} from '../system.ts'
+import {
   closedLoopThroughput,
+  createReferenceTable,
   durations,
   emptyEndpointFloor,
   endpointRate,
@@ -25,18 +43,12 @@ import {
   fsyncFloor,
   type GeneratorStep,
   generatorStep,
-  images,
-  label,
-  pinPostgres,
   type Placement,
-  postgresSettings,
   redisFloors,
   type ReferenceCell,
   referenceCell,
-  removeSystem,
   type Repetition,
   selectOneFloor,
-  startSystem,
   type Timed,
   timed,
 } from './measures.ts'
@@ -44,12 +56,6 @@ import { laptopSummary, serverSummary } from './report.ts'
 
 const day = new Date().toISOString().slice(0, 10)
 
-const vcpus = 16
-const clientVcpuCount = 4
-const clientVcpus = Array.from({ length: clientVcpuCount }, (_, index) => vcpus - clientVcpuCount + index)
-const systemCpus = `0-${String(vcpus - clientVcpuCount - 1)}`
-const clientCpus = clientVcpus.join(',')
-const allCpus = `0-${String(vcpus - 1)}`
 const probeSteps: [number[], number[]][] = [
   [clientVcpus.slice(-1), [1250, 2500, 5000, 7500]],
   [clientVcpus.slice(-2), [2500, 5000, 10_000, 15_000]],
@@ -61,7 +67,6 @@ const serverRepetitions = 3
 const fsyncSecondsPerTest = 2
 const idleMs = 60_000
 const sampleSeconds = 5
-const dockerfiles = { api: 'apps/api/Dockerfile', loadgen: 'tools/loadgen/Dockerfile' }
 const publicImages = [images.postgres, images.redis, images.k6]
 
 function progress(message: string): void {
@@ -82,6 +87,14 @@ function writeSummary(name: string, summary: unknown): void {
   writeInto('bench/results/spike', `${name}.json`, `${JSON.stringify(summary, null, 2)}\n`)
 }
 
+async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
+  await createNetwork(host)
+  await startPostgres(host, cpus)
+  await startRedis(host, cpus)
+  await startApis(host, apiInstances, defaultDatabase, cpus)
+  await createReferenceTable(host)
+}
+
 async function idleWindow(): Promise<Timed> {
   const startedAt = Date.now()
   await sleep(idleMs)
@@ -98,15 +111,15 @@ async function floors(host: Host, cpus?: string): Promise<Floors> {
 }
 
 async function repetition(index: number, rate: number): Promise<Repetition> {
-  const measuredFloors = await floors(laptop, clientCpus)
+  const measuredFloors = await floors(laptop, cpusets.clients)
   const order = index % 2 === 0 ? (['pinned', 'unpinned'] as const) : (['unpinned', 'pinned'] as const)
   const cell = async (placement: Placement) => {
-    await pinPostgres(laptop, placement === 'pinned' ? systemCpus : allCpus)
-    return referenceCell(laptop, rate, placement === 'pinned' ? clientCpus : undefined)
+    await pinPostgres(laptop, placement === 'pinned' ? cpusets.system : cpusets.unpinned)
+    return referenceCell(laptop, rate, placement === 'pinned' ? cpusets.clients : undefined)
   }
   const first = await cell(order[0])
   const second = await cell(order[1])
-  await pinPostgres(laptop, systemCpus)
+  await pinPostgres(laptop, cpusets.system)
   const reference = order[0] === 'pinned' ? { pinned: first, unpinned: second } : { pinned: second, unpinned: first }
   const generator: GeneratorStep[] = []
   for (const [cpus, rates] of probeSteps) for (const stepRate of rates) generator.push(await generatorStep(laptop, cpus, stepRate, apiOrigins(apiInstances)))
@@ -121,7 +134,7 @@ function requirePower({ pluggedIn, powerMode }: WindowsEnvironment): void {
 async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
   const settings = {
     postgres: postgresSettings,
-    cpusets: { system: systemCpus, clients: clientCpus, unpinned: allCpus },
+    cpusets,
     apiInstances,
     repetitions: laptopRepetitions,
     fsyncSecondsPerTest,
@@ -130,7 +143,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     sampleSeconds,
   }
   const windows = startWindowsSampler(sampleSeconds)
-  const vm = startVmSampler({ name: 'szechuan-spike-sampler', label, image: images.postgres }, sampleSeconds)
+  const vm = startVmSampler({ name: containers.sampler, label, image: images.postgres }, sampleSeconds)
   const sampledSince = (time: number) => {
     windows.checkSince(time)
     vm.checkSince(time)
@@ -139,11 +152,11 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     writeRaw('laptop', { ...measured, windows: windows.samples, vm: vm.samples })
   }
   await cleaningUp(async () => {
-    await startSystem(laptop, apiInstances, systemCpus)
+    await startSystem(laptop, apiInstances, cpusets.system)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
     const busiestAtIdle = await busiestWindowsProcesses()
-    const calibration = await closedLoopThroughput(laptop, clientCpus)
+    const calibration = await closedLoopThroughput(laptop, cpusets.clients)
     const rate = Math.round(calibration / 2)
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)
     sampledSince(idleBefore.startedAt)
@@ -170,12 +183,11 @@ async function onLaptop(): Promise<void> {
   const windowsFacts = await windowsEnvironment()
   requirePower(windowsFacts)
   const info = await dockerInfo(laptop)
-  if (info.cpus !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(info.cpus)}`)
+  requireLayout(info)
   await removeSystem(laptop)
   await cleaningUp(async () => {
     await pull(laptop, await missingImages(laptop, publicImages))
-    await buildFromCommit(images.api, dockerfiles.api, commit)
-    await buildFromCommit(images.loadgen, dockerfiles.loadgen, commit)
+    await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
     await laptopSeries({ ...windowsFacts, docker: info, images: await imageIds(laptop, Object.values(images)), commit })
   }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
 }
@@ -187,7 +199,7 @@ async function onServer(server: string): Promise<void> {
   await removeSystem(host)
   const missing = await missingImages(host, publicImages)
   await cleaningUp(async () => {
-    await buildFromCommit(images.api, dockerfiles.api, commit)
+    await buildFromCommit('api', commit)
     await upload(server, images.api)
     await pull(host, missing)
     const environment = { docker: await dockerInfo(host), images: await imageIds(host, [...publicImages, images.api]), commit }
@@ -213,6 +225,6 @@ async function onServer(server: string): Promise<void> {
 }
 
 const [where, server] = process.argv.slice(2)
-if (where === 'laptop') await onLaptop()
-else if (where === 'server' && server) await onServer(server)
+if (where === 'laptop') await holdingLab(onLaptop)
+else if (where === 'server' && server) await holdingLab(() => onServer(server))
 else throw new Error('usage: main.ts laptop | main.ts server <ssh host>')

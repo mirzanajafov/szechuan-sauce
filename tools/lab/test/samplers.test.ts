@@ -66,11 +66,11 @@ describe('the server snapshot', () => {
       'portalgun-web-1 70.5%',
       'matchium-api-1 30.0%',
       'poof-web --',
-      'szechuan-spike-postgres 95.0%',
+      'szechuan-lab-postgres 95.0%',
       '',
     ].join('\n')
 
-    expect(parseServerSnapshot(output, 9, (name) => name.startsWith('szechuan-spike'))).toEqual({
+    expect(parseServerSnapshot(output, 9, (name) => name.startsWith('szechuan-lab'))).toEqual({
       at: 9,
       loadAverage: 8.84,
       cpuSome: 61.2,

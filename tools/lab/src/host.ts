@@ -1,9 +1,11 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { allSucceeded } from './settle.ts'
 
 export interface Host {
+  local: boolean
   docker(args: readonly string[], input?: string): Promise<string>
 }
 
@@ -31,6 +33,34 @@ export async function run(program: string, args: readonly string[], input?: stri
   return stdout
 }
 
+export async function runWithCue(program: string, args: readonly string[], cue: string, onCue: () => Promise<void>): Promise<string> {
+  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
+  const cued = new Promise<void>((resolve) => {
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      stderr += `${line}\n`
+      if (line === cue) resolve()
+    })
+  })
+  const exit = exited(child, [program, ...args], () => stderr)
+  await Promise.race([
+    cued,
+    exit.then(() => {
+      throw new Error(`${program} ended before it printed ${cue}: ${stderr}`)
+    }),
+  ])
+  const acted = Promise.resolve()
+    .then(onCue)
+    .catch((error: unknown) => {
+      child.kill()
+      throw error
+    })
+  await allSucceeded([acted, exit])
+  return stdout
+}
+
 type Command = readonly [string, ...string[]]
 
 export async function pipe(source: Command, sink: Command): Promise<void> {
@@ -42,12 +72,14 @@ export async function pipe(source: Command, sink: Command): Promise<void> {
 }
 
 export const laptop: Host = {
+  local: true,
   docker: (args, input) => run('docker', args, input),
 }
 
 export function overSsh(server: string): Host {
   const remote = (args: readonly string[]) => [server, ['docker', ...args].map(quote).join(' ')]
   return {
+    local: false,
     docker: (args, input) => run('ssh', remote(args), input),
   }
 }
