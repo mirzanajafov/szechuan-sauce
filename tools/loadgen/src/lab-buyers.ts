@@ -18,7 +18,8 @@ function uuidFrom(seed: string): string {
 }
 
 export function labTokens(sessionKey: string): (buyer: LabBuyer) => string {
-  const [id = '', secret = ''] = sessionKey.split(':')
+  const [id, secret, ...rest] = sessionKey.split(':')
+  if (!id || !secret || rest.length > 0) throw new Error('the lab signs with one session key, written id:secret')
   const key = Buffer.from(secret, 'base64')
   return ({ sessionId, accountId }) => {
     const signed = `${id}.${Buffer.from(JSON.stringify({ purpose: 'session', sessionId, accountId })).toString('base64url')}`

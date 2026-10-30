@@ -60,6 +60,7 @@ interface Instance {
 }
 
 const connectTimeoutMs = 3000
+export const connectionsPerInstance = 256
 
 const cannotConnect = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
 

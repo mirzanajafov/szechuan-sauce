@@ -1,8 +1,8 @@
 import { now, sleepUntil } from './clock.ts'
-import { type Exchange, ProxyLayer } from './proxy.ts'
+import { connectionsPerInstance, type Exchange, ProxyLayer } from './proxy.ts'
 import { latencyFromSchedule, Recorder, summarize } from './records.ts'
 import { constantArrivals } from './schedule.ts'
-import { positive } from './shard.ts'
+import { positive } from './arguments.ts'
 
 const usage = 'usage: rate.ts <origin>[,<origin>...] <path> <per second> <warm-up ms> <duration ms>'
 
@@ -12,7 +12,7 @@ const perSecond = positive(rate, usage)
 const warmUpMs = positive(warmUp, usage)
 const durationMs = positive(duration, usage)
 
-const proxy = new ProxyLayer(origins.split(','), 256)
+const proxy = new ProxyLayer(origins.split(','), connectionsPerInstance)
 const exchange: Exchange = { method: 'GET', path: target, headers: {} }
 
 async function probe(recorder: Recorder, forMs: number): Promise<void> {

@@ -1,4 +1,4 @@
-import { fields, oneOf } from './answers.ts'
+import { fields, oneOf } from './json.ts'
 import { now } from './clock.ts'
 import type { Delivery, Exchange, ProxyLayer } from './proxy.ts'
 

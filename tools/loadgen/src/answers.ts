@@ -1,19 +1,10 @@
 import type { PayAnswer, PurchaseAnswer, ReservationStatus, ReservationView } from '@szechuan/contracts'
-
-type Fields = Record<string, unknown>
+import { fields, oneOf } from './json.ts'
 
 const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }
 
-export function oneOf<T extends string>(allowed: Record<T, true>, value: unknown): value is T {
-  return typeof value === 'string' && Object.hasOwn(allowed, value)
-}
-
 function isTime(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
-}
-
-export function fields(body: unknown): Fields | undefined {
-  return typeof body === 'object' && body !== null ? Object.fromEntries(Object.entries(body)) : undefined
 }
 
 function reservation(value: unknown): ReservationView | undefined {
@@ -68,4 +59,10 @@ export function payAnswer(body: unknown): PayAnswer | undefined {
     default:
       return undefined
   }
+}
+
+export type Hold = Extract<PurchaseAnswer, { reservation: ReservationView }>
+
+export function isHold(answer: PurchaseAnswer | undefined): answer is Hold {
+  return answer?.outcome === 'held' || answer?.outcome === 'replay' || answer?.outcome === 'already_reserved'
 }

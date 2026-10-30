@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { owns, shardOf } from '../src/shard.ts'
+import { shardOf } from '../src/arguments.ts'
+import { owns } from '../src/shard.ts'
 
 const usage = 'usage'
 
@@ -11,7 +12,7 @@ describe('shards of the generator', () => {
     expect(new Set(owners)).toEqual(new Set([1]))
   })
 
-  it.each(['4/4', '-1/4', '1.5/4', '1', '', 'a/b'])('refuse the shard "%s"', (value) => {
+  it.each(['4/4', '-1/4', '1.5/4', '1', '', 'a/b', '/4', '1/0'])('refuse the shard "%s"', (value) => {
     expect(() => shardOf(value, usage)).toThrow(usage)
   })
 })
