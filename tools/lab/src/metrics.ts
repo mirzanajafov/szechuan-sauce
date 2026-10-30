@@ -33,7 +33,7 @@ export interface CapacityMetrics {
   achieved: number
   latency: LatencySummary
   queue: LatencySummary
-  notHeld: { busy: number; failed: number; refused: number }
+  notHeld: { busy: number; failed: number; otherAnswers: number }
   sustained: boolean
   requests: Requests
   scheduleLagP99Ms: number
@@ -99,8 +99,8 @@ function fairness(contenders: readonly Contender[]): Fairness {
 }
 
 function heardAfterTheStart(record: RequestRecord): boolean {
-  const reached = record.delivery === 'answered' || record.delivery === 'timed_out'
-  return reached && answerOf(record)?.outcome !== 'not_started'
+  const answered = record.delivery === 'answered' || record.late !== null
+  return answered && answerOf(record)?.outcome !== 'not_started'
 }
 
 function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] {
@@ -157,7 +157,7 @@ export function capacityMetrics(records: readonly RequestRecord[], startsAt: num
     achieved,
     latency,
     queue: queueWaits(measured),
-    notHeld: { ...notHeld, refused: measured.length - measuredHeld - notHeld.busy - notHeld.failed },
+    notHeld: { ...notHeld, otherAnswers: measured.length - measuredHeld - notHeld.busy - notHeld.failed },
     sustained: latency.p99 < sustainedP99Ms && measuredHeld === measured.length && achieved >= sustainedShare * offered,
     requests: requests(records),
     scheduleLagP99Ms: scheduleLagP99Ms(records),

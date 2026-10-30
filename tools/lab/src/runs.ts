@@ -94,16 +94,16 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
 
 async function settled(url: string, dropId: number): Promise<{ endedAt: number; settledAt: number }> {
   const deadline = Date.now() + settleTimeoutMs
-  for (;;) {
-    const {
-      rows: [drop],
-    } = await withClient(url, (db) =>
-      db.query<{ ended_at: Date | null; settled_at: Date | null }>('SELECT ended_at, settled_at FROM drops WHERE id = $1', [dropId]),
-    )
-    if (drop?.ended_at && drop.settled_at) return { endedAt: drop.ended_at.getTime(), settledAt: drop.settled_at.getTime() }
-    if (Date.now() > deadline) throw new Error(`drop ${String(dropId)} did not settle within ${String(settleTimeoutMs / 60_000)} minutes`)
-    await sleep(500)
-  }
+  return withClient(url, async (db) => {
+    for (;;) {
+      const {
+        rows: [drop],
+      } = await db.query<{ ended_at: Date | null; settled_at: Date | null }>('SELECT ended_at, settled_at FROM drops WHERE id = $1', [dropId])
+      if (drop?.ended_at && drop.settled_at) return { endedAt: drop.ended_at.getTime(), settledAt: drop.settled_at.getTime() }
+      if (Date.now() > deadline) throw new Error(`drop ${String(dropId)} did not settle within ${String(settleTimeoutMs / 60_000)} minutes`)
+      await sleep(500)
+    }
+  })
 }
 
 export function requireHumans(plan: DropPlan | CapacityPlan): void {
@@ -123,11 +123,15 @@ async function generate(host: Host, { script, size }: Generator, dropId: number)
       sessionKey,
     ]),
   )
-  const outputs = await Promise.allSettled(shards)
-  return {
-    records: outputs.flatMap((output) => (output.status === 'fulfilled' ? parseRecords(output.value) : [])),
-    failures: outputs.flatMap((output): unknown[] => (output.status === 'rejected' ? [output.reason] : [])),
-  }
+  const shardsDone = (await Promise.allSettled(shards)).map((output): { records: RequestRecord[]; failure: unknown[] } => {
+    if (output.status === 'rejected') return { records: [], failure: [output.reason] }
+    try {
+      return { records: parseRecords(output.value), failure: [] }
+    } catch (error) {
+      return { records: [], failure: [error] }
+    }
+  })
+  return { records: shardsDone.flatMap((shard) => shard.records), failures: shardsDone.flatMap((shard) => shard.failure) }
 }
 
 async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings & { poolSize: number }, generator: Generator): Promise<Run> {

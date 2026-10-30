@@ -81,6 +81,16 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 0, 1000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
   })
 
+  it('does not count a purchase that timed out unanswered as the system hearing from its buyer', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      soldOut(2, true, { scheduledAt: 200, sentAt: 200, leftQueueAt: 210, delivery: 'timed_out', status: null, answer: null }),
+      soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
   it('does not count a purchase that no instance accepted as the system hearing from its buyer', () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
@@ -118,7 +128,7 @@ describe('a capacity cell', () => {
       offered: 100,
       achieved: 100,
       sustained: true,
-      notHeld: { busy: 0, failed: 0, refused: 0 },
+      notHeld: { busy: 0, failed: 0, otherAnswers: 0 },
     })
   })
 
@@ -147,7 +157,7 @@ describe('a capacity cell', () => {
     const records = stream(100, () => 20)
     const busy = records.map((record) => (record.buyer === 500 ? aRecord({ ...record, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }) : record))
 
-    expect(capacityMetrics(busy, 0, 100)).toMatchObject({ sustained: false, notHeld: { busy: 1, failed: 0, refused: 0 } })
+    expect(capacityMetrics(busy, 0, 100)).toMatchObject({ sustained: false, notHeld: { busy: 1, failed: 0, otherAnswers: 0 } })
   })
 })
 
