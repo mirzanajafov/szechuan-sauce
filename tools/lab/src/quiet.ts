@@ -39,22 +39,30 @@ export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSa
   }
 }
 
-export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPerformanceMean): string[] {
-  const drift = Math.abs(stats.processorPerformanceMean / sessionClock - 1)
-  return [
-    ...(stats.outsideVmMeanPercent < quietLimits.windowsMeanPercent
-      ? []
-      : [`Windows outside the VM averaged ${stats.outsideVmMeanPercent.toFixed(1)}% of the machine`]),
-    ...(stats.outsideVmMaxPercent < quietLimits.windowsMaxPercent
-      ? []
-      : [`Windows outside the VM reached ${stats.outsideVmMaxPercent.toFixed(1)}% of the machine`]),
-    ...(stats.othersCoresMean < quietLimits.othersMeanCores ? [] : [`the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`]),
-    ...(stats.othersCoresMax < quietLimits.othersMaxCores ? [] : [`the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`]),
-    ...(stats.othersIoMBpsMax < quietLimits.othersIoMaxMBps ? [] : [`the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`]),
-    ...(drift <= quietLimits.clockDrift
-      ? []
-      : [`the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the session's first clean run`]),
+export type QuietRule = 'windowsMean' | 'windowsMax' | 'othersMean' | 'othersMax' | 'othersIo' | 'clock'
+
+export function brokenRules(stats: QuietStats, sessionClock = stats.processorPerformanceMean): QuietRule[] {
+  const rules: [QuietRule, boolean][] = [
+    ['windowsMean', stats.outsideVmMeanPercent >= quietLimits.windowsMeanPercent],
+    ['windowsMax', stats.outsideVmMaxPercent >= quietLimits.windowsMaxPercent],
+    ['othersMean', stats.othersCoresMean >= quietLimits.othersMeanCores],
+    ['othersMax', stats.othersCoresMax >= quietLimits.othersMaxCores],
+    ['othersIo', stats.othersIoMBpsMax >= quietLimits.othersIoMaxMBps],
+    ['clock', Math.abs(stats.processorPerformanceMean / sessionClock - 1) > quietLimits.clockDrift],
   ]
+  return rules.flatMap(([rule, broken]) => (broken ? [rule] : []))
+}
+
+export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPerformanceMean): string[] {
+  const reasons: Record<QuietRule, string> = {
+    windowsMean: `Windows outside the VM averaged ${stats.outsideVmMeanPercent.toFixed(1)}% of the machine`,
+    windowsMax: `Windows outside the VM reached ${stats.outsideVmMaxPercent.toFixed(1)}% of the machine`,
+    othersMean: `the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`,
+    othersMax: `the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`,
+    othersIo: `the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`,
+    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the session's first clean run`,
+  }
+  return brokenRules(stats, sessionClock).map((rule) => reasons[rule])
 }
 
 export function powerNoise({ pluggedIn, powerMode }: Pick<WindowsEnvironment, 'pluggedIn' | 'powerMode'>): string[] {
@@ -78,6 +86,10 @@ export function processNoise(processes: readonly BusyProcess[]): string[] {
   return busyProcesses(processes)
     .filter((process) => !expectedProcesses.test(process.name))
     .map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`)
+}
+
+export function distroNoise(distros: readonly string[]): string[] {
+  return distros.filter((distro) => !distro.startsWith('docker-desktop')).map((distro) => `WSL distro ${distro} is running`)
 }
 
 export function pressureNoise({ cpuSome, ioSome }: Pick<VmSample, 'cpuSome' | 'ioSome'>): string[] {

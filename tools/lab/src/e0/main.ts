@@ -4,9 +4,10 @@ import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { withLab } from '../lab.ts'
 import { closedLoopThroughput, createReferenceTable, generatorStep, referenceCell, referenceRate } from '../measures.ts'
-import { progress, writeRaw, writeSummary } from '../output.ts'
+import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { noiseDuring, quietLimits } from '../quiet.ts'
 import { cleaningUp } from '../settle.ts'
+import { mean } from '../statistics.ts'
 import { apiOrigins, clientVcpus, containers, cpusets, defaultDatabase, images, postgresSettings, removeApps, startApis, startPostgres } from '../system.ts'
 import { type Timed, timed } from '../timed.ts'
 import { refuseNoise, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
@@ -58,7 +59,8 @@ const passes = await withLab(async (lab) => {
     progress('pools done')
 
     const atWalLevel = async (walLevel: string, clock?: number) => {
-      await laptop.docker(['rm', '-f', containers.postgres])
+      await laptop.docker(['stop', containers.postgres])
+      await laptop.docker(['rm', containers.postgres])
       await startPostgres(laptop, cpusets.system, { ...postgresSettings, wal_level: walLevel })
       const measured = await timed(async () => {
         const calibration = await closedLoopThroughput(laptop, cpusets.clients)
@@ -66,11 +68,20 @@ const passes = await withLab(async (lab) => {
       })
       return judged(measured, clock)
     }
-    const replica = await atWalLevel('replica')
-    const logical = await atWalLevel('logical', replica.clock)
+    const firstReplica = await atWalLevel('replica')
+    const walRuns = [
+      firstReplica,
+      await atWalLevel('logical', firstReplica.clock),
+      await atWalLevel('logical', firstReplica.clock),
+      await atWalLevel('replica', firstReplica.clock),
+    ]
+    const atLevel = (walLevel: string) => {
+      const runs = walRuns.filter((run) => run.walLevel === walLevel)
+      return { throughput: mean(runs.map((run) => run.throughput)), openLoopP50Ms: mean(runs.map((run) => run.openLoop.p50Ms)) }
+    }
     progress('wal levels done')
 
-    const quietSteps = [generator, pools, replica, logical].every(({ noise }) => noise.length === 0)
+    const quietSteps = [generator, pools, ...walRuns].every(({ noise }) => noise.length === 0)
     const plantedPasses = Object.values(planted).every((window) => window.passes)
     const summary = {
       commit: lab.commit,
@@ -80,11 +91,11 @@ const passes = await withLab(async (lab) => {
       planted,
       g3: generator,
       pool: { ...pools, passes: poolPasses },
-      walLevels: { replica, logical },
+      walLevels: { runs: walRuns, replica: atLevel('replica'), logical: atLevel('logical') },
       passes: plantedPasses && generator.passes && poolPasses && quietSteps,
     }
     if (rehearsal) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)
-    else writeSummary('e0', 'e0', summary)
+    else writeSummary('e0', `e0-${String(readSummaries('e0', 'e0-').length + 1)}`, summary)
     return summary.passes
   }, [
     () => watch.stop(),

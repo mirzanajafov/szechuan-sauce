@@ -1,6 +1,6 @@
-import { windowsEnvironment, windowsProcesses } from './environment.ts'
+import { runningWslDistros, windowsEnvironment, windowsProcesses } from './environment.ts'
 import type { Host } from './host.ts'
-import { powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from './quiet.ts'
+import { distroNoise, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from './quiet.ts'
 import { startVmSampler, startWindowsSampler, vmSamples } from './samplers.ts'
 import { allSucceeded } from './settle.ts'
 import { foreignContainers, labVmSampler } from './system.ts'
@@ -10,8 +10,8 @@ export const sampleSeconds = 5
 export const settleMs = 30_000
 
 export async function setupNoise(host: Host): Promise<string[]> {
-  const [environment, foreign] = await Promise.all([windowsEnvironment(), foreignContainers(host)])
-  return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((container) => `container ${container} is running`)]
+  const [environment, foreign, distros] = await Promise.all([windowsEnvironment(), foreignContainers(host), runningWslDistros()])
+  return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((container) => `container ${container} is running`), ...distroNoise(distros)]
 }
 
 export function refuseNoise(what: string, noise: readonly string[], rehearsal: boolean): void {

@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { windowsProcesses } from '../environment.ts'
+import { type BusyProcess, windowsProcesses } from '../environment.ts'
 import { laptop } from '../host.ts'
-import { noiseDuring, processNoise } from '../quiet.ts'
+import { brokenRules, busyProcesses, noiseDuring } from '../quiet.ts'
 import { cleaningUp } from '../settle.ts'
 import { images, label } from '../system.ts'
 import type { QuietWatch } from '../watch.ts'
@@ -15,13 +15,13 @@ const windowsLoops = 3
 
 const nothing = () => Promise.resolve()
 
-function judged(watch: QuietWatch, stop: () => Promise<void>, during: () => Promise<string[]> = () => Promise.resolve([])) {
+function judged(watch: QuietWatch, stop: () => Promise<void>, during: () => Promise<BusyProcess[]> = () => Promise.resolve([])) {
   return cleaningUp(async () => {
     await sleep(leadMs)
     const startedAt = Date.now()
     const [busy] = await Promise.all([during(), sleep(windowMs)])
     const stats = watch.quietIn({ startedAt, endedAt: Date.now() })
-    return { stats, noise: noiseDuring(stats), busy }
+    return { stats, noise: noiseDuring(stats), broken: brokenRules(stats), busy }
   }, [stop])
 }
 
@@ -44,11 +44,12 @@ export async function plantedInterference(watch: QuietWatch) {
   const idle = await judged(watch, nothing)
   const vmCpu = await judged(watch, await burnInVm(`for i in $(seq ${String(vmCores)}); do (while :; do :; done) & done; wait`))
   const vmIo = await judged(watch, await burnInVm('while :; do dd if=/dev/zero of=/tmp/plant bs=1M count=64 conv=fsync 2>/dev/null; done'))
-  const windowsCpu = await judged(watch, burnOnWindows(), async () => processNoise(await windowsProcesses()))
+  const windowsCpu = await judged(watch, burnOnWindows(), async () => busyProcesses(await windowsProcesses()))
+  const loopsNamed = windowsCpu.busy.filter((process) => /^node(#\d+)?$/.test(process.name)).length
   return {
     idle: { stats: idle.stats, noise: idle.noise, passes: idle.noise.length === 0 },
-    vmCpu: { cores: vmCores, stats: vmCpu.stats, noise: vmCpu.noise, passes: vmCpu.noise.length > 0 },
-    vmIo: { stats: vmIo.stats, noise: vmIo.noise, passes: vmIo.noise.length > 0 },
-    windowsCpu: { loops: windowsLoops, ...windowsCpu, passes: windowsCpu.noise.length > 0 && windowsCpu.busy.length > 0 },
+    vmCpu: { cores: vmCores, stats: vmCpu.stats, noise: vmCpu.noise, passes: vmCpu.broken.includes('othersMean') },
+    vmIo: { stats: vmIo.stats, noise: vmIo.noise, passes: vmIo.broken.includes('othersIo') },
+    windowsCpu: { loops: windowsLoops, ...windowsCpu, loopsNamed, passes: windowsCpu.broken.includes('windowsMean') && loopsNamed >= windowsLoops },
   }
 }

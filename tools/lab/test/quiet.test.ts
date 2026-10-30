@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from '../src/quiet.ts'
+import { brokenRules, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from '../src/quiet.ts'
 import { aQuietRun } from './builders.ts'
 
 describe('the quiet rules during a run', () => {
@@ -42,6 +42,11 @@ describe('the quiet rules during a run', () => {
     expect(noiseDuring(aQuietRun(breach), 136)).toEqual([reason])
   })
 
+  it('name the rule each breach broke, so a planted load can be matched to the rule it has to break', () => {
+    expect(brokenRules(aQuietRun({ othersCoresMean: 2 }))).toEqual(['othersMean'])
+    expect(brokenRules(aQuietRun({ outsideVmMeanPercent: 20, othersIoMBpsMax: 50 }))).toEqual(['windowsMean', 'othersIo'])
+  })
+
   it('leave the clock out when there is no clean run to compare it with yet', () => {
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 90 }))).toEqual([])
   })
@@ -74,6 +79,10 @@ describe('the quiet rules before a session and after each run', () => {
     }))
 
     expect(processNoise([...busy, { name: 'chrome', percentOfMachine: 1 }])).toEqual(['MsMpEng uses 3% of the machine'])
+  })
+
+  it("let Docker Desktop's own WSL distros through, and no other, since another distro runs in the same VM outside Docker's cgroups", () => {
+    expect(distroNoise(['docker-desktop', 'docker-desktop-data', 'Ubuntu'])).toEqual(['WSL distro Ubuntu is running'])
   })
 
   it("want the VM's cpu and io pressure under 5%", () => {
