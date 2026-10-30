@@ -62,7 +62,7 @@ function gotHold(record: RequestRecord): boolean {
 }
 
 function toldNo(record: RequestRecord): boolean {
-  const outcome = answerOf(record)?.outcome
+  const outcome = heardAnswerOf(record)?.outcome
   return outcome === 'sold_out' || outcome === 'ended'
 }
 
@@ -134,7 +134,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     timeToEndMs: endedAt - startsAt,
     purchase: {
       winners: latencies(purchases.filter((record) => answerOf(record)?.outcome === 'held')),
-      losers: latencies(purchases.filter((record) => answerOf(record)?.outcome === 'sold_out')),
+      losers: latencies(purchases.filter((record) => record.delivery === 'answered' && toldNo(record))),
       queue: queueWaits(purchases),
     },
     pay: latencies(records.filter((record) => record.type === 'pay')),

@@ -17,6 +17,22 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 500, 60_000)).toMatchObject({ humans: 4, winners: 1, losers: 2, gaveUp: 1, timeToSellOutMs: 500, timeToEndMs: 60_000 })
   })
 
+  it('counts a buyer whose only no came after they stopped waiting for it as a loser', () => {
+    const records = [
+      aRecord({ buyer: 1 }),
+      aRecord({
+        buyer: 2,
+        delivery: 'timed_out',
+        status: null,
+        answer: null,
+        endedAt: 10_000,
+        late: { status: 409, answer: { outcome: 'sold_out', final: true } },
+      }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 20_000)).toMatchObject({ winners: 1, losers: 1, gaveUp: 0 })
+  })
+
   it('counts a buyer whose hold was granted after they stopped waiting for it as a winner', () => {
     const records = [
       aRecord({ buyer: 1, delivery: 'timed_out', status: null, answer: null, endedAt: 10_000, late: { status: 201, answer: aHold(1) } }),

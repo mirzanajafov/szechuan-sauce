@@ -144,6 +144,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   await createDatabase(lab.admin, database, template)
   const url = databaseUrl(lab.admin, database)
   await withClient(url, (db) => db.query('CHECKPOINT'))
+  const changes = async () => {
+    const { rows } = await withClient(url, (db) =>
+      db.query<{ data: string }>("SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')", [database]),
+    )
+    return rows.map((row) => row.data)
+  }
   const keep = (measured: object) => {
     writeRaw(experiment, database, { commit: lab.commit, setup, generator, ...measured })
   }
@@ -159,9 +165,6 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
       const verdict = await checkRun({ databaseUrl: url, changeSlot: database, dropId: drop.id, told })
-      const { rows: changes } = await withClient(url, (db) =>
-        db.query<{ data: string }>("SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')", [database]),
-      )
       const done = {
         database,
         dropId: drop.id,
@@ -170,13 +173,13 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         settledAt,
         records,
         verdict,
-        changes: changes.map((change) => change.data),
+        changes: await changes(),
         stopped: await stoppedContainers(host),
       }
       keep(done)
       return done
     } catch (error) {
-      keep({ dropId: drop.id, startsAt: drop.startsAt, records, failure: String(error) })
+      keep({ dropId: drop.id, startsAt: drop.startsAt, records, changes: await changes().catch(() => null), failure: String(error) })
       throw error
     }
   }, [() => removeApps(host), () => clearRuns(lab.admin)])
