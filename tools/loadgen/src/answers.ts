@@ -1,26 +1,17 @@
 import type { PayAnswer, PurchaseAnswer, ReservationStatus, ReservationView } from '@szechuan/contracts'
-
-type Fields = Record<string, unknown>
+import { fields, oneOf } from './json.ts'
 
 const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }
 
-function isStatus(value: unknown): value is ReservationStatus {
-  return typeof value === 'string' && Object.hasOwn(statuses, value)
-}
-
 function isTime(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
-}
-
-function fields(body: unknown): Fields | undefined {
-  return typeof body === 'object' && body !== null ? Object.fromEntries(Object.entries(body)) : undefined
 }
 
 function reservation(value: unknown): ReservationView | undefined {
   const view = fields(value)
   if (!view) return undefined
   const { id, status, idempotencyKey, expiresAt, confirmedAt } = view
-  if (typeof id !== 'string' || typeof idempotencyKey !== 'string' || !isTime(expiresAt) || !isStatus(status)) return undefined
+  if (typeof id !== 'string' || typeof idempotencyKey !== 'string' || !isTime(expiresAt) || !oneOf(statuses, status)) return undefined
   if (confirmedAt !== null && !isTime(confirmedAt)) return undefined
   return { id, status, idempotencyKey, expiresAt, confirmedAt }
 }
@@ -68,4 +59,10 @@ export function payAnswer(body: unknown): PayAnswer | undefined {
     default:
       return undefined
   }
+}
+
+type Hold = Extract<PurchaseAnswer, { reservation: ReservationView }>
+
+export function isHold(answer: PurchaseAnswer | undefined): answer is Hold {
+  return answer?.outcome === 'held' || answer?.outcome === 'replay' || answer?.outcome === 'already_reserved'
 }

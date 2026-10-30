@@ -1,0 +1,210 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
+import { type Approach, checkRun, createChangeSlot, type Verdict } from '@szechuan/invariants'
+import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
+import type { Host } from './host.ts'
+import type { Lab } from './lab.ts'
+import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics } from './metrics.ts'
+import { writeRaw } from './output.ts'
+import { allSucceeded, cleaningUp } from './settle.ts'
+import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
+import { labTemplate } from './template.ts'
+
+export const approaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
+export type LabApproach = (typeof approaches)[number]
+
+export interface DropSettings {
+  approach: LabApproach
+  stock: number
+  holdSeconds: number
+  sellingSeconds: number
+}
+
+interface LoadScript {
+  script: 'drop.ts' | 'capacity.ts'
+  size: number
+}
+
+export interface DropPlan {
+  kind: 'drop'
+  approach: LabApproach
+  burst: number
+  stock: number
+}
+
+export interface CapacityPlan {
+  kind: 'capacity'
+  approach: LabApproach
+  rate: number
+}
+
+export interface Run {
+  database: string
+  dropId: number
+  startsAt: number
+  endedAt: number
+  settledAt: number
+  records: RequestRecord[]
+  verdict: Verdict
+  changes: string[]
+  stopped: string[]
+}
+
+const apiInstances = 2
+const workers = 2
+const leadSeconds = 15
+const settleTimeoutMs = 5 * 60_000
+const runPrefix = 'szechuan_run'
+const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
+
+export async function clearRuns(admin: string): Promise<void> {
+  const { rows: runs } = await withClient(admin, async (db) => {
+    await db.query("SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_type = 'logical' AND starts_with(database, $1)", [
+      `${runPrefix}_`,
+    ])
+    return db.query<{ datname: string }>('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [`${runPrefix}_`])
+  })
+  for (const run of runs) await dropDatabase(admin, run.datname)
+}
+
+export async function createDrop(url: string, setup: DropSettings): Promise<{ id: number; startsAt: number }> {
+  const {
+    rows: [drop],
+  } = await withClient(url, (db) =>
+    db.query<{ id: string; starts_at: Date }>(
+      `WITH created AS (
+         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
+         SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
+         FROM (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start) planned
+         RETURNING id, stock, starts_at
+       ), stock AS (
+         INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created
+       )
+       SELECT id, starts_at FROM created`,
+      [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds],
+    ),
+  )
+  if (!drop) throw new Error('inserting the drop returned no row')
+  return { id: Number(drop.id), startsAt: drop.starts_at.getTime() }
+}
+
+async function settled(url: string, dropId: number): Promise<{ endedAt: number; settledAt: number }> {
+  const deadline = Date.now() + settleTimeoutMs
+  return withClient(url, async (db) => {
+    for (;;) {
+      const {
+        rows: [drop],
+      } = await db.query<{ ended_at: Date | null; settled_at: Date | null }>('SELECT ended_at, settled_at FROM drops WHERE id = $1', [dropId])
+      if (drop?.ended_at && drop.settled_at) return { endedAt: drop.ended_at.getTime(), settledAt: drop.settled_at.getTime() }
+      if (Date.now() > deadline) throw new Error(`drop ${String(dropId)} did not settle within ${String(settleTimeoutMs / 60_000)} minutes`)
+      await sleep(500)
+    }
+  })
+}
+
+function requireHumans(buyers: number): void {
+  if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
+}
+
+export function dropPlan(approach: LabApproach, burst: number, stock: number): DropPlan {
+  requireHumans(burstBuyers(burst))
+  return { kind: 'drop', approach, burst, stock }
+}
+
+export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
+  requireHumans(constantCount(rate, capacityMs))
+  return { kind: 'capacity', approach, rate }
+}
+
+async function generate(host: Host, { script, size }: LoadScript, dropId: number): Promise<{ records: RequestRecord[]; failures: unknown[] }> {
+  const shards = clientVcpus.map((cpu, index) =>
+    client(host, String(cpu), images.loadgen, [
+      'node',
+      `src/${script}`,
+      apiOrigins(apiInstances),
+      String(dropId),
+      String(size),
+      `${String(index)}/${String(clientVcpus.length)}`,
+      sessionKey,
+    ]),
+  )
+  const records: RequestRecord[] = []
+  const failures: unknown[] = []
+  for (const output of await Promise.allSettled(shards)) {
+    if (output.status === 'rejected') {
+      failures.push(output.reason)
+      continue
+    }
+    try {
+      for (const record of parseRecords(output.value)) records.push(record)
+    } catch (error) {
+      failures.push(error)
+    }
+  }
+  return { records, failures }
+}
+
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
+  const template = await labTemplate(lab.admin)
+  const database = uniqueDatabaseName(runPrefix)
+  const url = databaseUrl(lab.admin, database)
+  const changes = async () => {
+    const { rows } = await withClient(url, (db) =>
+      db.query<{ data: string }>("SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')", [database]),
+    )
+    return rows.map((row) => row.data)
+  }
+  const keep = (measured: object) => {
+    writeRaw(experiment, database, { commit: lab.commit, setup, generator, ...measured })
+  }
+  return cleaningUp(async () => {
+    await createDatabase(lab.admin, database, template)
+    await withClient(url, (db) => db.query('CHECKPOINT'))
+    await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
+    const drop = await createDrop(url, setup)
+    await createChangeSlot(url, database)
+    const { records, failures } = await generate(host, generator, drop.id)
+    keep({ dropId: drop.id, startsAt: drop.startsAt, records })
+    try {
+      if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
+      const { endedAt, settledAt } = await settled(url, drop.id)
+      const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
+      const verdict = await checkRun({ databaseUrl: url, changeSlot: database, dropId: drop.id, told })
+      const done = {
+        database,
+        dropId: drop.id,
+        startsAt: drop.startsAt,
+        endedAt,
+        settledAt,
+        records,
+        verdict,
+        changes: await changes(),
+        stopped: await stoppedContainers(host),
+      }
+      keep(done)
+      return done
+    } catch (error) {
+      const unread = (reason: unknown) => `could not be read: ${String(reason)}`
+      const stopped = await stoppedContainers(host).catch(unread)
+      keep({ dropId: drop.id, startsAt: drop.startsAt, records, changes: await changes().catch(unread), stopped, failure: String(error) })
+      throw error
+    }
+  }, [() => removeApps(host), () => clearRuns(lab.admin)])
+}
+
+export async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+  const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
+  return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
+}
+
+export async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
+  const setup = {
+    approach: plan.approach,
+    stock: Math.ceil((1.2 * plan.rate * capacityMs) / 1000),
+    holdSeconds: 30,
+    sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
+  }
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate })
+  return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
+}

@@ -1,5 +1,3 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   busiestWindowsProcesses,
@@ -13,7 +11,7 @@ import {
 import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
 import { holdingLab } from '../lock.ts'
-import { repo } from '../repo.ts'
+import { progress, writeRaw, writeSummary } from '../output.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
@@ -54,8 +52,6 @@ import {
 } from './measures.ts'
 import { laptopSummary, serverSummary } from './report.ts'
 
-const day = new Date().toISOString().slice(0, 10)
-
 const probeSteps: [number[], number[]][] = [
   [clientVcpus.slice(-1), [1250, 2500, 5000, 7500]],
   [clientVcpus.slice(-2), [2500, 5000, 10_000, 15_000]],
@@ -68,24 +64,6 @@ const fsyncSecondsPerTest = 2
 const idleMs = 60_000
 const sampleSeconds = 5
 const publicImages = [images.postgres, images.redis, images.k6]
-
-function progress(message: string): void {
-  process.stderr.write(`${new Date().toISOString()} ${message}\n`)
-}
-
-function writeInto(directory: string, file: string, contents: string): void {
-  const path = join(repo, directory, day)
-  mkdirSync(path, { recursive: true })
-  writeFileSync(join(path, file), contents)
-}
-
-function writeRaw(name: string, measured: unknown): void {
-  writeInto('bench/raw/spike', `${name}.json`, JSON.stringify(measured))
-}
-
-function writeSummary(name: string, summary: unknown): void {
-  writeInto('bench/results/spike', `${name}.json`, `${JSON.stringify(summary, null, 2)}\n`)
-}
 
 async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
   await createNetwork(host)
@@ -149,7 +127,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     vm.checkSince(time)
   }
   const saveRaw = (measured: object) => {
-    writeRaw('laptop', { ...measured, windows: windows.samples, vm: vm.samples })
+    writeRaw('spike', 'laptop', { ...measured, windows: windows.samples, vm: vm.samples })
   }
   await cleaningUp(async () => {
     await startSystem(laptop, apiInstances, cpusets.system)
@@ -173,7 +151,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     const finished = { ...record, idleAfter: await idleWindow() }
     saveRaw(finished)
     sampledSince(finished.idleAfter.startedAt)
-    writeSummary('laptop', laptopSummary(finished, windows.samples, vmSamples(vm.samples)))
+    writeSummary('spike', 'laptop', laptopSummary(finished, windows.samples, vmSamples(vm.samples)))
     progress('written')
   }, [() => windows.stop(), () => vm.stop()])
 }
@@ -216,10 +194,10 @@ async function onServer(server: string): Promise<void> {
     for (let index = 0; index < serverRepetitions; index += 1) {
       cells.push(await referenceCell(host, rate))
       snapshots.push(await serverSnapshot(server, ours))
-      writeRaw('server', record)
+      writeRaw('spike', 'server', record)
       progress(`server repetition ${String(index + 1)} of ${String(serverRepetitions)} done`)
     }
-    writeSummary('server', serverSummary(record))
+    writeSummary('spike', 'server', serverSummary(record))
     progress('written')
   }, [() => removeSystem(host), () => removeImages(host, [images.api, ...missing]), () => removeImages(laptop, [images.api])])
 }

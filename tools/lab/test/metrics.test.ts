@@ -1,0 +1,233 @@
+import { capacityWindow } from '@szechuan/loadgen'
+import { describe, expect, it } from 'vitest'
+import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
+import { aHold, aRecord, notStarted, soldOut } from './builders.ts'
+
+describe('a drop run', () => {
+  it('counts a buyer with a hold as a winner, one told sold out as a loser even before it was final, and one who never heard either as neither', () => {
+    const records = [
+      aRecord({ buyer: 1 }),
+      soldOut(2, false),
+      soldOut(2, true, { scheduledAt: 3000, sentAt: 3000, leftQueueAt: 3000, endedAt: 3010 }),
+      soldOut(3, false),
+      aRecord({ buyer: 4, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }),
+      aRecord({ buyer: 4, delivery: 'timed_out', status: null, answer: null, scheduledAt: 2000, sentAt: 2000, leftQueueAt: 2000, endedAt: 12_000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 500, 60_000)).toMatchObject({ humans: 4, winners: 1, losers: 2, gaveUp: 1, timeToSellOutMs: 500, timeToEndMs: 60_000 })
+  })
+
+  it('counts a buyer whose only no came after they stopped waiting for it as a loser', () => {
+    const records = [
+      aRecord({ buyer: 1 }),
+      aRecord({
+        buyer: 2,
+        delivery: 'timed_out',
+        status: null,
+        answer: null,
+        endedAt: 10_000,
+        late: { status: 409, answer: { outcome: 'sold_out', final: true } },
+      }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 20_000)).toMatchObject({ winners: 1, losers: 1, gaveUp: 0 })
+  })
+
+  it('counts a buyer whose hold was granted after they stopped waiting for it as a winner', () => {
+    const records = [
+      aRecord({ buyer: 1, delivery: 'timed_out', status: null, answer: null, endedAt: 10_000, late: { status: 201, answer: aHold(1) } }),
+      soldOut(2, true),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 20_000)).toMatchObject({ winners: 1, losers: 1, gaveUp: 0 })
+  })
+
+  it('counts a buyer turned away with busy answers until they gave up as losing to a later winner', () => {
+    const busy = { status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }
+    const records = [aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, ...busy }), aRecord({ buyer: 2, scheduledAt: 100, sentAt: 100 })]
+
+    expect(dropMetrics(records, 0, 0, 1000)).toMatchObject({ gaveUp: 1, fairness: { arrival: { earlierLoserShare: 1, pairInversionRate: 1 } } })
+  })
+
+  it('ties everyone who arrived before the start at the start, so the order among them is no inversion', () => {
+    const records = [aRecord({ buyer: 1, scheduledAt: -300, sentAt: -300 }), soldOut(2, true, { scheduledAt: -100, sentAt: -100 })]
+
+    expect(dropMetrics(records, 0, 0, 1000).fairness.arrival).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('orders buyers by when the system first heard from them after the start, apart from when they arrived', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      soldOut(2, true, { scheduledAt: 200, sentAt: 200, leftQueueAt: 300 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).fairness).toEqual({
+      arrival: { earlierLoserShare: 0, pairInversionRate: 0 },
+      firstRequest: { earlierLoserShare: 1, pairInversionRate: 1 },
+    })
+  })
+
+  it('times the winning and the losing purchases apart from the scheduled send, and the wait in the proxy queue on its own', () => {
+    const records = [aRecord({ buyer: 1, scheduledAt: 0, leftQueueAt: 40, endedAt: 50 }), soldOut(2, true, { scheduledAt: 0, leftQueueAt: 5, endedAt: 7 })]
+
+    expect(dropMetrics(records, 0, 0, 1000).purchase).toEqual({
+      all: { count: 2, p50: 7, p99: 50, p999: 50, max: 50 },
+      winners: { count: 1, p50: 50, p99: 50, p999: 50, max: 50 },
+      losers: { count: 1, p50: 7, p99: 7, p999: 7, max: 7 },
+      queue: { count: 2, p50: 5, p99: 40, p999: 40, max: 40 },
+    })
+  })
+
+  it('counts a purchase dropped in the proxy queue as waiting there until its buyer gave up', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, leftQueueAt: 3, endedAt: 9 }),
+      soldOut(2, true, { scheduledAt: 0, sentAt: 0, leftQueueAt: null, endedAt: 10_000, delivery: 'dropped', status: null, answer: null }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 20_000).purchase.queue).toMatchObject({ count: 2, max: 10_000 })
+  })
+
+  it('hears a purchase sent just before the start and answered after it at the start', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: -10, sentAt: -10, leftQueueAt: -5 }),
+      soldOut(2, true, { scheduledAt: 50, sentAt: 50, leftQueueAt: 50 }),
+      aRecord({ buyer: 3, scheduledAt: 100, sentAt: 100, leftQueueAt: 100 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).fairness.firstRequest).toEqual({ earlierLoserShare: 0.5, pairInversionRate: 0.5 })
+  })
+
+  it('does not take an answer of not started as the system hearing from its buyer', () => {
+    const records = [
+      notStarted(1, { scheduledAt: 10, sentAt: 10, leftQueueAt: 10 }),
+      soldOut(1, true, { scheduledAt: 300, sentAt: 300, leftQueueAt: 300 }),
+      aRecord({ buyer: 2, scheduledAt: 200, sentAt: 200, leftQueueAt: 200 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('does not count a purchase answered busy as the system hearing from its buyer', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      aRecord({ buyer: 2, scheduledAt: 200, sentAt: 200, leftQueueAt: 210, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }),
+      soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('does not count a purchase that timed out unanswered as the system hearing from its buyer', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      soldOut(2, true, { scheduledAt: 200, sentAt: 200, leftQueueAt: 210, delivery: 'timed_out', status: null, answer: null }),
+      soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('does not take a late answer of not started as the system hearing from its buyer', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      aRecord({
+        buyer: 2,
+        scheduledAt: -20,
+        sentAt: -20,
+        leftQueueAt: -10,
+        delivery: 'timed_out',
+        status: null,
+        answer: null,
+        late: { status: 409, answer: notStarted(2).answer },
+      }),
+      soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('does not count a purchase that no instance accepted as the system hearing from its buyer', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      soldOut(2, true, { scheduledAt: 200, sentAt: 200, leftQueueAt: 210, delivery: 'failed', status: null, answer: null }),
+      soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('counts busy answers apart from errors, and timeouts and cut connections as errors', () => {
+    const records = [
+      aRecord({ buyer: 1 }),
+      aRecord({ buyer: 2, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }),
+      aRecord({ buyer: 3, delivery: 'failed', status: null, answer: null }),
+      aRecord({ buyer: 4, delivery: 'timed_out', status: null, answer: null }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).requests).toMatchObject({ count: 4, errorShare: 0.5, busyShare: 0.25 })
+  })
+})
+
+describe('a capacity cell', () => {
+  const stream = (perSecond: number, latencyMs: (scheduledAt: number) => number) =>
+    Array.from({ length: (perSecond * (capacityWindow.warmUpMs + capacityWindow.measuredMs)) / 1000 }, (_, index) => {
+      const scheduledAt = (index * 1000) / perSecond
+      return aRecord({ buyer: index, scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt: scheduledAt + latencyMs(scheduledAt) })
+    })
+
+  it('counts only the purchases scheduled in the measured window, and sustains a step when all of them hold quickly', () => {
+    const [first, ...rest] = stream(100, () => 20)
+    const busyInWarmUp = aRecord({ ...first, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } })
+
+    expect(capacityMetrics([busyInWarmUp, ...rest], 0, 100)).toMatchObject({
+      offered: 100,
+      achieved: 100,
+      sustained: true,
+      notHeld: { busy: 0, failed: 0, otherAnswers: 0 },
+    })
+  })
+
+  it('takes the achieved rate from the holds that completed in the window, so a growing backlog cannot pass as throughput', () => {
+    const backlogged = capacityMetrics(
+      stream(100, (scheduledAt) => scheduledAt / 2),
+      0,
+      100,
+    )
+
+    expect(backlogged.achieved).toBeLessThan(70)
+    expect(backlogged.sustained).toBe(false)
+  })
+
+  it('does not sustain a step whose p99 reaches 100 ms', () => {
+    expect(
+      capacityMetrics(
+        stream(100, () => 100),
+        0,
+        100,
+      ).sustained,
+    ).toBe(false)
+  })
+
+  it('does not sustain a step with a single purchase in the window answered busy', () => {
+    const records = stream(100, () => 20)
+    const busy = records.map((record) => (record.buyer === 500 ? aRecord({ ...record, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }) : record))
+
+    expect(capacityMetrics(busy, 0, 100)).toMatchObject({ sustained: false, notHeld: { busy: 1, failed: 0, otherAnswers: 0 } })
+  })
+})
+
+describe('a run that cannot be used', () => {
+  it('is one whose schedule lag reached 20 ms at p99', () => {
+    const late = Array.from({ length: 100 }, (_, buyer) => aRecord({ buyer, scheduledAt: 0, sentAt: buyer < 98 ? 1 : 25 }))
+
+    expect(invalidity(dropMetrics(late, 0, 0, 1000))).toEqual(["the generator's schedule lag was 25.0 ms at p99, over 20 ms"])
+  })
+
+  it('is one where the API refused requests as malformed, unauthorized or not found, because then the harness sent them wrong', () => {
+    const records = [aRecord({ buyer: 1 }), aRecord({ buyer: 2, status: 401, answer: { message: 'Unauthorized' } })]
+
+    expect(invalidity(dropMetrics(records, 0, 0, 1000))).toEqual([
+      'the API refused 1 requests as malformed, unauthorized or not found, so the harness sent something wrong',
+    ])
+  })
+})

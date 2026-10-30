@@ -1,5 +1,5 @@
 import type { Told, ToldHold } from '@szechuan/invariants'
-import { payAnswer, purchaseAnswer } from './answers.ts'
+import { isHold, payAnswer, purchaseAnswer } from './answers.ts'
 import type { RequestRecord } from './records.ts'
 
 export function toldFrom(records: readonly RequestRecord[], accountOf: (buyer: number) => string): Told {
@@ -9,7 +9,7 @@ export function toldFrom(records: readonly RequestRecord[], accountOf: (buyer: n
     if (record.delivery !== 'answered') continue
     if (record.type === 'purchase') {
       const answer = purchaseAnswer(record.answer)
-      if (answer?.outcome === 'held' || answer?.outcome === 'replay' || answer?.outcome === 'already_reserved') {
+      if (isHold(answer)) {
         const { id, idempotencyKey, expiresAt } = answer.reservation
         holds.push({ accountId: accountOf(record.buyer), idempotencyKey, reservationId: id, expiresAt: new Date(expiresAt) })
       }

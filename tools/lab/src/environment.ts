@@ -1,6 +1,6 @@
 import { availableParallelism } from 'node:os'
+import { fields } from '@szechuan/loadgen'
 import { type Host, run } from './host.ts'
-import { field } from './json.ts'
 import { repo } from './repo.ts'
 
 const powerModes: Record<string, string> = {
@@ -70,7 +70,7 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
     "[pscustomobject]@{ cpu = (Get-CimInstance Win32_Processor).Name; pluggedIn = (Get-CimInstance -Namespace root\\wmi -ClassName BatteryStatus).PowerOnline; overlay = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes').ActiveOverlayAcPowerScheme } | ConvertTo-Json -Compress"
   const output = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])
   const parsed: unknown = JSON.parse(output)
-  const [cpu, pluggedIn, overlay] = ['cpu', 'pluggedIn', 'overlay'].map((name) => field(parsed, name))
+  const { cpu, pluggedIn, overlay } = fields(parsed) ?? {}
   if (typeof cpu !== 'string' || typeof pluggedIn !== 'boolean' || typeof overlay !== 'string')
     throw new Error(`cannot read the Windows environment: ${output}`)
   return {
@@ -90,8 +90,7 @@ export async function busiestWindowsProcesses(): Promise<BusyProcess[]> {
   const parsed: unknown = JSON.parse(output || '[]')
   if (!Array.isArray(parsed)) throw new Error(`cannot read the busiest Windows processes: ${output}`)
   return parsed.map((entry: unknown) => {
-    const name = field(entry, 'name')
-    const percentOfMachine = field(entry, 'percentOfMachine')
+    const { name, percentOfMachine } = fields(entry) ?? {}
     if (typeof name !== 'string' || typeof percentOfMachine !== 'number') throw new Error(`cannot read the busiest Windows processes: ${output}`)
     return { name, percentOfMachine }
   })

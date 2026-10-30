@@ -1,9 +1,13 @@
 import { now } from './clock.ts'
+import { fields, oneOf } from './json.ts'
 import type { Delivery, Exchange, ProxyLayer } from './proxy.ts'
 
 export const requestTimeoutMs = 10_000
 
 export type RequestType = 'purchase' | 'pay' | 'cancel' | 'probe'
+
+const requestTypes: Record<RequestType, true> = { purchase: true, pay: true, cancel: true, probe: true }
+const deliveries: Record<Delivery['kind'], true> = { answered: true, failed: true, dropped: true, timed_out: true }
 
 export interface RequestRecord {
   buyer: number
@@ -73,4 +77,32 @@ export function summarize(values: readonly number[]): LatencySummary {
 
 export function latencyFromSchedule(record: RequestRecord): number {
   return record.endedAt - record.scheduledAt
+}
+
+function lateFrom(value: unknown): RequestRecord['late'] | undefined {
+  if (value === null) return null
+  const late = fields(value)
+  return late && typeof late.status === 'number' ? { status: late.status, answer: late.answer } : undefined
+}
+
+function recordFrom(value: unknown): RequestRecord | undefined {
+  const record = fields(value)
+  if (!record) return undefined
+  const { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer } = record
+  const late = lateFrom(record.late)
+  if (typeof buyer !== 'number' || !oneOf(requestTypes, type) || !oneOf(deliveries, delivery) || (key !== null && typeof key !== 'string')) return undefined
+  if (typeof scheduledAt !== 'number' || typeof sentAt !== 'number' || typeof endedAt !== 'number') return undefined
+  if ((leftQueueAt !== null && typeof leftQueueAt !== 'number') || (status !== null && typeof status !== 'number')) return undefined
+  if (late === undefined) return undefined
+  return { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, late }
+}
+
+export function parseRecords(json: string): RequestRecord[] {
+  const parsed: unknown = JSON.parse(json)
+  if (!Array.isArray(parsed)) throw new Error('the generator printed no list of records')
+  return parsed.map((value: unknown, index) => {
+    const record = recordFrom(value)
+    if (!record) throw new Error(`record ${String(index)} is malformed: ${JSON.stringify(value)}`)
+    return record
+  })
 }

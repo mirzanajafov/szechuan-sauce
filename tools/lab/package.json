@@ -6,10 +6,12 @@
   "scripts": {
     "typecheck": "tsc",
     "g3": "node src/g3.ts",
+    "once": "node src/once.ts",
     "spike": "node src/spike/main.ts"
   },
   "dependencies": {
     "@szechuan/db": "workspace:*",
+    "@szechuan/invariants": "workspace:*",
     "@szechuan/loadgen": "workspace:*"
   },
   "devDependencies": {

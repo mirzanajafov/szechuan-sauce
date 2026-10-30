@@ -146,6 +146,9 @@ importers:
       '@szechuan/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@szechuan/invariants':
+        specifier: workspace:*
+        version: link:../../packages/invariants
       '@szechuan/loadgen':
         specifier: workspace:*
         version: link:../loadgen

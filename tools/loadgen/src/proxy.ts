@@ -60,17 +60,24 @@ interface Instance {
 }
 
 const connectTimeoutMs = 3000
+const lateAnswerLimitMs = 30_000
+export const connectionsPerInstance = 256
 
 const cannotConnect = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
 
 export class ProxyLayer {
   private readonly instances: Instance[]
   private readonly connections: number
+  private readonly lateAnswers = new Set<Promise<void>>()
   private turn = 0
 
   constructor(origins: readonly string[], connections: number) {
     this.connections = connections
-    this.instances = origins.map((origin) => ({ pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs }), inFlight: 0, waiting: new Line() }))
+    this.instances = origins.map((origin) => ({
+      pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs, headersTimeout: lateAnswerLimitMs, bodyTimeout: lateAnswerLimitMs }),
+      inFlight: 0,
+      waiting: new Line(),
+    }))
   }
 
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {
@@ -84,7 +91,12 @@ export class ProxyLayer {
     return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
   }
 
+  get connectionCount(): number {
+    return this.connections * this.instances.length
+  }
+
   async close(): Promise<void> {
+    await Promise.all(this.lateAnswers)
     await Promise.all(this.instances.map((instance) => instance.pool.close()))
   }
 
@@ -106,9 +118,11 @@ export class ProxyLayer {
     const first = await Promise.race([attempt, deadlinePassed])
     clearTimeout(timer)
     if (first !== 'timed_out') return first
-    void attempt.then((late) => {
+    const lateAnswer = attempt.then((late) => {
       if (late !== 'refused' && late.kind === 'answered') onLate(late)
+      this.lateAnswers.delete(lateAnswer)
     })
+    this.lateAnswers.add(lateAnswer)
     return { kind: 'timed_out', leftQueueAt, endedAt: now() }
   }
 

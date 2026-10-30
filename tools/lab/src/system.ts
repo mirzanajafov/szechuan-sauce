@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
+import { allSucceeded } from './settle.ts'
 
 export const label = 'szechuan-lab'
 export const images = {
@@ -22,6 +23,7 @@ export const containers = {
   postgres: `${label}-postgres`,
   redis: `${label}-redis`,
   api: (index: number) => `${label}-api-${String(index)}`,
+  worker: (index: number) => `${label}-worker-${String(index)}`,
   sampler: `${label}-sampler`,
 }
 export const postgresUser = 'szechuan'
@@ -29,10 +31,15 @@ export const postgresPassword = 'szechuan'
 export const defaultDatabase = 'szechuan'
 const network = label
 const volume = `${label}-pgdata`
+const appLabel = `${label}.app`
+const systemLabel = `${label}.system`
 const login = `${postgresUser}:${postgresPassword}`
 const networkAdminUrl = `postgresql://${login}@${containers.postgres}:5432/postgres`
-const apiPort = 3150
-const sessionKeys = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
+export const sessionKey = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
+const apps = {
+  api: { memory: '256m', port: 3150, command: [] },
+  worker: { memory: '192m', port: 3151, command: ['node', 'dist/worker.js'] },
+}
 
 export function requireLayout(docker: DockerInfo): void {
   if (docker.cpus !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(docker.cpus)}`)
@@ -59,7 +66,21 @@ async function until(what: string, ready: () => Promise<unknown>): Promise<void>
 }
 
 function detached(name: string, memory: string, cpus: string | undefined): string[] {
-  return ['run', '-d', '--label', label, '--network', network, '--name', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
+  return [
+    'run',
+    '-d',
+    '--label',
+    label,
+    '--label',
+    systemLabel,
+    '--network',
+    network,
+    '--name',
+    name,
+    '--memory',
+    memory,
+    ...(cpus ? ['--cpuset-cpus', cpus] : []),
+  ]
 }
 
 export async function createNetwork(host: Host): Promise<void> {
@@ -92,25 +113,49 @@ export async function startRedis(host: Host, cpus?: string): Promise<void> {
   await until('Redis', () => host.docker(['exec', containers.redis, 'redis-cli', 'ping']))
 }
 
-export async function startApis(host: Host, count: number, database: string, cpus?: string): Promise<void> {
-  const health = `fetch('http://127.0.0.1:${String(apiPort)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
-  for (let index = 1; index <= count; index += 1)
-    await host.docker([
-      ...detached(containers.api(index), '256m', cpus),
-      '--init',
-      '-e',
-      `DATABASE_URL=${databaseUrl(networkAdminUrl, database)}`,
-      '-e',
-      `SESSION_KEYS=${sessionKeys}`,
-      images.api,
-    ])
-  for (let index = 1; index <= count; index += 1) await until(containers.api(index), () => host.docker(['exec', containers.api(index), 'node', '-e', health]))
+async function startApps(host: Host, app: keyof typeof apps, count: number, environment: Record<string, string>, cpus: string | undefined): Promise<void> {
+  const { memory, port, command } = apps[app]
+  const settings = Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`])
+  const health = `fetch('http://127.0.0.1:${String(port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
+  const names = Array.from({ length: count }, (_, index) => containers[app](index + 1))
+  await allSucceeded(names.map((name) => host.docker([...detached(name, memory, cpus), '--init', '--label', appLabel, ...settings, images.api, ...command])))
+  await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
+}
+
+export function startApis(host: Host, count: number, database: string, cpus?: string): Promise<void> {
+  return startApps(host, 'api', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), SESSION_KEYS: sessionKey }, cpus)
+}
+
+export function startWorkers(host: Host, count: number, database: string, cpus?: string): Promise<void> {
+  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database) }, cpus)
+}
+
+async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {
+  return (await host.docker([...kind, '-q', '--filter', `label=${name}`])).split('\n').filter(Boolean)
+}
+
+export async function removeApps(host: Host): Promise<void> {
+  const running = await labelled(host, ['ps', '-a'], appLabel)
+  if (running.length > 0) await host.docker(['rm', '-f', ...running])
+}
+
+export async function stoppedContainers(host: Host): Promise<string[]> {
+  const ids = await labelled(host, ['ps', '-a'], systemLabel)
+  if (ids.length === 0) return []
+  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}}', ...ids])
+  return states
+    .split('\n')
+    .filter(Boolean)
+    .flatMap((state) => {
+      const [name = '', running, oomKilled] = state.split(' ')
+      if (oomKilled === 'true') return [`${name.slice(1)} was killed for its memory`]
+      return running === 'true' ? [] : [`${name.slice(1)} stopped`]
+    })
 }
 
 export async function removeSystem(host: Host): Promise<void> {
-  const listed = async (kind: string[]) => (await host.docker([...kind, '-q', '--filter', `label=${label}`])).split('\n').filter(Boolean)
   for (let attempt = 1; ; attempt += 1) {
-    const left = await listed(['ps', '-a'])
+    const left = await labelled(host, ['ps', '-a'], label)
     if (left.length === 0) break
     try {
       await host.docker(['rm', '-f', ...left])
@@ -120,12 +165,12 @@ export async function removeSystem(host: Host): Promise<void> {
       await sleep(1000)
     }
   }
-  for (const id of await listed(['network', 'ls'])) await host.docker(['network', 'rm', id])
-  for (const id of await listed(['volume', 'ls'])) await host.docker(['volume', 'rm', id])
+  for (const id of await labelled(host, ['network', 'ls'], label)) await host.docker(['network', 'rm', id])
+  for (const id of await labelled(host, ['volume', 'ls'], label)) await host.docker(['volume', 'rm', id])
 }
 
 export function apiOrigin(index: number): string {
-  return `http://${containers.api(index)}:${String(apiPort)}`
+  return `http://${containers.api(index)}:${String(apps.api.port)}`
 }
 
 export function apiOrigins(apiInstances: number): string {
