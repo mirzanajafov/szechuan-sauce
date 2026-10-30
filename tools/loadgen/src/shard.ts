@@ -27,8 +27,9 @@ function readDrop(recorder: Recorder, dropId: number, at: number) {
 async function startOf(proxy: ProxyLayer, dropId: number): Promise<number> {
   const record = await readDrop(new Recorder(proxy), dropId, now())
   const startsAt = fields(record.answer)?.startsAt
-  if (record.status !== 200 || typeof startsAt !== 'string') throw new Error(`drop ${String(dropId)} could not be read: ${JSON.stringify(record.answer)}`)
-  return Date.parse(startsAt)
+  const at = typeof startsAt === 'string' ? Date.parse(startsAt) : Number.NaN
+  if (record.status !== 200 || !Number.isFinite(at)) throw new Error(`drop ${String(dropId)} could not be read: ${JSON.stringify(record.answer)}`)
+  return at
 }
 
 async function warmUp(proxy: ProxyLayer, inFlight: number, dropId: number, firstArrival: number): Promise<void> {

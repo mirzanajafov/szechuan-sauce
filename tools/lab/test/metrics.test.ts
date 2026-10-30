@@ -1,3 +1,4 @@
+import { capacityWindow } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
 import { aHold, aRecord, soldOut } from './builders.ts'
@@ -126,7 +127,7 @@ describe('a drop run', () => {
 
 describe('a capacity cell', () => {
   const stream = (perSecond: number, latencyMs: (scheduledAt: number) => number) =>
-    Array.from({ length: (perSecond * 13_000) / 1000 }, (_, index) => {
+    Array.from({ length: (perSecond * (capacityWindow.warmUpMs + capacityWindow.measuredMs)) / 1000 }, (_, index) => {
       const scheduledAt = (index * 1000) / perSecond
       return aRecord({ buyer: index, scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt: scheduledAt + latencyMs(scheduledAt) })
     })

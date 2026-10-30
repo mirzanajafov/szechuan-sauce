@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import { checkRun, createChangeSlot, dropChangeSlot, type Verdict } from '@szechuan/invariants'
+import { checkRun, createChangeSlot, type Verdict } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
@@ -56,16 +56,12 @@ const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
 
 export async function clearRuns(admin: string): Promise<void> {
-  const { slots, runs } = await withClient(admin, async (db) => ({
-    slots: (
-      await db.query<{ slot_name: string; database: string }>(
-        "SELECT slot_name, database FROM pg_replication_slots WHERE slot_type = 'logical' AND starts_with(database, $1)",
-        [`${runPrefix}_`],
-      )
-    ).rows,
-    runs: (await db.query<{ datname: string }>('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [`${runPrefix}_`])).rows,
-  }))
-  for (const slot of slots) await dropChangeSlot(databaseUrl(admin, slot.database), slot.slot_name)
+  const { rows: runs } = await withClient(admin, async (db) => {
+    await db.query("SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_type = 'logical' AND starts_with(database, $1)", [
+      `${runPrefix}_`,
+    ])
+    return db.query<{ datname: string }>('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [`${runPrefix}_`])
+  })
   for (const run of runs) await dropDatabase(admin, run.datname)
 }
 

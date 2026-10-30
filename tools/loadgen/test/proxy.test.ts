@@ -56,6 +56,17 @@ describe('the proxy layer', () => {
     expect(late).toMatchObject({ kind: 'answered', status: 200, body: { ok: true } })
   })
 
+  it('hands over a late answer before it closes, so nothing it was still waiting for goes unrecorded', async () => {
+    const server = await slowServer(300)
+    const proxy = new ProxyLayer([server.origin], 4)
+    let late: Answered | undefined
+
+    await proxy.send(probe, now() + 50, (answer) => (late = answer))
+    await proxy.close()
+
+    expect(late).toMatchObject({ kind: 'answered', status: 200 })
+  })
+
   it.each([
     [
       'refuses connections',
