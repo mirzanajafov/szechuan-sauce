@@ -67,13 +67,13 @@ describe('the quiet rules before a session and after each run', () => {
     ])
   })
 
-  it("let Docker's VM, Docker Desktop and the terminal through, and no other busy process", () => {
+  it("let Docker's VM, Docker Desktop and the terminal through, and no other process above 1% of the machine", () => {
     const busy = ['vmmemWSL', 'com.docker.backend', 'Docker Desktop', 'WindowsTerminal', 'OpenConsole', 'MsMpEng'].map((name) => ({
       name,
       percentOfMachine: 3,
     }))
 
-    expect(processNoise(busy)).toEqual(['MsMpEng uses 3% of the machine'])
+    expect(processNoise([...busy, { name: 'chrome', percentOfMachine: 1 }])).toEqual(['MsMpEng uses 3% of the machine'])
   })
 
   it("want the VM's cpu and io pressure under 5%", () => {

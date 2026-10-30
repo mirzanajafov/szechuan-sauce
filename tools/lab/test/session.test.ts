@@ -1,31 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { anchorDrift, type AnchorNumbers, type Attempt, pastSession, referenceAnchor, rotated, tryAgain } from '../src/session/rules.ts'
-import { aQuietRun } from './builders.ts'
+import { reportedVerdict } from '../src/runs.ts'
+import { aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({ session, stood, anchor: { timeToSellOutMs } })
 const aSummary = (session: unknown, runAgain: unknown, numbers: unknown) => ({ session, runAgain, anchor: { numbers } })
 const now: AnchorNumbers = { timeToSellOutMs: 1000 }
 
 function anAttempt(problems: string[], asExpected = true): Attempt {
-  return {
-    database: 'szechuan_run_1',
-    problems,
-    asExpected,
-    verdict: {
-      violations: asExpected ? 0 : 1,
-      firstViolations: [],
-      maxOversell: 0,
-      oversellAtEnd: 0,
-      unsold: 0,
-      stuck: 0,
-      longestOverdueMs: 0,
-      soldOutAt: null,
-      unknownOutcomes: 0,
-      longestSlotOutMs: null,
-    },
-    quiet: aQuietRun(),
-  }
+  return { database: 'szechuan_run_1', problems, asExpected, verdict: reportedVerdict(aVerdict(!asExpected)), quiet: aQuietRun() }
 }
+
 const noisy = ['Windows outside the VM averaged 13.0% of the machine']
 
 describe('the anchor', () => {

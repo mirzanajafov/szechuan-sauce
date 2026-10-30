@@ -12,7 +12,7 @@ import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
 import { holdingLab } from '../lock.ts'
 import { progress, writeRaw, writeSummary } from '../output.ts'
-import { powerNoise, quietLimits } from '../quiet.ts'
+import { powerNoise } from '../quiet.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
@@ -118,7 +118,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     await startSystem(laptop, apiInstances, cpusets.system)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
-    const busiestAtIdle = await busiestWindowsProcesses(quietLimits.busyProcessPercent)
+    const busiestAtIdle = await busiestWindowsProcesses()
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
     const rate = Math.round(calibration / 2)
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)

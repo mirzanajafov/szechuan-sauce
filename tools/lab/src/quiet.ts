@@ -72,7 +72,7 @@ export function turboNoise({
 
 export function processNoise(busy: readonly BusyProcess[]): string[] {
   return busy
-    .filter((process) => !expectedProcesses.test(process.name))
+    .filter((process) => process.percentOfMachine > quietLimits.busyProcessPercent && !expectedProcesses.test(process.name))
     .map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`)
 }
 
