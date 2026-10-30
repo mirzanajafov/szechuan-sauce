@@ -31,6 +31,10 @@ export function aRecord(overrides: Partial<RequestRecord> = {}): RequestRecord {
   }
 }
 
+export function notStarted(buyer: number, overrides: Partial<RequestRecord> = {}): RequestRecord {
+  return aRecord({ buyer, status: 409, answer: { outcome: 'not_started', startsAt: '2026-10-30T12:00:00.000Z' }, ...overrides })
+}
+
 export function soldOut(buyer: number, final: boolean, overrides: Partial<RequestRecord> = {}): RequestRecord {
   return aRecord({ buyer, status: 409, answer: { outcome: 'sold_out', final }, ...overrides })
 }

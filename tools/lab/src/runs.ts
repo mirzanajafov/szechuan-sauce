@@ -183,8 +183,9 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       keep(done)
       return done
     } catch (error) {
-      const stopped = await stoppedContainers(host).catch(() => null)
-      keep({ dropId: drop.id, startsAt: drop.startsAt, records, changes: await changes().catch(() => null), stopped, failure: String(error) })
+      const unread = (reason: unknown) => `could not be read: ${String(reason)}`
+      const stopped = await stoppedContainers(host).catch(unread)
+      keep({ dropId: drop.id, startsAt: drop.startsAt, records, changes: await changes().catch(unread), stopped, failure: String(error) })
       throw error
     }
   }, [() => removeApps(host), () => clearRuns(lab.admin)])

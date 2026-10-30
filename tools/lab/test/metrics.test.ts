@@ -1,7 +1,7 @@
 import { capacityWindow } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
-import { aHold, aRecord, soldOut } from './builders.ts'
+import { aHold, aRecord, notStarted, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
   it('counts a buyer with a hold as a winner, one told sold out as a loser even before it was final, and one who never heard either as neither', () => {
@@ -91,7 +91,7 @@ describe('a drop run', () => {
 
   it('does not take an answer of not started as the system hearing from its buyer', () => {
     const records = [
-      soldOut(1, true, { scheduledAt: 10, sentAt: 10, leftQueueAt: 10, answer: { outcome: 'not_started', startsAt: '2026-10-30T12:00:00.000Z' } }),
+      notStarted(1, { scheduledAt: 10, sentAt: 10, leftQueueAt: 10 }),
       soldOut(1, true, { scheduledAt: 300, sentAt: 300, leftQueueAt: 300 }),
       aRecord({ buyer: 2, scheduledAt: 200, sentAt: 200, leftQueueAt: 200 }),
     ]
@@ -110,10 +110,17 @@ describe('a drop run', () => {
   })
 
   it('does not take a late answer of not started as the system hearing from its buyer', () => {
-    const notStarted = { status: 409, answer: { outcome: 'not_started', startsAt: '2026-10-30T12:00:00.000Z' } }
     const records = [
       aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
-      soldOut(2, true, { scheduledAt: -20, sentAt: -20, leftQueueAt: -10, delivery: 'timed_out', status: null, answer: null, late: notStarted }),
+      soldOut(2, true, {
+        scheduledAt: -20,
+        sentAt: -20,
+        leftQueueAt: -10,
+        delivery: 'timed_out',
+        status: null,
+        answer: null,
+        late: { status: 409, answer: notStarted(2).answer },
+      }),
       soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
     ]
 

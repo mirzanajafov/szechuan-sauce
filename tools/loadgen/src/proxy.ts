@@ -60,6 +60,7 @@ interface Instance {
 }
 
 const connectTimeoutMs = 3000
+const lateAnswerLimitMs = 30_000
 export const connectionsPerInstance = 256
 
 const cannotConnect = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
@@ -72,7 +73,11 @@ export class ProxyLayer {
 
   constructor(origins: readonly string[], connections: number) {
     this.connections = connections
-    this.instances = origins.map((origin) => ({ pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs }), inFlight: 0, waiting: new Line() }))
+    this.instances = origins.map((origin) => ({
+      pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs, headersTimeout: lateAnswerLimitMs, bodyTimeout: lateAnswerLimitMs }),
+      inFlight: 0,
+      waiting: new Line(),
+    }))
   }
 
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {

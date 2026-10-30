@@ -32,6 +32,7 @@ export const defaultDatabase = 'szechuan'
 const network = label
 const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
+const systemLabel = `${label}.system`
 const login = `${postgresUser}:${postgresPassword}`
 const networkAdminUrl = `postgresql://${login}@${containers.postgres}:5432/postgres`
 export const sessionKey = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
@@ -65,7 +66,21 @@ async function until(what: string, ready: () => Promise<unknown>): Promise<void>
 }
 
 function detached(name: string, memory: string, cpus: string | undefined): string[] {
-  return ['run', '-d', '--label', label, '--network', network, '--name', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
+  return [
+    'run',
+    '-d',
+    '--label',
+    label,
+    '--label',
+    systemLabel,
+    '--network',
+    network,
+    '--name',
+    name,
+    '--memory',
+    memory,
+    ...(cpus ? ['--cpuset-cpus', cpus] : []),
+  ]
 }
 
 export async function createNetwork(host: Host): Promise<void> {
@@ -125,7 +140,7 @@ export async function removeApps(host: Host): Promise<void> {
 }
 
 export async function stoppedContainers(host: Host): Promise<string[]> {
-  const ids = await labelled(host, ['ps', '-a'], label)
+  const ids = await labelled(host, ['ps', '-a'], systemLabel)
   if (ids.length === 0) return []
   const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}}', ...ids])
   return states
