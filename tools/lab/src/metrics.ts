@@ -123,7 +123,6 @@ function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] 
 export function dropMetrics(records: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {
   const purchases = records.filter((record) => record.type === 'purchase')
   const everyone = buyers(purchases, startsAt)
-  const contending = everyone.filter((buyer) => buyer.fate !== 'gave_up')
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,
@@ -141,8 +140,8 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     requests: requests(records),
     scheduleLagP99Ms: scheduleLagP99Ms(purchases),
     fairness: {
-      arrival: fairness(contending.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
-      firstRequest: fairness(contending.flatMap((buyer) => (buyer.firstHeardAt === undefined ? [] : [{ at: buyer.firstHeardAt, won: buyer.fate === 'won' }]))),
+      arrival: fairness(everyone.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
+      firstRequest: fairness(everyone.flatMap((buyer) => (buyer.firstHeardAt === undefined ? [] : [{ at: buyer.firstHeardAt, won: buyer.fate === 'won' }]))),
     },
   }
 }

@@ -38,5 +38,5 @@ function report(lab: Lab, { run, metrics }: { run: Run; metrics: Signals }): voi
 
 await withLab(async (lab) => {
   progress(`lab up at ${lab.commit}`)
-  report(lab, 'burst' in plan ? await dropRun(laptop, lab, 'once', plan) : await capacityCell(laptop, lab, 'once', plan))
+  report(lab, plan.kind === 'drop' ? await dropRun(laptop, lab, 'once', plan) : await capacityCell(laptop, lab, 'once', plan))
 })

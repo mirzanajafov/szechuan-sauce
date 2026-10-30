@@ -146,9 +146,10 @@ export async function stoppedContainers(host: Host): Promise<string[]> {
   return states
     .split('\n')
     .filter(Boolean)
-    .filter((state) => {
-      const [, running, oomKilled] = state.split(' ')
-      return running !== 'true' || oomKilled !== 'false'
+    .flatMap((state) => {
+      const [name = '', running, oomKilled] = state.split(' ')
+      if (oomKilled === 'true') return [`${name.slice(1)} was killed for its memory`]
+      return running === 'true' ? [] : [`${name.slice(1)} stopped`]
     })
 }
 

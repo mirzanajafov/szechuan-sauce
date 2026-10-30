@@ -26,12 +26,14 @@ interface LoadScript {
 }
 
 export interface DropPlan {
+  kind: 'drop'
   approach: LabApproach
   burst: number
   stock: number
 }
 
 export interface CapacityPlan {
+  kind: 'capacity'
   approach: LabApproach
   rate: number
 }
@@ -106,12 +108,12 @@ function requireHumans(buyers: number): void {
 
 export function dropPlan(approach: LabApproach, burst: number, stock: number): DropPlan {
   requireHumans(burstBuyers(burst))
-  return { approach, burst, stock }
+  return { kind: 'drop', approach, burst, stock }
 }
 
 export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
   requireHumans(constantCount(rate, capacityMs))
-  return { approach, rate }
+  return { kind: 'capacity', approach, rate }
 }
 
 async function generate(host: Host, { script, size }: LoadScript, dropId: number): Promise<{ records: RequestRecord[]; failures: unknown[] }> {

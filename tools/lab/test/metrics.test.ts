@@ -42,6 +42,13 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 0, 20_000)).toMatchObject({ winners: 1, losers: 1, gaveUp: 0 })
   })
 
+  it('counts a buyer turned away with busy answers until they gave up as losing to a later winner', () => {
+    const busy = { status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }
+    const records = [aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, ...busy }), aRecord({ buyer: 2, scheduledAt: 100, sentAt: 100 })]
+
+    expect(dropMetrics(records, 0, 0, 1000)).toMatchObject({ gaveUp: 1, fairness: { arrival: { earlierLoserShare: 1, pairInversionRate: 1 } } })
+  })
+
   it('ties everyone who arrived before the start at the start, so the order among them is no inversion', () => {
     const records = [aRecord({ buyer: 1, scheduledAt: -300, sentAt: -300 }), soldOut(2, true, { scheduledAt: -100, sentAt: -100 })]
 
@@ -112,7 +119,8 @@ describe('a drop run', () => {
   it('does not take a late answer of not started as the system hearing from its buyer', () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
-      soldOut(2, true, {
+      aRecord({
+        buyer: 2,
         scheduledAt: -20,
         sentAt: -20,
         leftQueueAt: -10,

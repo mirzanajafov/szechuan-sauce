@@ -36,13 +36,13 @@ async function startOf(proxy: ProxyLayer, dropId: number): Promise<number> {
 async function warmUp(proxy: ProxyLayer, inFlight: number, dropId: number, firstArrival: number): Promise<void> {
   const recorder = new Recorder(proxy)
   const startsAt = firstArrival - warmUpLeadMs
-  if (now() <= startsAt)
-    await Promise.all(
-      constantArrivals(warmUpRate, warmUpMs).map(async (offset) => {
-        await sleepUntil(startsAt + offset)
-        await readDrop(recorder, dropId, startsAt + offset)
-      }),
-    )
+  const reads = constantArrivals(warmUpRate, warmUpMs).filter((offset) => startsAt + offset >= now())
+  await Promise.all(
+    reads.map(async (offset) => {
+      await sleepUntil(startsAt + offset)
+      await readDrop(recorder, dropId, startsAt + offset)
+    }),
+  )
   if (now() < firstArrival - poolRoundMs) await Promise.all(Array.from({ length: inFlight }, () => readDrop(recorder, dropId, now())))
 }
 
