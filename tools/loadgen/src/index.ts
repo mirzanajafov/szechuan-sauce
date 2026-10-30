@@ -1,4 +1,7 @@
+export { payAnswer, purchaseAnswer } from './answers.ts'
 export { now } from './clock.ts'
+export { bots, humans, type LabBuyer, labBuyer, labTokens } from './lab-buyers.ts'
 export { type Answered, type Delivery, type Exchange, ProxyLayer } from './proxy.ts'
-export { Recorder, type RequestRecord, summarize } from './records.ts'
+export { type LatencySummary, parseRecords, Recorder, type RequestRecord, requestTimeoutMs, summarize } from './records.ts'
+export { capacityWindow } from './schedule.ts'
 export { toldFrom } from './told.ts'

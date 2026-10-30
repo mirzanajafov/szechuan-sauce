@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto'
+import { labBuyer, labTokens } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import type { SessionKey } from '../src/config.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
@@ -36,6 +37,12 @@ describe('session tokens', () => {
 
   it('rejects a correctly signed token with another purpose', () => {
     expect(tokens.verify(forge(current, { purpose: 'admission', ...claims }))).toBeUndefined()
+  })
+
+  it('verifies the tokens the load generator signs for the lab buyers', () => {
+    const buyer = labBuyer(7)
+
+    expect(tokens.verify(labTokens(`k2:${current.secret.toString('base64')}`)(buyer))).toEqual(buyer)
   })
 
   it.each(['', 'a.b', 'a.b.c.d', 'k2..'])('rejects the malformed token "%s"', (token) => {

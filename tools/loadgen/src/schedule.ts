@@ -3,6 +3,7 @@ import type { Random } from './random.ts'
 export const burstWindowMs = 1000
 export const tailWindowMs = 30_000
 export const tailShare = 0.1
+export const capacityWindow = { warmUpMs: 3000, measuredMs: 10_000 }
 
 export function burstArrivals(buyers: number, random: Random): number[] {
   const spacing = burstWindowMs / buyers

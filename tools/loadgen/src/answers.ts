@@ -4,15 +4,15 @@ type Fields = Record<string, unknown>
 
 const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }
 
-function isStatus(value: unknown): value is ReservationStatus {
-  return typeof value === 'string' && Object.hasOwn(statuses, value)
+export function oneOf<T extends string>(allowed: Record<T, true>, value: unknown): value is T {
+  return typeof value === 'string' && Object.hasOwn(allowed, value)
 }
 
 function isTime(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
 }
 
-function fields(body: unknown): Fields | undefined {
+export function fields(body: unknown): Fields | undefined {
   return typeof body === 'object' && body !== null ? Object.fromEntries(Object.entries(body)) : undefined
 }
 
@@ -20,7 +20,7 @@ function reservation(value: unknown): ReservationView | undefined {
   const view = fields(value)
   if (!view) return undefined
   const { id, status, idempotencyKey, expiresAt, confirmedAt } = view
-  if (typeof id !== 'string' || typeof idempotencyKey !== 'string' || !isTime(expiresAt) || !isStatus(status)) return undefined
+  if (typeof id !== 'string' || typeof idempotencyKey !== 'string' || !isTime(expiresAt) || !oneOf(statuses, status)) return undefined
   if (confirmedAt !== null && !isTime(confirmedAt)) return undefined
   return { id, status, idempotencyKey, expiresAt, confirmedAt }
 }

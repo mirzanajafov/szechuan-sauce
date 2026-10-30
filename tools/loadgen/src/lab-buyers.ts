@@ -1,0 +1,27 @@
+import { createHash, createHmac } from 'node:crypto'
+
+export const humans = 200_000
+export const bots = 10_000
+
+export interface LabBuyer {
+  accountId: string
+  sessionId: string
+}
+
+export function labBuyer(index: number): LabBuyer {
+  return { accountId: uuidFrom(`account:${String(index)}`), sessionId: uuidFrom(`session:${String(index)}`) }
+}
+
+function uuidFrom(seed: string): string {
+  const hex = createHash('sha256').update(seed).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
+
+export function labTokens(sessionKey: string): (buyer: LabBuyer) => string {
+  const [id = '', secret = ''] = sessionKey.split(':')
+  const key = Buffer.from(secret, 'base64')
+  return ({ sessionId, accountId }) => {
+    const signed = `${id}.${Buffer.from(JSON.stringify({ purpose: 'session', sessionId, accountId })).toString('base64url')}`
+    return `${signed}.${createHmac('sha256', key).update(signed).digest('base64url')}`
+  }
+}
