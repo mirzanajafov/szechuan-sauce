@@ -29,7 +29,7 @@ describe('running commands', () => {
     expect({ acted, printed }).toEqual({ acted: ['cue'], printed: 'done\n' })
   })
 
-  it('stops the command when acting on the cue fails, instead of waiting for it to end', async () => {
+  it('stops waiting for the command when acting on the cue fails', async () => {
     const startedAt = Date.now()
     const failing = runWithCue('node', ['-e', 'console.error("ready"); setTimeout(() => undefined, 20_000)'], 'ready', () =>
       Promise.reject(new Error('pause failed')),

@@ -94,10 +94,10 @@ const outcome = await holdingLab(async () => {
   return cleaningUp(async () => {
     await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
     await createNetwork(laptop)
-    await startPostgres(laptop, { cpus: cpusets.system })
-    const admin = await adminUrl()
+    await startPostgres(laptop, cpusets.system)
+    const admin = await adminUrl(laptop)
     await ensureMigratedDatabase(admin, database)
-    await startApis(laptop, 1, { database, cpus: cpusets.system })
+    await startApis(laptop, 1, database, cpusets.system)
     const path = `/drops/${await createDrop(databaseUrl(admin, database))}`
     const k6 = parseK6Run(
       await client(

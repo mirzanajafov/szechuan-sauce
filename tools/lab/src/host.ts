@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import { allSucceeded } from './settle.ts'
 
 export interface Host {
+  local: boolean
   docker(args: readonly string[], input?: string): Promise<string>
 }
 
@@ -71,12 +72,14 @@ export async function pipe(source: Command, sink: Command): Promise<void> {
 }
 
 export const laptop: Host = {
+  local: true,
   docker: (args, input) => run('docker', args, input),
 }
 
 export function overSsh(server: string): Host {
   const remote = (args: readonly string[]) => [server, ['docker', ...args].map(quote).join(' ')]
   return {
+    local: false,
     docker: (args, input) => run('ssh', remote(args), input),
   }
 }
