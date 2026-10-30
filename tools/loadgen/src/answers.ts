@@ -61,7 +61,7 @@ export function payAnswer(body: unknown): PayAnswer | undefined {
   }
 }
 
-export type Hold = Extract<PurchaseAnswer, { reservation: ReservationView }>
+type Hold = Extract<PurchaseAnswer, { reservation: ReservationView }>
 
 export function isHold(answer: PurchaseAnswer | undefined): answer is Hold {
   return answer?.outcome === 'held' || answer?.outcome === 'replay' || answer?.outcome === 'already_reserved'

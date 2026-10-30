@@ -146,7 +146,6 @@ async function generate(host: Host, { script, size }: LoadScript, dropId: number
 
 async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
   const template = await labTemplate(lab.admin)
-  await clearRuns(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
   const url = databaseUrl(lab.admin, database)
   const changes = async () => {
