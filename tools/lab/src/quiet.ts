@@ -42,17 +42,18 @@ export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSa
 }
 
 export function noiseDuring(stats: QuietStats, sessionClock: number): string[] {
-  const limits = quietLimits
   const drift = Math.abs(stats.processorPerformanceMean / sessionClock - 1)
   return [
-    ...(stats.outsideVmMeanPercent < limits.windowsMeanPercent
+    ...(stats.outsideVmMeanPercent < quietLimits.windowsMeanPercent
       ? []
       : [`Windows outside the VM averaged ${stats.outsideVmMeanPercent.toFixed(1)}% of the machine`]),
-    ...(stats.outsideVmMaxPercent < limits.windowsMaxPercent ? [] : [`Windows outside the VM reached ${stats.outsideVmMaxPercent.toFixed(1)}% of the machine`]),
-    ...(stats.othersCoresMean < limits.othersMeanCores ? [] : [`the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`]),
-    ...(stats.othersCoresMax < limits.othersMaxCores ? [] : [`the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`]),
-    ...(stats.othersIoMBpsMax < limits.othersIoMaxMBps ? [] : [`the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`]),
-    ...(drift <= limits.clockDrift
+    ...(stats.outsideVmMaxPercent < quietLimits.windowsMaxPercent
+      ? []
+      : [`Windows outside the VM reached ${stats.outsideVmMaxPercent.toFixed(1)}% of the machine`]),
+    ...(stats.othersCoresMean < quietLimits.othersMeanCores ? [] : [`the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`]),
+    ...(stats.othersCoresMax < quietLimits.othersMaxCores ? [] : [`the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`]),
+    ...(stats.othersIoMBpsMax < quietLimits.othersIoMaxMBps ? [] : [`the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`]),
+    ...(drift <= quietLimits.clockDrift
       ? []
       : [`the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the session's first run`]),
   ]

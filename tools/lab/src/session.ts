@@ -59,7 +59,9 @@ async function session(lab: Lab, measured: Series, number: number | null) {
     await createReferenceTable(laptop)
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
-    const before = await noiseBefore(laptop, vmSamples(vm.samples).at(-1) ?? { cpuSome: 100, ioSome: 100 })
+    const pressure = vmSamples(vm.samples).at(-1)
+    if (!pressure) throw new Error('the VM sampler had no reading by the time the lab settled')
+    const before = await noiseBefore(laptop, pressure)
     if (before.length > 0 && !rehearsal) throw new Error(`the laptop isn't quiet: ${before.join('; ')}`)
     const floors = await measureFloors(laptop, cpusets.clients)
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
@@ -72,9 +74,9 @@ async function session(lab: Lab, measured: Series, number: number | null) {
     for (const plan of rotated(measured.cells, (number ?? 1) - 1)) cells.push(await attempt(plan))
 
     const numbers = anchorNumbers(anchor.outcome)
-    const firstSession = committedSummaries(name, 'session-').find((summary) => fields(summary)?.session === 1)
-    const first = number === 1 ? numbers : firstSession === undefined ? undefined : anchorOf(firstSession)
-    const drift = first ? anchorDrift(first, numbers) : ['the series has no first session to compare with']
+    const firstStanding = committedSummaries(name, 'session-').find((summary) => fields(summary)?.runAgain === false)
+    const first = firstStanding === undefined ? numbers : anchorOf(firstStanding)
+    const drift = first ? anchorDrift(first, numbers) : ["the series' first session has no anchor numbers"]
     const naiveOversold = cells.some(({ plan, outcome }) => plan.approach === 'naive' && outcome.run.verdict.maxOversell > 0)
     const runs = [anchor, ...cells].map(({ plan, attempts, outcome }) => ({
       plan,
