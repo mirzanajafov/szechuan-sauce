@@ -2,7 +2,7 @@ import { positive, type Shard, shardOf } from './arguments.ts'
 import { now, sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
 import { type LabBuyer, labTokens } from './lab-buyers.ts'
-import { connectionsPerInstance, ProxyLayer } from './proxy.ts'
+import { connectionsPerInstance, connectionsPerShard, ProxyLayer } from './proxy.ts'
 import { Recorder } from './records.ts'
 import { constantArrivals } from './schedule.ts'
 
@@ -16,8 +16,7 @@ export function owns(shard: Shard, buyer: number): boolean {
 }
 
 function shardProxy(origins: string, shard: Shard): ProxyLayer {
-  if (connectionsPerInstance % shard.of !== 0) throw new Error(`${String(shard.of)} shards cannot split ${String(connectionsPerInstance)} connections evenly`)
-  return new ProxyLayer(origins.split(','), connectionsPerInstance / shard.of)
+  return new ProxyLayer(origins.split(','), connectionsPerShard(connectionsPerInstance, shard.of))
 }
 
 function readDrop(recorder: Recorder, dropId: number, at: number) {

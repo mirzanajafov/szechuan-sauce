@@ -79,6 +79,10 @@ export function latencyFromSchedule(record: RequestRecord): number {
   return record.endedAt - record.scheduledAt
 }
 
+export function queueWait(record: RequestRecord): number {
+  return (record.leftQueueAt ?? record.endedAt) - record.sentAt
+}
+
 function lateFrom(value: unknown): RequestRecord['late'] | undefined {
   if (value === null) return null
   const late = fields(value)

@@ -1,5 +1,5 @@
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
-import { capacityWindow, isHold, type LatencySummary, latencyFromSchedule, purchaseAnswer, type RequestRecord, summarize } from '@szechuan/loadgen'
+import { capacityWindow, isHold, type LatencySummary, latencyFromSchedule, purchaseAnswer, queueWait, type RequestRecord, summarize } from '@szechuan/loadgen'
 
 export interface Fairness {
   earlierLoserShare: number
@@ -91,7 +91,7 @@ function latencies(records: readonly RequestRecord[]): LatencySummary {
 }
 
 function queueWaits(records: readonly RequestRecord[]): LatencySummary {
-  return summarize(records.map((record) => (record.leftQueueAt ?? record.endedAt) - record.sentAt))
+  return summarize(records.map(queueWait))
 }
 
 function scheduleLagP99Ms(purchases: readonly RequestRecord[]): number {

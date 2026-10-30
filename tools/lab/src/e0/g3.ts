@@ -66,6 +66,7 @@ export async function g3(lab: Lab) {
   await startApis(laptop, 1, database, cpusets.system)
   const drop = await createDrop(databaseUrl(lab.admin, database), { approach: 'update', stock: 1, holdSeconds: 10, sellingSeconds: 86_400 })
   const path = `/drops/${String(drop.id)}`
+  const startedAt = Date.now()
   const k6 = parseK6Run(
     await client(
       laptop,
@@ -76,7 +77,8 @@ export async function g3(lab: Lab) {
     ),
   )
   const ours = parseRateRun(await client(laptop, cpusets.clients, images.loadgen, probe(path)))
-  const outcome = report(path, k6, ours, await stalledRun())
+  const stall = await stalledRun()
+  const endedAt = Date.now()
   await removeApps(laptop)
-  return outcome
+  return { ...report(path, k6, ours, stall), startedAt, endedAt }
 }

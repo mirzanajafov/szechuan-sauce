@@ -63,6 +63,11 @@ const connectTimeoutMs = 3000
 const lateAnswerLimitMs = 30_000
 export const connectionsPerInstance = 256
 
+export function connectionsPerShard(perInstance: number, shards: number): number {
+  if (perInstance % shards !== 0) throw new Error(`${String(shards)} shards cannot split ${String(perInstance)} connections evenly`)
+  return perInstance / shards
+}
+
 const cannotConnect = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
 
 export class ProxyLayer {

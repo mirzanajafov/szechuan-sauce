@@ -1,4 +1,4 @@
-import { connectionsPerInstance, summarize } from '@szechuan/loadgen'
+import { summarize } from '@szechuan/loadgen'
 import { type Host, quote } from './host.ts'
 import { constantRateScript, parseK6Run } from './k6.ts'
 import { parseRateSummary } from './rate-run.ts'
@@ -152,15 +152,9 @@ export function referenceCell(host: Host, rate: number, cpus?: string): Promise<
   })
 }
 
-export async function generatorStep(
-  host: Host,
-  cpus: readonly number[],
-  rate: number,
-  origins: string,
-  connectionsPerShard = connectionsPerInstance,
-): Promise<GeneratorStep> {
+export async function generatorStep(host: Host, cpus: readonly number[], rate: number, origins: string, connections: number): Promise<GeneratorStep> {
   const share = String(Math.round(rate / cpus.length))
-  const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs), String(connectionsPerShard)]
+  const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs), String(connections)]
   const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map(parseRateSummary)
   return {
     vcpus: cpus.length,

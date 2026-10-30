@@ -1,7 +1,7 @@
 import { positive } from './arguments.ts'
 import { now, sleepUntil } from './clock.ts'
 import { type Exchange, ProxyLayer } from './proxy.ts'
-import { latencyFromSchedule, Recorder, summarize } from './records.ts'
+import { latencyFromSchedule, queueWait, Recorder, summarize } from './records.ts'
 import { constantArrivals } from './schedule.ts'
 
 const usage = 'usage: rate.ts <origin>[,<origin>...] <path> <per second> <warm-up ms> <duration ms> <connections per instance>'
@@ -37,7 +37,7 @@ process.stdout.write(
     latency: summarize(recorder.records.map(latencyFromSchedule)),
     latencyFromDispatch: summarize(recorder.records.flatMap((record) => (record.leftQueueAt === null ? [] : [record.endedAt - record.leftQueueAt]))),
     scheduleLag: summarize(recorder.records.map((record) => record.sentAt - record.scheduledAt)),
-    queueWait: summarize(recorder.records.flatMap((record) => (record.leftQueueAt === null ? [] : [record.leftQueueAt - record.sentAt]))),
+    queueWait: summarize(recorder.records.map(queueWait)),
     unanswered: recorder.records.filter((record) => record.delivery !== 'answered').length,
     notOk: recorder.records.filter((record) => record.delivery === 'answered' && record.status !== 200).length,
     records: recorder.records.map((record) => [record.scheduledAt, record.endedAt]),

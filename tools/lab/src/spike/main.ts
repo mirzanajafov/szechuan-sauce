@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises'
+import { connectionsPerInstance } from '@szechuan/loadgen'
 import { committedCode, dockerInfo, imageIds, type LaptopEnvironment, type WindowsEnvironment, windowsEnvironment, windowsProcesses } from '../environment.ts'
 import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
@@ -78,7 +79,8 @@ async function repetition(index: number, rate: number): Promise<Repetition> {
   await pinPostgres(laptop, cpusets.system)
   const reference = order[0] === 'pinned' ? { pinned: first, unpinned: second } : { pinned: second, unpinned: first }
   const generator: GeneratorStep[] = []
-  for (const [cpus, rates] of probeSteps) for (const stepRate of rates) generator.push(await generatorStep(laptop, cpus, stepRate, apiOrigins(apiInstances)))
+  for (const [cpus, rates] of probeSteps)
+    for (const stepRate of rates) generator.push(await generatorStep(laptop, cpus, stepRate, apiOrigins(apiInstances), connectionsPerInstance))
   return { ...measuredFloors, order, reference, generator }
 }
 
