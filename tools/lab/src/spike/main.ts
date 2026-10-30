@@ -11,7 +11,7 @@ import {
 import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
 import { holdingLab } from '../lock.ts'
-import { progress, writeRaw, writeSummary } from '../results.ts'
+import { progress, writeRaw, writeSummary } from '../output.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {

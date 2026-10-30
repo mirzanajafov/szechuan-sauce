@@ -4,16 +4,17 @@ import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
 import { aHold, aRecord, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
-  it('counts a buyer with a hold as a winner, one told a final sold out as a loser, and one who gave up as neither', () => {
+  it('counts a buyer with a hold as a winner, one told sold out as a loser even before it was final, and one who never heard either as neither', () => {
     const records = [
       aRecord({ buyer: 1 }),
       soldOut(2, false),
       soldOut(2, true, { scheduledAt: 3000, sentAt: 3000, leftQueueAt: 3000, endedAt: 3010 }),
       soldOut(3, false),
-      aRecord({ buyer: 3, delivery: 'timed_out', status: null, answer: null, scheduledAt: 2000, sentAt: 2000, leftQueueAt: 2000, endedAt: 12_000 }),
+      aRecord({ buyer: 4, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }),
+      aRecord({ buyer: 4, delivery: 'timed_out', status: null, answer: null, scheduledAt: 2000, sentAt: 2000, leftQueueAt: 2000, endedAt: 12_000 }),
     ]
 
-    expect(dropMetrics(records, 0, 500, 60_000)).toMatchObject({ humans: 3, winners: 1, losers: 1, gaveUp: 1, timeToSellOutMs: 500, timeToEndMs: 60_000 })
+    expect(dropMetrics(records, 0, 500, 60_000)).toMatchObject({ humans: 4, winners: 1, losers: 2, gaveUp: 1, timeToSellOutMs: 500, timeToEndMs: 60_000 })
   })
 
   it('counts a buyer whose hold was granted after they stopped waiting for it as a winner', () => {

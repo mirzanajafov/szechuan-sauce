@@ -62,8 +62,8 @@ function gotHold(record: RequestRecord): boolean {
 }
 
 function toldNo(record: RequestRecord): boolean {
-  const answer = answerOf(record)
-  return (answer?.outcome === 'sold_out' && answer.final) || answer?.outcome === 'ended'
+  const outcome = answerOf(record)?.outcome
+  return outcome === 'sold_out' || outcome === 'ended'
 }
 
 function busy(record: RequestRecord): boolean {

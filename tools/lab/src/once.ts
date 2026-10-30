@@ -2,12 +2,12 @@ import { positive } from '@szechuan/loadgen'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
 import { invalidity, type Requests } from './metrics.ts'
-import { progress } from './results.ts'
-import { type Approach, approaches, capacityCell, capacityPlan, dropPlan, dropRun, type Run } from './runs.ts'
+import { progress } from './output.ts'
+import { approaches, capacityCell, capacityPlan, dropPlan, dropRun, type LabApproach, type Run } from './runs.ts'
 
 const usage = 'usage: once.ts drop <approach> <burst> <stock> | once.ts capacity <approach other than naive> <rate>'
 const [kind, approachArg, sizeArg, stockArg, ...rest] = process.argv.slice(2)
-const approach = approaches.find((known): known is Approach => known === approachArg)
+const approach = approaches.find((known): known is LabApproach => known === approachArg)
 const asDrop = kind === 'drop' && rest.length === 0
 const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)

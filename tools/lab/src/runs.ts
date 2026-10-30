@@ -1,38 +1,38 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import { checkRun, createChangeSlot, type Verdict } from '@szechuan/invariants'
+import { type Approach, checkRun, createChangeSlot, type Verdict } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics } from './metrics.ts'
-import { writeRaw } from './results.ts'
+import { writeRaw } from './output.ts'
 import { cleaningUp } from './settle.ts'
 import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
 import { labTemplate } from './template.ts'
 
-export const approaches = ['naive', 'update', 'for_update', 'optimistic'] as const
-export type Approach = (typeof approaches)[number]
+export const approaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
+export type LabApproach = (typeof approaches)[number]
 
 export interface DropSettings {
-  approach: Approach
+  approach: LabApproach
   stock: number
   holdSeconds: number
   sellingSeconds: number
 }
 
-interface Generator {
+interface LoadScript {
   script: 'drop.ts' | 'capacity.ts'
   size: number
 }
 
 export interface DropPlan {
-  approach: Approach
+  approach: LabApproach
   burst: number
   stock: number
 }
 
 export interface CapacityPlan {
-  approach: Approach
+  approach: LabApproach
   rate: number
 }
 
@@ -104,17 +104,17 @@ function requireHumans(buyers: number): void {
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
 }
 
-export function dropPlan(approach: Approach, burst: number, stock: number): DropPlan {
+export function dropPlan(approach: LabApproach, burst: number, stock: number): DropPlan {
   requireHumans(burstBuyers(burst))
   return { approach, burst, stock }
 }
 
-export function capacityPlan(approach: Approach, rate: number): CapacityPlan {
+export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
   requireHumans(constantCount(rate, capacityMs))
   return { approach, rate }
 }
 
-async function generate(host: Host, { script, size }: Generator, dropId: number): Promise<{ records: RequestRecord[]; failures: unknown[] }> {
+async function generate(host: Host, { script, size }: LoadScript, dropId: number): Promise<{ records: RequestRecord[]; failures: unknown[] }> {
   const shards = clientVcpus.map((cpu, index) =>
     client(host, String(cpu), images.loadgen, [
       'node',
@@ -137,7 +137,7 @@ async function generate(host: Host, { script, size }: Generator, dropId: number)
   return { records: shardsDone.flatMap((shard) => shard.records), failures: shardsDone.flatMap((shard) => shard.failure) }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: Generator): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
   const template = await labTemplate(lab.admin)
   await clearRuns(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
