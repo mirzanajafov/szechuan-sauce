@@ -97,8 +97,8 @@ export async function windowsProcesses(): Promise<BusyProcess[]> {
   const script = [
     "$samples = (Get-Counter '\\Process(*)\\% Processor Time', '\\Process(*)\\ID Process' -SampleInterval 10 -MaxSamples 1).CounterSamples",
     '$ids = @{}',
-    "$samples | Where-Object { $_.Path -like '*\\id process' } | ForEach-Object { $ids[$_.InstanceName] = [int]$_.CookedValue }",
-    `ConvertTo-Json -Compress -InputObject @($samples | Where-Object { $_.Path -like '*\\% processor time' -and $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue -gt 0 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; pid = $ids[$_.InstanceName]; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`,
+    "$samples | Where-Object { $_.Path -like '*\\id process' } | ForEach-Object { $ids[($_.Path -split '\\\\')[-2]] = [int]$_.CookedValue }",
+    `ConvertTo-Json -Compress -InputObject @($samples | Where-Object { $_.Path -like '*\\% processor time' -and $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue -gt 0 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; pid = $ids[($_.Path -split '\\\\')[-2]]; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`,
   ].join('; ')
   const output = (await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim()
   const parsed: unknown = JSON.parse(output || '[]')
