@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { createDatabase, databaseUrl, withClient } from '@szechuan/db'
+import { databaseUrl, ensureMigratedDatabase, withClient } from '@szechuan/db'
 import { laptop, runWithCue } from './host.ts'
 import { constantRateScript, type K6Run, parseK6Run } from './k6.ts'
 import { withLab } from './lab.ts'
@@ -72,7 +72,7 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
 }
 
 const outcome = await withLab(async (lab) => {
-  await createDatabase(lab.admin, database, lab.template)
+  await ensureMigratedDatabase(lab.admin, database)
   await startApis(laptop, 1, database, cpusets.system)
   const path = `/drops/${await createDrop(databaseUrl(lab.admin, database))}`
   const k6 = parseK6Run(

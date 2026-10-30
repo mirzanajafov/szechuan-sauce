@@ -15,7 +15,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'db',
-          include: ['apps/*/test/**/*.db.test.ts'],
+          include: ['{apps,tools}/*/test/**/*.db.test.ts'],
           globalSetup: ['apps/api/test/support/global-setup.ts'],
           maxWorkers: 3,
           sequence: { groupOrder: 1 },

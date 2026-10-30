@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto'
-import { ensureMigratedDatabase, migrationsHash, withClient } from '@szechuan/db'
+import { ensureMigratedDatabase, withClient } from '@szechuan/db'
 import { bots, humans, labBuyer } from '@szechuan/loadgen'
 
+const template = 'szechuan_lab_template'
 const batch = 10_000
 
 async function addBuyers(url: string): Promise<void> {
@@ -17,11 +17,6 @@ async function addBuyers(url: string): Promise<void> {
 }
 
 export async function labTemplate(adminUrl: string): Promise<string> {
-  const buyers = createHash('sha256')
-    .update(JSON.stringify([humans, bots, labBuyer(0), labBuyer(humans + bots - 1)]))
-    .digest('hex')
-    .slice(0, 8)
-  const name = `szechuan_lab_${migrationsHash()}_${buyers}`
-  await ensureMigratedDatabase(adminUrl, name, addBuyers)
-  return name
+  await ensureMigratedDatabase(adminUrl, template, addBuyers)
+  return template
 }

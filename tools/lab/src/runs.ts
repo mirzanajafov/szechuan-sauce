@@ -1,12 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { checkRun, createChangeSlot, dropChangeSlot, type Verdict } from '@szechuan/invariants'
-import { capacityWindow, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
+import { capacityWindow, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, tailShare, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics } from './metrics.ts'
+import { writeRaw } from './results.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
+import { labTemplate } from './template.ts'
 
 export const approaches = ['naive', 'update', 'for_update', 'optimistic'] as const
 export type Approach = (typeof approaches)[number]
@@ -17,6 +19,11 @@ interface DropSetup {
   holdSeconds: number
   sellingSeconds: number
   poolSize: number
+}
+
+interface Generator {
+  script: 'drop.ts' | 'capacity.ts'
+  size: number
 }
 
 export interface DropPlan {
@@ -51,9 +58,14 @@ const settleTimeoutMs = 5 * 60_000
 const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
 
-async function clearRuns(admin: string): Promise<void> {
+export async function clearRuns(admin: string): Promise<void> {
   const { slots, runs } = await withClient(admin, async (db) => ({
-    slots: (await db.query<{ slot_name: string; database: string }>("SELECT slot_name, database FROM pg_replication_slots WHERE slot_type = 'logical'")).rows,
+    slots: (
+      await db.query<{ slot_name: string; database: string }>(
+        "SELECT slot_name, database FROM pg_replication_slots WHERE slot_type = 'logical' AND starts_with(database, $1)",
+        [`${runPrefix}_`],
+      )
+    ).rows,
     runs: (await db.query<{ datname: string }>('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [`${runPrefix}_`])).rows,
   }))
   for (const slot of slots) await dropChangeSlot(databaseUrl(admin, slot.database), slot.slot_name)
@@ -66,14 +78,14 @@ async function createDrop(url: string, setup: DropSetup): Promise<{ id: number; 
   } = await withClient(url, (db) =>
     db.query<{ id: string; starts_at: Date }>(
       `WITH created AS (
-       INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
-       SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
-       FROM (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start) planned
-       RETURNING id, stock, starts_at
-     ), stock AS (
-       INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created
-     )
-     SELECT id, starts_at FROM created`,
+         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
+         SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
+         FROM (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start) planned
+         RETURNING id, stock, starts_at
+       ), stock AS (
+         INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created
+       )
+       SELECT id, starts_at FROM created`,
       [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds],
     ),
   )
@@ -95,59 +107,89 @@ async function settled(url: string, dropId: number): Promise<{ endedAt: number; 
   }
 }
 
-async function generate(host: Host, command: (shard: string) => string[]): Promise<RequestRecord[]> {
-  const shards = clientVcpus.map((cpu, index) => client(host, String(cpu), images.loadgen, command(`${String(index)}/${String(clientVcpus.length)}`)))
+function requireHumans(buyers: number): void {
+  if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
+}
+
+async function generate(host: Host, { script, size }: Generator, dropId: number): Promise<RequestRecord[]> {
+  const shards = clientVcpus.map((cpu, index) =>
+    client(host, String(cpu), images.loadgen, [
+      'node',
+      `src/${script}`,
+      apiOrigins(apiInstances),
+      String(dropId),
+      String(size),
+      `${String(index)}/${String(clientVcpus.length)}`,
+      sessionKey,
+    ]),
+  )
   await allSucceeded(shards)
   return (await Promise.all(shards)).flatMap(parseRecords)
 }
 
-async function run(host: Host, lab: Lab, setup: DropSetup, command: (dropId: number, shard: string) => string[]): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSetup, generator: Generator): Promise<Run> {
+  const template = await labTemplate(lab.admin)
   await clearRuns(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
-  await createDatabase(lab.admin, database, lab.template)
+  await createDatabase(lab.admin, database, template)
   const url = databaseUrl(lab.admin, database)
   await withClient(url, (db) => db.query('CHECKPOINT'))
+  const keep = (measured: object) => {
+    writeRaw(experiment, database, { commit: lab.commit, setup, ...measured })
+  }
   return cleaningUp(async () => {
     await startApis(host, apiInstances, database, cpusets.system, setup.poolSize)
     await startWorkers(host, workers, database, cpusets.system)
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
-    const records = await generate(host, (shard) => command(drop.id, shard))
-    const { endedAt, settledAt } = await settled(url, drop.id)
-    const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-    const verdict = await checkRun({ databaseUrl: url, changeSlot: database, dropId: drop.id, told })
-    const { rows: changes } = await withClient(url, (db) =>
-      db.query<{ data: string }>("SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')", [database]),
-    )
-    return {
-      database,
-      dropId: drop.id,
-      startsAt: drop.startsAt,
-      endedAt,
-      settledAt,
-      records,
-      verdict,
-      changes: changes.map((change) => change.data),
-      stopped: await stoppedContainers(host),
+    const records = await generate(host, generator, drop.id)
+    keep({ dropId: drop.id, startsAt: drop.startsAt, records })
+    try {
+      const { endedAt, settledAt } = await settled(url, drop.id)
+      const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
+      const verdict = await checkRun({ databaseUrl: url, changeSlot: database, dropId: drop.id, told })
+      const { rows: changes } = await withClient(url, (db) =>
+        db.query<{ data: string }>("SELECT data FROM pg_logical_slot_peek_changes($1, NULL, NULL, 'include-xids', '1', 'include-timestamp', '1')", [database]),
+      )
+      const done = {
+        database,
+        dropId: drop.id,
+        startsAt: drop.startsAt,
+        endedAt,
+        settledAt,
+        records,
+        verdict,
+        changes: changes.map((change) => change.data),
+        stopped: await stoppedContainers(host),
+      }
+      keep(done)
+      return done
+    } catch (error) {
+      keep({ dropId: drop.id, startsAt: drop.startsAt, records, failure: String(error) })
+      throw error
     }
   }, [() => removeApps(host), () => clearRuns(lab.admin)])
 }
 
-export async function dropRun(host: Host, lab: Lab, { approach, burst, stock, poolSize }: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+export async function dropRun(
+  host: Host,
+  lab: Lab,
+  experiment: string,
+  { approach, burst, stock, poolSize }: DropPlan,
+): Promise<{ run: Run; metrics: DropMetrics }> {
+  requireHumans(burst + Math.round(burst * tailShare))
   const setup = { approach, stock, holdSeconds: 10, sellingSeconds: 120, poolSize }
-  const done = await run(host, lab, setup, (dropId, shard) => [
-    'node',
-    'src/drop.ts',
-    apiOrigins(apiInstances),
-    String(dropId),
-    String(burst),
-    shard,
-    sessionKey,
-  ])
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: burst })
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
-export async function capacityCell(host: Host, lab: Lab, { approach, rate, poolSize }: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
+export async function capacityCell(
+  host: Host,
+  lab: Lab,
+  experiment: string,
+  { approach, rate, poolSize }: CapacityPlan,
+): Promise<{ run: Run; metrics: CapacityMetrics }> {
+  requireHumans(Math.floor((rate * capacityMs) / 1000))
   const setup = {
     approach,
     stock: Math.ceil((1.2 * rate * capacityMs) / 1000),
@@ -155,14 +197,6 @@ export async function capacityCell(host: Host, lab: Lab, { approach, rate, poolS
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
     poolSize,
   }
-  const done = await run(host, lab, setup, (dropId, shard) => [
-    'node',
-    'src/capacity.ts',
-    apiOrigins(apiInstances),
-    String(dropId),
-    String(rate),
-    shard,
-    sessionKey,
-  ])
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: rate })
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, rate) }
 }
