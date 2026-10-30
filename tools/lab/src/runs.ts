@@ -13,12 +13,11 @@ import { labTemplate } from './template.ts'
 export const approaches = ['naive', 'update', 'for_update', 'optimistic'] as const
 export type Approach = (typeof approaches)[number]
 
-interface DropSetup {
+export interface DropSettings {
   approach: Approach
   stock: number
   holdSeconds: number
   sellingSeconds: number
-  poolSize: number
 }
 
 interface Generator {
@@ -72,7 +71,7 @@ export async function clearRuns(admin: string): Promise<void> {
   for (const run of runs) await dropDatabase(admin, run.datname)
 }
 
-async function createDrop(url: string, setup: DropSetup): Promise<{ id: number; startsAt: number }> {
+export async function createDrop(url: string, setup: DropSettings): Promise<{ id: number; startsAt: number }> {
   const {
     rows: [drop],
   } = await withClient(url, (db) =>
@@ -131,7 +130,7 @@ async function generate(host: Host, { script, size }: Generator, dropId: number)
   }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, setup: DropSetup, generator: Generator): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings & { poolSize: number }, generator: Generator): Promise<Run> {
   const template = await labTemplate(lab.admin)
   await clearRuns(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -176,32 +175,22 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSetup, g
   }, [() => removeApps(host), () => clearRuns(lab.admin)])
 }
 
-export async function dropRun(
-  host: Host,
-  lab: Lab,
-  experiment: string,
-  { approach, burst, stock, poolSize }: DropPlan,
-): Promise<{ run: Run; metrics: DropMetrics }> {
-  requireHumans({ approach, burst, stock, poolSize })
-  const setup = { approach, stock, holdSeconds: 10, sellingSeconds: 120, poolSize }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: burst })
+export async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+  requireHumans(plan)
+  const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120, poolSize: plan.poolSize }
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
-export async function capacityCell(
-  host: Host,
-  lab: Lab,
-  experiment: string,
-  { approach, rate, poolSize }: CapacityPlan,
-): Promise<{ run: Run; metrics: CapacityMetrics }> {
-  requireHumans({ approach, rate, poolSize })
+export async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
+  requireHumans(plan)
   const setup = {
-    approach,
-    stock: Math.ceil((1.2 * rate * capacityMs) / 1000),
+    approach: plan.approach,
+    stock: Math.ceil((1.2 * plan.rate * capacityMs) / 1000),
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
-    poolSize,
+    poolSize: plan.poolSize,
   }
-  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: rate })
-  return { run: done, metrics: capacityMetrics(done.records, done.startsAt, rate) }
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate })
+  return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
 }

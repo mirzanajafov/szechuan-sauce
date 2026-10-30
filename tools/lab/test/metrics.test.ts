@@ -61,6 +61,26 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 0, 20_000).purchase.queue).toMatchObject({ count: 2, max: 10_000 })
   })
 
+  it('hears a purchase sent just before the start and answered after it at the start', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: -10, sentAt: -10, leftQueueAt: -5 }),
+      soldOut(2, true, { scheduledAt: 50, sentAt: 50, leftQueueAt: 50 }),
+      aRecord({ buyer: 3, scheduledAt: 100, sentAt: 100, leftQueueAt: 100 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).fairness.firstRequest).toEqual({ earlierLoserShare: 0.5, pairInversionRate: 0.5 })
+  })
+
+  it('does not take an answer of not started as the system hearing from its buyer', () => {
+    const records = [
+      soldOut(1, true, { scheduledAt: 10, sentAt: 10, leftQueueAt: 10, answer: { outcome: 'not_started', startsAt: '2026-10-30T12:00:00.000Z' } }),
+      soldOut(1, true, { scheduledAt: 300, sentAt: 300, leftQueueAt: 300 }),
+      aRecord({ buyer: 2, scheduledAt: 200, sentAt: 200, leftQueueAt: 200 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
   it('does not count a purchase that no instance accepted as the system hearing from its buyer', () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
