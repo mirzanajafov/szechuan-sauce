@@ -4,12 +4,12 @@ import { committedCode, dockerInfo } from './environment.ts'
 import { laptop, runWithCue } from './host.ts'
 import { buildFromCommit, removeImages } from './images.ts'
 import { constantRateScript, type K6Run, parseK6Run } from './k6.ts'
+import { holdingLab } from './lock.ts'
 import { parseRateRun, type RateRun } from './rate-run.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   adminUrl,
   apiOrigin,
-  claimLab,
   client,
   clientCommand,
   containers,
@@ -85,28 +85,30 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
   }
 }
 
-const commit = await committedCode()
-requireLayout(await dockerInfo(laptop))
-await claimLab(laptop)
-const result = await cleaningUp(async () => {
-  await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
-  await createNetwork(laptop)
-  await startPostgres(laptop, { cpus: cpusets.system, published: true })
-  const admin = await adminUrl(laptop)
-  await ensureMigratedDatabase(admin, database)
-  await startApis(laptop, 1, database, cpusets.system)
-  const path = `/drops/${String(await createDrop(databaseUrl(admin, database)))}`
-  const k6 = parseK6Run(
-    await client(
-      laptop,
-      cpusets.clients,
-      images.k6,
-      ['run', '--quiet', '-e', `URL=${apiOrigin(1)}${path}`, '-'],
-      constantRateScript(rate, warmUpMs, durationMs),
-    ),
-  )
-  const ours = parseRateRun(await client(laptop, cpusets.clients, images.loadgen, probe(path)))
-  return report(commit, path, k6, ours, await stalledRun())
-}, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
+const result = await holdingLab(async () => {
+  const commit = await committedCode()
+  requireLayout(await dockerInfo(laptop))
+  await removeSystem(laptop)
+  return cleaningUp(async () => {
+    await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
+    await createNetwork(laptop)
+    await startPostgres(laptop, { cpus: cpusets.system, published: true })
+    const admin = await adminUrl(laptop)
+    await ensureMigratedDatabase(admin, database)
+    await startApis(laptop, 1, database, cpusets.system)
+    const path = `/drops/${String(await createDrop(databaseUrl(admin, database)))}`
+    const k6 = parseK6Run(
+      await client(
+        laptop,
+        cpusets.clients,
+        images.k6,
+        ['run', '--quiet', '-e', `URL=${apiOrigin(1)}${path}`, '-'],
+        constantRateScript(rate, warmUpMs, durationMs),
+      ),
+    )
+    const ours = parseRateRun(await client(laptop, cpusets.clients, images.loadgen, probe(path)))
+    return report(commit, path, k6, ours, await stalledRun())
+  }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
+})
 process.exitCode = result.passes ? 0 : 1
 console.log(JSON.stringify(result, null, 2))

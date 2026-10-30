@@ -12,12 +12,12 @@ import {
 } from '../environment.ts'
 import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
+import { holdingLab } from '../lock.ts'
 import { repo } from '../repo.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
   apiOrigins,
-  claimLab,
   clientVcpus,
   containers,
   cpusets,
@@ -114,7 +114,7 @@ async function repetition(index: number, rate: number): Promise<Repetition> {
   const measuredFloors = await floors(laptop, cpusets.clients)
   const order = index % 2 === 0 ? (['pinned', 'unpinned'] as const) : (['unpinned', 'pinned'] as const)
   const cell = async (placement: Placement) => {
-    await pinPostgres(laptop, placement === 'pinned' ? cpusets.system : cpusets.all)
+    await pinPostgres(laptop, placement === 'pinned' ? cpusets.system : cpusets.unpinned)
     return referenceCell(laptop, rate, placement === 'pinned' ? cpusets.clients : undefined)
   }
   const first = await cell(order[0])
@@ -134,7 +134,7 @@ function requirePower({ pluggedIn, powerMode }: WindowsEnvironment): void {
 async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
   const settings = {
     postgres: postgresSettings,
-    cpusets: { system: cpusets.system, clients: cpusets.clients, unpinned: cpusets.all },
+    cpusets,
     apiInstances,
     repetitions: laptopRepetitions,
     fsyncSecondsPerTest,
@@ -184,7 +184,7 @@ async function onLaptop(): Promise<void> {
   requirePower(windowsFacts)
   const info = await dockerInfo(laptop)
   requireLayout(info)
-  await claimLab(laptop)
+  await removeSystem(laptop)
   await cleaningUp(async () => {
     await pull(laptop, await missingImages(laptop, publicImages))
     await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
@@ -196,7 +196,7 @@ async function onServer(server: string): Promise<void> {
   const commit = await committedCode()
   const host = overSsh(server)
   const ours = (container: string) => container.startsWith(label)
-  await claimLab(host)
+  await removeSystem(host)
   const missing = await missingImages(host, publicImages)
   await cleaningUp(async () => {
     await buildFromCommit('api', commit)
@@ -225,6 +225,6 @@ async function onServer(server: string): Promise<void> {
 }
 
 const [where, server] = process.argv.slice(2)
-if (where === 'laptop') await onLaptop()
-else if (where === 'server' && server) await onServer(server)
+if (where === 'laptop') await holdingLab(onLaptop)
+else if (where === 'server' && server) await holdingLab(() => onServer(server))
 else throw new Error('usage: main.ts laptop | main.ts server <ssh host>')

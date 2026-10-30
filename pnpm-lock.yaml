@@ -149,16 +149,10 @@ importers:
       '@szechuan/loadgen':
         specifier: workspace:*
         version: link:../loadgen
-      pg:
-        specifier: ^8.23.1
-        version: 8.23.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
-      '@types/pg':
-        specifier: ^8.23.1
-        version: 8.23.1
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
