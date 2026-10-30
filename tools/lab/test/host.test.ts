@@ -29,6 +29,16 @@ describe('running commands', () => {
     expect({ acted, printed }).toEqual({ acted: ['cue'], printed: 'done\n' })
   })
 
+  it('stops the command when acting on the cue fails, instead of waiting for it to end', async () => {
+    const startedAt = Date.now()
+    const failing = runWithCue('node', ['-e', 'console.error("ready"); setTimeout(() => undefined, 20_000)'], 'ready', () =>
+      Promise.reject(new Error('pause failed')),
+    )
+
+    await expect(failing).rejects.toThrow('pause failed')
+    expect(Date.now() - startedAt).toBeLessThan(10_000)
+  })
+
   it('fails when the command ends before it prints the cue', async () => {
     await expect(runWithCue('node', ['-e', 'console.error("other")'], 'ready', () => Promise.resolve())).rejects.toThrow('ended before it printed ready')
   })

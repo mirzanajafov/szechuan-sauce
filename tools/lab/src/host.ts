@@ -50,7 +50,11 @@ export async function runWithCue(program: string, args: readonly string[], cue: 
       throw new Error(`${program} ended before it printed ${cue}: ${stderr}`)
     }),
   ])
-  await allSucceeded([onCue(), exit])
+  const acted = onCue().catch((error: unknown) => {
+    child.kill()
+    throw error
+  })
+  await allSucceeded([acted, exit])
   return stdout
 }
 

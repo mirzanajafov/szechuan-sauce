@@ -7,9 +7,8 @@ export async function holdingLab<T>(work: () => Promise<T>): Promise<T> {
   await new Promise<void>((resolve, reject) => {
     lock.once('error', (error) => {
       const taken = 'code' in error && error.code === 'EADDRINUSE'
-      reject(
-        taken ? new Error(`127.0.0.1:${String(lockPort)} is taken, so another lab command is running and starting now would remove its containers`) : error,
-      )
+      const reason = taken ? 'another lab command is running, and starting now would remove its containers' : 'the lab lock could not be held'
+      reject(new Error(`127.0.0.1:${String(lockPort)}: ${reason}`, { cause: error }))
     })
     lock.listen(lockPort, '127.0.0.1', resolve)
   })

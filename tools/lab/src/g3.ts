@@ -28,7 +28,7 @@ const durationMs = 20_000
 const database = 'g3'
 const probe = (path: string) => ['node', 'src/rate.ts', apiOrigin(1), path, String(rate), String(warmUpMs), String(durationMs)]
 
-async function createDrop(url: string): Promise<number> {
+async function createDrop(url: string): Promise<string> {
   const { rows } = await withClient(url, (db) =>
     db.query<{ id: string }>(
       "INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds) VALUES ('g3', 1, 'update', false, now(), now(), now() + interval '1 day', 10) RETURNING id",
@@ -36,7 +36,7 @@ async function createDrop(url: string): Promise<number> {
   )
   const created = rows[0]
   if (!created) throw new Error('inserting the drop returned no id')
-  return Number(created.id)
+  return created.id
 }
 
 async function stalledRun(): Promise<RateRun> {
@@ -87,7 +87,7 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
   }
 }
 
-const result = await holdingLab(async () => {
+const outcome = await holdingLab(async () => {
   const commit = await committedCode()
   requireLayout(await dockerInfo(laptop))
   await removeSystem(laptop)
@@ -98,7 +98,7 @@ const result = await holdingLab(async () => {
     const admin = await adminUrl(laptop)
     await ensureMigratedDatabase(admin, database)
     await startApis(laptop, 1, database, cpusets.system)
-    const path = `/drops/${String(await createDrop(databaseUrl(admin, database)))}`
+    const path = `/drops/${await createDrop(databaseUrl(admin, database))}`
     const k6 = parseK6Run(
       await client(
         laptop,
@@ -112,5 +112,5 @@ const result = await holdingLab(async () => {
     return report(commit, path, k6, ours, await stalledRun())
   }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
 })
-process.exitCode = result.passes ? 0 : 1
-console.log(JSON.stringify(result, null, 2))
+process.exitCode = outcome.passes ? 0 : 1
+console.log(JSON.stringify(outcome, null, 2))
