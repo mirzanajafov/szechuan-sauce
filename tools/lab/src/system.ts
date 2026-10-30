@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import type { DockerInfo } from './environment.ts'
-import type { Host } from './host.ts'
+import { type Host, laptop } from './host.ts'
 
 export const label = 'szechuan-lab'
 export const images = {
@@ -38,8 +38,8 @@ export function requireLayout(docker: DockerInfo): void {
   if (docker.cpus !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(docker.cpus)}`)
 }
 
-export async function adminUrl(host: Host): Promise<string> {
-  const published = (await host.docker(['port', containers.postgres, '5432/tcp'])).trim().split('\n')[0] ?? ''
+export async function adminUrl(): Promise<string> {
+  const published = (await laptop.docker(['port', containers.postgres, '5432/tcp'])).trim().split('\n')[0] ?? ''
   if (!/^127\.0\.0\.1:\d+$/.test(published)) throw new Error(`Postgres is published at "${published}", not on the loopback address`)
   return `postgresql://${login}@${published}/postgres`
 }
@@ -65,7 +65,11 @@ export async function createNetwork(host: Host): Promise<void> {
   await host.docker(['network', 'create', '--label', label, network])
 }
 
-export async function startPostgres(host: Host, { cpus, published = false }: { cpus?: string | undefined; published?: boolean } = {}): Promise<void> {
+interface Placement {
+  cpus?: string | undefined
+}
+
+export async function startPostgres(host: Host, { cpus, published = false }: Placement & { published?: boolean }): Promise<void> {
   const settings = Object.entries(postgresSettings).flatMap(([name, value]) => ['-c', `${name}=${value}`])
   await host.docker(['volume', 'create', '--label', label, volume])
   await host.docker([
@@ -86,12 +90,12 @@ export async function startPostgres(host: Host, { cpus, published = false }: { c
   await until('Postgres', () => host.docker(['exec', containers.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', postgresUser, '-d', defaultDatabase]))
 }
 
-export async function startRedis(host: Host, cpus?: string): Promise<void> {
+export async function startRedis(host: Host, { cpus }: Placement): Promise<void> {
   await host.docker([...detached(containers.redis, '256m', cpus), images.redis, 'redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec'])
   await until('Redis', () => host.docker(['exec', containers.redis, 'redis-cli', 'ping']))
 }
 
-export async function startApis(host: Host, count: number, database: string, cpus?: string): Promise<void> {
+export async function startApis(host: Host, count: number, { database, cpus }: Placement & { database: string }): Promise<void> {
   const health = `fetch('http://127.0.0.1:${String(apiPort)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   for (let index = 1; index <= count; index += 1)
     await host.docker([

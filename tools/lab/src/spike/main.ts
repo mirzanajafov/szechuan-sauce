@@ -90,8 +90,8 @@ function writeSummary(name: string, summary: unknown): void {
 async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
   await createNetwork(host)
   await startPostgres(host, { cpus })
-  await startRedis(host, cpus)
-  await startApis(host, apiInstances, defaultDatabase, cpus)
+  await startRedis(host, { cpus })
+  await startApis(host, apiInstances, { database: defaultDatabase, cpus })
   await createReferenceTable(host)
 }
 
