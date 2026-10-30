@@ -29,13 +29,11 @@ export interface DropPlan {
   approach: Approach
   burst: number
   stock: number
-  poolSize: number
 }
 
 export interface CapacityPlan {
   approach: Approach
   rate: number
-  poolSize: number
 }
 
 export interface Run {
@@ -134,7 +132,7 @@ async function generate(host: Host, { script, size }: Generator, dropId: number)
   return { records: shardsDone.flatMap((shard) => shard.records), failures: shardsDone.flatMap((shard) => shard.failure) }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings & { poolSize: number }, generator: Generator): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: Generator): Promise<Run> {
   const template = await labTemplate(lab.admin)
   await clearRuns(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -142,10 +140,10 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const url = databaseUrl(lab.admin, database)
   await withClient(url, (db) => db.query('CHECKPOINT'))
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, setup, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, setup, generator, ...measured })
   }
   return cleaningUp(async () => {
-    await startApis(host, apiInstances, database, cpusets.system, setup.poolSize)
+    await startApis(host, apiInstances, database, cpusets.system)
     await startWorkers(host, workers, database, cpusets.system)
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
@@ -181,7 +179,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
 
 export async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   requireHumans(plan)
-  const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120, poolSize: plan.poolSize }
+  const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
   const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
@@ -193,7 +191,6 @@ export async function capacityCell(host: Host, lab: Lab, experiment: string, pla
     stock: Math.ceil((1.2 * plan.rate * capacityMs) / 1000),
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
-    poolSize: plan.poolSize,
   }
   const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate })
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }

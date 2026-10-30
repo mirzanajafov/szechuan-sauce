@@ -91,6 +91,17 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
   })
 
+  it('does not take a late answer of not started as the system hearing from its buyer', () => {
+    const notStarted = { status: 409, answer: { outcome: 'not_started', startsAt: '2026-10-30T12:00:00.000Z' } }
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),
+      soldOut(2, true, { scheduledAt: -20, sentAt: -20, leftQueueAt: -10, delivery: 'timed_out', status: null, answer: null, late: notStarted }),
+      soldOut(2, true, { scheduledAt: 1000, sentAt: 1000, leftQueueAt: 1000 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
   it('does not count a purchase that no instance accepted as the system hearing from its buyer', () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 900 }),

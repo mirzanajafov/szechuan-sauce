@@ -12,8 +12,7 @@ const asDrop = kind === 'drop' && rest.length === 0
 const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
-const poolSize = 20
-const plan: DropPlan | CapacityPlan = asDrop ? { approach, burst: size, stock: positive(stockArg, usage), poolSize } : { approach, rate: size, poolSize }
+const plan: DropPlan | CapacityPlan = asDrop ? { approach, burst: size, stock: positive(stockArg, usage) } : { approach, rate: size }
 
 requireHumans(plan)
 

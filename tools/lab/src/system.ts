@@ -107,9 +107,8 @@ async function startApps(host: Host, app: keyof typeof apps, count: number, envi
   await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
 }
 
-export function startApis(host: Host, count: number, database: string, cpus?: string, poolSize?: number): Promise<void> {
-  const pool = poolSize === undefined ? {} : { DATABASE_POOL_SIZE: String(poolSize) }
-  return startApps(host, 'api', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), SESSION_KEYS: sessionKey, ...pool }, cpus)
+export function startApis(host: Host, count: number, database: string, cpus?: string): Promise<void> {
+  return startApps(host, 'api', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), SESSION_KEYS: sessionKey }, cpus)
 }
 
 export function startWorkers(host: Host, count: number, database: string, cpus?: string): Promise<void> {

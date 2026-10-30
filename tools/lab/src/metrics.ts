@@ -53,8 +53,12 @@ function answerOf(record: RequestRecord) {
   return record.delivery === 'answered' ? purchaseAnswer(record.answer) : undefined
 }
 
+function heardAnswerOf(record: RequestRecord) {
+  return answerOf(record) ?? (record.late ? purchaseAnswer(record.late.answer) : undefined)
+}
+
 function gotHold(record: RequestRecord): boolean {
-  return isHold(answerOf(record)) || isHold(record.late ? purchaseAnswer(record.late.answer) : undefined)
+  return isHold(heardAnswerOf(record))
 }
 
 function toldNo(record: RequestRecord): boolean {
@@ -99,8 +103,8 @@ function fairness(contenders: readonly Contender[]): Fairness {
 }
 
 function heardAfterTheStart(record: RequestRecord): boolean {
-  const answered = record.delivery === 'answered' || record.late !== null
-  return answered && answerOf(record)?.outcome !== 'not_started'
+  const answer = heardAnswerOf(record)
+  return answer !== undefined && answer.outcome !== 'not_started'
 }
 
 function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] {
