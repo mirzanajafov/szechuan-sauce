@@ -4,7 +4,7 @@ import { committedCode, dockerInfo } from './environment.ts'
 import { laptop, runWithCue } from './host.ts'
 import { buildFromCommit, removeImages } from './images.ts'
 import { constantRateScript, type K6Run, parseK6Run } from './k6.ts'
-import { holdingLab } from './lock.ts'
+import { holding } from './lock.ts'
 import { parseRateRun, type RateRun } from './rate-run.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
@@ -85,7 +85,7 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
   }
 }
 
-const result = await holdingLab(async () => {
+const result = await holding(async () => {
   const commit = await committedCode()
   requireLayout(await dockerInfo(laptop))
   await removeSystem(laptop)
