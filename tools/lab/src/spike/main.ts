@@ -1,18 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import {
-  busiestWindowsProcesses,
-  committedCode,
-  dockerInfo,
-  imageIds,
-  type LaptopEnvironment,
-  type WindowsEnvironment,
-  windowsEnvironment,
-} from '../environment.ts'
+import { committedCode, dockerInfo, imageIds, type LaptopEnvironment, type WindowsEnvironment, windowsEnvironment, windowsProcesses } from '../environment.ts'
 import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
 import { holdingLab } from '../lock.ts'
 import { progress, writeRaw, writeSummary } from '../output.ts'
-import { powerNoise } from '../quiet.ts'
+import { busyProcesses, powerNoise } from '../quiet.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
@@ -45,6 +37,7 @@ import {
   measureFloors,
   type ReferenceCell,
   referenceCell,
+  referenceRate,
 } from '../measures.ts'
 import { laptopSummary, type Placement, type Repetition, serverSummary } from './report.ts'
 
@@ -118,9 +111,9 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     await startSystem(laptop, apiInstances, cpusets.system)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
-    const busiestAtIdle = await busiestWindowsProcesses()
+    const busiestAtIdle = busyProcesses(await windowsProcesses())
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
-    const rate = Math.round(calibration / 2)
+    const rate = referenceRate(calibration)
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)
     sampledSince(idleBefore.startedAt)
     const repetitions: Repetition[] = []
@@ -173,7 +166,7 @@ async function onServer(server: string): Promise<void> {
     const measuredFloors = await measureFloors(host)
     snapshots.push(await serverSnapshot(server, ours))
     const calibration = await closedLoopThroughput(host)
-    const rate = Math.round(calibration / 2)
+    const rate = referenceRate(calibration)
     const cells: ReferenceCell[] = []
     const record = { environment, settings, floors: measuredFloors, calibration, rate, cells, snapshots }
     for (let index = 0; index < serverRepetitions; index += 1) {

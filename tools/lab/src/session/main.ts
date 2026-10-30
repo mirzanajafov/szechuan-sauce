@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { busiestWindowsProcesses, dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
+import { dockerInfo, imageIds, windowsEnvironment, windowsProcesses } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
-import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell } from '../measures.ts'
+import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell, referenceRate } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, quietLimits, turboNoise } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
@@ -62,11 +62,11 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     await sleep(settleMs)
     const pressure = vmSamples(vm.samples).at(-1)
     if (!pressure) throw new Error('the VM sampler had no reading by the time the lab settled')
-    const before = [...(await setupNoise()), ...processNoise(await busiestWindowsProcesses()), ...pressureNoise(pressure)]
+    const before = [...(await setupNoise()), ...processNoise(await windowsProcesses()), ...pressureNoise(pressure)]
     requireQuiet("the laptop isn't quiet", before)
     const floors = await measureFloors(laptop, cpusets.clients)
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
-    const reference = await referenceCell(laptop, Math.round(calibration / 2), cpusets.clients)
+    const reference = await referenceCell(laptop, referenceRate(calibration), cpusets.clients)
     const quiet = quietIn({ startedAt: floors.fsync.startedAt, endedAt: reference.endedAt })
     const noise = noiseDuring(quiet)
     requireQuiet("the floors weren't measured quietly", noise)

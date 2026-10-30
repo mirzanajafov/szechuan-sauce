@@ -70,9 +70,13 @@ export function turboNoise({
     : [`the maximum processor state is ${String(maxProcessorState)}% and ${String(maxProcessorStateClass1)}% for class 1, so turbo is limited`]
 }
 
-export function processNoise(busy: readonly BusyProcess[]): string[] {
-  return busy
-    .filter((process) => process.percentOfMachine > quietLimits.busyProcessPercent && !expectedProcesses.test(process.name))
+export function busyProcesses(processes: readonly BusyProcess[]): BusyProcess[] {
+  return processes.filter((process) => process.percentOfMachine > quietLimits.busyProcessPercent)
+}
+
+export function processNoise(processes: readonly BusyProcess[]): string[] {
+  return busyProcesses(processes)
+    .filter((process) => !expectedProcesses.test(process.name))
     .map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`)
 }
 

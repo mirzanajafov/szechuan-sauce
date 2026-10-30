@@ -83,7 +83,7 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
   }
 }
 
-export async function busiestWindowsProcesses(): Promise<BusyProcess[]> {
+export async function windowsProcesses(): Promise<BusyProcess[]> {
   const processors = String(availableParallelism())
   const script = `ConvertTo-Json -Compress -InputObject @((Get-Counter '\\Process(*)\\% Processor Time' -SampleInterval 10 -MaxSamples 1).CounterSamples | Where-Object { $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue -gt 0 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`
   const output = (await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim()

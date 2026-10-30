@@ -16,8 +16,11 @@ export function withLab<T>(work: (lab: Lab) => Promise<T>): Promise<T> {
     requireLayout(await dockerInfo(laptop))
     await removeSystem(laptop)
     return cleaningUp(async () => {
-      await pull(laptop, await missingImages(laptop, publicImages))
-      await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
+      await allSucceeded([
+        missingImages(laptop, publicImages).then((missing) => pull(laptop, missing)),
+        buildFromCommit('api', commit),
+        buildFromCommit('loadgen', commit),
+      ])
       await createNetwork(laptop)
       await startPostgres(laptop, cpusets.system)
       return work({ commit, admin: await adminUrl(laptop) })

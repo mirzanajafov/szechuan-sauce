@@ -138,6 +138,10 @@ export async function closedLoopThroughput(host: Host, cpus?: string): Promise<n
   return parseThroughput(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds)], false))
 }
 
+export function referenceRate(closedLoop: number): number {
+  return Math.round(closedLoop / 2)
+}
+
 export function referenceCell(host: Host, rate: number, cpus?: string): Promise<ReferenceCell> {
   return timed(async () => {
     const throughput = await closedLoopThroughput(host, cpus)

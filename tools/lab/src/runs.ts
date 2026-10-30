@@ -197,13 +197,13 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   }, [() => removeApps(host), () => clearRuns(lab.admin)])
 }
 
-export async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
   const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
-export async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
+async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
   const setup = {
     approach: plan.approach,
     stock: Math.ceil((1.2 * plan.rate * capacityMs) / 1000),
