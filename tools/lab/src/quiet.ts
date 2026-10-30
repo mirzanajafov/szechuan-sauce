@@ -1,4 +1,4 @@
-import { busiestWindowsProcesses, type WindowsEnvironment, windowsEnvironment } from './environment.ts'
+import { type BusyProcess, busiestWindowsProcesses, type WindowsEnvironment, windowsEnvironment } from './environment.ts'
 import type { Host } from './host.ts'
 import type { VmSample, WindowsSample } from './samplers.ts'
 import { mean } from './statistics.ts'
@@ -63,25 +63,34 @@ export function powerNoise({ pluggedIn, powerMode }: Pick<WindowsEnvironment, 'p
   return [...(pluggedIn ? [] : ['the laptop is on battery']), ...(powerMode === 'best performance' ? [] : [`the power mode is ${powerMode}`])]
 }
 
-export async function setupNoise(host: Host): Promise<string[]> {
-  const environment = await windowsEnvironment()
-  const { maxProcessorState, maxProcessorStateClass1 } = environment
-  const foreign = await foreignContainers(host)
+export function turboNoise({
+  maxProcessorState,
+  maxProcessorStateClass1,
+}: Pick<WindowsEnvironment, 'maxProcessorState' | 'maxProcessorStateClass1'>): string[] {
+  return maxProcessorState === 100 && maxProcessorStateClass1 === 100
+    ? []
+    : [`the maximum processor state is ${String(maxProcessorState)}% and ${String(maxProcessorStateClass1)}% for class 1, so turbo is limited`]
+}
+
+export function processNoise(busy: readonly BusyProcess[]): string[] {
+  return busy
+    .filter((process) => !expectedProcesses.test(process.name))
+    .map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`)
+}
+
+export function pressureNoise({ cpuSome, ioSome }: Pick<VmSample, 'cpuSome' | 'ioSome'>): string[] {
   return [
-    ...powerNoise(environment),
-    ...(maxProcessorState === 100 && maxProcessorStateClass1 === 100
-      ? []
-      : [`the maximum processor state is ${String(maxProcessorState)}% and ${String(maxProcessorStateClass1)}% for class 1, so turbo is limited`]),
-    ...foreign.map((name) => `container ${name} is running`),
+    ...(cpuSome < quietLimits.pressurePercent ? [] : [`cpu some avg10 is ${String(cpuSome)}%`]),
+    ...(ioSome < quietLimits.pressurePercent ? [] : [`io some avg10 is ${String(ioSome)}%`]),
   ]
 }
 
-export async function noiseBefore(host: Host, pressure: Pick<VmSample, 'cpuSome' | 'ioSome'>): Promise<string[]> {
-  const busy = (await busiestWindowsProcesses(quietLimits.busyProcessPercent)).filter((process) => !expectedProcesses.test(process.name))
-  return [
-    ...(await setupNoise(host)),
-    ...busy.map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`),
-    ...(pressure.cpuSome < quietLimits.pressurePercent ? [] : [`cpu some avg10 is ${String(pressure.cpuSome)}%`]),
-    ...(pressure.ioSome < quietLimits.pressurePercent ? [] : [`io some avg10 is ${String(pressure.ioSome)}%`]),
-  ]
+export async function setupNoise(host: Host): Promise<string[]> {
+  const environment = await windowsEnvironment()
+  const foreign = await foreignContainers(host)
+  return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((name) => `container ${name} is running`)]
+}
+
+export async function busyNoise(): Promise<string[]> {
+  return processNoise(await busiestWindowsProcesses(quietLimits.busyProcessPercent))
 }

@@ -4,7 +4,7 @@ import { type Approach, checkRun, createChangeSlot, type Verdict } from '@szechu
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
-import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity } from './metrics.ts'
+import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
@@ -216,7 +216,9 @@ export async function capacityCell(host: Host, lab: Lab, experiment: string, pla
 
 export type Plan = DropPlan | CapacityPlan
 
-export type Outcome = { kind: 'drop'; run: Run; metrics: DropMetrics } | { kind: 'capacity'; run: Run; metrics: CapacityMetrics }
+export type Measured = { kind: 'drop'; metrics: DropMetrics } | { kind: 'capacity'; metrics: CapacityMetrics }
+
+export type Outcome = Measured & { run: Run }
 
 export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Plan): Promise<Outcome> {
   return plan.kind === 'drop'
@@ -228,10 +230,12 @@ export function asExpected(approach: LabApproach, { violations }: Verdict): bool
   return approach === 'naive' ? violations.length > 0 : violations.length === 0
 }
 
-export function reportedVerdict({ violations, ...verdict }: Verdict) {
+export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }
+
+export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVerdict {
   return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
 }
 
-export function problems({ run, metrics }: Outcome): string[] {
+export function problems(run: Pick<Run, 'stopped'>, metrics: Signals): string[] {
   return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`)]
 }

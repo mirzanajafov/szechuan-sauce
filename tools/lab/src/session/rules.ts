@@ -1,14 +1,28 @@
 import { fields } from '@szechuan/loadgen'
-import type { Outcome } from './runs.ts'
+import type { QuietStats } from '../quiet.ts'
+import type { Measured, ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
 
 const anchorLimit = 0.1
 
-export function anchorNumbers(outcome: Outcome): AnchorNumbers {
-  return outcome.kind === 'drop'
-    ? { timeToSellOutMs: outcome.metrics.timeToSellOutMs, winnersPurchaseP50Ms: outcome.metrics.purchase.winners.p50 }
-    : { achieved: outcome.metrics.achieved }
+export function anchorNumbers(measured: Measured): AnchorNumbers {
+  return measured.kind === 'drop'
+    ? { timeToSellOutMs: measured.metrics.timeToSellOutMs, winnersPurchaseP50Ms: measured.metrics.purchase.winners.p50 }
+    : { achieved: measured.metrics.achieved }
+}
+
+export interface Attempt {
+  database: string
+  problems: string[]
+  asExpected: boolean
+  verdict: ReportedVerdict
+  quiet: QuietStats
+}
+
+export function tryAgain(attempts: readonly Attempt[], retries: number): boolean {
+  const last = attempts.at(-1)
+  return last !== undefined && last.problems.length > 0 && last.asExpected && attempts.length <= retries
 }
 
 export interface PastSession {

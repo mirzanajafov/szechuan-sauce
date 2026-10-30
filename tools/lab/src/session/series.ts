@@ -1,4 +1,4 @@
-import { approaches, dropPlan, type Plan } from './runs.ts'
+import { approaches, dropPlan, type Plan } from '../runs.ts'
 
 export interface Series {
   anchor: Plan

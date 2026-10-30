@@ -1,9 +1,32 @@
 import { describe, expect, it } from 'vitest'
-import { anchorDrift, type AnchorNumbers, pastSession, referenceAnchor, rotated } from '../src/anchor.ts'
+import { anchorDrift, type AnchorNumbers, type Attempt, pastSession, referenceAnchor, rotated, tryAgain } from '../src/session/rules.ts'
+import { aQuietRun } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({ session, stood, anchor: { timeToSellOutMs } })
 const aSummary = (session: unknown, runAgain: unknown, numbers: unknown) => ({ session, runAgain, anchor: { numbers } })
 const now: AnchorNumbers = { timeToSellOutMs: 1000 }
+
+function anAttempt(problems: string[], asExpected = true): Attempt {
+  return {
+    database: 'szechuan_run_1',
+    problems,
+    asExpected,
+    verdict: {
+      violations: asExpected ? 0 : 1,
+      firstViolations: [],
+      maxOversell: 0,
+      oversellAtEnd: 0,
+      unsold: 0,
+      stuck: 0,
+      longestOverdueMs: 0,
+      soldOutAt: null,
+      unknownOutcomes: 0,
+      longestSlotOutMs: null,
+    },
+    quiet: aQuietRun(),
+  }
+}
+const noisy = ['Windows outside the VM averaged 13.0% of the machine']
 
 describe('the anchor', () => {
   it('lets a session stand while each deciding number is within 10% of the first session', () => {
@@ -44,6 +67,21 @@ describe('a past session read back from its summary', () => {
     expect(() => pastSession(aSummary(2, undefined, now))).toThrow()
     expect(() => pastSession(aSummary(2, false, { timeToSellOutMs: '900' }))).toThrow()
     expect(() => pastSession({ session: 2, runAgain: false })).toThrow()
+  })
+})
+
+describe('the attempts at a run', () => {
+  it('stop at the first clean attempt', () => {
+    expect(tryAgain([anAttempt(noisy), anAttempt([])], 3)).toBe(false)
+  })
+
+  it('try a noisy run again until the retries are spent', () => {
+    expect(tryAgain([anAttempt(noisy)], 3)).toBe(true)
+    expect(tryAgain([anAttempt(noisy), anAttempt(noisy), anAttempt(noisy), anAttempt(noisy)], 3)).toBe(false)
+  })
+
+  it("stop at a verdict that isn't its approach's, even when the run was noisy, so a retry can't hide a broken approach", () => {
+    expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
   })
 })
 

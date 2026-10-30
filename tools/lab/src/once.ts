@@ -15,7 +15,7 @@ const plan = asDrop ? dropPlan(approach, size, positive(stockArg, usage)) : capa
 
 function report(lab: Lab, outcome: Outcome): void {
   const { run, metrics } = outcome
-  const invalid = problems(outcome)
+  const invalid = problems(run, metrics)
   console.log(
     JSON.stringify(
       {
