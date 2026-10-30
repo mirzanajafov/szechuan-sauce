@@ -1,6 +1,5 @@
 import type { TestProject } from 'vitest/node'
-import { ensureMigratedDatabase, migrationsHash } from '@szechuan/db'
-import { adminUrl } from './database.ts'
+import { ensureMigratedDatabase, migrationsHash, testAdminUrl } from '@szechuan/db'
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -10,6 +9,6 @@ declare module 'vitest' {
 
 export default async function setup(project: TestProject): Promise<void> {
   const template = `szechuan_template_${migrationsHash()}`
-  await ensureMigratedDatabase(adminUrl, template)
+  await ensureMigratedDatabase(testAdminUrl, template)
   project.provide('templateDatabase', template)
 }

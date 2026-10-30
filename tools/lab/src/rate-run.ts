@@ -1,4 +1,5 @@
-import { field, numberIn } from './json.ts'
+import { fields } from '@szechuan/loadgen'
+import { numberIn } from './json.ts'
 
 export interface RateSummary {
   medianMs: number
@@ -24,7 +25,7 @@ export function parseRateSummary(output: string): RateSummary {
 
 export function parseRateRun(output: string): RateRun {
   const parsed: unknown = JSON.parse(output)
-  const records = field(parsed, 'records')
+  const records = fields(parsed)?.records
   if (!Array.isArray(records)) throw new Error('the generator printed no records')
   return {
     ...summaryOf(parsed),

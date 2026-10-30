@@ -1,5 +1,6 @@
 export { isHold, payAnswer, purchaseAnswer } from './answers.ts'
 export { positive } from './arguments.ts'
+export { fields } from './json.ts'
 export { now } from './clock.ts'
 export { bots, humans, type LabBuyer, labBuyer, labTokens } from './lab-buyers.ts'
 export { type Answered, type Delivery, type Exchange, ProxyLayer } from './proxy.ts'

@@ -1,8 +1,6 @@
 import pg from 'pg'
 import { inject } from 'vitest'
-import { createDatabase, databaseUrl, dropDatabase, localAdminUrl, uniqueDatabaseName } from '@szechuan/db'
-
-export const adminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? localAdminUrl
+import { createDatabase, databaseUrl, dropDatabase, testAdminUrl, uniqueDatabaseName } from '@szechuan/db'
 
 export interface TestDatabase {
   url: string
@@ -12,15 +10,15 @@ export interface TestDatabase {
 
 export async function createTestDatabase(): Promise<TestDatabase> {
   const name = uniqueDatabaseName('szechuan_test')
-  await createDatabase(adminUrl, name, inject('templateDatabase'))
-  const url = databaseUrl(adminUrl, name)
+  await createDatabase(testAdminUrl, name, inject('templateDatabase'))
+  const url = databaseUrl(testAdminUrl, name)
   const pool = new pg.Pool({ connectionString: url, max: 4 })
   return {
     url,
     pool,
     async drop() {
       await pool.end()
-      await dropDatabase(adminUrl, name)
+      await dropDatabase(testAdminUrl, name)
     },
   }
 }
