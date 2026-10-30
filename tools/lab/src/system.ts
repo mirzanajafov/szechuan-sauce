@@ -52,7 +52,7 @@ async function until(what: string, ready: () => Promise<unknown>): Promise<void>
       await ready()
       return
     } catch (error) {
-      if (Date.now() > deadline) throw new Error(`gave up waiting for ${what} after a minute`, { cause: error })
+      if (Date.now() > deadline) throw new Error(`${what} did not become ready in a minute`, { cause: error })
     }
     await sleep(250)
   }
@@ -109,10 +109,17 @@ export async function startApis(host: Host, count: number, database: string, cpu
 
 export async function removeSystem(host: Host): Promise<void> {
   const listed = async (kind: string[]) => (await host.docker([...kind, '-q', '--filter', `label=${label}`])).split('\n').filter(Boolean)
-  await until('the lab containers to be removed', async () => {
+  for (let attempt = 1; ; attempt += 1) {
     const left = await listed(['ps', '-a'])
-    if (left.length > 0) await host.docker(['rm', '-f', ...left])
-  })
+    if (left.length === 0) break
+    try {
+      await host.docker(['rm', '-f', ...left])
+      break
+    } catch (error) {
+      if (attempt === 2) throw error
+      await sleep(1000)
+    }
+  }
   for (const id of await listed(['network', 'ls'])) await host.docker(['network', 'rm', id])
   for (const id of await listed(['volume', 'ls'])) await host.docker(['volume', 'rm', id])
 }
