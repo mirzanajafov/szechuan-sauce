@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
-import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell, referenceRate } from '../measures.ts'
+import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { noiseDuring, quietLimits } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
@@ -33,14 +33,13 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const before = await watch.noiseBefore(laptop)
     refuseNoise("the laptop isn't quiet", before, rehearsal)
     const floors = await measureFloors(laptop, cpusets.clients)
-    const calibration = await closedLoopThroughput(laptop, cpusets.clients)
-    const reference = await referenceCell(laptop, referenceRate(calibration), cpusets.clients)
+    const reference = await calibratedReferenceCell(laptop, cpusets.clients)
     const quiet = watch.quietIn({ startedAt: floors.fsync.startedAt, endedAt: reference.endedAt })
     const noise = noiseDuring(quiet)
     refuseNoise("the floors weren't measured quietly", noise, rehearsal)
     await removeApps(laptop)
     await laptop.docker(['rm', '-f', containers.redis])
-    return { before, floors, reference: { calibration, ...reference }, floorsQuiet: { stats: quiet, noise } }
+    return { before, floors, reference, floorsQuiet: { stats: quiet, noise } }
   }
 
   const attempt = async (plan: Plan) => {

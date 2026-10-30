@@ -143,6 +143,11 @@ export function referenceRate(closedLoop: number): number {
   return Math.round(closedLoop / 2)
 }
 
+export async function calibratedReferenceCell(host: Host, cpus?: string): Promise<ReferenceCell & { calibration: number }> {
+  const calibration = await closedLoopThroughput(host, cpus)
+  return { calibration, ...(await referenceCell(host, referenceRate(calibration), cpus)) }
+}
+
 export function referenceCell(host: Host, rate: number, cpus?: string): Promise<ReferenceCell> {
   return timed(async () => {
     const throughput = await closedLoopThroughput(host, cpus)

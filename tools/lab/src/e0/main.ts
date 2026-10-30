@@ -1,9 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { connectionsPerInstance, connectionsPerShard } from '@szechuan/loadgen'
+import { connectionsPerInstance, connectionsPerShard, fields } from '@szechuan/loadgen'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { withLab } from '../lab.ts'
-import { closedLoopThroughput, createReferenceTable, generatorStep, referenceCell, referenceRate } from '../measures.ts'
+import { calibratedReferenceCell, createReferenceTable, generatorStep } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { noiseDuring, quietLimits } from '../quiet.ts'
 import { cleaningUp } from '../settle.ts'
@@ -21,7 +21,14 @@ if (flag !== undefined && !rehearsal) throw new Error(usage)
 
 const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024, queueWaitLimitMs: 1 }
 
+function e0Number(summary: unknown): number {
+  const number = fields(summary)?.number
+  if (typeof number !== 'number') throw new Error('an E0 summary lacks its number')
+  return number
+}
+
 refuseNoise("the laptop isn't set up for E0", await setupNoise(laptop), rehearsal)
+const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map(e0Number)) + 1
 
 const passes = await withLab(async (lab) => {
   const watch = watchQuiet()
@@ -62,10 +69,7 @@ const passes = await withLab(async (lab) => {
       await laptop.docker(['stop', containers.postgres])
       await laptop.docker(['rm', containers.postgres])
       await startPostgres(laptop, cpusets.system, { ...postgresSettings, wal_level: walLevel })
-      const measured = await timed(async () => {
-        const calibration = await closedLoopThroughput(laptop, cpusets.clients)
-        return { walLevel, calibration, ...(await referenceCell(laptop, referenceRate(calibration), cpusets.clients)) }
-      })
+      const measured = await timed(async () => ({ walLevel, ...(await calibratedReferenceCell(laptop, cpusets.clients)) }))
       return judged(measured, clock)
     }
     const firstReplica = await atWalLevel('replica')
@@ -84,6 +88,7 @@ const passes = await withLab(async (lab) => {
     const quietSteps = [generator, pools, ...walRuns].every(({ noise }) => noise.length === 0)
     const plantedPasses = Object.values(planted).every((window) => window.passes)
     const summary = {
+      number,
       commit: lab.commit,
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits, pool },
@@ -94,8 +99,8 @@ const passes = await withLab(async (lab) => {
       walLevels: { runs: walRuns, replica: atLevel('replica'), logical: atLevel('logical') },
       passes: plantedPasses && generator.passes && poolPasses && quietSteps,
     }
-    if (rehearsal) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)
-    else writeSummary('e0', `e0-${String(readSummaries('e0', 'e0-').length + 1)}`, summary)
+    if (number === null) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)
+    else writeSummary('e0', `e0-${String(number)}`, summary)
     return summary.passes
   }, [
     () => watch.stop(),

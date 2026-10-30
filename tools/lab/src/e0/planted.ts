@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { availableParallelism } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type BusyProcess, windowsProcesses } from '../environment.ts'
 import { laptop } from '../host.ts'
@@ -12,10 +13,11 @@ const windowMs = 30_000
 const burner = `${label}-burner`
 const vmCores = 2
 const windowsLoops = 3
+const loopLifetimeMs = leadMs + windowMs + 15_000
 
 const nothing = () => Promise.resolve()
 
-function judged(watch: QuietWatch, stop: () => Promise<void>, during: () => Promise<BusyProcess[]> = () => Promise.resolve([])) {
+function watchedWindow(watch: QuietWatch, stop: () => Promise<void>, during: () => Promise<BusyProcess[]> = () => Promise.resolve([])) {
   return cleaningUp(async () => {
     await sleep(leadMs)
     const startedAt = Date.now()
@@ -33,7 +35,8 @@ async function burnInVm(script: string): Promise<() => Promise<void>> {
 }
 
 function burnOnWindows(): () => Promise<void> {
-  const loops = Array.from({ length: windowsLoops }, () => spawn(process.execPath, ['-e', 'for (;;) {}'], { stdio: 'ignore' }))
+  const loop = `const end = Date.now() + ${String(loopLifetimeMs)}; while (Date.now() < end) {}`
+  const loops = Array.from({ length: windowsLoops }, () => spawn(process.execPath, ['-e', loop], { stdio: 'ignore' }))
   return () => {
     for (const loop of loops) loop.kill()
     return Promise.resolve()
@@ -41,11 +44,12 @@ function burnOnWindows(): () => Promise<void> {
 }
 
 export async function plantedInterference(watch: QuietWatch) {
-  const idle = await judged(watch, nothing)
-  const vmCpu = await judged(watch, await burnInVm(`for i in $(seq ${String(vmCores)}); do (while :; do :; done) & done; wait`))
-  const vmIo = await judged(watch, await burnInVm('while :; do dd if=/dev/zero of=/tmp/plant bs=1M count=64 conv=fsync 2>/dev/null; done'))
-  const windowsCpu = await judged(watch, burnOnWindows(), async () => busyProcesses(await windowsProcesses()))
-  const loopsNamed = windowsCpu.busy.filter((process) => /^node(#\d+)?$/.test(process.name)).length
+  const idle = await watchedWindow(watch, nothing)
+  const vmCpu = await watchedWindow(watch, await burnInVm(`for i in $(seq ${String(vmCores)}); do (while :; do :; done) & done; wait`))
+  const vmIo = await watchedWindow(watch, await burnInVm('while :; do dd if=/dev/zero of=/tmp/plant bs=1M count=64 conv=fsync 2>/dev/null; done'))
+  const windowsCpu = await watchedWindow(watch, burnOnWindows(), async () => busyProcesses(await windowsProcesses()))
+  const halfCore = 100 / availableParallelism() / 2
+  const loopsNamed = windowsCpu.busy.filter((process) => /^node(#\d+)?$/.test(process.name) && process.percentOfMachine >= halfCore).length
   return {
     idle: { stats: idle.stats, noise: idle.noise, passes: idle.noise.length === 0 },
     vmCpu: { cores: vmCores, stats: vmCpu.stats, noise: vmCpu.noise, passes: vmCpu.broken.includes('othersMean') },
