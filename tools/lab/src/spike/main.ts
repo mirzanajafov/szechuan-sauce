@@ -18,15 +18,15 @@ import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
   apiOrigins,
   clientVcpus,
-  containers,
   cpusets,
   createNetwork,
   defaultDatabase,
   images,
   label,
-  labCgroup,
+  labVmSampler,
   pinPostgres,
   postgresSettings,
+  publicImages,
   removeSystem,
   requireLayout,
   startApis,
@@ -58,7 +58,6 @@ const laptopRepetitions = 10
 const serverRepetitions = 3
 const idleMs = 60_000
 const sampleSeconds = 5
-const publicImages = [images.postgres, images.redis, images.k6]
 
 async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
   await createNetwork(host)
@@ -107,7 +106,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     sampleSeconds,
   }
   const windows = startWindowsSampler(sampleSeconds)
-  const vm = startVmSampler({ name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }, sampleSeconds)
+  const vm = startVmSampler(labVmSampler, sampleSeconds)
   const sampledSince = (time: number) => {
     windows.checkSince(time)
     vm.checkSince(time)

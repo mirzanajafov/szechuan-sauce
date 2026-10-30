@@ -12,6 +12,7 @@ export const images = {
   api: `${label}-api`,
   loadgen: `${label}-loadgen`,
 }
+export const publicImages = [images.postgres, images.redis, images.k6]
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 
 const vcpus = 16
@@ -30,7 +31,8 @@ export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
 export const defaultDatabase = 'szechuan'
 const network = label
-export const labCgroup = `/${label}`
+const labCgroup = `/${label}`
+export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
 const systemLabel = `${label}.system`

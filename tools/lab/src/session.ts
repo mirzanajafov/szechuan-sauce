@@ -10,12 +10,12 @@ import { asExpected, type Plan, problems, reportedVerdict, runPlan } from './run
 import { startVmSampler, startWindowsSampler, vmSamples } from './samplers.ts'
 import { type Series, series } from './series.ts'
 import { cleaningUp } from './settle.ts'
-import { containers, cpusets, defaultDatabase, images, label, labCgroup, postgresSettings, removeApps, startApis, startRedis } from './system.ts'
+import { containers, cpusets, defaultDatabase, images, labVmSampler, postgresSettings, removeApps, startApis, startRedis } from './system.ts'
 import type { Timed } from './timed.ts'
 
 const usage = 'usage: session.ts <series> [--rehearsal]'
 const [name = '', flag] = process.argv.slice(2)
-const chosen = series[name]
+const chosen = series.get(name)
 const rehearsal = flag === '--rehearsal'
 if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
 
@@ -35,7 +35,7 @@ interface Attempt {
 
 async function session(lab: Lab, measured: Series, number: number | null, past: readonly PastSession[]) {
   const windows = startWindowsSampler(sampleSeconds)
-  const vm = startVmSampler({ name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }, sampleSeconds)
+  const vm = startVmSampler(labVmSampler, sampleSeconds)
   let sessionClock: number | undefined
 
   const quietIn = (window: Timed) => {
