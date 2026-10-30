@@ -1,15 +1,15 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { databaseUrl, ensureMigratedDatabase } from '@szechuan/db'
-import pg from 'pg'
+import { databaseUrl, ensureMigratedDatabase, withClient } from '@szechuan/db'
 import { committedCode, dockerInfo } from './environment.ts'
 import { laptop, runWithCue } from './host.ts'
 import { buildFromCommit, removeImages } from './images.ts'
 import { constantRateScript, type K6Run, parseK6Run } from './k6.ts'
 import { parseRateRun, type RateRun } from './rate-run.ts'
-import { cleaningUp } from './settle.ts'
+import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   adminUrl,
-  apiOrigins,
+  apiOrigin,
+  claimLab,
   client,
   clientCommand,
   containers,
@@ -26,21 +26,17 @@ const rate = 300
 const warmUpMs = 2000
 const durationMs = 20_000
 const database = 'g3'
-const probe = (path: string) => ['node', 'src/rate.ts', apiOrigins(1), path, String(rate), String(warmUpMs), String(durationMs)]
+const probe = (path: string) => ['node', 'src/rate.ts', apiOrigin(1), path, String(rate), String(warmUpMs), String(durationMs)]
 
 async function createDrop(url: string): Promise<number> {
-  const db = new pg.Client(url)
-  await db.connect()
-  try {
-    const { rows } = await db.query<{ id: string }>(
+  const { rows } = await withClient(url, (db) =>
+    db.query<{ id: string }>(
       "INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds) VALUES ('g3', 1, 'update', false, now(), now(), now() + interval '1 day', 10) RETURNING id",
-    )
-    const created = rows[0]
-    if (!created) throw new Error('inserting the drop returned no id')
-    return Number(created.id)
-  } finally {
-    await db.end()
-  }
+    ),
+  )
+  const created = rows[0]
+  if (!created) throw new Error('inserting the drop returned no id')
+  return Number(created.id)
 }
 
 async function stalledRun(): Promise<RateRun> {
@@ -91,12 +87,11 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
 
 const commit = await committedCode()
 requireLayout(await dockerInfo(laptop))
-await removeSystem(laptop)
+await claimLab(laptop)
 const result = await cleaningUp(async () => {
-  await buildFromCommit('api', commit)
-  await buildFromCommit('loadgen', commit)
+  await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
   await createNetwork(laptop)
-  await startPostgres(laptop, cpusets.system)
+  await startPostgres(laptop, { cpus: cpusets.system, published: true })
   const admin = await adminUrl(laptop)
   await ensureMigratedDatabase(admin, database)
   await startApis(laptop, 1, database, cpusets.system)
@@ -106,7 +101,7 @@ const result = await cleaningUp(async () => {
       laptop,
       cpusets.clients,
       images.k6,
-      ['run', '--quiet', '-e', `URL=${apiOrigins(1)}${path}`, '-'],
+      ['run', '--quiet', '-e', `URL=${apiOrigin(1)}${path}`, '-'],
       constantRateScript(rate, warmUpMs, durationMs),
     ),
   )

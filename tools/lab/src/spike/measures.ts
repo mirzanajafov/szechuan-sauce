@@ -2,7 +2,7 @@ import { summarize } from '@szechuan/loadgen'
 import { type Host, quote } from '../host.ts'
 import { constantRateScript, parseK6Run } from '../k6.ts'
 import { parseRateSummary } from '../rate-run.ts'
-import { client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from '../system.ts'
+import { apiOrigin, client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from '../system.ts'
 
 const update = 'UPDATE reference SET n = n + 1 WHERE id = 1;'
 
@@ -130,7 +130,7 @@ export async function selectOneFloor(host: Host, cpus?: string): Promise<Latency
 
 export async function emptyEndpointFloor(host: Host, cpus?: string): Promise<Latency> {
   const script = constantRateScript(endpointRate, durations.endpointWarmUpMs, durations.endpointMs)
-  const run = parseK6Run(await client(host, cpus, images.k6, ['run', '--quiet', '-e', `URL=http://${containers.api(1)}:3150/health`, '-'], script))
+  const run = parseK6Run(await client(host, cpus, images.k6, ['run', '--quiet', '-e', `URL=${apiOrigin(1)}/health`, '-'], script))
   if (run.failed > 0 || run.dropped > 0)
     throw new Error(`${String(run.failed)} requests to the empty endpoint failed and k6 dropped ${String(run.dropped)} arrivals`)
   return { p50Ms: run.medianMs, p99Ms: run.p99Ms }

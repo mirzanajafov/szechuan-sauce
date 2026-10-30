@@ -47,7 +47,7 @@ export async function runWithCue(program: string, args: readonly string[], cue: 
   await Promise.race([
     cued,
     exit.then(() => {
-      throw new Error(`${program} ended before it printed ${cue}`)
+      throw new Error(`${program} ended before it printed ${cue}: ${stderr}`)
     }),
   ])
   await allSucceeded([onCue(), exit])

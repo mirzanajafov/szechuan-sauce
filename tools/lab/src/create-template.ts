@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
-import { ensureMigratedDatabase, localAdminUrl, migrationsHash } from '@szechuan/db'
-import pg from 'pg'
+import { ensureMigratedDatabase, localAdminUrl, migrationsHash, withClient } from '@szechuan/db'
 import { bots, humans, labBuyer } from './buyers.ts'
 
 const adminUrl = process.env.LAB_DATABASE_ADMIN_URL ?? localAdminUrl
@@ -12,9 +11,7 @@ const template = `szechuan_lab_${migrationsHash()}_${seed}`
 const batch = 10_000
 
 async function addBuyers(url: string): Promise<void> {
-  const db = new pg.Client(url)
-  await db.connect()
-  try {
+  await withClient(url, async (db) => {
     for (let first = 0; first < humans + bots; first += batch) {
       const buyers = Array.from({ length: Math.min(batch, humans + bots - first) }, (_, offset) => labBuyer(first + offset))
       const accountIds = buyers.map((buyer) => buyer.accountId)
@@ -22,9 +19,7 @@ async function addBuyers(url: string): Promise<void> {
       await db.query('INSERT INTO sessions (id, account_id) SELECT * FROM unnest($1::uuid[], $2::uuid[])', [buyers.map((buyer) => buyer.sessionId), accountIds])
     }
     await db.query('VACUUM ANALYZE')
-  } finally {
-    await db.end()
-  }
+  })
 }
 
 if (await ensureMigratedDatabase(adminUrl, template, addBuyers)) {

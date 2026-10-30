@@ -42,27 +42,27 @@ export function databaseUrl(adminUrl: string, name: string): string {
   return url.toString()
 }
 
-async function withAdmin<T>(adminUrl: string, work: (admin: pg.Client) => Promise<T>): Promise<T> {
-  const admin = new pg.Client(adminUrl)
-  await admin.connect()
+export async function withClient<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client(url)
+  await client.connect()
   try {
-    return await work(admin)
+    return await work(client)
   } finally {
-    await admin.end()
+    await client.end()
   }
 }
 
 async function databaseExists(adminUrl: string, name: string): Promise<boolean> {
-  return withAdmin(adminUrl, async (admin) => (await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1)
+  return withClient(adminUrl, async (admin) => (await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount === 1)
 }
 
 export async function createDatabase(adminUrl: string, name: string, template?: string): Promise<void> {
   const from = template ? ` TEMPLATE ${pg.escapeIdentifier(template)}` : ''
-  await withAdmin(adminUrl, (admin) => admin.query(`CREATE DATABASE ${pg.escapeIdentifier(name)}${from}`))
+  await withClient(adminUrl, (admin) => admin.query(`CREATE DATABASE ${pg.escapeIdentifier(name)}${from}`))
 }
 
 export async function dropDatabase(adminUrl: string, name: string): Promise<void> {
-  await withAdmin(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(name)} WITH (FORCE)`))
+  await withClient(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(name)} WITH (FORCE)`))
 }
 
 export async function ensureMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<boolean> {
@@ -77,7 +77,7 @@ async function buildMigratedDatabase(adminUrl: string, name: string, fill?: (url
     const url = databaseUrl(adminUrl, building)
     runPrisma(['migrate', 'deploy'], { DATABASE_URL: url })
     if (fill) await fill(url)
-    await withAdmin(adminUrl, (admin) => admin.query(`ALTER DATABASE ${pg.escapeIdentifier(building)} RENAME TO ${pg.escapeIdentifier(name)}`))
+    await withClient(adminUrl, (admin) => admin.query(`ALTER DATABASE ${pg.escapeIdentifier(building)} RENAME TO ${pg.escapeIdentifier(name)}`))
     return true
   } catch (error) {
     try {

@@ -14,9 +14,10 @@ import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
 import { repo } from '../repo.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
-import { cleaningUp } from '../settle.ts'
+import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
   apiOrigins,
+  claimLab,
   clientVcpus,
   containers,
   cpusets,
@@ -88,7 +89,7 @@ function writeSummary(name: string, summary: unknown): void {
 
 async function startSystem(host: Host, apiInstances: number, cpus?: string): Promise<void> {
   await createNetwork(host)
-  await startPostgres(host, cpus)
+  await startPostgres(host, { cpus })
   await startRedis(host, cpus)
   await startApis(host, apiInstances, defaultDatabase, cpus)
   await createReferenceTable(host)
@@ -183,11 +184,10 @@ async function onLaptop(): Promise<void> {
   requirePower(windowsFacts)
   const info = await dockerInfo(laptop)
   requireLayout(info)
-  await removeSystem(laptop)
+  await claimLab(laptop)
   await cleaningUp(async () => {
     await pull(laptop, await missingImages(laptop, publicImages))
-    await buildFromCommit('api', commit)
-    await buildFromCommit('loadgen', commit)
+    await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
     await laptopSeries({ ...windowsFacts, docker: info, images: await imageIds(laptop, Object.values(images)), commit })
   }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
 }
@@ -196,7 +196,7 @@ async function onServer(server: string): Promise<void> {
   const commit = await committedCode()
   const host = overSsh(server)
   const ours = (container: string) => container.startsWith(label)
-  await removeSystem(host)
+  await claimLab(host)
   const missing = await missingImages(host, publicImages)
   await cleaningUp(async () => {
     await buildFromCommit('api', commit)
