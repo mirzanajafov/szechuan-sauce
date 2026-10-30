@@ -3,6 +3,5 @@ export function now(): number {
 }
 
 export async function sleepUntil(at: number): Promise<void> {
-  const wait = at - now()
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+  for (let wait = at - now(); wait > 0; wait = at - now()) await new Promise((resolve) => setTimeout(resolve, wait))
 }
