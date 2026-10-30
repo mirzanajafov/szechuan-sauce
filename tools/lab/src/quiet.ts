@@ -1,9 +1,9 @@
-import { busiestWindowsProcesses, windowsEnvironment } from './environment.ts'
+import { busiestWindowsProcesses, type WindowsEnvironment, windowsEnvironment } from './environment.ts'
 import type { Host } from './host.ts'
-import type { Timed } from './measures.ts'
 import type { VmSample, WindowsSample } from './samplers.ts'
 import { mean } from './statistics.ts'
 import { foreignContainers } from './system.ts'
+import type { Timed } from './timed.ts'
 
 export const quietLimits = {
   windowsMeanPercent: 12,
@@ -59,20 +59,25 @@ export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPer
   ]
 }
 
+export function powerNoise({ pluggedIn, powerMode }: Pick<WindowsEnvironment, 'pluggedIn' | 'powerMode'>): string[] {
+  return [...(pluggedIn ? [] : ['the laptop is on battery']), ...(powerMode === 'best performance' ? [] : [`the power mode is ${powerMode}`])]
+}
+
 export async function setupNoise(host: Host): Promise<string[]> {
-  const { pluggedIn, powerMode } = await windowsEnvironment()
+  const environment = await windowsEnvironment()
+  const { maxProcessorState, maxProcessorStateClass1 } = environment
   const foreign = await foreignContainers(host)
   return [
-    ...(pluggedIn ? [] : ['the laptop is on battery']),
-    ...(powerMode === 'best performance' ? [] : [`the power mode is ${powerMode}`]),
+    ...powerNoise(environment),
+    ...(maxProcessorState === 100 && maxProcessorStateClass1 === 100
+      ? []
+      : [`the maximum processor state is ${String(maxProcessorState)}% and ${String(maxProcessorStateClass1)}% for class 1, so turbo is limited`]),
     ...foreign.map((name) => `container ${name} is running`),
   ]
 }
 
 export async function noiseBefore(host: Host, pressure: Pick<VmSample, 'cpuSome' | 'ioSome'>): Promise<string[]> {
-  const busy = (await busiestWindowsProcesses()).filter(
-    (process) => process.percentOfMachine > quietLimits.busyProcessPercent && !expectedProcesses.test(process.name),
-  )
+  const busy = (await busiestWindowsProcesses(quietLimits.busyProcessPercent)).filter((process) => !expectedProcesses.test(process.name))
   return [
     ...(await setupNoise(host)),
     ...busy.map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`),

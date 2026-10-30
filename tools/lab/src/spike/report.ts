@@ -2,7 +2,8 @@ import { quietDuring } from '../quiet.ts'
 import { mean, median } from '../statistics.ts'
 import type { ServerSnapshot, VmSample, WindowsSample } from '../samplers.ts'
 import type { BusyProcess, Environment, LaptopEnvironment } from '../environment.ts'
-import type { Floors, GeneratorStep, ReferenceCell, Timed } from '../measures.ts'
+import type { Floors, GeneratorStep, ReferenceCell } from '../measures.ts'
+import type { Timed } from '../timed.ts'
 
 export type Placement = 'pinned' | 'unpinned'
 

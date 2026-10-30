@@ -12,6 +12,7 @@ import { type Host, laptop, overSsh } from '../host.ts'
 import { buildFromCommit, missingImages, pull, removeImages, upload } from '../images.ts'
 import { holdingLab } from '../lock.ts'
 import { progress, writeRaw, writeSummary } from '../output.ts'
+import { powerNoise, quietLimits } from '../quiet.ts'
 import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSampler, vmSamples } from '../samplers.ts'
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
@@ -32,6 +33,7 @@ import {
   startPostgres,
   startRedis,
 } from '../system.ts'
+import type { Timed } from '../timed.ts'
 import {
   closedLoopThroughput,
   createReferenceTable,
@@ -43,7 +45,6 @@ import {
   measureFloors,
   type ReferenceCell,
   referenceCell,
-  type Timed,
 } from '../measures.ts'
 import { laptopSummary, type Placement, type Repetition, serverSummary } from './report.ts'
 
@@ -89,9 +90,9 @@ async function repetition(index: number, rate: number): Promise<Repetition> {
   return { ...measuredFloors, order, reference, generator }
 }
 
-function requirePower({ pluggedIn, powerMode }: WindowsEnvironment): void {
-  if (!pluggedIn || powerMode !== 'best performance')
-    throw new Error(`the spike runs plugged in and in best performance, and the laptop is ${pluggedIn ? 'plugged in' : 'on battery'} in ${powerMode}`)
+function requirePower(environment: WindowsEnvironment): void {
+  const noise = powerNoise(environment)
+  if (noise.length > 0) throw new Error(`the spike runs plugged in and in best performance: ${noise.join('; ')}`)
 }
 
 async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
@@ -118,7 +119,7 @@ async function laptopSeries(environment: LaptopEnvironment): Promise<void> {
     await startSystem(laptop, apiInstances, cpusets.system)
     progress('system up, reading the idle machine')
     const idleBefore = await idleWindow()
-    const busiestAtIdle = await busiestWindowsProcesses()
+    const busiestAtIdle = await busiestWindowsProcesses(quietLimits.busyProcessPercent)
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
     const rate = Math.round(calibration / 2)
     progress(`calibrated at ${String(calibration)} tps, open loop at ${String(rate)}`)

@@ -3,7 +3,7 @@ import { anchorDrift, anchorNumbers, type PastSession, pastSession, referenceAnc
 import { dockerInfo, imageIds, windowsEnvironment } from './environment.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
-import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell, type Timed } from './measures.ts'
+import { closedLoopThroughput, createReferenceTable, measureFloors, referenceCell } from './measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from './output.ts'
 import { noiseBefore, noiseDuring, quietDuring, quietLimits, type QuietStats, setupNoise } from './quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from './runs.ts'
@@ -11,6 +11,7 @@ import { startVmSampler, startWindowsSampler, vmSamples } from './samplers.ts'
 import { type Series, series } from './series.ts'
 import { cleaningUp } from './settle.ts'
 import { containers, cpusets, defaultDatabase, images, label, labCgroup, postgresSettings, removeApps, startApis, startRedis } from './system.ts'
+import type { Timed } from './timed.ts'
 
 const usage = 'usage: session.ts <series> [--rehearsal]'
 const [name = '', flag] = process.argv.slice(2)
@@ -21,6 +22,10 @@ if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
 const sampleSeconds = 5
 const settleMs = 30_000
 const retries = rehearsal ? 0 : 3
+
+function requireQuiet(what: string, noise: readonly string[]): void {
+  if (noise.length > 0 && !rehearsal) throw new Error(`${what}: ${noise.join('; ')}`)
+}
 
 interface Attempt {
   database: string
@@ -44,7 +49,9 @@ async function session(lab: Lab, measured: Series, number: number | null, past: 
     for (;;) {
       const outcome = await runPlan(laptop, lab, name, plan)
       const quiet = quietIn(outcome.run.load)
-      const found = [...problems(outcome), ...noiseDuring(quiet, sessionClock), ...(await setupNoise(laptop))]
+      const setup = await setupNoise(laptop)
+      requireQuiet('the laptop changed during the session', setup)
+      const found = [...problems(outcome), ...noiseDuring(quiet, sessionClock), ...setup]
       if (found.length === 0) sessionClock ??= quiet.processorPerformanceMean
       attempts.push({ database: outcome.run.database, problems: found, quiet })
       progress(`${JSON.stringify(plan)}: ${found.length === 0 ? 'valid' : found.join('; ')}`)
@@ -60,24 +67,24 @@ async function session(lab: Lab, measured: Series, number: number | null, past: 
     const pressure = vmSamples(vm.samples).at(-1)
     if (!pressure) throw new Error('the VM sampler had no reading by the time the lab settled')
     const before = await noiseBefore(laptop, pressure)
-    if (before.length > 0 && !rehearsal) throw new Error(`the laptop isn't quiet: ${before.join('; ')}`)
+    requireQuiet("the laptop isn't quiet", before)
     const floors = await measureFloors(laptop, cpusets.clients)
     const calibration = await closedLoopThroughput(laptop, cpusets.clients)
     const reference = await referenceCell(laptop, Math.round(calibration / 2), cpusets.clients)
     const floorsQuiet = quietIn({ startedAt: floors.fsync.startedAt, endedAt: reference.endedAt })
     const floorsNoise = noiseDuring(floorsQuiet)
-    if (floorsNoise.length > 0 && !rehearsal) throw new Error(`the floors weren't measured quietly: ${floorsNoise.join('; ')}`)
+    requireQuiet("the floors weren't measured quietly", floorsNoise)
     await removeApps(laptop)
     await laptop.docker(['rm', '-f', containers.redis])
     progress('floors measured')
 
     const anchor = await attempt(measured.anchor)
     const cells = []
-    for (const plan of rotated(measured.cells, (number ?? 1) - 1)) cells.push(await attempt(plan))
+    for (const plan of rotated(measured.cells, past.filter(({ stood }) => stood).length)) cells.push(await attempt(plan))
 
     const numbers = anchorNumbers(anchor.outcome)
     const first = referenceAnchor(past, numbers)
-    const drift = first ? anchorDrift(first, numbers) : ["the series' first session has no anchor numbers"]
+    const drift = anchorDrift(first, numbers)
     const runs = [anchor, ...cells].map(({ plan, attempts, outcome }) => ({
       plan,
       attempts,
@@ -96,7 +103,7 @@ async function session(lab: Lab, measured: Series, number: number | null, past: 
       floors,
       reference: { calibration, ...reference },
       floorsQuiet: { stats: floorsQuiet, noise: floorsNoise },
-      anchor: { numbers, first: first ?? null, drift },
+      anchor: { numbers, first, drift },
       runAgain: drift.length > 0 || runs.some((run) => !run.used || !run.asExpected),
       runs,
     }

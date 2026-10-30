@@ -14,7 +14,7 @@ export function anchorNumbers(outcome: Outcome): AnchorNumbers {
 export interface PastSession {
   session: number
   stood: boolean
-  anchor: AnchorNumbers | undefined
+  anchor: AnchorNumbers
 }
 
 function anchorOf(summary: unknown): AnchorNumbers | undefined {
@@ -26,11 +26,13 @@ function anchorOf(summary: unknown): AnchorNumbers | undefined {
 
 export function pastSession(summary: unknown): PastSession {
   const { session, runAgain } = fields(summary) ?? {}
-  if (typeof session !== 'number' || typeof runAgain !== 'boolean') throw new Error('a session summary lacks its session number or its runAgain flag')
-  return { session, stood: !runAgain, anchor: anchorOf(summary) }
+  const anchor = anchorOf(summary)
+  if (typeof session !== 'number' || typeof runAgain !== 'boolean' || !anchor)
+    throw new Error('a session summary lacks its session number, its runAgain flag or its anchor numbers')
+  return { session, stood: !runAgain, anchor }
 }
 
-export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers | undefined {
+export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers {
   const first = past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
   return first ? first.anchor : now
 }

@@ -83,9 +83,9 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
   }
 }
 
-export async function busiestWindowsProcesses(): Promise<BusyProcess[]> {
+export async function busiestWindowsProcesses(abovePercent: number): Promise<BusyProcess[]> {
   const processors = String(availableParallelism())
-  const script = `ConvertTo-Json -Compress -InputObject @((Get-Counter '\\Process(*)\\% Processor Time' -SampleInterval 10 -MaxSamples 1).CounterSamples | Where-Object { $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue / ${processors} -gt 1 } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`
+  const script = `ConvertTo-Json -Compress -InputObject @((Get-Counter '\\Process(*)\\% Processor Time' -SampleInterval 10 -MaxSamples 1).CounterSamples | Where-Object { $_.InstanceName -notin @('_total', 'idle') -and $_.CookedValue / ${processors} -gt ${String(abovePercent)} } | ForEach-Object { [pscustomobject]@{ name = $_.InstanceName; percentOfMachine = [math]::Round($_.CookedValue / ${processors}, 1) } })`
   const output = (await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim()
   const parsed: unknown = JSON.parse(output || '[]')
   if (!Array.isArray(parsed)) throw new Error(`cannot read the busiest Windows processes: ${output}`)

@@ -3,6 +3,7 @@ import { type Host, quote } from './host.ts'
 import { constantRateScript, parseK6Run } from './k6.ts'
 import { parseRateSummary } from './rate-run.ts'
 import { apiOrigin, client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from './system.ts'
+import { type Timed, timed } from './timed.ts'
 
 const update = 'UPDATE reference SET n = n + 1 WHERE id = 1;'
 
@@ -10,11 +11,6 @@ export const durations = { cellSeconds: 30, selectOneSeconds: 10, endpointWarmUp
 export const endpointRate = 1000
 export const fsyncSecondsPerTest = 2
 const cellClients = ['-c', '8', '-j', '4']
-
-export interface Timed {
-  startedAt: number
-  endedAt: number
-}
 
 export interface Fsync {
   opsPerSecond: number
@@ -49,12 +45,6 @@ export interface Floors {
   selectOne: Latency & Timed
   emptyEndpoint: Latency & Timed
   redis: Redis & Timed
-}
-
-export async function timed<T>(measure: () => Promise<T>): Promise<T & Timed> {
-  const startedAt = Date.now()
-  const measured = await measure()
-  return { ...measured, startedAt, endedAt: Date.now() }
 }
 
 function pgbench(host: Host, cpus: string | undefined, statement: string, options: readonly string[], log: boolean): Promise<string> {

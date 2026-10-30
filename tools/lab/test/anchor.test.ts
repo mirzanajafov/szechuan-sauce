@@ -39,14 +39,11 @@ describe('a past session read back from its summary', () => {
     })
   })
 
-  it('has no anchor when the numbers are malformed', () => {
-    expect(pastSession(aSummary(2, true, { timeToSellOutMs: '900' })).anchor).toBeUndefined()
-    expect(pastSession({ session: 2, runAgain: true }).anchor).toBeUndefined()
-  })
-
-  it('refuses a summary without its session number or its verdict, so no number is reused', () => {
+  it('refuses a summary without its session number, its verdict or its anchor, so no number is reused and no reference is lost', () => {
     expect(() => pastSession(aSummary(null, false, now))).toThrow()
     expect(() => pastSession(aSummary(2, undefined, now))).toThrow()
+    expect(() => pastSession(aSummary(2, false, { timeToSellOutMs: '900' }))).toThrow()
+    expect(() => pastSession({ session: 2, runAgain: false })).toThrow()
   })
 })
 

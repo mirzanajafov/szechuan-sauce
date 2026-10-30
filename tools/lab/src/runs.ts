@@ -4,12 +4,12 @@ import { type Approach, checkRun, createChangeSlot, type Verdict } from '@szechu
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
-import type { Timed } from './measures.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity } from './metrics.ts'
 import { writeRaw } from './output.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
 import { labTemplate } from './template.ts'
+import type { Timed } from './timed.ts'
 
 export const approaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
 export type LabApproach = (typeof approaches)[number]
