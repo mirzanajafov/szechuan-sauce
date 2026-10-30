@@ -4,9 +4,9 @@ import { noisyProcesses } from '../quiet.ts'
 
 export const queueWaitLimitMs = 1
 
-export function namedLoops(processes: readonly BusyProcess[], processors: number): number {
+export function namedLoops(processes: readonly BusyProcess[], loops: readonly number[], processors: number): number {
   const halfCore = 100 / processors / 2
-  return noisyProcesses(processes).filter((process) => /^node(#\d+)?$/.test(process.name) && process.percentOfMachine >= halfCore).length
+  return noisyProcesses(processes).filter((process) => loops.includes(process.pid) && process.percentOfMachine >= halfCore).length
 }
 
 export function poolPasses({ failures, worstQueueWaitP99Ms }: GeneratorStep): boolean {

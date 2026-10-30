@@ -143,17 +143,20 @@ export function referenceRate(closedLoop: number): number {
   return Math.round(closedLoop / 2)
 }
 
-export async function calibratedReferenceCell(host: Host, cpus?: string): Promise<ReferenceCell & { calibration: number }> {
-  const calibration = await closedLoopThroughput(host, cpus)
-  return { calibration, ...(await referenceCell(host, referenceRate(calibration), cpus)) }
+async function openLoopCell(host: Host, rate: number, cpus?: string): Promise<ReferenceCell['openLoop']> {
+  await freshCell(host)
+  const latency = parseLatencyLog(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds), '-R', String(rate)], true))
+  return { rate, expected: rate * durations.cellSeconds, ...latency }
 }
 
 export function referenceCell(host: Host, rate: number, cpus?: string): Promise<ReferenceCell> {
+  return timed(async () => ({ throughput: await closedLoopThroughput(host, cpus), openLoop: await openLoopCell(host, rate, cpus) }))
+}
+
+export function calibratedReferenceCell(host: Host, cpus?: string): Promise<ReferenceCell> {
   return timed(async () => {
     const throughput = await closedLoopThroughput(host, cpus)
-    await freshCell(host)
-    const openLoop = parseLatencyLog(await pgbench(host, cpus, update, [...cellClients, '-T', String(durations.cellSeconds), '-R', String(rate)], true))
-    return { throughput, openLoop: { rate, expected: rate * durations.cellSeconds, ...openLoop } }
+    return { throughput, openLoop: await openLoopCell(host, referenceRate(throughput), cpus) }
   })
 }
 

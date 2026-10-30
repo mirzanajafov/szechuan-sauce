@@ -3,6 +3,13 @@ import { brokenRules, distroNoise, noiseDuring, powerNoise, pressureNoise, proce
 import { aQuietRun } from './builders.ts'
 
 describe('the quiet rules during a run', () => {
+  it("refuse a window in which a cgroup outside the lab went away, since its sum can't be read across that", () => {
+    const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
+    const vm = [{ at: 10, othersCores: -40, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]
+
+    expect(() => quietDuring(windows, vm, { startedAt: 0, endedAt: 20 }, 5)).toThrow()
+  })
+
   it('summarize only the samples whose whole interval lies inside a window', () => {
     const windows = [10, 20, 30].map((at) => ({ at, processorPerformance: at * 3, outsideVmPercent: at / 10 }))
     const vm = [10, 20, 30].map((at) => ({ at, othersCores: at / 100, othersIoMBps: 0, cpuSome: 0, ioSome: at }))
@@ -73,16 +80,20 @@ describe('the quiet rules before a session and after each run', () => {
   })
 
   it("let Docker's VM, Docker Desktop and the terminal through, and no other process above 1% of the machine", () => {
-    const busy = ['vmmemWSL', 'com.docker.backend', 'Docker Desktop', 'WindowsTerminal', 'OpenConsole', 'MsMpEng'].map((name) => ({
+    const busy = ['vmmemWSL', 'com.docker.backend', 'Docker Desktop', 'WindowsTerminal', 'OpenConsole', 'MsMpEng'].map((name, pid) => ({
       name,
+      pid,
       percentOfMachine: 3,
     }))
 
-    expect(processNoise([...busy, { name: 'chrome', percentOfMachine: 1 }])).toEqual(['MsMpEng uses 3% of the machine'])
+    expect(processNoise([...busy, { name: 'chrome', pid: 9, percentOfMachine: 1 }])).toEqual(['MsMpEng uses 3% of the machine'])
   })
 
   it("let Docker Desktop's own WSL distros through, and no other, since another distro runs in the same VM outside Docker's cgroups", () => {
-    expect(distroNoise(['docker-desktop', 'docker-desktop-data', 'Ubuntu'])).toEqual(['WSL distro Ubuntu is running'])
+    expect(distroNoise(['docker-desktop', 'docker-desktop-data', 'docker-desktop-dev', 'Ubuntu'])).toEqual([
+      'WSL distro docker-desktop-dev is running',
+      'WSL distro Ubuntu is running',
+    ])
   })
 
   it("want the VM's cpu and io pressure under 5%", () => {

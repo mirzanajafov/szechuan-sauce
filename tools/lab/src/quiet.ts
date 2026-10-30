@@ -24,6 +24,10 @@ export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSa
   const vmInside = inside(vm)
   if (windowsInside.length === 0 || vmInside.length === 0)
     throw new Error(`a sampler recorded nothing from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}`)
+  if (vmInside.some((sample) => sample.othersCores < 0 || sample.othersIoMBps < 0))
+    throw new Error(
+      `a cgroup outside the lab went away between ${new Date(startedAt).toISOString()} and ${new Date(endedAt).toISOString()}, so its load can't be read`,
+    )
   return {
     windowsSamples: windowsInside.length,
     vmSamples: vmInside.length,
@@ -90,8 +94,10 @@ export function processNoise(processes: readonly BusyProcess[]): string[] {
   return noisyProcesses(processes).map((process) => `${process.name} uses ${String(process.percentOfMachine)}% of the machine`)
 }
 
+const dockerDistros = ['docker-desktop', 'docker-desktop-data']
+
 export function distroNoise(distros: readonly string[]): string[] {
-  return distros.filter((distro) => !distro.startsWith('docker-desktop')).map((distro) => `WSL distro ${distro} is running`)
+  return distros.filter((distro) => !dockerDistros.includes(distro)).map((distro) => `WSL distro ${distro} is running`)
 }
 
 export function pressureNoise({ cpuSome, ioSome }: Pick<VmSample, 'cpuSome' | 'ioSome'>): string[] {

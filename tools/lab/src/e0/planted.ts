@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { availableParallelism } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type BusyProcess, windowsProcesses } from '../environment.ts'
@@ -36,12 +37,16 @@ async function burnInVm(script: string): Promise<() => Promise<void>> {
   }
 }
 
-function burnOnWindows(): () => Promise<void> {
+async function burnOnWindows(): Promise<{ pids: number[]; stop: () => Promise<void> }> {
   const loop = `const end = Date.now() + ${String(plantLifetimeMs)}; while (Date.now() < end) {}`
   const loops = Array.from({ length: windowsLoops }, () => spawn(process.execPath, ['-e', loop], { stdio: 'ignore' }))
-  return () => {
-    for (const loop of loops) loop.kill()
-    return Promise.resolve()
+  await Promise.all(loops.map((child) => once(child, 'spawn')))
+  return {
+    pids: loops.flatMap((child) => (child.pid === undefined ? [] : [child.pid])),
+    stop: () => {
+      for (const child of loops) child.kill()
+      return Promise.resolve()
+    },
   }
 }
 
@@ -49,8 +54,9 @@ export async function plantedInterference(watch: QuietWatch) {
   const idle = await watchedWindow(watch, nothing)
   const vmCpu = await watchedWindow(watch, await burnInVm(`for i in $(seq ${String(vmCores)}); do (while :; do :; done) & done; wait`))
   const vmIo = await watchedWindow(watch, await burnInVm('while :; do dd if=/dev/zero of=/tmp/plant bs=1M count=64 conv=fsync 2>/dev/null; done'))
-  const windowsCpu = await watchedWindow(watch, burnOnWindows(), windowsProcesses)
-  const loopsNamed = namedLoops(windowsCpu.processes, availableParallelism())
+  const windowsLoad = await burnOnWindows()
+  const windowsCpu = await watchedWindow(watch, windowsLoad.stop, windowsProcesses)
+  const loopsNamed = namedLoops(windowsCpu.processes, windowsLoad.pids, availableParallelism())
   return {
     idle: { stats: idle.stats, noise: idle.noise, passes: idle.noise.length === 0 },
     vmCpu: { cores: vmCores, stats: vmCpu.stats, noise: vmCpu.noise, passes: vmCpu.broken.includes('othersMean') },
@@ -60,7 +66,7 @@ export async function plantedInterference(watch: QuietWatch) {
       stats: windowsCpu.stats,
       noise: windowsCpu.noise,
       loopsNamed,
-      passes: windowsCpu.broken.includes('windowsMean') && loopsNamed >= windowsLoops,
+      passes: windowsCpu.broken.includes('windowsMean') && loopsNamed === windowsLoops,
     },
   }
 }
