@@ -1,8 +1,8 @@
+import { positive } from './arguments.ts'
 import { now, sleepUntil } from './clock.ts'
 import { connectionsPerInstance, type Exchange, ProxyLayer } from './proxy.ts'
 import { latencyFromSchedule, Recorder, summarize } from './records.ts'
 import { constantArrivals } from './schedule.ts'
-import { positive } from './arguments.ts'
 
 const usage = 'usage: rate.ts <origin>[,<origin>...] <path> <per second> <warm-up ms> <duration ms>'
 

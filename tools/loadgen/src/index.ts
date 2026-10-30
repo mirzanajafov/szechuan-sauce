@@ -1,7 +1,7 @@
 export { isHold, purchaseAnswer } from './answers.ts'
 export { positive } from './arguments.ts'
-export { fields } from './json.ts'
 export { now } from './clock.ts'
+export { fields } from './json.ts'
 export { bots, humans, labBuyer, labTokens } from './lab-buyers.ts'
 export { type Answered, type Delivery, type Exchange, ProxyLayer } from './proxy.ts'
 export { latencyFromSchedule, type LatencySummary, parseRecords, Recorder, type RequestRecord, requestTimeoutMs, summarize } from './records.ts'

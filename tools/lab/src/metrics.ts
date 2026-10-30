@@ -168,7 +168,9 @@ export function capacityMetrics(records: readonly RequestRecord[], startsAt: num
   }
 }
 
-export function invalidity({ scheduleLagP99Ms: lag, requests: { rejected: refused } }: { scheduleLagP99Ms: number; requests: Requests }): string[] {
+export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'>
+
+export function invalidity({ scheduleLagP99Ms: lag, requests: { rejected: refused } }: Signals): string[] {
   return [
     ...(lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]),
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),

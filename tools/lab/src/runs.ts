@@ -126,15 +126,20 @@ async function generate(host: Host, { script, size }: LoadScript, dropId: number
       sessionKey,
     ]),
   )
-  const shardsDone = (await Promise.allSettled(shards)).map((output): { records: RequestRecord[]; failure: unknown[] } => {
-    if (output.status === 'rejected') return { records: [], failure: [output.reason] }
-    try {
-      return { records: parseRecords(output.value), failure: [] }
-    } catch (error) {
-      return { records: [], failure: [error] }
+  const records: RequestRecord[] = []
+  const failures: unknown[] = []
+  for (const output of await Promise.allSettled(shards)) {
+    if (output.status === 'rejected') {
+      failures.push(output.reason)
+      continue
     }
-  })
-  return { records: shardsDone.flatMap((shard) => shard.records), failures: shardsDone.flatMap((shard) => shard.failure) }
+    try {
+      for (const record of parseRecords(output.value)) records.push(record)
+    } catch (error) {
+      failures.push(error)
+    }
+  }
+  return { records, failures }
 }
 
 async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
@@ -158,9 +163,9 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
     const { records, failures } = await generate(host, generator, drop.id)
-    keep({ dropId: drop.id, startsAt: drop.startsAt, records, ...(failures.length > 0 && { failure: failures.map(String) }) })
-    if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed`)
+    keep({ dropId: drop.id, startsAt: drop.startsAt, records })
     try {
+      if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
       const verdict = await checkRun({ databaseUrl: url, changeSlot: database, dropId: drop.id, told })

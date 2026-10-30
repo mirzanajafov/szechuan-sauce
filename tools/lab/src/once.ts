@@ -1,7 +1,7 @@
 import { positive } from '@szechuan/loadgen'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
-import { invalidity, type Requests } from './metrics.ts'
+import { invalidity, type Signals } from './metrics.ts'
 import { progress } from './output.ts'
 import { approaches, capacityCell, capacityPlan, dropPlan, dropRun, type LabApproach, type Run } from './runs.ts'
 
@@ -14,7 +14,7 @@ if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
 const plan = asDrop ? dropPlan(approach, size, positive(stockArg, usage)) : capacityPlan(approach, size)
 
-function report(lab: Lab, { run, metrics }: { run: Run; metrics: { scheduleLagP99Ms: number; requests: Requests } }): void {
+function report(lab: Lab, { run, metrics }: { run: Run; metrics: Signals }): void {
   const { violations, ...verdict } = run.verdict
   const invalid = [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`)]
   console.log(
