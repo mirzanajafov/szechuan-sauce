@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { allSucceeded } from './settle.ts'
@@ -28,6 +29,28 @@ export async function run(program: string, args: readonly string[], input?: stri
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
   await allSucceeded([exited(child, [program, ...args], () => stderr), pipeline(Readable.from(input === undefined ? [] : [input]), child.stdin)])
+  return stdout
+}
+
+export async function runWithCue(program: string, args: readonly string[], cue: string, onCue: () => Promise<void>): Promise<string> {
+  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  let stdout = ''
+  let stderr = ''
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
+  const cued = new Promise<void>((resolve) => {
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      stderr += `${line}\n`
+      if (line === cue) resolve()
+    })
+  })
+  const exit = exited(child, [program, ...args], () => stderr)
+  await Promise.race([
+    cued,
+    exit.then(() => {
+      throw new Error(`${program} ended before it printed ${cue}`)
+    }),
+  ])
+  await allSucceeded([onCue(), exit])
   return stdout
 }
 

@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os'
-import { type Host, run } from '../host.ts'
-import { field } from '../json.ts'
-import { repo } from '../repo.ts'
+import { type Host, run } from './host.ts'
+import { field } from './json.ts'
+import { repo } from './repo.ts'
 
 const powerModes: Record<string, string> = {
   'ded574b5-45a0-4f42-8737-46345c09c238': 'best performance',
@@ -41,7 +41,7 @@ export type LaptopEnvironment = Environment & WindowsEnvironment
 
 export async function committedCode(): Promise<string> {
   const changed = await run('git', ['-C', repo, 'status', '--porcelain', '--', '.', ':(exclude)bench'])
-  if (changed.trim() !== '') throw new Error(`the spike records the commit it measured, so commit these first:\n${changed}`)
+  if (changed.trim() !== '') throw new Error(`a lab run records the commit it measured, so commit these first:\n${changed}`)
   return (await run('git', ['-C', repo, 'rev-parse', 'HEAD'])).trim()
 }
 
