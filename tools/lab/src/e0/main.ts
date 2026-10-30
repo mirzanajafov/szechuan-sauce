@@ -46,7 +46,11 @@ const passes = await withLab(async (lab) => {
     await startApis(laptop, pool.apiInstances, defaultDatabase, cpusets.system)
     const poolOf = (size: number) =>
       generatorStep(laptop, clientVcpus, pool.ratePerVcpu * clientVcpus.length, apiOrigins(pool.apiInstances), size / clientVcpus.length)
-    const pools = await judged(async () => ({ chosen: await poolOf(connectionsPerInstance), larger: await poolOf(pool.larger) }))
+    const pools = await judged(async () => ({
+      coldStart: await poolOf(connectionsPerInstance),
+      chosen: await poolOf(connectionsPerInstance),
+      larger: await poolOf(pool.larger),
+    }))
     await removeApps(laptop)
     const poolPasses = pools.chosen.failures === 0 && pools.chosen.worstQueueWaitP99Ms < pool.queueWaitLimitMs
     progress('pools done')

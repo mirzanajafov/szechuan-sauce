@@ -19,10 +19,8 @@ export interface WindowsSample {
 export interface VmReading {
   at: number
   uptimeSeconds: number
-  rootUsec: number
-  labUsec: number
-  rootIoBytes: number
-  labIoBytes: number
+  othersUsec: number
+  othersIoBytes: number
   cpuSome: number
   ioSome: number
 }
@@ -113,11 +111,12 @@ export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSam
 
 const ioBytes = `awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[rw]bytes=/) { split($i, kv, "="); total += kv[2] } } END { printf "%.0f ", total }'`
 
+const othersOnly = (labCgroup: string, file: string) => `for f in /cg/*/${file}; do [ "$f" = /cg${labCgroup}/${file} ] || cat "$f"; done`
+
 const vmScript = (labCgroup: string, intervalSeconds: number) => `while :; do
 awk '{ printf "%s ", $1 }' /proc/uptime
-awk '/^usage_usec/ { printf "%s ", $2 }' /cg/cpu.stat /cg${labCgroup}/cpu.stat
-${ioBytes} /cg/io.stat
-${ioBytes} /cg${labCgroup}/io.stat
+${othersOnly(labCgroup, 'cpu.stat')} | awk '/^usage_usec/ { total += $2 } END { printf "%.0f ", total }'
+${othersOnly(labCgroup, 'io.stat')} | ${ioBytes}
 awk '/^some/ { split($2, kv, "="); printf "%s ", kv[2] }' /proc/pressure/cpu /proc/pressure/io
 echo
 sleep ${String(intervalSeconds)}
@@ -125,9 +124,9 @@ done`
 
 export function parseVmReading(line: string, at: number): VmReading | undefined {
   const values = line.trim().split(/\s+/).map(Number)
-  if (values.length !== 7 || values.some(Number.isNaN)) return undefined
-  const [uptimeSeconds = 0, rootUsec = 0, labUsec = 0, rootIoBytes = 0, labIoBytes = 0, cpuSome = 0, ioSome = 0] = values
-  return { at, uptimeSeconds, rootUsec, labUsec, rootIoBytes, labIoBytes, cpuSome, ioSome }
+  if (values.length !== 5 || values.some(Number.isNaN)) return undefined
+  const [uptimeSeconds = 0, othersUsec = 0, othersIoBytes = 0, cpuSome = 0, ioSome = 0] = values
+  return { at, uptimeSeconds, othersUsec, othersIoBytes, cpuSome, ioSome }
 }
 
 export function vmSamples(readings: readonly VmReading[]): VmSample[] {
@@ -135,8 +134,8 @@ export function vmSamples(readings: readonly VmReading[]): VmSample[] {
     const previous = readings[index]
     if (!previous) return []
     const seconds = next.uptimeSeconds - previous.uptimeSeconds
-    const othersUsec = next.rootUsec - previous.rootUsec - (next.labUsec - previous.labUsec)
-    const othersBytes = next.rootIoBytes - previous.rootIoBytes - (next.labIoBytes - previous.labIoBytes)
+    const othersUsec = next.othersUsec - previous.othersUsec
+    const othersBytes = next.othersIoBytes - previous.othersIoBytes
     return [{ at: next.at, othersCores: othersUsec / 1e6 / seconds, othersIoMBps: othersBytes / 1e6 / seconds, cpuSome: next.cpuSome, ioSome: next.ioSome }]
   })
 }
