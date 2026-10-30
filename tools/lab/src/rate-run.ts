@@ -5,6 +5,7 @@ export interface RateSummary {
   medianMs: number
   failures: number
   scheduleLagP99Ms: number
+  queueWaitP99Ms: number
 }
 
 export interface RateRun extends RateSummary {
@@ -16,6 +17,7 @@ function summaryOf(parsed: unknown): RateSummary {
     medianMs: numberIn(parsed, 'latencyFromDispatch', 'p50'),
     failures: numberIn(parsed, 'unanswered') + numberIn(parsed, 'notOk'),
     scheduleLagP99Ms: numberIn(parsed, 'scheduleLag', 'p99'),
+    queueWaitP99Ms: numberIn(parsed, 'queueWait', 'p99'),
   }
 }
 

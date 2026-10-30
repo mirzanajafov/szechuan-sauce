@@ -1,4 +1,4 @@
-import { summarize } from '@szechuan/loadgen'
+import { connectionsPerInstance, summarize } from '@szechuan/loadgen'
 import { type Host, quote } from './host.ts'
 import { constantRateScript, parseK6Run } from './k6.ts'
 import { parseRateSummary } from './rate-run.ts'
@@ -37,6 +37,7 @@ export interface GeneratorStep {
   rate: number
   worstScheduleLagP99Ms: number
   worstDispatchP50Ms: number
+  worstQueueWaitP99Ms: number
   failures: number
 }
 
@@ -151,15 +152,22 @@ export function referenceCell(host: Host, rate: number, cpus?: string): Promise<
   })
 }
 
-export async function generatorStep(host: Host, cpus: readonly number[], rate: number, origins: string): Promise<GeneratorStep> {
+export async function generatorStep(
+  host: Host,
+  cpus: readonly number[],
+  rate: number,
+  origins: string,
+  connectionsPerShard = connectionsPerInstance,
+): Promise<GeneratorStep> {
   const share = String(Math.round(rate / cpus.length))
-  const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs)]
+  const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs), String(connectionsPerShard)]
   const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map(parseRateSummary)
   return {
     vcpus: cpus.length,
     rate,
     worstScheduleLagP99Ms: Math.max(...runs.map((run) => run.scheduleLagP99Ms)),
     worstDispatchP50Ms: Math.max(...runs.map((run) => run.medianMs)),
+    worstQueueWaitP99Ms: Math.max(...runs.map((run) => run.queueWaitP99Ms)),
     failures: runs.reduce((total, run) => total + run.failures, 0),
   }
 }

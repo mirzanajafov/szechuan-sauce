@@ -1,17 +1,18 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl, ensureMigratedDatabase } from '@szechuan/db'
-import { laptop, runWithCue } from './host.ts'
-import { constantRateScript, type K6Run, parseK6Run } from './k6.ts'
-import { withLab } from './lab.ts'
-import { parseRateRun, type RateRun } from './rate-run.ts'
-import { createDrop } from './runs.ts'
-import { apiOrigin, client, clientCommand, containers, cpusets, images, startApis } from './system.ts'
+import { connectionsPerInstance } from '@szechuan/loadgen'
+import { laptop, runWithCue } from '../host.ts'
+import { constantRateScript, type K6Run, parseK6Run } from '../k6.ts'
+import type { Lab } from '../lab.ts'
+import { parseRateRun, type RateRun } from '../rate-run.ts'
+import { createDrop } from '../runs.ts'
+import { apiOrigin, client, clientCommand, containers, cpusets, images, removeApps, startApis } from '../system.ts'
 
 const rate = 300
 const warmUpMs = 2000
 const durationMs = 20_000
 const database = 'g3'
-const probe = (path: string) => ['node', 'src/rate.ts', apiOrigin(1), path, String(rate), String(warmUpMs), String(durationMs)]
+const probe = (path: string) => ['node', 'src/rate.ts', apiOrigin(1), path, String(rate), String(warmUpMs), String(durationMs), String(connectionsPerInstance)]
 
 async function stalledRun(): Promise<RateRun> {
   const output = await runWithCue('docker', clientCommand(laptop, cpusets.clients, images.loadgen, probe('/health')), 'recording', async () => {
@@ -26,7 +27,7 @@ async function stalledRun(): Promise<RateRun> {
   return parseRateRun(output)
 }
 
-function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
+function report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
   const medianGap = Math.abs(ours.medianMs - k6.medianMs) / k6.medianMs
   const caught = stall.records.filter(([scheduledAt, endedAt]) => endedAt - scheduledAt > 200)
   const finishes = caught.map(([, endedAt]) => endedAt)
@@ -36,7 +37,6 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
   const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && k6.failed === 0 && k6.dropped === 0
   const stallPasses = stall.failures === 0 && caught.length > rate * 0.7 && longestMs > 800 && finishSpreadMs < 150
   return {
-    commit,
     passes: constantRatePasses && stallPasses,
     constantRate: {
       path,
@@ -61,7 +61,7 @@ function report(commit: string, path: string, k6: K6Run, ours: RateRun, stall: R
   }
 }
 
-const outcome = await withLab(async (lab) => {
+export async function g3(lab: Lab) {
   await ensureMigratedDatabase(lab.admin, database)
   await startApis(laptop, 1, database, cpusets.system)
   const drop = await createDrop(databaseUrl(lab.admin, database), { approach: 'update', stock: 1, holdSeconds: 10, sellingSeconds: 86_400 })
@@ -76,7 +76,7 @@ const outcome = await withLab(async (lab) => {
     ),
   )
   const ours = parseRateRun(await client(laptop, cpusets.clients, images.loadgen, probe(path)))
-  return report(lab.commit, path, k6, ours, await stalledRun())
-})
-process.exitCode = outcome.passes ? 0 : 1
-console.log(JSON.stringify(outcome, null, 2))
+  const outcome = report(path, k6, ours, await stalledRun())
+  await removeApps(laptop)
+  return outcome
+}
