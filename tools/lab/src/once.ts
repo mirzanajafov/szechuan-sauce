@@ -3,7 +3,7 @@ import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
 import { invalidity, type Requests } from './metrics.ts'
 import { progress } from './results.ts'
-import { type Approach, approaches, type CapacityPlan, capacityCell, type DropPlan, dropRun, requireHumans, type Run } from './runs.ts'
+import { type Approach, approaches, capacityCell, capacityPlan, dropPlan, dropRun, type Run } from './runs.ts'
 
 const usage = 'usage: once.ts drop <approach> <burst> <stock> | once.ts capacity <approach other than naive> <rate>'
 const [kind, approachArg, sizeArg, stockArg, ...rest] = process.argv.slice(2)
@@ -12,9 +12,7 @@ const asDrop = kind === 'drop' && rest.length === 0
 const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
-const plan: DropPlan | CapacityPlan = asDrop ? { approach, burst: size, stock: positive(stockArg, usage) } : { approach, rate: size }
-
-requireHumans(plan)
+const plan = asDrop ? dropPlan(approach, size, positive(stockArg, usage)) : capacityPlan(approach, size)
 
 function report(lab: Lab, { run, metrics }: { run: Run; metrics: { scheduleLagP99Ms: number; requests: Requests } }): void {
   const { violations, ...verdict } = run.verdict

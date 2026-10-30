@@ -100,9 +100,18 @@ async function settled(url: string, dropId: number): Promise<{ endedAt: number; 
   })
 }
 
-export function requireHumans(plan: DropPlan | CapacityPlan): void {
-  const buyers = 'burst' in plan ? burstBuyers(plan.burst) : constantCount(plan.rate, capacityMs)
+function requireHumans(buyers: number): void {
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
+}
+
+export function dropPlan(approach: Approach, burst: number, stock: number): DropPlan {
+  requireHumans(burstBuyers(burst))
+  return { approach, burst, stock }
+}
+
+export function capacityPlan(approach: Approach, rate: number): CapacityPlan {
+  requireHumans(constantCount(rate, capacityMs))
+  return { approach, rate }
 }
 
 async function generate(host: Host, { script, size }: Generator, dropId: number): Promise<{ records: RequestRecord[]; failures: unknown[] }> {
@@ -174,14 +183,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
 }
 
 export async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
-  requireHumans(plan)
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
   const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
 export async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
-  requireHumans(plan)
   const setup = {
     approach: plan.approach,
     stock: Math.ceil((1.2 * plan.rate * capacityMs) / 1000),
