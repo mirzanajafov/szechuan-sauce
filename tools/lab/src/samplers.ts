@@ -140,7 +140,7 @@ export function vmSamples(readings: readonly VmReading[]): VmSample[] {
   })
 }
 
-export interface VmSamplerContainer {
+interface VmSamplerContainer {
   name: string
   label: string
   image: string
