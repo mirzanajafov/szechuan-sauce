@@ -200,7 +200,7 @@ export function psql(host: Host, ...statements: string[]): Promise<string> {
 }
 
 export function clientCommand(host: Host, cpus: string | undefined, image: string, command: readonly string[]): string[] {
-  return ['run', '--rm', '-i', '--init', ...inLab(host), '--memory', '1g', ...(cpus ? ['--cpuset-cpus', cpus] : []), image, ...command]
+  return ['run', '--rm', '-i', '--init', '--log-driver', 'none', ...inLab(host), '--memory', '1g', ...(cpus ? ['--cpuset-cpus', cpus] : []), image, ...command]
 }
 
 export function client(host: Host, cpus: string | undefined, image: string, command: readonly string[], input?: string): Promise<string> {
