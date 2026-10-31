@@ -144,6 +144,8 @@ export function startVmSampler(container: { name: string; label: string; image: 
   const args = [
     'run',
     '--rm',
+    '--log-driver',
+    'none',
     '--name',
     container.name,
     '--label',
