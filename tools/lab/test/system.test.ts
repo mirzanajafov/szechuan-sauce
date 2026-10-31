@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
-import { clientCommand, defaultDatabase, images, startApis, startPostgres, startRedis, startWorkers } from '../src/system.ts'
+import { vmSamplerCommand } from '../src/samplers.ts'
+import { clientCommand, defaultDatabase, images, labVmSampler, startApis, startPostgres, startRedis, startWorkers } from '../src/system.ts'
 
 function recordingHost(): Host & { started: string[][] } {
   const started: string[][] = []
@@ -19,6 +20,7 @@ function recordingHost(): Host & { started: string[][] } {
 
 function logDriver(args: readonly string[]): string | undefined {
   const image = args.findIndex((arg) => Object.values<string>(images).includes(arg))
+  if (image === -1) throw new Error(`no lab image in: ${args.join(' ')}`)
   const flag = args.slice(0, image).indexOf('--log-driver')
   return flag === -1 ? undefined : args[flag + 1]
 }
@@ -29,8 +31,9 @@ describe('the lab system', () => {
     expect([images.postgres, images.redis].filter((image) => !compose.includes(`image: ${image}\n`))).toEqual([])
   })
 
-  it("keeps no Docker log of a client's output, which dockerd would write outside the lab", () => {
+  it('keeps no Docker log of what the clients and the VM sampler print, which dockerd would write outside the lab', () => {
     expect(logDriver(clientCommand(laptop, '12', images.loadgen, ['node']))).toBe('none')
+    expect(logDriver(vmSamplerCommand(labVmSampler, 5))).toBe('none')
   })
 
   it('keeps the logs of Postgres, Redis, the APIs and the workers', async () => {

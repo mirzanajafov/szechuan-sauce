@@ -140,8 +140,15 @@ export function vmSamples(readings: readonly VmReading[]): VmSample[] {
   })
 }
 
-export function startVmSampler(container: { name: string; label: string; image: string; cgroup: string }, intervalSeconds: number): Sampler<VmReading> {
-  const args = [
+export interface VmSamplerContainer {
+  name: string
+  label: string
+  image: string
+  cgroup: string
+}
+
+export function vmSamplerCommand(container: VmSamplerContainer, intervalSeconds: number): string[] {
+  return [
     'run',
     '--rm',
     '--log-driver',
@@ -160,7 +167,10 @@ export function startVmSampler(container: { name: string; label: string; image: 
     '-c',
     vmScript(container.cgroup, intervalSeconds),
   ]
-  const docker = spawn('docker', args, { stdio: ['ignore', 'pipe', 'inherit'] })
+}
+
+export function startVmSampler(container: VmSamplerContainer, intervalSeconds: number): Sampler<VmReading> {
+  const docker = spawn('docker', vmSamplerCommand(container, intervalSeconds), { stdio: ['ignore', 'pipe', 'inherit'] })
   return sampler('VM', intervalSeconds, docker, parseVmReading, async () => {
     try {
       await run('docker', ['rm', '-f', container.name])
