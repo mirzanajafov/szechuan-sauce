@@ -87,9 +87,7 @@
         "cpuSomeMax": 0,
         "ioSomeMax": 0
       },
-      "noise": [
-        "the VM outside the lab averaged 2.19 cores"
-      ],
+      "noise": ["the VM outside the lab averaged 2.19 cores"],
       "passes": true
     },
     "vmIo": {
@@ -106,9 +104,7 @@
         "cpuSomeMax": 0.28,
         "ioSomeMax": 3.55
       },
-      "noise": [
-        "the VM outside the lab reached 2411.1 MB/s of IO"
-      ],
+      "noise": ["the VM outside the lab reached 2411.1 MB/s of IO"],
       "passes": true
     },
     "windowsCpu": {
@@ -126,9 +122,7 @@
         "cpuSomeMax": 0.03,
         "ioSomeMax": 0.85
       },
-      "noise": [
-        "Windows outside the VM averaged 24.4% of the machine"
-      ],
+      "noise": ["Windows outside the VM averaged 24.4% of the machine"],
       "loopsNamed": 3,
       "passes": true
     }
