@@ -20,7 +20,7 @@ if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
 
 const retries = rehearsal ? 0 : 3
 
-async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[]): Promise<boolean> {
+async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[], anchorPast: readonly PastSession[]): Promise<boolean> {
   const { cpusets } = lab.split
   const watch = watchQuiet()
   const tried: (Attempt & { plan: Plan })[] = []
@@ -69,8 +69,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
     const anchor = await attempt(planned.anchor)
     const numbers = anchorNumbers(anchor.measured)
-    const first = referenceAnchor(past, numbers)
-    const drift = anchorDrift(first, numbers)
+    const first = referenceAnchor(anchorPast, numbers)
+    const drift = anchorDrift(first, numbers, planned.anchorFrom)
     const anchorStands = drift.length === 0 && anchor.used && anchor.asExpected
     const cells: (typeof anchor)[] = []
     if (anchorStands || rehearsal) {
@@ -87,7 +87,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
-      anchor: { numbers, first, drift },
+      anchor: { numbers, first, firstOf: planned.anchorFrom, drift },
       runAgain: !anchorStands || runs.some((run) => !run.used || !run.asExpected),
       runs,
     }
@@ -107,9 +107,10 @@ refuseNoise("the laptop isn't set up for a session", await setupNoise(), rehears
 
 await withLab(seriesSplit, async (lab) => {
   const past = readSummaries(name, 'session-').map(pastSession)
+  const anchorPast = readSummaries(chosen.anchorFrom, 'session-').map(pastSession)
   const number = rehearsal ? null : Math.max(0, ...past.map(({ session }) => session)) + 1
   progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}`)
-  const runAgain = await session(lab, chosen, number, past)
+  const runAgain = await session(lab, chosen, number, past, anchorPast)
   progress(runAgain ? 'this session has to be run again' : 'written')
   process.exitCode = runAgain ? 1 : 0
 })

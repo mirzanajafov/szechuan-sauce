@@ -15,18 +15,18 @@ const noisy = ['Windows outside the VM averaged 13.0% of the machine']
 
 describe('the anchor', () => {
   it('lets a session stand while each deciding number is within 10% of the first session', () => {
-    expect(anchorDrift({ timeToSellOutMs: 1000, winnersPurchaseP50Ms: 20 }, { timeToSellOutMs: 1090, winnersPurchaseP50Ms: 18.5 })).toEqual([])
+    expect(anchorDrift({ timeToSellOutMs: 1000, winnersPurchaseP50Ms: 20 }, { timeToSellOutMs: 1090, winnersPurchaseP50Ms: 18.5 }, 'e1b')).toEqual([])
   })
 
   it('sends a session back when a deciding number moved more than 10%, in either direction', () => {
-    expect(anchorDrift({ timeToSellOutMs: 1000, winnersPurchaseP50Ms: 20 }, { timeToSellOutMs: 1150, winnersPurchaseP50Ms: 17 })).toEqual([
-      "the anchor's timeToSellOutMs moved 15.0% from the series' first session",
-      "the anchor's winnersPurchaseP50Ms moved -15.0% from the series' first session",
+    expect(anchorDrift({ timeToSellOutMs: 1000, winnersPurchaseP50Ms: 20 }, { timeToSellOutMs: 1150, winnersPurchaseP50Ms: 17 }, 'e1b')).toEqual([
+      "the anchor's timeToSellOutMs moved 15.0% from e1b's first session",
+      "the anchor's winnersPurchaseP50Ms moved -15.0% from e1b's first session",
     ])
   })
 
   it('sends a session back when a deciding number is missing on either side', () => {
-    expect(anchorDrift({ timeToSellOutMs: null }, { timeToSellOutMs: 900 })).toEqual(["the anchor's timeToSellOutMs has nothing to compare"])
+    expect(anchorDrift({ timeToSellOutMs: null }, { timeToSellOutMs: 900 }, 'e1b')).toEqual(["the anchor's timeToSellOutMs has nothing to compare"])
   })
 
   it('compares a session with the earliest session of the series that stood', () => {

@@ -51,12 +51,12 @@ export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers
   return first ? first.anchor : now
 }
 
-export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers): string[] {
+export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers, series: string): string[] {
   return Object.entries(now).flatMap(([name, value]) => {
     const was = first[name]
     if (value === null || was === null || was === undefined) return [`the anchor's ${name} has nothing to compare`]
     const moved = value / was - 1
-    return Math.abs(moved) <= anchorLimit ? [] : [`the anchor's ${name} moved ${(moved * 100).toFixed(1)}% from the series' first session`]
+    return Math.abs(moved) <= anchorLimit ? [] : [`the anchor's ${name} moved ${(moved * 100).toFixed(1)}% from ${series}'s first session`]
   })
 }
 
