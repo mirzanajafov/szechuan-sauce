@@ -3,7 +3,6 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
-import type pg from 'pg'
 import { onTestFinished } from 'vitest'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
@@ -88,15 +87,11 @@ export async function runSale(
   }
 }
 
-async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promise<void> {
-  await until(`${String(count)} expired holds in drop ${String(dropId)}`, async () => (await statusCounts(pool, dropId)).expired === count)
-}
-
 export async function sampledExpiry(db: TestDatabase, instances: NestFastifyApplication[], swap?: Swap): Promise<{ dropId: number; verdict: Verdict }> {
   const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000, ...(swap && { swap }) })
   onTestFinished(() => worker.close())
   const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
-  await untilExpired(db.pool, sale.dropId, 20)
+  await until('every hold to expire', async () => (await statusCounts(db.pool, sale.dropId)).expired === 20)
   await until('every expired slot back in the set', async () => (await freeSlots(worker.get(Redis), sale.dropId)).length === 20)
   return { dropId: sale.dropId, verdict: await sale.check() }
 }
