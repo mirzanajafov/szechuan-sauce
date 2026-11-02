@@ -2,6 +2,7 @@ import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
+import { parseSlotSample, sampledKeys, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -198,4 +199,86 @@ export function parseServerSnapshot(output: string, at: number, ours: (container
 
 export async function serverSnapshot(server: string, ours: (container: string) => boolean): Promise<ServerSnapshot> {
   return parseServerSnapshot(await run('ssh', [server, snapshotScript]), Date.now(), ours)
+}
+
+interface SlotSamplerContainer {
+  name: string
+  label: string
+  image: string
+  cgroup: string
+  network: string
+  redis: string
+}
+
+export interface SlotSampler {
+  stop(): Promise<SlotSample[]>
+}
+
+const slotSampleGapMs = 1000
+
+export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
+  return [
+    'run',
+    '--rm',
+    '--log-driver',
+    'none',
+    '--name',
+    container.name,
+    '--label',
+    container.label,
+    '--cgroup-parent',
+    container.cgroup,
+    '--network',
+    container.network,
+    '--cpuset-cpus',
+    cpus,
+    container.image,
+    'redis-cli',
+    '-h',
+    container.redis,
+    '--json',
+    '-r',
+    '-1',
+    '-i',
+    String(slotSampleEveryMs / 1000),
+    'EVAL',
+    slotSampleScript,
+    '2',
+    ...sampledKeys(dropId),
+  ]
+}
+
+export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): SlotSampler {
+  const docker = spawn('docker', slotSamplerCommand(container, dropId, cpus), { stdio: ['ignore', 'pipe', 'inherit'] })
+  const samples: SlotSample[] = []
+  let failure: unknown
+  let stopping = false
+  docker.on('error', (error) => {
+    failure ??= error
+  })
+  docker.on('exit', (status, signal) => {
+    if (!stopping) failure ??= new Error(`the process exited with ${String(status ?? signal)}`)
+  })
+  createInterface({ input: docker.stdout }).on('line', (line) => {
+    try {
+      samples.push(parseSlotSample(JSON.parse(line)))
+    } catch (error) {
+      failure ??= error
+    }
+  })
+  return {
+    async stop() {
+      stopping = true
+      try {
+        await run('docker', ['rm', '-f', container.name])
+      } finally {
+        docker.kill()
+      }
+      if (failure) throw new Error('the slot sampler failed', { cause: failure })
+      const times = samples.map((sample) => sample.at)
+      const gap = times.length === 0 ? Infinity : longestGap(times, Math.min(...times), Math.max(...times))
+      if (gap > slotSampleGapMs) throw new Error(`the slot sampler went ${String(gap)} ms without a sample`)
+      return samples
+    },
+  }
 }

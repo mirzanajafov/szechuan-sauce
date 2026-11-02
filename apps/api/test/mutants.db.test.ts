@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Logger, type Type } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
@@ -13,12 +14,14 @@ import type { ReservationsRepository } from '../src/reservations/reservations.re
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
-import { ConfirmsAnyStatus, SweepsByDeadlineAlone } from './mutants/reservations.ts'
+import { ConfirmsAnyStatus, GivesNoSlotBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertBuyers } from './support/fixtures.ts'
+import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
-import { runSale, startInstances } from './support/sales.ts'
+import { purchase } from './support/requests.ts'
+import { runSale, startInstances, startWorker, untilExpired } from './support/sales.ts'
+import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 
@@ -88,6 +91,49 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     expect(verdict.violations).toContainEqual({ invariant: 'I3', message: `account ${buyer.accountId} has two reservations` })
   })
 
+  it('M9: redis without the slot index lets a second buyer hold a slot Redis wrongly offers, and the checker reports I1', async () => {
+    const bare = await createTestDatabase()
+    onTestFinished(() => bare.drop())
+    await bare.pool.query('DROP INDEX reservations_one_holder_per_slot')
+    const [app] = await startInstances(bare, 4, { count: 1 })
+    if (!app) throw new Error('no instance started')
+    onTestFinished(() => app.close())
+    const dropId = await app.get(DropsRepository).create(aDrop({ approach: 'redis', stock: 1 }))
+    const changeSlot = `mutant_${randomUUID().replaceAll('-', '')}`
+    await createChangeSlot(bare.url, changeSlot)
+    onTestFinished(() => dropChangeSlot(bare.url, changeSlot))
+    await insertReservation(bare.pool, { dropId, slot: 1 })
+    await loadSlots(bare.pool, app.get(Redis), dropId, [1])
+
+    expect((await purchase(app, dropId, await aBuyer(bare.pool))).status).toBe(201)
+
+    const verdict = await checkRun({ databaseUrl: bare.url, changeSlot, dropId, redis: await slotsAtTheEnd(app.get(Redis), dropId) })
+    expect(verdict.violations).toContainEqual({
+      invariant: 'I1',
+      message: `slot 1 is held twice, the second time by reservation ${await secondHolder(bare, dropId)}`,
+    })
+  })
+
+  it('M10: a redis release without its SADD keeps the slot out of the set past two samples, which the sampler reports though the reconciler puts it back', async () => {
+    const instances = await startInstances(db, 20)
+    onTestFinished(async () => {
+      await Promise.all(instances.map((app) => app.close()))
+    })
+    const [first] = instances
+    if (!first) throw new Error('no instance started')
+    await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, [Releases, GivesNoSlotBack])
+    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 1, sampled: true })
+    await untilExpired(db.pool, sale.dropId, 20)
+    await delay(3000)
+
+    const verdict = await sale.check()
+    const late = verdict.violations.filter(
+      ({ invariant, message }) => invariant === 'I2' && message.endsWith('was still out of the set two samples after its release'),
+    )
+    expect(late).toHaveLength(20)
+    expect(await freeSlots(first.get(Redis), sale.dropId)).toEqual(slotsUpTo(20))
+  }, 60_000)
+
   it('M2: a sweeper that picks holds by deadline alone reaches for orders too, and the constraint on orders fails the expiry race', async () => {
     const race = await raceWith((database) => new SweepsByDeadlineAlone(database))
 
@@ -100,3 +146,10 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     await expect(raceConfirmAgainstCancel(race)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_released_when_ended' })
   }, 60_000)
 })
+
+async function secondHolder(database: TestDatabase, dropId: number): Promise<string> {
+  const { rows } = await database.pool.query<{ id: string }>('SELECT id FROM reservations WHERE drop_id = $1 ORDER BY created_at DESC LIMIT 1', [dropId])
+  const [newest] = rows
+  if (!newest) throw new Error(`drop ${String(dropId)} has no reservation`)
+  return newest.id
+}

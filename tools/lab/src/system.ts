@@ -14,6 +14,8 @@ export const images = {
 }
 export const publicImages = [images.postgres, images.redis, images.k6]
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
+export const redisSettings = { appendonly: 'yes', appendfsync: 'everysec' }
+export const runRedisSettings = { ...redisSettings, 'auto-aof-rewrite-percentage': '0' }
 
 const vcpus = 16
 
@@ -32,6 +34,7 @@ export const containers = {
   api: (index: number) => `${label}-api-${String(index)}`,
   worker: (index: number) => `${label}-worker-${String(index)}`,
   sampler: `${label}-sampler`,
+  slotSampler: `${label}-slot-sampler`,
 }
 export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
@@ -39,6 +42,7 @@ export const defaultDatabase = 'szechuan'
 const network = label
 const labCgroup = `/${label}`
 export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
+export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
 const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
@@ -108,9 +112,20 @@ export async function startPostgres(host: Host, cpus?: string, settings = postgr
   await until('Postgres', () => host.docker(['exec', containers.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', postgresUser, '-d', defaultDatabase]))
 }
 
-export async function startRedis(host: Host, cpus?: string): Promise<void> {
-  await host.docker([...detached(host, containers.redis, '256m', cpus), images.redis, 'redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec'])
-  await until('Redis', () => host.docker(['exec', containers.redis, 'redis-cli', 'ping']))
+export async function startRedis(host: Host, cpus?: string, settings: Record<string, string> = redisSettings): Promise<void> {
+  const options = Object.entries(settings).flatMap(([name, value]) => [`--${name}`, value])
+  await host.docker([...detached(host, containers.redis, '256m', cpus), images.redis, 'redis-server', ...options])
+  await until('Redis', () => redisCli(host, 'ping'))
+}
+
+export function redisCli(host: Host, ...command: string[]): Promise<string> {
+  return host.docker(['exec', containers.redis, 'redis-cli', ...command])
+}
+
+export async function untilRedisHas(host: Host, key: string): Promise<void> {
+  await until(key, async () => {
+    if ((await redisCli(host, 'EXISTS', key)).trim() !== '1') throw new Error(`${key} is missing`)
+  })
 }
 
 async function startApps(host: Host, app: keyof typeof apps, count: number, environment: Record<string, string>, cpus: string | undefined): Promise<void> {

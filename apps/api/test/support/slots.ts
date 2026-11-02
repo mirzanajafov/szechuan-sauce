@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { parseSlotSample, sampledKeys, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
 import { readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
@@ -32,8 +34,30 @@ export async function pendingSlots(redis: Redis, dropId: number): Promise<number
   return (await redis.zrange(slotKeys(dropId).pending, '0', '-1')).map(Number).sort((a, b) => a - b)
 }
 
-export async function slotsAtTheEnd(redis: Redis, dropId: number) {
-  return { freeSlots: await freeSlots(redis, dropId), samples: [], faults: false }
+export async function slotsAtTheEnd(redis: Redis, dropId: number, samples: readonly SlotSample[] = []) {
+  return { freeSlots: await freeSlots(redis, dropId), samples, faults: false }
+}
+
+export interface SlotSampling {
+  stop(): Promise<SlotSample[]>
+}
+
+export function sampleSlots(redis: Redis, dropId: number): SlotSampling {
+  const samples: SlotSample[] = []
+  const stopped = new AbortController()
+  const loop = (async () => {
+    while (!stopped.signal.aborted) {
+      samples.push(parseSlotSample(await redis.eval(slotSampleScript, 2, ...sampledKeys(dropId))))
+      await delay(slotSampleEveryMs)
+    }
+  })()
+  return {
+    async stop() {
+      stopped.abort()
+      await loop
+      return samples
+    },
+  }
 }
 
 export async function forgetDrops(dropIds: readonly number[]): Promise<void> {

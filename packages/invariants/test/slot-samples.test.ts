@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest'
+import { parseSlotSample } from '../src/slot-samples.ts'
+
+describe("a sample of Redis's slots", () => {
+  it("reads Redis's clock, the free set and each pending claim with its claim time", () => {
+    expect(parseSlotSample(['1793602979', '288123', ['3', '1'], ['5', '1793602970000']])).toEqual({
+      at: 1_793_602_979_288,
+      free: new Set([1, 3]),
+      pending: new Map([[5, 1_793_602_970_000]]),
+    })
+  })
+
+  it.each([
+    ['too few values', ['1', '2', []]],
+    ['a time that is not text', [1, '2', [], []]],
+    ['a pending claim without its time', ['1', '2', [], ['5']]],
+    ['something that is not a list', 'OK'],
+  ])('refuses a reply with %s', (_, reply) => {
+    expect(() => parseSlotSample(reply)).toThrow(/slot sample/)
+  })
+})

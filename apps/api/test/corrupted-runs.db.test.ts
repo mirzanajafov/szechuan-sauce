@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot, type Verdict } from '@szechuan/invariants'
+import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
@@ -11,6 +12,7 @@ import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
 import { runSale, type Sale, startInstances } from './support/sales.ts'
+import { freeSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 let instances: NestFastifyApplication[]
@@ -118,5 +120,50 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     expect(invariants).toContain(`I4 reservation ${checkout.expiredHold} went from expired to confirmed and was written again after it had ended`)
     expect(invariants).toContainEqual(expect.stringMatching(/^I2 the counter moved -1 out of step/))
     expect(invariants).toContain(`I4 reservation ${checkout.expiredHold} is confirmed without a succeeded payment`)
+  })
+})
+
+describe('a clean redis run corrupted one way at a time, which the check that owns each corruption has to report', () => {
+  async function aCleanRedisSale(database: TestDatabase, apis: NestFastifyApplication[]): Promise<Sale & { redis: Redis; held: number[] }> {
+    const sale = await runSale(database, apis, 'redis', 10, 20)
+    expect((await sale.check()).violations).toEqual([])
+    const [first] = apis
+    if (!first) throw new Error('a sale needs an API instance')
+    const redis = first.get(Redis)
+    const free = new Set(await freeSlots(redis, sale.dropId))
+    return { ...sale, redis, held: slotsUpTo(20).filter((slot) => !free.has(slot)) }
+  }
+
+  const invariantsOf = async (sale: Sale) => (await sale.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+
+  it('catches a held slot put back into the free set, from the end state', async () => {
+    const sale = await aCleanRedisSale(db, instances)
+    const [slot = 0] = sale.held
+    await sale.redis.sadd(`drop:${String(sale.dropId)}:free`, slot)
+
+    expect(await invariantsOf(sale)).toContain(`I2 slot ${String(slot)} is taken but in Redis's free set`)
+  })
+
+  it('catches a free slot taken out of the set, from the end state', async () => {
+    const sale = await aCleanRedisSale(db, instances)
+    const [slot = 0] = await freeSlots(sale.redis, sale.dropId)
+    await sale.redis.srem(`drop:${String(sale.dropId)}:free`, slot)
+
+    expect(await invariantsOf(sale)).toContain(`I2 slot ${String(slot)} is free but missing from Redis's free set`)
+  })
+
+  it('catches two holds given one slot in a copy without the slot index, from the stream', async () => {
+    const bare = await createTestDatabase()
+    onTestFinished(() => bare.drop())
+    await bare.pool.query('DROP INDEX reservations_one_holder_per_slot')
+    const apis = await startInstances(bare, 4)
+    onTestFinished(async () => {
+      await Promise.all(apis.map((app) => app.close()))
+    })
+    const sale = await aCleanRedisSale(bare, apis)
+    const [kept = 0, moved = 0] = sale.held
+    await bare.pool.query('UPDATE reservations SET slot = $2 WHERE drop_id = $1 AND slot = $3', [sale.dropId, kept, moved])
+
+    expect((await invariantsOf(sale)).filter((violation) => violation.startsWith('I1 '))).not.toEqual([])
   })
 })

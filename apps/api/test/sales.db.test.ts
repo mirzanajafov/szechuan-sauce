@@ -1,9 +1,10 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { runSale, startInstances } from './support/sales.ts'
+import { runSale, startInstances, startWorker, untilExpired } from './support/sales.ts'
 
 let db: TestDatabase
 let instances: NestFastifyApplication[]
@@ -44,5 +45,16 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
     expect(verdict.maxOversell).toBeGreaterThan(0)
     expect(invariantsOf(verdict.violations)).toEqual(new Set(['I1', 'I2']))
     expect(verdict.violations.filter((violation) => violation.invariant === 'I1').length).toBeGreaterThanOrEqual(verdict.maxOversell)
+  }, 60_000)
+})
+
+describe('slots going back under redis, as a sampler of Redis sees them', () => {
+  it('has the slot of every expired hold back in the set within two samples of its release', async () => {
+    await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 })
+    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 1, sampled: true })
+    await untilExpired(db.pool, sale.dropId, 20)
+    await delay(500)
+
+    expect((await sale.check()).violations).toEqual([])
   }, 60_000)
 })
