@@ -22,7 +22,7 @@ export class Releases {
     const cancelled = await this.reservations.cancel(id, accountId)
     if (!cancelled) return undefined
     if (cancelled.slot !== null) await this.giveBack(cancelled.dropId, [cancelled.slot])
-    return cancelled.reservation
+    return cancelled
   }
 
   private async giveBack(dropId: number, slots: readonly number[]): Promise<void> {

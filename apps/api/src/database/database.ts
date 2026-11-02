@@ -12,12 +12,16 @@ export function isDatabaseBusy(error: unknown): boolean {
   return error instanceof Error && busyMessages.has(error.message)
 }
 
+function violates(error: unknown, code: string, constraint: string): boolean {
+  return error instanceof pg.DatabaseError && error.code === code && error.constraint === constraint
+}
+
 export function isUniqueViolation(error: unknown, constraint: string): boolean {
-  return error instanceof pg.DatabaseError && error.code === uniqueViolation && error.constraint === constraint
+  return violates(error, uniqueViolation, constraint)
 }
 
 export function isForeignKeyViolation(error: unknown, constraint: string): boolean {
-  return error instanceof pg.DatabaseError && error.code === foreignKeyViolation && error.constraint === constraint
+  return violates(error, foreignKeyViolation, constraint)
 }
 
 export class Database implements OnApplicationShutdown {

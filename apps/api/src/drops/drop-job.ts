@@ -33,11 +33,16 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
       if (status === drop.status) continue
       try {
         await this.drops.advance(drop.id, drop.status, status)
-        if (status === 'ended' && drop.approach === 'redis') await this.slots.markEnded(drop.id)
       } catch (error) {
-        failures.push(`drop ${String(drop.id)} from ${drop.status} to ${status} (${messageOf(error)})`)
+        failures.push(`move drop ${String(drop.id)} from ${drop.status} to ${status} (${messageOf(error)})`)
+        continue
+      }
+      if (status === 'ended' && drop.approach === 'redis') {
+        await this.slots.markEnded(drop.id).catch((error: unknown) => {
+          failures.push(`flag the end of drop ${String(drop.id)} in Redis (${messageOf(error)})`)
+        })
       }
     }
-    if (failures.length > 0) throw new Error(`could not move ${failures.join(', ')}`)
+    if (failures.length > 0) throw new Error(`could not ${failures.join(', ')}`)
   }
 }

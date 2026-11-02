@@ -26,10 +26,8 @@ export interface ReservationRow {
 
 export type PaidOutcome = 'confirmed' | 'too_late' | 'payment_gone'
 
-export interface Cancelled {
-  reservation: Reservation
+export interface Cancelled extends ReservationWithSlot {
   dropId: number
-  slot: number | null
 }
 
 export interface Expired {
@@ -129,7 +127,7 @@ export class ReservationsRepository {
       [id, accountId],
     )
     const row = rows[0]
-    return row && { reservation: toReservation(row), dropId: Number(row.drop_id), slot: row.slot }
+    return row && { ...toReservation(row), dropId: Number(row.drop_id), slot: row.slot }
   }
 
   async expireDue(dropId: number, limit: number): Promise<Expired> {
