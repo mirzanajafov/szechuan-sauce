@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { Type } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
@@ -10,7 +9,7 @@ import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
 import { DropSlots } from '../../src/slots/drop-slots.ts'
-import { startWorker } from './apps.ts'
+import { startWorker, type Swap } from './apps.ts'
 import { aDrop, sessionKeys } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 import { insertBuyers } from './fixtures.ts'
@@ -98,7 +97,7 @@ async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promi
   })
 }
 
-export async function sampledExpiry(db: TestDatabase, instances: NestFastifyApplication[], swap?: [Type, Type]): Promise<{ dropId: number; verdict: Verdict }> {
+export async function sampledExpiry(db: TestDatabase, instances: NestFastifyApplication[], swap?: Swap): Promise<{ dropId: number; verdict: Verdict }> {
   const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000, ...(swap && { swap }) })
   onTestFinished(() => worker.close())
   const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { Logger, type Type } from '@nestjs/common'
+import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
@@ -14,7 +14,7 @@ import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
-import { startInstances } from './support/apps.ts'
+import { startInstances, type Swap } from './support/apps.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
@@ -31,7 +31,7 @@ beforeAll(async () => {
   return () => db.drop()
 })
 
-async function instancesWith(database: TestDatabase, swap: [Type, Type], count = 2): Promise<NestFastifyApplication[]> {
+async function instancesWith(database: TestDatabase, swap: Swap, count = 2): Promise<NestFastifyApplication[]> {
   const instances = await startInstances(database, 20, { count, swap })
   onTestFinished(async () => {
     await Promise.all(instances.map((app) => app.close()))

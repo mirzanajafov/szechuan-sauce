@@ -61,10 +61,9 @@ export function sampleSlots(redis: Redis, dropId: number): SlotSampler {
       stopped.abort()
       const failure = await loop
       if (failure) throw new Error('sampling the slots failed', { cause: failure })
-      const [first] = samples
-      const last = samples.at(-1)
-      if (!first || !last) throw new Error('the slot sampler took no sample')
-      return { from: first.at, to: last.at, samples }
+      if (samples.length === 0) throw new Error('the slot sampler took no sample')
+      const times = samples.map((sample) => sample.at)
+      return { from: Math.min(...times), to: Math.max(...times), samples }
     },
   }
 }

@@ -8,12 +8,14 @@ import { WorkerModule } from '../../src/worker.module.ts'
 import { apiConfig, workerConfig } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 
+export type Swap = [Type, Type]
+
 interface Instances {
   count?: number
-  swap?: [Type, Type]
+  swap?: Swap
 }
 
-async function built(root: DynamicModule, swap?: [Type, Type]): Promise<NestFastifyApplication> {
+async function built(root: DynamicModule, swap?: Swap): Promise<NestFastifyApplication> {
   if (!swap) return createApp(root)
   const module = await Test.createTestingModule({ imports: [root] })
     .overrideProvider(swap[0])
@@ -32,7 +34,7 @@ export async function startInstances(db: TestDatabase, poolSize: number, { count
   )
 }
 
-type WorkerStart = Partial<WorkerConfig> & { swap?: [Type, Type] }
+type WorkerStart = Partial<WorkerConfig> & { swap?: Swap }
 
 export async function startWorker(db: TestDatabase, { swap, ...settings }: WorkerStart = {}): Promise<NestFastifyApplication> {
   const worker = await built(WorkerModule.register({ ...workerConfig(db.url), ...settings }), swap)
