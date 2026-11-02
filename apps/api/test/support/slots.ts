@@ -51,9 +51,9 @@ export function sampleSlots(redis: Redis, dropId: number): SlotSampler {
     stopped.abort()
   })
   const loop = (async () => {
-    while (!stopped.signal.aborted) {
+    for (let due = Date.now(); !stopped.signal.aborted; due += slotSampleEveryMs) {
       samples.push(parseSlotSample(await redis.eval(slotSampleScript, 2, free, pending)))
-      await delay(slotSampleEveryMs)
+      await delay(Math.max(0, due + slotSampleEveryMs - Date.now()))
     }
   })().catch((error: unknown) => error)
   return {

@@ -132,7 +132,9 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
     if (!first) throw new Error('a sale needs an API instance')
     const redis = first.get(Redis)
     const free = new Set(await freeSlots(redis, sale.dropId))
-    return { ...sale, redis, held: slotsUpTo(20).filter((slot) => !free.has(slot)) }
+    const held = slotsUpTo(20).filter((slot) => !free.has(slot))
+    expect(held).toHaveLength(10)
+    return { ...sale, redis, held }
   }
 
   const invariantsOf = async (sale: Sale) => (await sale.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
