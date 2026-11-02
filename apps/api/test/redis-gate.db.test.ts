@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
@@ -17,7 +18,6 @@ import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertReservation } from './support/fixtures.ts'
 import { cancel, purchase } from './support/requests.ts'
 import { freeSlots, loadSlots, pendingSlots, slotDrop, slotsUpTo } from './support/slots.ts'
-import { until } from './support/until.ts'
 
 let db: TestDatabase
 let app: NestFastifyApplication
@@ -333,18 +333,20 @@ async function listeningForConflicts(): Promise<string[]> {
 }
 
 async function untilNotified(payloads: readonly string[], dropId: number): Promise<void> {
-  await until(`a conflict notified for drop ${String(dropId)}`, () => payloads.includes(String(dropId)), { everyMs: 20, withinMs: 2000 })
+  for (let tries = 0; tries < 100; tries += 1) {
+    if (payloads.includes(String(dropId))) return
+    await delay(20)
+  }
+  throw new Error(`no conflict was notified for drop ${String(dropId)}`)
 }
 
 async function untilInsertsWait(database: TestDatabase, count: number): Promise<void> {
-  await until(
-    `${String(count)} inserts waiting on the drop's lock`,
-    async () => {
-      const { rows } = await database.pool.query<{ waiting: number }>(
-        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO reservations%'",
-      )
-      return rows[0]?.waiting === count
-    },
-    { everyMs: 10, withinMs: 2000 },
-  )
+  for (let tries = 0; tries < 200; tries += 1) {
+    const { rows } = await database.pool.query<{ waiting: number }>(
+      "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO reservations%'",
+    )
+    if (rows[0]?.waiting === count) return
+    await delay(10)
+  }
+  throw new Error(`${String(count)} inserts never waited on the drop's lock`)
 }
