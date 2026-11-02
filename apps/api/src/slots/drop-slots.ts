@@ -9,6 +9,7 @@ declare module 'ioredis' {
   interface RedisCommander<Context> {
     claimSlot(ready: string, claims: string, ended: string, free: string, pending: string, accountId: string): Result<ClaimReply, Context>
     forgetClaim(claims: string, accountId: string, slot: string): Result<number, Context>
+    returnSlot(free: string, pending: string, slot: string): Result<number, Context>
   }
 }
 
@@ -33,6 +34,11 @@ redis.call('ZADD', KEYS[5], now[1] * 1000 + math.floor(now[2] / 1000), slot)
 return {'claimed', slot}
 `
 
+const returnSlot = `
+redis.call('SADD', KEYS[1], ARGV[1])
+return redis.call('ZREM', KEYS[2], ARGV[1])
+`
+
 const forgetClaim = `
 if redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] then
   return redis.call('HDEL', KEYS[1], ARGV[1])
@@ -50,6 +56,7 @@ export class DropSlots {
   constructor(private readonly redis: Redis) {
     redis.defineCommand('claimSlot', { numberOfKeys: 5, lua: claimSlot })
     redis.defineCommand('forgetClaim', { numberOfKeys: 1, lua: forgetClaim })
+    redis.defineCommand('returnSlot', { numberOfKeys: 2, lua: returnSlot })
   }
 
   async claim(dropId: number, accountId: string): Promise<Claim> {
@@ -74,7 +81,7 @@ export class DropSlots {
 
   async returnPopped(dropId: number, slot: number): Promise<void> {
     const keys = slotKeys(dropId)
-    await this.redis.multi().sadd(keys.free, slot).zrem(keys.pending, slot).exec()
+    await this.redis.returnSlot(keys.free, keys.pending, String(slot))
   }
 
   async forgetClaim(dropId: number, accountId: string, slot: number): Promise<void> {
