@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
-import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
+import { type Exchange, now, ProxyLayer, purchaseAnswer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
 import { onTestFinished } from 'vitest'
+import { busy } from '../../src/busy.ts'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
@@ -18,8 +20,11 @@ import { until } from './until.ts'
 export interface Sale {
   dropId: number
   told: Told
+  answers: Record<string, number>
   check(): Promise<Verdict>
 }
+
+const retries = 6
 
 interface SaleOptions {
   holdSeconds?: number
@@ -57,13 +62,27 @@ export async function runSale(
   const proxy = new ProxyLayer(await Promise.all(instances.map((app) => app.getUrl())), 256)
   const recorder = new Recorder(proxy)
   await Promise.all(
-    sessions.map((session, buyer) => {
+    sessions.map(async (session, buyer) => {
       const key = `buyer-${String(buyer)}-key-1`
-      const headers = { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key }
-      return recorder.send(buyer, 'purchase', key, { method: 'POST', path: `/drops/${String(dropId)}/purchase`, headers }, now())
+      const request: Exchange = {
+        method: 'POST',
+        path: `/drops/${String(dropId)}/purchase`,
+        headers: { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key },
+      }
+      for (let tries = 1; ; tries += 1) {
+        const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, now())).answer)
+        if (tries > retries || (answer && answer.outcome !== 'busy' && answer.outcome !== 'rate_limited')) return
+        await delay(answer?.retryAfterMs ?? busy.retryAfterMs)
+      }
     }),
   )
   await proxy.close()
+
+  const answers: Record<string, number> = {}
+  for (const record of recorder.records) {
+    const outcome = record.delivery === 'answered' ? (purchaseAnswer(record.answer)?.outcome ?? 'unreadable') : record.delivery
+    answers[outcome] = (answers[outcome] ?? 0) + 1
+  }
 
   const told = toldFrom(recorder.records, (buyer) => {
     const session = sessions[buyer]
@@ -73,6 +92,7 @@ export async function runSale(
   return {
     dropId,
     told,
+    answers,
     check: async () => {
       const verdict = await checkRun({
         databaseUrl: db.url,
