@@ -90,7 +90,7 @@ function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number;
 }
 
 function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
-  if (claimedAt !== undefined && (track.releasedAt === null || claimedAt > track.releasedAt)) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
+  if (claimedAt !== undefined && (track.releasedAt === null || claimedAt >= track.releasedAt)) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
   if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, samplesOut: 0 }
   return { kind: 'unexplained', startedAt: seenAt, samplesOut: 0 }
 }

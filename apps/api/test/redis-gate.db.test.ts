@@ -333,7 +333,7 @@ async function listeningForConflicts(): Promise<string[]> {
 }
 
 async function untilNotified(payloads: readonly string[], dropId: number): Promise<void> {
-  await until(`a conflict notified for drop ${String(dropId)}`, () => payloads.includes(String(dropId)), 20)
+  await until(`a conflict notified for drop ${String(dropId)}`, () => payloads.includes(String(dropId)), { everyMs: 20, withinMs: 2000 })
 }
 
 async function untilInsertsWait(database: TestDatabase, count: number): Promise<void> {
@@ -345,6 +345,6 @@ async function untilInsertsWait(database: TestDatabase, count: number): Promise<
       )
       return rows[0]?.waiting === count
     },
-    10,
+    { everyMs: 10, withinMs: 2000 },
   )
 }

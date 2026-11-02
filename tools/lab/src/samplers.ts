@@ -263,6 +263,6 @@ export function parseSlotSampleLine(line: string): SlotSample | undefined {
   }
 }
 
-export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): Sampler<SlotSample> {
+export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): Pick<Sampler<SlotSample>, 'samples' | 'stop'> {
   return containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus), parseSlotSampleLine)
 }

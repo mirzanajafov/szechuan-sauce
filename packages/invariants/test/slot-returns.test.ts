@@ -166,6 +166,17 @@ describe('slots coming back to the set', () => {
     expect(heldOnASample.violations).toEqual([])
   })
 
+  it('treats a claim in the same millisecond as the release as the next pop, which only a claim made after the give-back can be', () => {
+    const returns = checkSlotReturns(
+      stock,
+      sampling(3, (at) => ({ free: at < t0 + 50 ? [1, 2] : [2], pending: at >= t0 + 1100 && at < t0 + 1500 ? [[1, t0 + 1050]] : [] })),
+      [change(1, 0.05, true), change(1, 1.05, false), change(1, 1.5, true)],
+      false,
+    )
+
+    expect(returns.violations).toEqual([])
+  })
+
   it('holds every run, faults or not, to the reconciler bound', () => {
     const returns = checkSlotReturns(
       stock,
