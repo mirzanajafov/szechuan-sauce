@@ -10,8 +10,6 @@ import { type ServerSnapshot, serverSnapshot, startVmSampler, startWindowsSample
 import { allSucceeded, cleaningUp } from '../settle.ts'
 import {
   apiOrigins,
-  clientVcpus,
-  cpusets,
   createNetwork,
   defaultDatabase,
   images,
@@ -22,6 +20,7 @@ import {
   publicImages,
   removeSystem,
   requireLayout,
+  seriesSplit,
   startApis,
   startPostgres,
   startRedis,
@@ -42,6 +41,7 @@ import {
 } from '../measures.ts'
 import { laptopSummary, type Placement, type Repetition, serverSummary } from './report.ts'
 
+const { clientVcpus, cpusets } = seriesSplit
 const probeSteps: [number[], number[]][] = [
   [clientVcpus.slice(-1), [1250, 2500, 5000, 7500]],
   [clientVcpus.slice(-2), [2500, 5000, 10_000, 15_000]],

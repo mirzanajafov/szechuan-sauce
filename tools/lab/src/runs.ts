@@ -7,7 +7,7 @@ import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
-import { apiOrigins, client, clientVcpus, cpusets, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
+import { apiOrigins, client, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
 
@@ -118,7 +118,12 @@ export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan 
   return { kind: 'capacity', approach, rate }
 }
 
-async function generate(host: Host, { script, size }: LoadScript, dropId: number): Promise<{ records: RequestRecord[]; failures: unknown[] }> {
+async function generate(
+  host: Host,
+  clientVcpus: readonly number[],
+  { script, size }: LoadScript,
+  dropId: number,
+): Promise<{ records: RequestRecord[]; failures: unknown[] }> {
   const shards = clientVcpus.map((cpu, index) =>
     client(host, String(cpu), images.loadgen, [
       'node',
@@ -147,6 +152,7 @@ async function generate(host: Host, { script, size }: LoadScript, dropId: number
 }
 
 async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
+  const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
   const url = databaseUrl(lab.admin, database)
@@ -157,7 +163,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     return rows.map((row) => row.data)
   }
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, setup, generator, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, ...measured })
   }
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
@@ -166,7 +172,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
     const loadStartedAt = Date.now()
-    const { records, failures } = await generate(host, generator, drop.id)
+    const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records })
     try {

@@ -6,7 +6,7 @@ import { constantRateScript, type K6Run, parseK6Run } from '../k6.ts'
 import type { Lab } from '../lab.ts'
 import { parseRateRun, type RateRun } from '../rate-run.ts'
 import { createDrop } from '../runs.ts'
-import { apiOrigin, client, clientCommand, containers, cpusets, images, removeApps, startApis } from '../system.ts'
+import { apiOrigin, client, clientCommand, containers, images, removeApps, startApis } from '../system.ts'
 
 const rate = 300
 const warmUpMs = 2000
@@ -14,8 +14,8 @@ const durationMs = 20_000
 const database = 'g3'
 const probe = (path: string) => ['node', 'src/rate.ts', apiOrigin(1), path, String(rate), String(warmUpMs), String(durationMs), String(connectionsPerInstance)]
 
-async function stalledRun(): Promise<RateRun> {
-  const output = await runWithCue('docker', clientCommand(laptop, cpusets.clients, images.loadgen, probe('/health')), 'recording', async () => {
+async function stalledRun(clients: string): Promise<RateRun> {
+  const output = await runWithCue('docker', clientCommand(laptop, clients, images.loadgen, probe('/health')), 'recording', async () => {
     await sleep(4000)
     await laptop.docker(['pause', containers.api(1)])
     try {
@@ -62,6 +62,7 @@ function report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
 }
 
 export async function g3(lab: Lab) {
+  const { cpusets } = lab.split
   await ensureMigratedDatabase(lab.admin, database)
   await startApis(laptop, 1, database, cpusets.system)
   const drop = await createDrop(databaseUrl(lab.admin, database), { approach: 'update', stock: 1, holdSeconds: 10, sellingSeconds: 86_400 })
@@ -77,7 +78,7 @@ export async function g3(lab: Lab) {
     ),
   )
   const ours = parseRateRun(await client(laptop, cpusets.clients, images.loadgen, probe(path)))
-  const stall = await stalledRun()
+  const stall = await stalledRun(cpusets.clients)
   const endedAt = Date.now()
   await removeApps(laptop)
   return { ...report(path, k6, ours, stall), startedAt, endedAt }

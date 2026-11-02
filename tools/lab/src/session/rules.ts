@@ -46,17 +46,26 @@ export function pastSession(summary: unknown): PastSession {
   return { session, stood: !runAgain, anchor }
 }
 
-export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers {
-  const first = past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
-  return first ? first.anchor : now
+function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
+  return past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
 }
 
-export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers): string[] {
+export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers {
+  return firstThatStood(past)?.anchor ?? now
+}
+
+export function heldAnchor(series: string, past: readonly PastSession[]): AnchorNumbers {
+  const first = firstThatStood(past)
+  if (!first) throw new Error(`the anchor is held to ${series}'s first session that stood, and ${series} has none`)
+  return first.anchor
+}
+
+export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers, series: string): string[] {
   return Object.entries(now).flatMap(([name, value]) => {
     const was = first[name]
     if (value === null || was === null || was === undefined) return [`the anchor's ${name} has nothing to compare`]
     const moved = value / was - 1
-    return Math.abs(moved) <= anchorLimit ? [] : [`the anchor's ${name} moved ${(moved * 100).toFixed(1)}% from the series' first session`]
+    return Math.abs(moved) <= anchorLimit ? [] : [`the anchor's ${name} moved ${(moved * 100).toFixed(1)}% from ${series}'s first session`]
   })
 }
 
