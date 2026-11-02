@@ -19,7 +19,7 @@ if redis.call('GET', KEYS[1]) ~= ARGV[2] then
   return {'not_loaded'}
 end
 local claimed = redis.call('HGET', KEYS[2], ARGV[1])
-if claimed then
+if claimed and redis.call('SISMEMBER', KEYS[4], claimed) == 0 then
   return {'existing', claimed}
 end
 if redis.call('EXISTS', KEYS[3]) == 1 then

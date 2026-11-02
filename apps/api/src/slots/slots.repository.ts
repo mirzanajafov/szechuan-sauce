@@ -36,13 +36,13 @@ export async function heldBetween(client: pg.ClientBase, dropId: number, first: 
   return rows.map((row) => row.slot)
 }
 
-export async function releasedSince(client: pg.ClientBase, dropId: number, since: Date): Promise<number[]> {
+export async function releasedBetween(client: pg.ClientBase, dropId: number, since: Date, until: Date): Promise<number[]> {
   const { rows } = await client.query<{ slot: number }>(
     `SELECT DISTINCT r.slot FROM reservations r
-     WHERE r.drop_id = $1 AND r.status IN ('expired', 'cancelled') AND r.released_at >= $2
+     WHERE r.drop_id = $1 AND r.status IN ('expired', 'cancelled') AND r.released_at >= $2 AND r.released_at < $3
        AND NOT EXISTS (
          SELECT 1 FROM reservations h WHERE h.drop_id = r.drop_id AND h.slot = r.slot AND h.status IN ('held', 'confirmed'))`,
-    [dropId, since],
+    [dropId, since, until],
   )
   return rows.map((row) => row.slot)
 }

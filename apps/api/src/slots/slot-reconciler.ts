@@ -5,13 +5,14 @@ import { holdsMayStillCommit } from '../drops/drop-status.ts'
 import { DropsRepository, type KeptDrop } from '../drops/drops.repository.ts'
 import { messageOf, Periodic } from '../periodic.ts'
 import { DropSlots } from './drop-slots.ts'
-import { databaseNow, heldAmong, heldBetween, lockDrop, readForLoading, releasedSince, slotConflicts } from './slots.repository.ts'
+import { databaseNow, heldAmong, heldBetween, lockDrop, readForLoading, releasedBetween, slotConflicts } from './slots.repository.ts'
 
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
 export const orphanGraceMs = 10_000
 export const slotChunk = 5000
 const releaseMarginMs = 5000
+const releaseSettleMs = 1000
 
 interface Keeper {
   client: pg.Client
@@ -85,8 +86,13 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     client.on('notification', (message) => {
       if (message.payload === String(dropId)) keeper.compareWanted = true
     })
+    try {
+      await client.query(`LISTEN ${slotConflicts}`)
+    } catch (error) {
+      await client.end().catch(() => undefined)
+      throw error
+    }
     this.keepers.set(dropId, keeper)
-    await client.query(`LISTEN ${slotConflicts}`)
     return keeper
   }
 
@@ -105,7 +111,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     } else {
       if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
       await this.settleOrphans(drop, keeper)
-      if (keeper.lastPassAt) await this.returnLost(drop, keeper, keeper.lastPassAt)
+      if (keeper.lastPassAt) await this.returnLost(drop, keeper, keeper.lastPassAt, startedAt)
       const settling = drop.status === 'ended' && !drop.hasLiveHolds && !holdsMayStillCommit(drop) && (await this.slots.pendingCount(drop.id)) === 0
       if (keeper.compareWanted || settling) {
         const changes = await this.compare(drop, keeper)
@@ -125,6 +131,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     )
     if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
     await this.write(keeper, () => this.slots.markLoaded(drop))
+    keeper.compareWanted = true
   }
 
   private async settleOrphans(drop: KeptDrop, keeper: Keeper): Promise<void> {
@@ -135,8 +142,13 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     }
   }
 
-  private async returnLost(drop: KeptDrop, keeper: Keeper, previousPassAt: Date): Promise<void> {
-    const released = await releasedSince(keeper.client, drop.id, new Date(previousPassAt.getTime() - releaseMarginMs))
+  private async returnLost(drop: KeptDrop, keeper: Keeper, previousPassAt: Date, startedAt: Date): Promise<void> {
+    const released = await releasedBetween(
+      keeper.client,
+      drop.id,
+      new Date(previousPassAt.getTime() - releaseMarginMs),
+      new Date(startedAt.getTime() - releaseSettleMs),
+    )
     for (const slots of chunks(released)) {
       const missing = await this.slots.missingAmong(drop.id, slots)
       await this.giveBackFree(drop, keeper, missing, await heldAmong(keeper.client, drop.id, missing))

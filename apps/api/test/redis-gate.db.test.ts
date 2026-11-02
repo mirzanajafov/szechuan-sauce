@@ -212,6 +212,16 @@ describe('buying under redis', () => {
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
 
+  it('claims afresh when the slot its claim names is back in the free set, so it never holds a slot Redis still offers', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await redis.hset(slotKeys(dropId).claims, buyer.accountId, '1')
+
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await slotsHeldIn(db, dropId)).toEqual([1])
+    expect(await freeSlots(redis, dropId)).toEqual([])
+  })
+
   it('fails fast and takes nothing when Redis is unreachable', async () => {
     const withoutRedis = await createApp(AppModule.register({ ...apiConfig(db.url, 2), redisUrl: 'redis://127.0.0.1:1' }))
     await withoutRedis.init()

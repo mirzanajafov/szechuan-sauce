@@ -77,6 +77,10 @@ async function popped(dropId: number, slot: number, agoMs: number): Promise<void
     .exec()
 }
 
+async function releasedAgo(reservationId: string, agoMs: number): Promise<void> {
+  await db.pool.query('UPDATE reservations SET released_at = clock_timestamp() - make_interval(secs => $2::float / 1000) WHERE id = $1', [reservationId, agoMs])
+}
+
 async function heldOutsideRedis(dropId: number, slot: number): Promise<void> {
   await insertReservation(db.pool, { dropId, slot })
   await redis.srem(slotKeys(dropId).free, slot)
@@ -111,14 +115,18 @@ describe('loading a redis drop', () => {
     expect(await redis.exists(slotKeys(dropId).ended)).toBe(0)
   })
 
-  it('loads a wiped drop again', async () => {
+  it('loads a wiped drop again, and compares on the next pass for the purchases that commit after the load', async () => {
     const dropId = await aLoadedDrop(3)
+    await reconciler.tick()
     await insertReservation(db.pool, { dropId, slot: 2 })
     await redis.unlink(...Object.values(slotKeys(dropId)))
 
     await reconciler.tick()
-
     expect(await freeSlots(redis, dropId)).toEqual([1, 3])
+
+    await insertReservation(db.pool, { dropId, slot: 3 })
+    await reconciler.tick()
+    expect(await freeSlots(redis, dropId)).toEqual([1])
   })
 
   it('replaces the keys an older drop with the same id left behind', async () => {
@@ -184,21 +192,24 @@ describe("the reconciler's steady pass", () => {
     expect(await pendingSlots(redis, dropId)).toEqual([1])
   })
 
-  it('gives back a released slot whose give-back was lost, on the next pass', async () => {
+  it('gives back a released slot whose give-back was lost, once the release is a second old', async () => {
     const dropId = await aLoadedDrop(3)
     await reconciler.tick()
     await redis.srem(slotKeys(dropId).free, 2)
-    await insertReservation(db.pool, { dropId, slot: 2, status: 'cancelled' })
+    const released = await insertReservation(db.pool, { dropId, slot: 2, status: 'cancelled' })
 
     await reconciler.tick()
+    expect(await freeSlots(redis, dropId)).toEqual([1, 3])
 
+    await releasedAgo(released, 2000)
+    await reconciler.tick()
     expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
   })
 
   it('leaves a released slot alone when a buyer has already popped it again', async () => {
     const dropId = await aLoadedDrop(2)
     await reconciler.tick()
-    await insertReservation(db.pool, { dropId, slot: 1, status: 'cancelled' })
+    await releasedAgo(await insertReservation(db.pool, { dropId, slot: 1, status: 'cancelled' }), 2000)
     await popped(dropId, 1, 0)
 
     await reconciler.tick()
