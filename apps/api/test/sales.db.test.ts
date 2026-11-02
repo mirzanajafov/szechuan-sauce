@@ -1,11 +1,13 @@
-import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { startInstances, startWorker } from './support/apps.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { runSale, untilExpired } from './support/sales.ts'
+import { freeSlots } from './support/slots.ts'
+import { until } from './support/until.ts'
 
 let db: TestDatabase
 let instances: NestFastifyApplication[]
@@ -55,7 +57,7 @@ describe('slots going back under redis, as a sampler of Redis sees them', () => 
     onTestFinished(() => worker.close())
     const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
     await untilExpired(db.pool, sale.dropId, 20)
-    await delay(500)
+    await until('every expired slot back in the set', async () => (await freeSlots(worker.get(Redis), sale.dropId)).length === 20)
 
     expect((await sale.check()).violations).toEqual([])
   }, 60_000)
