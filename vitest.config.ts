@@ -19,7 +19,7 @@ export default defineConfig({
           globalSetup: ['apps/api/test/support/global-setup.ts'],
           maxWorkers: 3,
           sequence: { groupOrder: 1 },
-          testTimeout: 30_000,
+          testTimeout: 60_000,
           hookTimeout: 120_000,
         },
       },

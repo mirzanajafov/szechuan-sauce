@@ -11,6 +11,7 @@ import {
   purchaseAnswer,
   Recorder,
   type RequestRecord,
+  retryable,
   retryAt,
   seededRandom,
   sleepUntil,
@@ -42,8 +43,10 @@ const retryWindowMs = 30_000
 
 function endingsOf(records: readonly RequestRecord[]): Partial<Record<Ending, number>> {
   const last = new Map<number, Ending>()
-  for (const record of records)
-    last.set(record.buyer, record.delivery === 'answered' ? (purchaseAnswer(record.answer)?.outcome ?? 'unreadable') : record.delivery)
+  for (const record of records) {
+    const heard = record.delivery === 'answered' ? record.answer : record.late?.answer
+    last.set(record.buyer, record.delivery !== 'answered' && heard === undefined ? record.delivery : (purchaseAnswer(heard)?.outcome ?? 'unreadable'))
+  }
   const endings: Partial<Record<Ending, number>> = {}
   for (const ending of last.values()) endings[ending] = (endings[ending] ?? 0) + 1
   return endings
@@ -84,7 +87,6 @@ export async function runSale(
   const tokens = new SessionTokens(sessionKeys)
   const proxy = new ProxyLayer(await Promise.all(instances.map((app) => app.getUrl())), 256)
   const recorder = new Recorder(proxy)
-  const random = seededRandom(dropId)
   const lastTryAt = now() + retryWindowMs
   await Promise.all(
     sessions.map(async (session, buyer) => {
@@ -94,10 +96,14 @@ export async function runSale(
         path: `/drops/${String(dropId)}/purchase`,
         headers: { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key },
       }
-      for (let failures = 0; ; failures += 1) {
+      const random = seededRandom(buyer)
+      let failures = 0
+      for (;;) {
         const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, now())).answer)
-        if ((answer && answer.outcome !== 'busy' && answer.outcome !== 'rate_limited') || failures === maxRetries) return
-        const at = retryAt(random, failures + 1, answer?.retryAfterMs)
+        if (!retryable(answer)) return
+        failures += 1
+        if (failures > maxRetries) return
+        const at = retryAt(random, failures, answer?.retryAfterMs)
         if (at > lastTryAt) return
         await sleepUntil(at)
       }

@@ -38,7 +38,6 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
       expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
       expect(holds.rows).toEqual([{ count: 100 }])
     },
-    60_000,
   )
 
   it('oversells under naive, and the checker reports it from the change stream while one item per buyer and every answer still hold', async () => {
@@ -48,11 +47,11 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
     expect(verdict.maxOversell).toBeGreaterThan(0)
     expect(invariantsOf(verdict.violations)).toEqual(new Set(['I1', 'I2']))
     expect(verdict.violations.filter((violation) => violation.invariant === 'I1').length).toBeGreaterThanOrEqual(verdict.maxOversell)
-  }, 60_000)
+  })
 })
 
 describe('slots going back under redis, as a sampler of Redis sees them', () => {
   it('has the slot of every expired hold back in the set within two samples of its release', async () => {
     expect((await sampledExpiry(db, instances)).verdict.violations).toEqual([])
-  }, 60_000)
+  })
 })

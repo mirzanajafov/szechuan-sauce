@@ -59,7 +59,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     const verdict = await sale.check()
     expect(verdict.maxOversell).toBeGreaterThan(0)
     expect(verdict.violations.map((violation) => violation.invariant)).toContain('I1')
-  }, 60_000)
+  })
 
   it('M8: optimistic writing back the value it read, without the version, loses updates and oversells', async () => {
     const sale = await runSale(db, await instancesWith(db, [OptimisticGate, WritesBackWhatItRead]), 'optimistic', 400, 20)
@@ -67,7 +67,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     const verdict = await sale.check()
     expect(verdict.maxOversell).toBeGreaterThan(0)
     expect(verdict.violations.map((violation) => violation.invariant)).toContain('I1')
-  }, 60_000)
+  })
 
   it('M7: no account lookup and no account index give one account two reservations, and the checker reports I3', async () => {
     const bare = await createTestDatabase()
@@ -130,17 +130,17 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     expect(late).toHaveLength(stock)
     expect(verdict.violations).toEqual(late)
     expect(await freeSlots(first.get(Redis), dropId)).toEqual(slotsUpTo(stock))
-  }, 60_000)
+  })
 
   it('M2: a sweeper that picks holds by deadline alone reaches for orders too, and the constraint on orders fails the expiry race', async () => {
     const race = await raceWith((database) => new SweepsByDeadlineAlone(database))
 
     await expect(raceConfirmAgainstExpiry(race)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_confirmed_before_expiry' })
-  }, 60_000)
+  })
 
   it('M3: a confirm that ignores the status confirms cancelled holds, and the constraint on released holds fails the cancel race', async () => {
     const race = await raceWith((database) => new ConfirmsAnyStatus(database))
 
     await expect(raceConfirmAgainstCancel(race)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_released_when_ended' })
-  }, 60_000)
+  })
 })

@@ -3,7 +3,7 @@ import { payAnswer, purchaseAnswer } from './answers.ts'
 import { now, sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
 import type { Recorder } from './records.ts'
-import { maxRetries, retryAt } from './retries.ts'
+import { maxRetries, retryable, retryAt } from './retries.ts'
 
 export interface Human {
   buyer: number
@@ -61,7 +61,13 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
     for (;;) {
       await sleepUntil(at)
       const answer = await purchase(key, at)
-      switch (answer?.outcome) {
+      if (retryable(answer)) {
+        failures += 1
+        if (failures > maxRetries) return undefined
+        at = retryAt(random, failures, answer?.retryAfterMs)
+        continue
+      }
+      switch (answer.outcome) {
         case 'held':
         case 'replay':
         case 'already_reserved':
@@ -75,13 +81,6 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
           soldOutSince ??= now()
           if (answer.final || now() - soldOutSince > giveUpOnSoldOutMs) return undefined
           at = now() + random.between(2000, 4000)
-          break
-        case 'busy':
-        case 'rate_limited':
-        case undefined:
-          failures += 1
-          if (failures > maxRetries) return undefined
-          at = retryAt(random, failures, answer?.retryAfterMs)
           break
         default:
           return undefined
