@@ -14,15 +14,14 @@ import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
-import { startInstances, startWorker } from './support/apps.ts'
+import { startInstances } from './support/apps.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
 import { purchase } from './support/requests.ts'
-import { runSale, untilExpired } from './support/sales.ts'
+import { runSale, sampledExpiry } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
-import { until } from './support/until.ts'
 
 let db: TestDatabase
 
@@ -118,23 +117,19 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
 
   it('M10: a redis release without its SADD keeps the slot out of the set past two samples, which the sampler reports though the reconciler puts it back', async () => {
     const instances = await startInstances(db, 4)
-    const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, [Releases, ExpiresWithoutGivingBack])
     onTestFinished(async () => {
-      await Promise.all([...instances, worker].map((app) => app.close()))
+      await Promise.all(instances.map((app) => app.close()))
     })
     const [first] = instances
     if (!first) throw new Error('no instance started')
-    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
-    await untilExpired(db.pool, sale.dropId, 20)
-    await until('the reconciler to put all 20 slots back', async () => (await freeSlots(first.get(Redis), sale.dropId)).length === 20)
 
-    const verdict = await sale.check()
+    const { dropId, verdict } = await sampledExpiry(db, instances, [Releases, ExpiresWithoutGivingBack])
     const late = verdict.violations.filter(
       ({ invariant, message }) => invariant === 'I2' && message.endsWith('was still out of the set two samples after its release'),
     )
     expect(late).toHaveLength(20)
     expect(verdict.violations).toEqual(late)
-    expect(await freeSlots(first.get(Redis), sale.dropId)).toEqual(slotsUpTo(20))
+    expect(await freeSlots(first.get(Redis), dropId)).toEqual(slotsUpTo(20))
   }, 60_000)
 
   it('M2: a sweeper that picks holds by deadline alone reaches for orders too, and the constraint on orders fails the expiry race', async () => {

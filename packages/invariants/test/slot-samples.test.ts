@@ -14,6 +14,8 @@ describe("a sample of Redis's slots", () => {
     ['too few values', ['1', '2', []]],
     ['a time that is not text', [1, '2', [], []]],
     ['a pending claim without its time', ['1', '2', [], ['5']]],
+    ['a slot that is not a whole number', ['1', '2', ['1', ''], []]],
+    ['a claim time that is not a whole number', ['1', '2', [], ['5', 'nan']]],
     ['something that is not a list', 'OK'],
   ])('refuses a reply with %s', (_, reply) => {
     expect(() => parseSlotSample(reply)).toThrow(/slot sample/)

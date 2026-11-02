@@ -1,13 +1,10 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
-import { startInstances, startWorker } from './support/apps.ts'
+import { startInstances } from './support/apps.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { runSale, untilExpired } from './support/sales.ts'
-import { freeSlots } from './support/slots.ts'
-import { until } from './support/until.ts'
+import { runSale, sampledExpiry } from './support/sales.ts'
 
 let db: TestDatabase
 let instances: NestFastifyApplication[]
@@ -53,12 +50,6 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
 
 describe('slots going back under redis, as a sampler of Redis sees them', () => {
   it('has the slot of every expired hold back in the set within two samples of its release', async () => {
-    const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 })
-    onTestFinished(() => worker.close())
-    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
-    await untilExpired(db.pool, sale.dropId, 20)
-    await until('every expired slot back in the set', async () => (await freeSlots(worker.get(Redis), sale.dropId)).length === 20)
-
-    expect((await sale.check()).violations).toEqual([])
+    expect((await sampledExpiry(db, instances)).verdict.violations).toEqual([])
   }, 60_000)
 })

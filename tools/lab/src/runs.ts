@@ -138,7 +138,9 @@ export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan 
 }
 
 async function freeSlotsOf(host: Host, dropId: number): Promise<number[]> {
-  return (await redisCli(host, 'SMEMBERS', redisKeysOf(dropId).free)).split('\n').filter(Boolean).map(Number)
+  const members = (await redisCli(host, 'SMEMBERS', redisKeysOf(dropId).free)).split('\n').filter(Boolean)
+  if (!members.every((member) => /^\d+$/.test(member))) throw new Error(`the free set of drop ${String(dropId)} read back as ${members.join(' ')}`)
+  return members.map(Number)
 }
 
 function recorded(samples: readonly SlotSample[]) {
@@ -202,6 +204,11 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     if (redis) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
     const sampler = redis && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
+    const stopSampler = () =>
+      sampler?.stop().then(
+        () => 'stopped',
+        (reason: unknown) => `could not be stopped: ${String(reason)}`,
+      )
     const loadStartedAt = Date.now()
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
@@ -210,14 +217,16 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-      await sampler?.stop()
+      const samplerStop = await stopSampler()
       const freeSlots = redis ? await freeSlotsOf(host, drop.id) : undefined
       const verdict = await checkRun({
         databaseUrl: url,
         changeSlot: database,
         dropId: drop.id,
         told,
-        ...(freeSlots && { redis: { freeSlots, sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null, faults: false } }),
+        ...(freeSlots !== undefined && {
+          redis: { freeSlots, sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null, faults: false },
+        }),
       })
       const done = {
         database,
@@ -231,14 +240,11 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes(),
         stopped: await stoppedContainers(host),
       }
-      keep({ ...done, ...(freeSlots && { slots: { freeSlots, samples: sampler && recorded(sampler.samples) } }) })
+      keep({ ...done, ...(freeSlots !== undefined && { slots: { freeSlots, samples: sampler && recorded(sampler.samples), sampler: samplerStop } }) })
       return done
     } catch (error) {
       const unread = (reason: unknown) => `could not be read: ${String(reason)}`
-      const samplerStop = await sampler?.stop().then(
-        () => 'stopped',
-        (reason: unknown) => `could not be stopped: ${String(reason)}`,
-      )
+      const samplerStop = await stopSampler()
       const stopped = await stoppedContainers(host).catch(unread)
       keep({
         dropId: drop.id,

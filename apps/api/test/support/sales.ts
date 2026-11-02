@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { Type } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
@@ -9,10 +10,11 @@ import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
 import { DropSlots } from '../../src/slots/drop-slots.ts'
+import { startWorker } from './apps.ts'
 import { aDrop, sessionKeys } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 import { insertBuyers } from './fixtures.ts'
-import { loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo } from './slots.ts'
+import { freeSlots, loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo } from './slots.ts'
 import { until } from './until.ts'
 
 export interface Sale {
@@ -87,11 +89,20 @@ export async function runSale(
   }
 }
 
-export async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promise<void> {
+async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promise<void> {
   await until(`${String(count)} expired holds in drop ${String(dropId)}`, async () => {
     const { rows } = await pool.query<{ expired: number }>("SELECT count(*)::int AS expired FROM reservations WHERE drop_id = $1 AND status = 'expired'", [
       dropId,
     ])
     return rows[0]?.expired === count
   })
+}
+
+export async function sampledExpiry(db: TestDatabase, instances: NestFastifyApplication[], swap?: [Type, Type]): Promise<{ dropId: number; verdict: Verdict }> {
+  const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, swap)
+  onTestFinished(() => worker.close())
+  const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
+  await untilExpired(db.pool, sale.dropId, 20)
+  await until('every expired slot back in the set', async () => (await freeSlots(worker.get(Redis), sale.dropId)).length === 20)
+  return { dropId: sale.dropId, verdict: await sale.check() }
 }
