@@ -184,6 +184,16 @@ describe('buying under redis', () => {
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
 
+  it('settles the pending claim of an earlier request that committed and died, when its retry finds the hold', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer()
+    await app.get(DropSlots).claim(dropId, buyer.accountId)
+    await insertReservation(db.pool, { dropId, slot: 1, accountId: buyer.accountId })
+
+    expect(await purchase(dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
+    expect(await pendingSlots(redis, dropId)).toEqual([])
+  })
+
   it('fails fast and takes nothing when Redis is unreachable', async () => {
     const withoutRedis = await createApp(AppModule.register({ ...apiConfig(db.url, 2), redisUrl: 'redis://127.0.0.1:1' }))
     await withoutRedis.init()

@@ -26,6 +26,8 @@ export class RedisModule implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown(): Promise<void> {
-    await this.redis.quit()
+    await this.redis.quit().catch(() => {
+      this.redis.disconnect()
+    })
   }
 }

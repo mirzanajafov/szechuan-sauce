@@ -61,7 +61,10 @@ export class RedisGate implements PurchaseGate {
     for (let reclaim = 0; ; reclaim += 1) {
       if (claim.kind === 'existing') {
         const existing = await selectForAccount(client, drop.id, accountId)
-        if (existing) return { kind: 'existing', reservation: existing }
+        if (existing) {
+          if (carries(existing, claim.slot)) bookkeeping.push(this.settle(purchase, claim))
+          return { kind: 'existing', reservation: existing }
+        }
       }
       if (Date.now() + apiStatementTimeoutMs > purchase.deadline) {
         bookkeeping.push(this.returnUnused(purchase, claim))

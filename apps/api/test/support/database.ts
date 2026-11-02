@@ -22,8 +22,8 @@ export async function createTestDatabase(): Promise<TestDatabase> {
     async drop() {
       const { rows } = await pool.query<{ id: string }>('SELECT id FROM drops')
       await pool.end()
-      await forgetDrops(rows.map((row) => Number(row.id)))
       await dropDatabase(testAdminUrl, name)
+      await forgetDrops(rows.map((row) => Number(row.id)))
     },
   }
 }
