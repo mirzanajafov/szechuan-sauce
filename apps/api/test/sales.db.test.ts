@@ -32,9 +32,11 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
 
       const verdict = await sale.check()
       const holds = await db.pool.query('SELECT count(*)::int AS count FROM reservations WHERE drop_id = $1', [sale.dropId])
-      const answers = `the buyers were answered ${JSON.stringify(sale.answers)}`
-      expect(verdict, answers).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
-      expect(holds.rows, answers).toEqual([{ count: 100 }])
+      const { held = 0, replay = 0, sold_out: soldOut = 0, ...unfinished } = sale.endings
+      expect(unfinished, 'how the buyers left without a final answer ended').toEqual({})
+      expect({ told: held + replay, soldOut }).toEqual({ told: 100, soldOut: 1900 })
+      expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
+      expect(holds.rows).toEqual([{ count: 100 }])
     },
     60_000,
   )
