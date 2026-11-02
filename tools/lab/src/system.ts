@@ -25,7 +25,6 @@ export function cpuSplit(clientVcpuCount: number) {
 
 export type CpuSplit = ReturnType<typeof cpuSplit>
 export const seriesSplit = cpuSplit(4)
-export const { clientVcpus, cpusets } = seriesSplit
 
 export const containers = {
   postgres: `${label}-postgres`,

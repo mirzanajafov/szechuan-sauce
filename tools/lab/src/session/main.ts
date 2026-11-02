@@ -7,7 +7,7 @@ import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { noiseDuring, quietLimits } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
-import { containers, cpusets, defaultDatabase, images, postgresSettings, removeApps, startApis, startRedis } from '../system.ts'
+import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startRedis } from '../system.ts'
 import { refuseNoise, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
 import { anchorDrift, anchorNumbers, type Attempt, type PastSession, pastSession, referenceAnchor, rotated, tryAgain } from './rules.ts'
 import { type Series, series } from './series.ts'
@@ -21,6 +21,7 @@ if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
 const retries = rehearsal ? 0 : 3
 
 async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[]): Promise<boolean> {
+  const { cpusets } = lab.split
   const watch = watchQuiet()
   const tried: (Attempt & { plan: Plan })[] = []
   let sessionClock: number | undefined
@@ -104,7 +105,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
 refuseNoise("the laptop isn't set up for a session", await setupNoise(), rehearsal)
 
-await withLab(async (lab) => {
+await withLab(seriesSplit, async (lab) => {
   const past = readSummaries(name, 'session-').map(pastSession)
   const number = rehearsal ? null : Math.max(0, ...past.map(({ session }) => session)) + 1
   progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}`)

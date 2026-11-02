@@ -7,7 +7,7 @@ import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
-import { apiOrigins, client, type CpuSplit, images, removeApps, seriesSplit, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
+import { apiOrigins, client, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
 
@@ -151,7 +151,7 @@ async function generate(
   return { records, failures }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, split: CpuSplit, setup: DropSettings, generator: LoadScript): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
   const url = databaseUrl(lab.admin, database)
@@ -162,16 +162,16 @@ async function run(host: Host, lab: Lab, experiment: string, split: CpuSplit, se
     return rows.map((row) => row.data)
   }
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets: split.cpusets, setup, generator, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, cpusets: lab.split.cpusets, setup, generator, ...measured })
   }
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
-    await allSucceeded([startApis(host, apiInstances, database, split.cpusets.system), startWorkers(host, workers, database, split.cpusets.system)])
+    await allSucceeded([startApis(host, apiInstances, database, lab.split.cpusets.system), startWorkers(host, workers, database, lab.split.cpusets.system)])
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
     const loadStartedAt = Date.now()
-    const { records, failures } = await generate(host, split.clientVcpus, generator, drop.id)
+    const { records, failures } = await generate(host, lab.split.clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records })
     try {
@@ -202,20 +202,20 @@ async function run(host: Host, lab: Lab, experiment: string, split: CpuSplit, se
   }, [() => removeApps(host), () => clearRuns(lab.admin)])
 }
 
-async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan, split: CpuSplit): Promise<{ run: Run; metrics: DropMetrics }> {
+async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, split, setup, { script: 'drop.ts', size: plan.burst })
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
-async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan, split: CpuSplit): Promise<{ run: Run; metrics: CapacityMetrics }> {
+async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
   const setup = {
     approach: plan.approach,
     stock: Math.ceil((1.2 * plan.rate * capacityMs) / 1000),
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
   }
-  const done = await run(host, lab, experiment, split, setup, { script: 'capacity.ts', size: plan.rate })
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate })
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
 }
 
@@ -225,10 +225,10 @@ export type Measured = { kind: 'drop'; metrics: DropMetrics } | { kind: 'capacit
 
 export type Outcome = Measured & { run: Run }
 
-export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Plan, split = seriesSplit): Promise<Outcome> {
+export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Plan): Promise<Outcome> {
   return plan.kind === 'drop'
-    ? { kind: 'drop', ...(await dropRun(host, lab, experiment, plan, split)) }
-    : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan, split)) }
+    ? { kind: 'drop', ...(await dropRun(host, lab, experiment, plan)) }
+    : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan)) }
 }
 
 export function asExpected(approach: LabApproach, { violations }: Verdict): boolean {

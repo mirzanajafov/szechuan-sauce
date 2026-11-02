@@ -25,7 +25,7 @@ function report(lab: Lab, outcome: Outcome): void {
     JSON.stringify(
       {
         commit: lab.commit,
-        cpusets: split.cpusets,
+        cpusets: lab.split.cpusets,
         plan,
         database: run.database,
         startsAt: new Date(run.startsAt).toISOString(),
@@ -40,7 +40,7 @@ function report(lab: Lab, outcome: Outcome): void {
   process.exitCode = invalid.length === 0 && asExpected(plan.approach, run.verdict) ? 0 : 1
 }
 
-await withLab(async (lab) => {
+await withLab(split, async (lab) => {
   progress(`lab up at ${lab.commit}`)
-  report(lab, await runPlan(laptop, lab, 'once', plan, split))
+  report(lab, await runPlan(laptop, lab, 'once', plan))
 })

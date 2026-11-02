@@ -9,7 +9,7 @@ import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { quietLimits } from '../quiet.ts'
 import { cleaningUp } from '../settle.ts'
 import { mean } from '../statistics.ts'
-import { apiOrigins, clientVcpus, containers, cpusets, defaultDatabase, images, postgresSettings, removeApps, startApis, startPostgres } from '../system.ts'
+import { apiOrigins, containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startPostgres } from '../system.ts'
 import { type Timed, timed } from '../timed.ts'
 import { refuseNoise, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
@@ -28,7 +28,8 @@ const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024 }
 refuseNoise("the laptop isn't set up for E0", await setupNoise(), rehearsal)
 const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map((summary) => numberIn(summary, 'number'))) + 1
 
-const passes = await withLab(async (lab) => {
+const passes = await withLab(seriesSplit, async (lab) => {
+  const { clientVcpus, cpusets } = lab.split
   const watch = watchQuiet()
   const steps: unknown[] = []
   const judged = async <T extends Timed>(step: string, measured: T, clock?: number) => {
