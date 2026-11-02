@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { anchorDrift, type AnchorNumbers, type Attempt, pastSession, referenceAnchor, rotated, tryAgain } from '../src/session/rules.ts'
+import { anchorDrift, type AnchorNumbers, type Attempt, heldAnchor, pastSession, referenceAnchor, rotated, tryAgain } from '../src/session/rules.ts'
+import { series } from '../src/session/series.ts'
 import { reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
@@ -35,6 +36,20 @@ describe('the anchor', () => {
 
   it('makes a session its own reference until one of the series stands', () => {
     expect(referenceAnchor([aPastSession(1, false, 700)], now)).toBe(now)
+  })
+
+  it("holds a series that borrows its anchor to the other series' earliest session that stood", () => {
+    expect(heldAnchor('e1b', [aPastSession(2, true, 1100), aPastSession(1, false, 700), aPastSession(3, true, 1200)])).toEqual({ timeToSellOutMs: 1100 })
+  })
+
+  it('refuses a borrowed anchor while the other series has no session that stood, instead of judging a session by itself', () => {
+    expect(() => heldAnchor('e1b', [aPastSession(1, false, 700)])).toThrow("the anchor is held to e1b's first session that stood, and e1b has none")
+  })
+
+  it("holds e1b-20k to e1b's sessions and runs its anchor as e1b does, so the two are compared on the same run", () => {
+    const twenty = series.get('e1b-20k')
+    expect(twenty?.anchorFrom).toBe('e1b')
+    expect(twenty?.anchor).toEqual(series.get('e1b')?.anchor)
   })
 })
 

@@ -46,9 +46,18 @@ export function pastSession(summary: unknown): PastSession {
   return { session, stood: !runAgain, anchor }
 }
 
+function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
+  return past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
+}
+
 export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers {
-  const first = past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
-  return first ? first.anchor : now
+  return firstThatStood(past)?.anchor ?? now
+}
+
+export function heldAnchor(series: string, past: readonly PastSession[]): AnchorNumbers {
+  const first = firstThatStood(past)
+  if (!first) throw new Error(`the anchor is held to ${series}'s first session that stood, and ${series} has none`)
+  return first.anchor
 }
 
 export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers, series: string): string[] {

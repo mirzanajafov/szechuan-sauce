@@ -7,10 +7,8 @@ import { cpuSplit, seriesSplit } from './system.ts'
 
 const eightClientsFlag = '--eight-client-vcpus'
 const usage = `usage: once.ts drop <approach> <burst> <stock> [${eightClientsFlag}] | once.ts capacity <approach other than naive> <rate> [${eightClientsFlag}]`
-const args = process.argv.slice(2)
-const eightClients = args.at(-1) === eightClientsFlag
-const split = eightClients ? cpuSplit(8) : seriesSplit
-const [kind, approachArg, sizeArg, stockArg, ...rest] = eightClients ? args.slice(0, -1) : args
+const split = process.argv.includes(eightClientsFlag) ? cpuSplit(8) : seriesSplit
+const [kind, approachArg, sizeArg, stockArg, ...rest] = process.argv.slice(2).filter((arg) => arg !== eightClientsFlag)
 const approach = approaches.find((known): known is LabApproach => known === approachArg)
 const asDrop = kind === 'drop' && rest.length === 0
 const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined
