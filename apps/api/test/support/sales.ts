@@ -95,11 +95,9 @@ export async function runSale(
         headers: { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key },
       }
       for (let failures = 0; ; failures += 1) {
-        const record = await recorder.send(buyer, 'purchase', key, request, now())
-        const answer = purchaseAnswer(record.answer)
-        const retryAfterMs = answer?.outcome === 'busy' || answer?.outcome === 'rate_limited' ? answer.retryAfterMs : undefined
-        if ((record.delivery === 'answered' && retryAfterMs === undefined) || failures === maxRetries) return
-        const at = retryAt(random, failures + 1, retryAfterMs)
+        const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, now())).answer)
+        if ((answer && answer.outcome !== 'busy' && answer.outcome !== 'rate_limited') || failures === maxRetries) return
+        const at = retryAt(random, failures + 1, answer?.retryAfterMs)
         if (at > lastTryAt) return
         await sleepUntil(at)
       }

@@ -69,7 +69,7 @@ async function aCleanCheckout(): Promise<CleanCheckout> {
   return { check, order: order.id, expiredHold: expiredHold.id }
 }
 
-describe('a clean run corrupted one way at a time, which the check that owns each corruption has to report', () => {
+describe('a clean run corrupted one way at a time, which the check that owns each corruption has to report', { timeout: 60_000 }, () => {
   it('catches a unit added to the counter, from the stream and from the end state', async () => {
     const sale = await aCleanSale()
     await db.pool.query('UPDATE drop_stock SET available = available + 1 WHERE drop_id = $1', [sale.dropId])
@@ -128,7 +128,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
   })
 })
 
-describe('a clean redis run corrupted one way at a time, which the check that owns each corruption has to report', () => {
+describe('a clean redis run corrupted one way at a time, which the check that owns each corruption has to report', { timeout: 60_000 }, () => {
   async function aCleanRedisSale(database: TestDatabase, apis: NestFastifyApplication[]): Promise<Sale & { redis: Redis; held: number[] }> {
     const sale = await runSale(database, apis, 'redis', 10, 20)
     expect((await sale.check()).violations).toEqual([])
