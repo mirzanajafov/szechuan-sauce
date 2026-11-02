@@ -44,7 +44,8 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
     if (problem) violations.push({ invariant: 'I2', message: `slot ${String(slot)} ${problem}` })
   }
 
-  for (const sample of [...samples].sort((a, b) => a.at - b.at)) {
+  const ordered = [...samples].sort((a, b) => a.at - b.at)
+  for (const sample of ordered) {
     for (const [slot, track] of tracks) {
       for (const change of changesUntil(track, sample.at)) {
         if (change.live && track.out) {
@@ -71,13 +72,10 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
     }
   }
 
-  const last = samples.reduce((latest, sample) => Math.max(latest, sample.at), -Infinity)
+  const times = ordered.map((sample) => sample.at)
+  const last = times.at(-1) ?? -Infinity
   for (const [slot, track] of tracks) if (track.out) close(slot, track.out, last)
-  const longestGapMs = longestGap(
-    samples.map((sample) => sample.at),
-    from,
-    to,
-  )
+  const longestGapMs = longestGap(times, from, to)
   return { violations, longestOutMs, longestGapMs, sparse: faults ? null : sparseSlotSamples(longestGapMs) }
 }
 

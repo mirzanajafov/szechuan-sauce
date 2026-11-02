@@ -31,12 +31,14 @@ function recordingHost(): Host & { started: string[][] } {
   }
 }
 
-function logDriver(args: readonly string[]): string | undefined {
+function runOption(args: readonly string[], name: string): string | undefined {
   const image = args.findIndex((arg) => Object.values<string>(images).includes(arg))
   if (image === -1) throw new Error(`no lab image in: ${args.join(' ')}`)
-  const flag = args.slice(0, image).indexOf('--log-driver')
+  const flag = args.slice(0, image).indexOf(name)
   return flag === -1 ? undefined : args[flag + 1]
 }
+
+const logDriver = (args: readonly string[]) => runOption(args, '--log-driver')
 
 describe('the lab system', () => {
   it('runs the same Postgres and Redis images as the dev stack and CI', () => {
@@ -53,7 +55,8 @@ describe('the lab system', () => {
   it("samples a redis drop's free set and pending claims from the lab network on the system's vCPUs, by Redis's clock", () => {
     const command = slotSamplerCommand(labSlotSampler, 7, '0-11')
 
-    expect(command.slice(command.indexOf('--network'), command.indexOf('--network') + 4)).toEqual(['--network', 'szechuan-lab', '--cpuset-cpus', '0-11'])
+    expect(runOption(command, '--network')).toBe('szechuan-lab')
+    expect(runOption(command, '--cpuset-cpus')).toBe('0-11')
     expect(command.slice(command.indexOf('redis-cli'))).toEqual(
       expect.arrayContaining(['-h', 'szechuan-lab-redis', '--json', '-i', '0.1', 'drop:7:free', 'drop:7:pending']),
     )

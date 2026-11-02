@@ -249,6 +249,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       return done
     } catch (error) {
       const unread = (reason: unknown) => `could not be read: ${String(reason)}`
+      await stopSampler()
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
       keep({
