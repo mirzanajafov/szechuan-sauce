@@ -4,7 +4,18 @@ import { describe, expect, it } from 'vitest'
 import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
 import { vmSamplerCommand } from '../src/samplers.ts'
-import { clientCommand, defaultDatabase, images, labVmSampler, startApis, startPostgres, startRedis, startWorkers } from '../src/system.ts'
+import {
+  clientCommand,
+  cpuSplit,
+  defaultDatabase,
+  images,
+  labVmSampler,
+  seriesSplit,
+  startApis,
+  startPostgres,
+  startRedis,
+  startWorkers,
+} from '../src/system.ts'
 
 function recordingHost(): Host & { started: string[][] } {
   const started: string[][] = []
@@ -44,5 +55,13 @@ describe('the lab system', () => {
     await startWorkers(host, 2, defaultDatabase)
     expect(host.started).toHaveLength(6)
     expect(host.started.map(logDriver)).not.toContain('none')
+  })
+
+  it('gives the generator the top vCPUs and the system the rest, four for the series and eight on request', () => {
+    expect(seriesSplit).toEqual({ clientVcpus: [12, 13, 14, 15], cpusets: { system: '0-11', clients: '12,13,14,15', unpinned: '0-15' } })
+    expect(cpuSplit(8)).toEqual({
+      clientVcpus: [8, 9, 10, 11, 12, 13, 14, 15],
+      cpusets: { system: '0-7', clients: '8,9,10,11,12,13,14,15', unpinned: '0-15' },
+    })
   })
 })

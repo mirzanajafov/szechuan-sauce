@@ -6,7 +6,7 @@ export interface Series {
 }
 
 const stock = 1000
-const bursts = [2500, 5000, 10_000]
+const bursts = [2500, 5000, 10_000, 20_000]
 
 export const series = new Map<string, Series>([
   [

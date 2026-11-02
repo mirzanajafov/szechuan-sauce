@@ -16,9 +16,16 @@ export const publicImages = [images.postgres, images.redis, images.k6]
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 
 const vcpus = 16
-const clientVcpuCount = 4
-export const clientVcpus = Array.from({ length: clientVcpuCount }, (_, index) => vcpus - clientVcpuCount + index)
-export const cpusets = { system: `0-${String(vcpus - clientVcpuCount - 1)}`, clients: clientVcpus.join(','), unpinned: `0-${String(vcpus - 1)}` }
+
+export function cpuSplit(clientVcpuCount: number) {
+  const clientVcpus = Array.from({ length: clientVcpuCount }, (_, index) => vcpus - clientVcpuCount + index)
+  const cpusets = { system: `0-${String(vcpus - clientVcpuCount - 1)}`, clients: clientVcpus.join(','), unpinned: `0-${String(vcpus - 1)}` }
+  return { clientVcpus, cpusets }
+}
+
+export type CpuSplit = ReturnType<typeof cpuSplit>
+export const seriesSplit = cpuSplit(4)
+export const { clientVcpus, cpusets } = seriesSplit
 
 export const containers = {
   postgres: `${label}-postgres`,
