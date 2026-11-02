@@ -67,7 +67,10 @@ export class RedisGate implements PurchaseGate {
         bookkeeping.push(this.returnUnused(purchase, claim))
         return { kind: 'gave_up' }
       }
-      const reservation = await this.insert(client, purchase, claim, bookkeeping)
+      const reservation = await this.insert(client, purchase, claim).catch((error: unknown) => {
+        if (isNothingWritten(error)) bookkeeping.push(this.returnUnused(purchase, claim))
+        throw error
+      })
       if (reservation) {
         bookkeeping.push(this.settle(purchase, claim))
         return { kind: 'created', reservation }
@@ -87,13 +90,12 @@ export class RedisGate implements PurchaseGate {
     }
   }
 
-  private async insert(client: pg.PoolClient, purchase: Purchase, claim: SlotClaim, bookkeeping: Promise<void>[]): Promise<Reservation | undefined> {
+  private async insert(client: pg.PoolClient, purchase: Purchase, claim: SlotClaim): Promise<Reservation | undefined> {
     const { drop, accountId, idempotencyKey, reservationId } = purchase
     try {
       return await insertHeld(client, { id: reservationId, dropId: drop.id, accountId, idempotencyKey, holdSeconds: drop.holdSeconds, slot: claim.slot })
     } catch (error) {
       if (isRefusedInsert(error)) return undefined
-      if (isNothingWritten(error)) bookkeeping.push(this.returnUnused(purchase, claim))
       throw error
     }
   }
