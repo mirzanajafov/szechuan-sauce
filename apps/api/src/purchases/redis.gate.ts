@@ -8,6 +8,7 @@ import { type Claim, DropSlots } from '../slots/drop-slots.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const reclaims = 3
+const connectionEndingCodes = ['57P', '08']
 
 type SlotClaim = Extract<Claim, { slot: number }>
 
@@ -18,7 +19,7 @@ function isRefusedInsert(error: unknown): boolean {
 }
 
 function isNothingWritten(error: unknown): boolean {
-  return error instanceof pg.DatabaseError && error.severity === 'ERROR'
+  return error instanceof pg.DatabaseError && !connectionEndingCodes.some((prefix) => error.code?.startsWith(prefix))
 }
 
 function carries(reservation: ReservationWithSlot, slot: number): boolean {
@@ -76,7 +77,8 @@ export class RedisGate implements PurchaseGate {
         bookkeeping.push(carries(holder, claim.slot) ? this.settle(purchase, claim) : this.returnPopped(purchase, claim))
         return { kind: 'existing', reservation: holder }
       }
-      bookkeeping.push(this.settle(purchase, claim), this.repairable(this.slots.forgetClaim(drop.id, accountId, claim.slot), 'forget a claim'))
+      bookkeeping.push(this.settle(purchase, claim))
+      await this.slots.forgetClaim(drop.id, accountId, claim.slot)
       if (reclaim === reclaims) return { kind: 'gave_up' }
       const next = await this.slots.claim(drop.id, accountId)
       if (next.kind === 'not_loaded') return { kind: 'gave_up' }
@@ -97,7 +99,7 @@ export class RedisGate implements PurchaseGate {
   }
 
   private settle({ drop }: Purchase, claim: SlotClaim): Promise<void> {
-    return claim.kind === 'claimed' ? this.repairable(this.slots.settle(drop.id, claim.slot), 'settle a claim') : Promise.resolve()
+    return this.repairable(this.slots.settle(drop.id, claim.slot), 'settle a claim')
   }
 
   private returnPopped({ drop }: Purchase, claim: SlotClaim): Promise<void> {

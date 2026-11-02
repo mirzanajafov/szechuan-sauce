@@ -174,6 +174,28 @@ describe('buying under redis', () => {
     expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBeNull()
   })
 
+  it('settles the pending claim of an earlier request that died, when the retry holds its slot', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer()
+    await app.get(DropSlots).claim(dropId, buyer.accountId)
+
+    expect(await purchase(dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await slotsHeldIn(db, dropId)).toEqual([1])
+    expect(await pendingSlots(redis, dropId)).toEqual([])
+  })
+
+  it('fails fast and takes nothing when Redis is unreachable', async () => {
+    const withoutRedis = await createApp(AppModule.register({ ...apiConfig(db.url, 2), redisUrl: 'redis://127.0.0.1:1' }))
+    await withoutRedis.init()
+    onTestFinished(() => withoutRedis.close())
+    const dropId = await aRedisDrop(1)
+
+    const started = Date.now()
+    expect((await purchase(dropId, await aBuyer(), 'key-00000001', withoutRedis)).status).toBe(500)
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect(await slotsHeldIn(db, dropId)).toEqual([])
+  })
+
   it('gives up before an insert that could commit after the deadline, and gives back the slot and the claim', async () => {
     const dropId = await aRedisDrop(1)
     const drop = await app.get(DropsRepository).find(dropId)

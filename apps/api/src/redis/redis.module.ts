@@ -1,9 +1,11 @@
 import { type DynamicModule, Global, Logger, Module, type OnApplicationShutdown } from '@nestjs/common'
 import { Redis } from 'ioredis'
 
+const commandTimeoutMs = 2000
+
 function lazyClient(url: string): Redis {
   const logger = new Logger(RedisModule.name)
-  const redis = new Redis(url, { lazyConnect: true })
+  const redis = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1, commandTimeout: commandTimeoutMs })
   redis.on('error', (error: Error) => {
     logger.error(`the Redis connection failed: ${error.message}`)
   })
