@@ -126,6 +126,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
   }
 
   private async load(drop: KeptDrop, keeper: Keeper, startedAt: Date): Promise<void> {
+    keeper.compareWanted = false
     await this.write(keeper, () => this.slots.clear(drop.id))
     const { ended } = await readForLoading(keeper.client, drop.id, (free, claims) =>
       this.write(keeper, async () => {

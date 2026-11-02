@@ -4,8 +4,8 @@ export const slotConflicts = 'slot_conflicts'
 
 const loadBatch = 5000
 
-export async function notifyConflict(client: pg.ClientBase, dropId: number): Promise<void> {
-  await client.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
+export async function notifyConflict(connection: pg.Pool | pg.ClientBase, dropId: number): Promise<void> {
+  await connection.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
 }
 
 export async function lockDrop(client: pg.ClientBase, dropId: number): Promise<boolean> {

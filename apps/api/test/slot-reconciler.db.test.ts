@@ -8,7 +8,7 @@ import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
 import { orphanGraceMs, SlotReconciler, slotChunk } from '../src/slots/slot-reconciler.ts'
-import { slotConflicts } from '../src/slots/slots.repository.ts'
+import { notifyConflict } from '../src/slots/slots.repository.ts'
 import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -86,10 +86,6 @@ async function heldOutsideRedis(dropId: number, slot: number): Promise<void> {
   await redis.srem(slotKeys(dropId).free, slot)
 }
 
-async function notifyConflict(dropId: number): Promise<void> {
-  await db.pool.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
-}
-
 async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise<void> {
   const deadline = Date.now() + withinMs
   while (Date.now() < deadline) {
@@ -98,6 +94,19 @@ async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise
     await delay(20)
   }
   throw new Error('the reconciler never got there')
+}
+
+async function tickUntilItFails(): Promise<Error> {
+  const deadline = Date.now() + 2000
+  while (Date.now() < deadline) {
+    const failure = await reconciler.tick().then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    if (failure instanceof Error) return failure
+    await delay(20)
+  }
+  throw new Error('no tick failed')
 }
 
 describe('loading a redis drop', () => {
@@ -249,7 +258,7 @@ describe("the reconciler's full compare", () => {
     await reconciler.tick()
     expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
 
-    await notifyConflict(dropId)
+    await notifyConflict(db.pool, dropId)
     await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '2,3')
   })
 
@@ -262,7 +271,8 @@ describe("the reconciler's full compare", () => {
       missingAmong.mockRestore()
     })
 
-    await expect(reconciler.tick()).rejects.toThrow('Redis timed out')
+    await notifyConflict(db.pool, dropId)
+    expect((await tickUntilItFails()).message).toContain('Redis timed out')
     expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
     await reconciler.tick()
 
@@ -284,7 +294,7 @@ describe("the reconciler's full compare", () => {
     await reconciler.tick()
     const steadyMs = performance.now() - steadyStartedAt
     expect(await redis.sismember(free, slotChunk)).toBe(1)
-    await notifyConflict(dropId)
+    await notifyConflict(db.pool, dropId)
     const compareStartedAt = performance.now()
     await tickUntil(async () => (await redis.sismember(free, slotChunk)) === 0)
     const compareMs = performance.now() - compareStartedAt
