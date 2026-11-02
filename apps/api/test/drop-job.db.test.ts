@@ -2,14 +2,13 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createApp } from '../src/bootstrap.ts'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { slotKeys } from '../src/slots/drop-slots.ts'
-import { WorkerModule } from '../src/worker.module.ts'
-import { aDrop, workerConfig } from './support/builders.ts'
+import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertReservation } from './support/fixtures.ts'
+import { startWorker } from './support/sales.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -23,8 +22,7 @@ beforeAll(async () => {
 })
 
 beforeAll(async () => {
-  worker = await createApp(WorkerModule.register(workerConfig(db.url)))
-  await worker.init()
+  worker = await startWorker(db)
   job = worker.get(DropJob)
   drops = worker.get(DropsRepository)
   return () => worker.close()
@@ -75,8 +73,7 @@ describe('the drop job', () => {
   })
 
   it('ends a counter drop without ever reaching Redis', async () => {
-    const withoutRedis = await createApp(WorkerModule.register({ ...workerConfig(db.url), redisUrl: 'redis://127.0.0.1:1' }))
-    await withoutRedis.init()
+    const withoutRedis = await startWorker(db, { redisUrl: 'redis://127.0.0.1:1' })
     onTestFinished(() => withoutRedis.close())
     const id = await drops.create(aDrop({ stock: 1, endsAt: new Date(Date.now() + 200) }))
     await new Promise((resolve) => setTimeout(resolve, 250))

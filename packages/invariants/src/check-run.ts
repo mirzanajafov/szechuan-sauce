@@ -12,7 +12,7 @@ export interface RunToCheck {
   changeSlot: string
   dropId: number
   told?: Told
-  redis?: { freeSlots: readonly number[]; samples?: readonly SlotSample[]; faults: boolean }
+  redis?: { freeSlots: readonly number[]; samples: readonly SlotSample[] | null; faults: boolean }
 }
 
 export interface Verdict {

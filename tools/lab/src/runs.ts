@@ -217,7 +217,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changeSlot: database,
         dropId: drop.id,
         told,
-        ...(freeSlots && { redis: { freeSlots, faults: false, ...(samples && { samples }) } }),
+        ...(freeSlots && { redis: { freeSlots, samples: samples ?? null, faults: false } }),
       })
       const done = {
         database,
@@ -236,7 +236,16 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     } catch (error) {
       const unread = (reason: unknown) => `could not be read: ${String(reason)}`
       const stopped = await stoppedContainers(host).catch(unread)
-      keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, changes: await changes().catch(unread), stopped, failure: String(error) })
+      keep({
+        dropId: drop.id,
+        load,
+        startsAt: drop.startsAt,
+        records,
+        changes: await changes().catch(unread),
+        stopped,
+        ...(slots && { slots: { samples: recorded(slots.samples) } }),
+        failure: String(error),
+      })
       throw error
     }
   }, [() => removeApps(host), () => host.docker(['rm', '-f', containers.slotSampler, containers.redis]), () => clearRuns(lab.admin)])

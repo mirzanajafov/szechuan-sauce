@@ -85,9 +85,13 @@ describe('the slot sampler', () => {
     expect(slotSampleGap([0, 100, 200, 300].map(sampleAt), 50, 300)).toBeUndefined()
   })
 
+  it('passes one missed sample, a gap of two intervals', () => {
+    expect(slotSampleGap([0, 100, 300, 400].map(sampleAt), 0, 400)).toBeUndefined()
+  })
+
   it('fails a sampler that started late, stalled, or stopped before the drop settled', () => {
-    expect(slotSampleGap([1500, 1600].map(sampleAt), 0, 1600)).toBe('the slot sampler went 1500 ms without a sample')
-    expect(slotSampleGap([0, 100, 1300].map(sampleAt), 0, 1300)).toBe('the slot sampler went 1200 ms without a sample')
+    expect(slotSampleGap([250, 350].map(sampleAt), 0, 350)).toBe('the slot sampler went 250 ms without a sample')
+    expect(slotSampleGap([0, 100, 350].map(sampleAt), 0, 350)).toBe('the slot sampler went 250 ms without a sample')
     expect(slotSampleGap([0, 100].map(sampleAt), 0, 2000)).toBe('the slot sampler went 1900 ms without a sample')
     expect(slotSampleGap([], 0, 2000)).toBe('the slot sampler went 2000 ms without a sample')
   })

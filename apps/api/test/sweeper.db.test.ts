@@ -92,7 +92,7 @@ describe('the expiry sweeper', () => {
     const redis = worker.get(Redis)
     expect(await statusCounts(dropId)).toEqual({ expired: 600 })
     expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(600))
-    expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId, redis: await slotsAtTheEnd(redis, dropId) })).violations).toEqual([])
+    expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId, redis: await slotsAtTheEnd(redis, dropId, null) })).violations).toEqual([])
   })
 
   it('sweeps the other drops when one of them fails, and reports the one that did', async () => {

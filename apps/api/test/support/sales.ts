@@ -46,8 +46,8 @@ export async function startInstances(db: TestDatabase, poolSize: number, { count
   )
 }
 
-export async function startWorker(db: TestDatabase, ticks: Partial<WorkerConfig> = {}, swap?: [Type, Type]): Promise<NestFastifyApplication> {
-  const worker = await compiled(WorkerModule.register({ ...workerConfig(db.url), ...ticks }), swap)
+export async function startWorker(db: TestDatabase, settings: Partial<WorkerConfig> = {}, swap?: [Type, Type]): Promise<NestFastifyApplication> {
+  const worker = await compiled(WorkerModule.register({ ...workerConfig(db.url), ...settings }), swap)
   await worker.init()
   return worker
 }
@@ -102,7 +102,7 @@ export async function runSale(
         changeSlot,
         dropId,
         told,
-        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, await sampling?.stop()) }),
+        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, (await sampling?.stop()) ?? null) }),
       }),
   }
 }

@@ -108,7 +108,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     const second = await purchase(app, dropId, await aBuyer(bare.pool))
     if (second.answer.outcome !== 'held') throw new Error(`the second buyer was answered ${second.answer.outcome}`)
 
-    const verdict = await checkRun({ databaseUrl: bare.url, changeSlot, dropId, redis: await slotsAtTheEnd(app.get(Redis), dropId) })
+    const verdict = await checkRun({ databaseUrl: bare.url, changeSlot, dropId, redis: await slotsAtTheEnd(app.get(Redis), dropId, null) })
     expect(verdict.violations).toContainEqual({
       invariant: 'I1',
       message: `slot 1 is held twice, the second time by reservation ${second.answer.reservation.id}`,

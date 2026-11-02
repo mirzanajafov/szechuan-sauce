@@ -211,10 +211,11 @@ interface SlotSamplerContainer {
 }
 
 export interface SlotSampler {
-  stop(from: number, to: number): Promise<SlotSample[]>
+  samples: readonly SlotSample[]
+  stop(from: number, to: number): Promise<readonly SlotSample[]>
 }
 
-const slotSampleGapMs = 1000
+const slotSampleGapMs = 2 * slotSampleEveryMs
 
 export function slotSampleGap(samples: readonly SlotSample[], from: number, to: number): string | undefined {
   const gap = longestGap(
@@ -260,6 +261,11 @@ export function slotSamplerCommand(container: SlotSamplerContainer, dropId: numb
 
 export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): SlotSampler {
   const docker = spawn('docker', slotSamplerCommand(container, dropId, cpus), { stdio: ['ignore', 'pipe', 'inherit'] })
+  const closed = new Promise<void>((resolve) => {
+    docker.on('close', () => {
+      resolve()
+    })
+  })
   const samples: SlotSample[] = []
   let failure: unknown
   let stopping = false
@@ -277,6 +283,7 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
     }
   })
   return {
+    samples,
     async stop(from, to) {
       stopping = true
       try {
@@ -284,6 +291,7 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
       } finally {
         docker.kill()
       }
+      await closed
       if (failure) throw new Error('the slot sampler failed', { cause: failure })
       const gap = slotSampleGap(samples, from, to)
       if (gap) throw new Error(gap)
