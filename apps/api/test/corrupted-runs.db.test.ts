@@ -32,6 +32,9 @@ beforeAll(async () => {
   }
 })
 
+const invariantsOf = async (run: { check(): Promise<Verdict> }) =>
+  (await run.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+
 async function aCleanSale(): Promise<Sale & { toldHold: string }> {
   const sale = await runSale(db, instances, 'update', 200, 20)
   expect((await sale.check()).violations).toEqual([])
@@ -71,7 +74,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     const sale = await aCleanSale()
     await db.pool.query('UPDATE drop_stock SET available = available + 1 WHERE drop_id = $1', [sale.dropId])
 
-    const messages = (await sale.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    const messages = await invariantsOf(sale)
     expect(messages).toEqual([expect.stringMatching(/^I2 the counter moved -1 out of step/), 'I2 available 1 and taken 20 add up to 21, not 20, at the end'])
   })
 
@@ -87,7 +90,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     const sale = await aCleanSale()
     await db.pool.query(`UPDATE reservations SET expires_at = expires_at + interval '1 minute' WHERE id = $1`, [sale.toldHold])
 
-    const messages = (await sale.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    const messages = await invariantsOf(sale)
     expect(messages).toEqual([
       `I4 reservation ${sale.toldHold} had its deadline moved`,
       expect.stringMatching(new RegExp(`^I4 told hold ${sale.toldHold} expires at`)),
@@ -106,7 +109,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     const checkout = await aCleanCheckout()
     await db.pool.query('WITH payment AS (DELETE FROM payments WHERE reservation_id = $1) DELETE FROM reservations WHERE id = $1', [checkout.order])
 
-    const invariants = (await checkout.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    const invariants = await invariantsOf(checkout)
     expect(invariants).toContain(`stream reservation ${checkout.order} was deleted`)
     expect(invariants).toContainEqual(expect.stringMatching(/^I2 the counter moved 1 out of step/))
   })
@@ -118,7 +121,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
       [checkout.expiredHold],
     )
 
-    const invariants = (await checkout.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
+    const invariants = await invariantsOf(checkout)
     expect(invariants).toContain(`I4 reservation ${checkout.expiredHold} went from expired to confirmed and was written again after it had ended`)
     expect(invariants).toContainEqual(expect.stringMatching(/^I2 the counter moved -1 out of step/))
     expect(invariants).toContain(`I4 reservation ${checkout.expiredHold} is confirmed without a succeeded payment`)
@@ -137,8 +140,6 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
     expect(held).toHaveLength(10)
     return { ...sale, redis, held }
   }
-
-  const invariantsOf = async (sale: Sale) => (await sale.check()).violations.map((violation) => `${violation.invariant} ${violation.message}`)
 
   it('catches a held slot put back into the free set, from the end state', async () => {
     const sale = await aCleanRedisSale(db, instances)

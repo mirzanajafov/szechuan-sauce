@@ -99,7 +99,7 @@ async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promi
 }
 
 export async function sampledExpiry(db: TestDatabase, instances: NestFastifyApplication[], swap?: [Type, Type]): Promise<{ dropId: number; verdict: Verdict }> {
-  const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, swap)
+  const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000, ...(swap && { swap }) })
   onTestFinished(() => worker.close())
   const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
   await untilExpired(db.pool, sale.dropId, 20)

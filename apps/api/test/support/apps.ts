@@ -32,7 +32,9 @@ export async function startInstances(db: TestDatabase, poolSize: number, { count
   )
 }
 
-export async function startWorker(db: TestDatabase, settings: Partial<WorkerConfig> = {}, swap?: [Type, Type]): Promise<NestFastifyApplication> {
+type WorkerStart = Partial<WorkerConfig> & { swap?: [Type, Type] }
+
+export async function startWorker(db: TestDatabase, { swap, ...settings }: WorkerStart = {}): Promise<NestFastifyApplication> {
   const worker = await built(WorkerModule.register({ ...workerConfig(db.url), ...settings }), swap)
   await worker.init()
   return worker

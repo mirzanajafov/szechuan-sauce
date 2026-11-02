@@ -194,21 +194,26 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const keep = (measured: object) => {
     writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, ...measured })
   }
-  const redis = setup.approach === 'redis'
+  const redisRun = setup.approach === 'redis'
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
-    if (redis) await startRedis(host, cpusets.system, runRedisSettings)
+    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
-    if (redis) await untilRedisHas(host, redisKeysOf(drop.id).ready)
+    if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
-    const sampler = redis && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
+    const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
+    let samplerStop: Promise<string> | undefined
     const stopSampler = () =>
-      sampler?.stop().then(
+      (samplerStop ??= sampler?.stop().then(
         () => 'stopped',
         (reason: unknown) => `could not be stopped: ${String(reason)}`,
-      )
+      ))
+    const slotsRecord = async (freeSlots: number[] | string) => {
+      const stop = await stopSampler()
+      return { freeSlots, samples: sampler && recorded(sampler.samples), sampler: stop, firstRejected: sampler?.firstRejected() }
+    }
     const loadStartedAt = Date.now()
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
@@ -217,8 +222,8 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-      const samplerStop = await stopSampler()
-      const freeSlots = redis ? await freeSlotsOf(host, drop.id) : undefined
+      await stopSampler()
+      const freeSlots = redisRun ? await freeSlotsOf(host, drop.id) : undefined
       const verdict = await checkRun({
         databaseUrl: url,
         changeSlot: database,
@@ -240,11 +245,11 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes(),
         stopped: await stoppedContainers(host),
       }
-      keep({ ...done, ...(freeSlots !== undefined && { slots: { freeSlots, samples: sampler && recorded(sampler.samples), sampler: samplerStop } }) })
+      keep({ ...done, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
     } catch (error) {
       const unread = (reason: unknown) => `could not be read: ${String(reason)}`
-      const samplerStop = await stopSampler()
+      const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
       keep({
         dropId: drop.id,
@@ -253,14 +258,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         records,
         changes: await changes().catch(unread),
         stopped,
-        ...(redis && {
-          slots: { freeSlots: await freeSlotsOf(host, drop.id).catch(unread), samples: sampler && recorded(sampler.samples), sampler: samplerStop },
-        }),
+        ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         failure: String(error),
       })
       throw error
     }
-  }, [() => removeApps(host), ...(redis ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []), () => clearRuns(lab.admin)])
+  }, [() => removeApps(host), ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []), () => clearRuns(lab.admin)])
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {

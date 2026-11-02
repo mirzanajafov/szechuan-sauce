@@ -263,6 +263,18 @@ export function parseSlotSampleLine(line: string): SlotSample | undefined {
   }
 }
 
-export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): Pick<Sampler<SlotSample>, 'samples' | 'stop'> {
-  return containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus), parseSlotSampleLine)
+interface SlotSampler {
+  samples: readonly SlotSample[]
+  stop(): Promise<void>
+  firstRejected(): string | undefined
+}
+
+export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): SlotSampler {
+  let firstRejected: string | undefined
+  const sampler = containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus), (line) => {
+    const sample = parseSlotSampleLine(line)
+    if (!sample) firstRejected ??= line
+    return sample
+  })
+  return { samples: sampler.samples, stop: () => sampler.stop(), firstRejected: () => firstRejected }
 }
