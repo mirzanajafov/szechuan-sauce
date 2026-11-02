@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, sparseSlotSamples, type Verdict } from '@szechuan/invariants'
+import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
@@ -291,6 +291,6 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
 }
 
 export function problems(run: Pick<Run, 'stopped' | 'verdict'>, metrics: Signals): string[] {
-  const sparse = sparseSlotSamples(run.verdict.longestSlotSampleGapMs)
-  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparse ? [sparse] : [])]
+  const { sparseSampling } = run.verdict
+  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : [])]
 }

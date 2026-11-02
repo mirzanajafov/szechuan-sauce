@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SlotChange } from '../src/replay.ts'
-import { checkSlotReturns, type SlotSample, type SlotSampling, sparseSlotSamples } from '../src/slot-returns.ts'
+import { checkSlotReturns } from '../src/slot-returns.ts'
+import type { SlotSample, SlotSampling } from '../src/slot-samples.ts'
 
 const stock = 2
 const t0 = Date.UTC(2026, 9, 28, 12)
@@ -187,12 +188,6 @@ describe('the samples the release bound is judged by', () => {
     expect(gapOf(0, 350, [0, 100, 350])).toBe(250)
     expect(gapOf(0, 2000, [0, 100])).toBe(1900)
     expect(gapOf(0, 2000, [])).toBe(2000)
-  })
-
-  it('calls the samples too sparse past one missed sample, since a longer gap stretches the release bound', () => {
-    expect(sparseSlotSamples(null)).toBeUndefined()
-    expect(sparseSlotSamples(200)).toBeUndefined()
-    expect(sparseSlotSamples(250)).toBe('the slot sampler went 250 ms without a sample, and the release bound needs one every 200 ms')
   })
 
   it('still reports what the sparse samples did see', () => {

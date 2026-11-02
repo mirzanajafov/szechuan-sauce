@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { DynamicModule, Type } from '@nestjs/common'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
-import { checkRun, createChangeSlot, dropChangeSlot, sparseSlotSamples, type Told, type Verdict } from '@szechuan/invariants'
+import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
@@ -60,7 +60,6 @@ export async function startWorker(db: TestDatabase, settings: Partial<WorkerConf
 export interface SaleOptions {
   holdSeconds?: number
   sampled?: boolean
-  loadedByWorker?: boolean
 }
 
 export async function runSale(
@@ -69,21 +68,21 @@ export async function runSale(
   approach: Approach,
   buyers: number,
   stock: number,
-  { sampled = false, loadedByWorker = false, ...settings }: SaleOptions = {},
+  { sampled = false, ...settings }: SaleOptions = {},
 ): Promise<Sale> {
   const [first] = instances
   if (!first) throw new Error('a sale needs an API instance')
   const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, ...settings }))
   const redis = first.get(Redis)
   if (approach === 'redis') {
-    if (loadedByWorker) {
+    if (sampled) {
       const drop = await slotDrop(db.pool, dropId)
-      await until(`the worker to load drop ${String(dropId)}`, () => first.get(DropSlots).isLoaded(drop))
+      await until(`the worker to load sampled drop ${String(dropId)}`, () => first.get(DropSlots).isLoaded(drop))
     } else {
       await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
     }
   }
-  const sampler = sampled ? sampleSlots(redis, dropId) : undefined
+  const sampler = approach === 'redis' && sampled ? sampleSlots(redis, dropId) : undefined
   const changeSlot = `sale_${randomUUID().replaceAll('-', '')}`
   await createChangeSlot(db.url, changeSlot)
   onTestFinished(() => dropChangeSlot(db.url, changeSlot))
@@ -117,8 +116,7 @@ export async function runSale(
         told,
         ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, (await sampler?.stop()) ?? null) }),
       })
-      const sparse = sparseSlotSamples(verdict.longestSlotSampleGapMs)
-      if (sparse) throw new Error(sparse)
+      if (verdict.sparseSampling) throw new Error(verdict.sparseSampling)
       return verdict
     },
   }

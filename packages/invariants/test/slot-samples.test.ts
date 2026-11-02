@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseSlotSample } from '../src/slot-samples.ts'
+import { parseSlotSample, sparseSlotSamples } from '../src/slot-samples.ts'
 
 describe("a sample of Redis's slots", () => {
   it("reads Redis's clock, the free set and each pending claim with its claim time", () => {
@@ -17,5 +17,13 @@ describe("a sample of Redis's slots", () => {
     ['something that is not a list', 'OK'],
   ])('refuses a reply with %s', (_, reply) => {
     expect(() => parseSlotSample(reply)).toThrow(/slot sample/)
+  })
+})
+
+describe('slot samples too sparse to judge by', () => {
+  it('are ones with a gap past one missed sample, since a longer gap stretches the release bound', () => {
+    expect(sparseSlotSamples(null)).toBeNull()
+    expect(sparseSlotSamples(200)).toBeNull()
+    expect(sparseSlotSamples(250)).toBe('the slot sampler went 250 ms without a sample, and the release bound needs one every 200 ms')
   })
 })

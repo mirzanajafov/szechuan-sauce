@@ -4,7 +4,8 @@ import { checkEndState, type FinalState, type Payment } from './end-state.ts'
 import type { Approach, DropFacts, PaymentStatus, Reservation, ReservationStatus, Violation } from './model.ts'
 import { checkStreamAgainstEnd, replay } from './replay.ts'
 import { visibleIn } from './snapshot.ts'
-import { checkSlotReturns, type SlotSampling } from './slot-returns.ts'
+import { checkSlotReturns } from './slot-returns.ts'
+import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 import { checkTold, type Told } from './told.ts'
 
 export interface RunToCheck {
@@ -26,6 +27,7 @@ export interface Verdict {
   unknownOutcomes: number | null
   longestSlotOutMs: number | null
   longestSlotSampleGapMs: number | null
+  sparseSampling: string | null
 }
 
 export async function createChangeSlot(databaseUrl: string, name: string): Promise<void> {
@@ -80,6 +82,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     unknownOutcomes: told?.unknownOutcomes ?? null,
     longestSlotOutMs: slots?.longestOutMs ?? null,
     longestSlotSampleGapMs: slots?.longestGapMs ?? null,
+    sparseSampling: sparseSlotSamples(slots?.longestGapMs ?? null),
   }
 }
 

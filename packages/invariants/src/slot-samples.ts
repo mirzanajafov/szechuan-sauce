@@ -1,9 +1,26 @@
-import type { SlotSample } from './slot-returns.ts'
+export interface SlotSample {
+  at: number
+  free: ReadonlySet<number>
+  pending: ReadonlyMap<number, number>
+}
+
+export interface SlotSampling {
+  from: number
+  to: number
+  samples: readonly SlotSample[]
+}
 
 export const slotSampleScript =
   "local now = redis.call('TIME') return {now[1], now[2], redis.call('SMEMBERS', KEYS[1]), redis.call('ZRANGE', KEYS[2], 0, -1, 'WITHSCORES')}"
 
 export const slotSampleEveryMs = 100
+
+const longestSampleGapMs = 2 * slotSampleEveryMs
+
+export function sparseSlotSamples(longestGapMs: number | null): string | null {
+  if (longestGapMs === null || longestGapMs <= longestSampleGapMs) return null
+  return `the slot sampler went ${String(longestGapMs)} ms without a sample, and the release bound needs one every ${String(longestSampleGapMs)} ms`
+}
 
 export function redisKeysOf(dropId: number) {
   const drop = `drop:${String(dropId)}`

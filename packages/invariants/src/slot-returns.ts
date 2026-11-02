@@ -1,19 +1,7 @@
 import { longestGap } from './gaps.ts'
 import { longestPurchaseMs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
-import { slotSampleEveryMs } from './slot-samples.ts'
-
-export interface SlotSample {
-  at: number
-  free: ReadonlySet<number>
-  pending: ReadonlyMap<number, number>
-}
-
-export interface SlotSampling {
-  from: number
-  to: number
-  samples: readonly SlotSample[]
-}
+import type { SlotSampling } from './slot-samples.ts'
 
 export interface SlotReturns {
   violations: Violation[]
@@ -22,13 +10,6 @@ export interface SlotReturns {
 }
 
 export const anyRunBoundMs = 12_000
-
-const longestSampleGapMs = 2 * slotSampleEveryMs
-
-export function sparseSlotSamples(longestGapMs: number | null): string | undefined {
-  if (longestGapMs === null || longestGapMs <= longestSampleGapMs) return undefined
-  return `the slot sampler went ${String(longestGapMs)} ms without a sample, and the release bound needs one every ${String(longestSampleGapMs)} ms`
-}
 
 type OutKind = 'release' | 'pop' | 'unexplained'
 

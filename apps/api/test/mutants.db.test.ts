@@ -123,7 +123,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     })
     const [first] = instances
     if (!first) throw new Error('no instance started')
-    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true, loadedByWorker: true })
+    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
     await untilExpired(db.pool, sale.dropId, 20)
     await until('the reconciler to put all 20 slots back', async () => (await freeSlots(first.get(Redis), sale.dropId)).length === 20)
 
