@@ -1,0 +1,29 @@
+import { type DynamicModule, Global, Logger, Module, type OnApplicationShutdown } from '@nestjs/common'
+import { Redis } from 'ioredis'
+
+function lazyClient(url: string): Redis {
+  const logger = new Logger(RedisModule.name)
+  const redis = new Redis(url, { lazyConnect: true })
+  redis.on('error', (error: Error) => {
+    logger.error(`the Redis connection failed: ${error.message}`)
+  })
+  return redis
+}
+
+@Global()
+@Module({})
+export class RedisModule implements OnApplicationShutdown {
+  constructor(private readonly redis: Redis) {}
+
+  static register(url: string): DynamicModule {
+    return {
+      module: RedisModule,
+      providers: [{ provide: Redis, useFactory: () => lazyClient(url) }],
+      exports: [Redis],
+    }
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    await this.redis.quit()
+  }
+}

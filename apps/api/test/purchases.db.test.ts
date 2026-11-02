@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { PurchaseAnswer } from '@szechuan/contracts'
+import { Redis } from 'ioredis'
 import pg from 'pg'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
@@ -13,9 +14,11 @@ import { ForUpdateGate } from '../src/purchases/for-update.gate.ts'
 import { NaiveGate } from '../src/purchases/naive.gate.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
+import { DropSlots } from '../src/slots/drop-slots.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { availableIn, insertBuyers } from './support/fixtures.ts'
+import { freeSlots, loadSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 let app: NestFastifyApplication
@@ -46,9 +49,24 @@ async function purchase(dropId: number, buyer: SessionClaims, key = 'key-0000000
   return { status: response.statusCode, answer: response.json<PurchaseAnswer>(), retryAfter: response.headers['retry-after'] }
 }
 
-describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic'])('buying under %s', (approach) => {
+describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic', 'redis'])('buying under %s', (approach) => {
+  async function aDropOf(stock: number, holdSeconds = 10): Promise<number> {
+    const dropId = await drops.create(aDrop({ approach, stock, holdSeconds }))
+    if (approach === 'redis') await loadSlots(app.get(Redis), dropId, slotsUpTo(stock))
+    return dropId
+  }
+
+  async function unitsLeft(dropId: number): Promise<number> {
+    return approach === 'redis' ? (await freeSlots(app.get(Redis), dropId)).length : availableIn(db.pool, dropId)
+  }
+
+  async function end(dropId: number): Promise<void> {
+    await db.pool.query(`UPDATE drops SET status = 'ended', ended_at = now() WHERE id = $1`, [dropId])
+    if (approach === 'redis') await app.get(DropSlots).markEnded(dropId)
+  }
+
   it('holds a unit for a new buyer, and answers a retry with the same key with the same hold', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 3, holdSeconds: 30 }))
+    const dropId = await aDropOf(3, 30)
     const buyer = await aBuyer()
 
     const first = await purchase(dropId, buyer)
@@ -61,37 +79,37 @@ describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic'])('buying
       [dropId],
     )
     expect(holds.rows.map((hold) => hold.seconds)).toEqual([expect.closeTo(30, 1)])
-    expect(await availableIn(db.pool, dropId)).toBe(2)
+    expect(await unitsLeft(dropId)).toBe(2)
   })
 
   it('names the existing hold to the same account with another key, and takes no second unit', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 3 }))
+    const dropId = await aDropOf(3)
     const buyer = await aBuyer()
 
     await purchase(dropId, buyer, 'key-00000001')
     const second = await purchase(dropId, buyer, 'key-00000002')
 
     expect(second).toMatchObject({ status: 409, answer: { outcome: 'already_reserved', reservation: { idempotencyKey: 'key-00000001' } } })
-    expect(await availableIn(db.pool, dropId)).toBe(2)
+    expect(await unitsLeft(dropId)).toBe(2)
   })
 
   it('answers two requests sent at once with one key as one hold and its replay', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 3 }))
+    const dropId = await aDropOf(3)
     const buyer = await aBuyer()
 
     const answers = await Promise.all([purchase(dropId, buyer), purchase(dropId, buyer)])
 
     expect(answers.map((answer) => answer.status).sort()).toEqual([200, 201])
-    expect(await availableIn(db.pool, dropId)).toBe(2)
+    expect(await unitsLeft(dropId)).toBe(2)
   })
 
   it('says sold out but not final while holds may still come back, and final once the drop has ended', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 1 }))
+    const dropId = await aDropOf(1)
     await purchase(dropId, await aBuyer())
     const late = await aBuyer()
 
     const open = await purchase(dropId, late)
-    await db.pool.query(`UPDATE drops SET status = 'ended', ended_at = now() WHERE id = $1`, [dropId])
+    await end(dropId)
     const ended = await purchase(dropId, late, 'key-00000002')
 
     expect(open).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false } })

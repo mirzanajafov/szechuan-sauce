@@ -24,7 +24,7 @@ beforeAll(async () => {
 const invariantsOf = (violations: { invariant: string }[]) => new Set(violations.map((violation) => violation.invariant))
 
 describe('a drop of 100 units for 2,000 buyers pressing at once, across two API instances', () => {
-  it.each<Approach>(['update', 'for_update', 'optimistic'])(
+  it.each<Approach>(['update', 'for_update', 'optimistic', 'redis'])(
     'sells exactly the stock under %s, and the checker finds the run clean',
     async (approach) => {
       const sale = await runSale(db, instances, approach, 2000, 100)

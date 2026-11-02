@@ -1,6 +1,7 @@
 name: szechuan
 
 x-database-url: &database-url postgresql://szechuan:szechuan@postgres:5432/szechuan
+x-redis-url: &redis-url redis://redis:6379
 
 x-app: &app
   build:
@@ -11,6 +12,8 @@ x-app: &app
   depends_on:
     migrate:
       condition: service_completed_successfully
+    redis:
+      condition: service_healthy
 
 services:
   postgres:
@@ -56,6 +59,7 @@ services:
     <<: *app
     environment:
       DATABASE_URL: *database-url
+      REDIS_URL: *redis-url
     ports:
       - "127.0.0.1:3150:3150"
     healthcheck:
@@ -69,6 +73,7 @@ services:
     stop_grace_period: 20s
     environment:
       DATABASE_URL: *database-url
+      REDIS_URL: *redis-url
     ports:
       - "127.0.0.1:3151:3151"
     healthcheck:

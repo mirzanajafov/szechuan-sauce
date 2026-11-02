@@ -1,5 +1,6 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import { messageOf, Periodic } from '../periodic.ts'
+import { DropSlots } from '../slots/drop-slots.ts'
 import { nextStatus } from './drop-status.ts'
 import { DropsRepository } from './drops.repository.ts'
 
@@ -11,6 +12,7 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
 
   constructor(
     private readonly drops: DropsRepository,
+    private readonly slots: DropSlots,
     @Inject(DROP_TICK_MS) tickMs: number,
   ) {
     this.periodic = new Periodic(DropJob.name, 'moving drops along', tickMs, () => this.tick())
@@ -31,6 +33,7 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
       if (status === drop.status) continue
       try {
         await this.drops.advance(drop.id, drop.status, status)
+        if (status === 'ended' && drop.approach === 'redis') await this.slots.markEnded(drop.id)
       } catch (error) {
         failures.push(`drop ${String(drop.id)} from ${drop.status} to ${status} (${messageOf(error)})`)
       }

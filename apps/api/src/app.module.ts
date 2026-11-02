@@ -6,6 +6,7 @@ import { DatabaseModule } from './database/database.module.ts'
 import { DropsApiModule } from './drops/drops-api.module.ts'
 import { HealthModule } from './health/health.module.ts'
 import { PurchasesModule } from './purchases/purchases.module.ts'
+import { RedisModule } from './redis/redis.module.ts'
 import { ReservationsApiModule } from './reservations/reservations-api.module.ts'
 import { SessionsModule } from './sessions/sessions.module.ts'
 
@@ -17,6 +18,7 @@ export class AppModule {
       imports: [
         HealthModule,
         DatabaseModule.register(config.database),
+        RedisModule.register(config.redisUrl),
         SessionsModule.register(config.sessionKeys),
         DropsApiModule,
         PurchasesModule,

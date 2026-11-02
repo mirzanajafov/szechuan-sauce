@@ -5,6 +5,7 @@ import { checkRun, createChangeSlot, dropChangeSlot, type Verdict } from '@szech
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
+import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -54,7 +55,7 @@ async function aCleanCheckout(): Promise<CleanCheckout> {
   const order = await insertHold(db.pool, dropId, buyer.accountId, 60_000)
   expect(await reservations.confirmPaid(order.id, await insertPendingPayment(db.pool, order.id))).toBe('confirmed')
   const expiredHold = await insertHold(db.pool, dropId, late.accountId, 0)
-  expect(await reservations.expireDue(dropId, sweepBatch)).toBe(1)
+  expect(await app.get(Releases).expireDue(dropId, sweepBatch)).toBe(1)
 
   const check = () => checkRun({ databaseUrl: db.url, changeSlot, dropId })
   expect((await check()).violations).toEqual([])

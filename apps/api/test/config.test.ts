@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
-const env = { DATABASE_URL: 'postgresql://localhost/szechuan', SESSION_KEYS: `k2:${key},k1:${key}` }
+const env = { DATABASE_URL: 'postgresql://localhost/szechuan', REDIS_URL: 'redis://localhost:6379', SESSION_KEYS: `k2:${key},k1:${key}` }
 
 describe('a port from the environment', () => {
   it.each([{}, { PORT: '' }])('falls back to the default when %o', (portEnv) => {
@@ -23,10 +23,11 @@ describe('the API configuration', () => {
     const config = loadApiConfig(env)
 
     expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 20, statementTimeoutMs: 2000 })
+    expect(config.redisUrl).toBe(env.REDIS_URL)
     expect(config.sessionKeys.map((sessionKey) => sessionKey.id)).toEqual(['k2', 'k1'])
   })
 
-  it.each(['DATABASE_URL', 'SESSION_KEYS'])('requires %s', (name) => {
+  it.each(['DATABASE_URL', 'REDIS_URL', 'SESSION_KEYS'])('requires %s', (name) => {
     expect(() => loadApiConfig({ ...env, [name]: '' })).toThrow(`${name} is required`)
   })
 
@@ -46,9 +47,9 @@ describe('the API configuration', () => {
 
 describe('the worker configuration', () => {
   it('gives the worker 8 connections with a 10 s statement timeout, and a drop tick and a sweep of 200 ms each', () => {
-    const config = loadWorkerConfig({ DATABASE_URL: env.DATABASE_URL })
+    const config = loadWorkerConfig({ DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL })
 
     expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 8, statementTimeoutMs: 10_000 })
-    expect(config).toMatchObject({ dropTickMs: 200, sweepTickMs: 200 })
+    expect(config).toMatchObject({ redisUrl: env.REDIS_URL, dropTickMs: 200, sweepTickMs: 200 })
   })
 })
