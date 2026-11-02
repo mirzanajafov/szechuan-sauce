@@ -90,8 +90,9 @@ async function notifyConflict(dropId: number): Promise<void> {
   await db.pool.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
 }
 
-async function tickUntil(done: () => Promise<boolean>): Promise<void> {
-  for (let tries = 0; tries < 100; tries += 1) {
+async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise<void> {
+  const deadline = Date.now() + withinMs
+  while (Date.now() < deadline) {
     await reconciler.tick()
     if (await done()) return
     await delay(20)
@@ -115,7 +116,7 @@ describe('loading a redis drop', () => {
     expect(await redis.exists(slotKeys(dropId).ended)).toBe(0)
   })
 
-  it('loads a wiped drop again, and compares on the next pass for the purchases that commit after the load', async () => {
+  it('loads a wiped drop again, and compares once the purchases in flight at the load can no longer commit', async () => {
     const dropId = await aLoadedDrop(3)
     await reconciler.tick()
     await insertReservation(db.pool, { dropId, slot: 2 })
@@ -126,7 +127,18 @@ describe('loading a redis drop', () => {
 
     await insertReservation(db.pool, { dropId, slot: 3 })
     await reconciler.tick()
-    expect(await freeSlots(redis, dropId)).toEqual([1])
+    expect(await freeSlots(redis, dropId)).toEqual([1, 3])
+    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1', 10_000)
+  }, 20_000)
+
+  it('loads an ended drop with its ended flag, so no claim pops a slot after the end', async () => {
+    const dropId = await aRedisDrop(2)
+    await endDrop(dropId, 0)
+
+    await reconciler.tick()
+
+    expect(await redis.exists(slotKeys(dropId).ended)).toBe(1)
+    expect(await redis.exists(slotKeys(dropId).ready)).toBe(1)
   })
 
   it('replaces the keys an older drop with the same id left behind', async () => {

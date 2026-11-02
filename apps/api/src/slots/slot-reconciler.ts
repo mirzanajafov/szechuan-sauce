@@ -1,5 +1,6 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import type pg from 'pg'
+import { longestPurchaseMs } from '../config.ts'
 import { Database } from '../database/database.ts'
 import { holdsMayStillCommit } from '../drops/drop-status.ts'
 import { DropsRepository, type KeptDrop } from '../drops/drops.repository.ts'
@@ -19,6 +20,7 @@ interface Keeper {
   owner: boolean
   lost: boolean
   compareWanted: boolean
+  compareDueAt: Date | undefined
   lastPassAt: Date | undefined
 }
 
@@ -77,7 +79,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
 
   private async open(dropId: number): Promise<Keeper> {
     const client = await this.db.connectAlone(`slots ${String(dropId)}`)
-    const keeper: Keeper = { client, owner: false, lost: false, compareWanted: true, lastPassAt: undefined }
+    const keeper: Keeper = { client, owner: false, lost: false, compareWanted: true, compareDueAt: undefined, lastPassAt: undefined }
     const lose = () => {
       keeper.lost = true
     }
@@ -107,13 +109,15 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
   private async pass(drop: KeptDrop, keeper: Keeper): Promise<void> {
     const startedAt = await databaseNow(keeper.client)
     if (!(await this.slots.isLoaded(drop))) {
-      await this.load(drop, keeper)
+      await this.load(drop, keeper, startedAt)
     } else {
       if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
       await this.settleOrphans(drop, keeper)
       if (keeper.lastPassAt) await this.returnLost(drop, keeper, keeper.lastPassAt, startedAt)
       const settling = drop.status === 'ended' && !drop.hasLiveHolds && !holdsMayStillCommit(drop) && (await this.slots.pendingCount(drop.id)) === 0
-      if (keeper.compareWanted || settling) {
+      const compareDue = keeper.compareDueAt !== undefined && startedAt >= keeper.compareDueAt
+      if (keeper.compareWanted || compareDue || settling) {
+        if (compareDue) keeper.compareDueAt = undefined
         const changes = await this.compare(drop, keeper)
         if (settling && changes === 0) await this.drops.advance(drop.id, 'ended', 'settled', keeper.client)
       }
@@ -121,17 +125,17 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     keeper.lastPassAt = startedAt
   }
 
-  private async load(drop: KeptDrop, keeper: Keeper): Promise<void> {
+  private async load(drop: KeptDrop, keeper: Keeper, startedAt: Date): Promise<void> {
     await this.write(keeper, () => this.slots.clear(drop.id))
-    await readForLoading(keeper.client, drop.id, (free, claims) =>
+    const { ended } = await readForLoading(keeper.client, drop.id, (free, claims) =>
       this.write(keeper, async () => {
         if (free.length > 0) await this.slots.giveBack(drop.id, free)
         if (claims.size > 0) await this.slots.addClaims(drop.id, claims)
       }),
     )
-    if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
+    if (ended) await this.write(keeper, () => this.slots.markEnded(drop.id))
     await this.write(keeper, () => this.slots.markLoaded(drop))
-    keeper.compareWanted = true
+    keeper.compareDueAt = new Date(startedAt.getTime() + longestPurchaseMs)
   }
 
   private async settleOrphans(drop: KeptDrop, keeper: Keeper): Promise<void> {
@@ -151,7 +155,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     )
     for (const slots of chunks(released)) {
       const missing = await this.slots.missingAmong(drop.id, slots)
-      await this.giveBackFree(drop, keeper, missing, await heldAmong(keeper.client, drop.id, missing))
+      if (missing.length > 0) await this.giveBackFree(drop, keeper, missing, await heldAmong(keeper.client, drop.id, missing))
     }
   }
 

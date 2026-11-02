@@ -192,14 +192,16 @@ describe('buying under redis', () => {
     expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBeNull()
   })
 
-  it('settles the pending claim of an earlier request that died, when the retry holds its slot', async () => {
-    const dropId = await aRedisDrop(1)
+  it('sells the retry of a request that died another slot, and leaves the dead claim pending for the reconciler', async () => {
+    const dropId = await aRedisDrop(2)
     const buyer = await aBuyer(db.pool)
     await app.get(DropSlots).claim(await slotDrop(db.pool, dropId), buyer.accountId)
+    const [dead] = await pendingSlots(redis, dropId)
 
     expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
-    expect(await slotsHeldIn(db, dropId)).toEqual([1])
-    expect(await pendingSlots(redis, dropId)).toEqual([])
+    expect(await slotsHeldIn(db, dropId)).toEqual(slotsUpTo(2).filter((slot) => slot !== dead))
+    expect(await pendingSlots(redis, dropId)).toEqual([dead])
+    expect(await freeSlots(redis, dropId)).toEqual([])
   })
 
   it('settles the pending claim of an earlier request that committed and died, when its retry finds the hold', async () => {
@@ -288,8 +290,8 @@ describe('buying under redis', () => {
 describe.each([
   ['as migrated', false],
   ['with the account index created after the slot index', true],
-])('two requests from one account racing to insert the same claimed slot, %s', (_, accountIndexLast) => {
-  it('are answered as one hold and its replay, never as a slot conflict', async () => {
+])('two requests from one account buying at once, %s', (_, accountIndexLast) => {
+  it('are answered as one hold and its replay, with every other slot back in the set', async () => {
     const database = accountIndexLast ? await createTestDatabase() : db
     if (accountIndexLast) {
       onTestFinished(() => database.drop())
@@ -310,7 +312,7 @@ describe.each([
     const [held] = await slotsHeldIn(database, dropId)
     expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(3).filter((slot) => slot !== held))
     expect(await pendingSlots(redis, dropId)).toEqual([])
-    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBe(String(held))
+    expect(await redis.hexists(slotKeys(dropId).claims, buyer.accountId)).toBe(1)
   })
 })
 

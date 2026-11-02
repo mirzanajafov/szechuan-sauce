@@ -51,9 +51,12 @@ export async function readForLoading(
   client: pg.ClientBase,
   dropId: number,
   write: (free: number[], claims: Map<string, number>) => Promise<void>,
-): Promise<void> {
+): Promise<{ ended: boolean }> {
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
   try {
+    const { rows } = await client.query<{ ended: boolean }>("SELECT status IN ('ended', 'settled') AS ended FROM drops WHERE id = $1", [dropId])
+    const [drop] = rows
+    if (!drop) throw new Error(`drop ${String(dropId)} disappeared while it was loaded`)
     await client.query(
       `DECLARE slot_load NO SCROLL CURSOR FOR
        SELECT s.slot, NULL::uuid AS account_id FROM drop_slots s
@@ -75,6 +78,7 @@ export async function readForLoading(
       await write(free, claims)
     }
     await client.query('COMMIT')
+    return drop
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined)
     throw error
