@@ -21,9 +21,9 @@ docker run -d --rm --label szechuan-ci --name "$run-postgres" --network "$run" -
   -e POSTGRES_USER=szechuan -e POSTGRES_PASSWORD=szechuan "$postgres_image" postgres -c wal_level=logical -c max_slot_wal_keep_size=4GB -c max_connections=200 > /dev/null
 docker run -d --rm --label szechuan-ci --name "$run-redis" --network "$run" "$redis_image" > /dev/null
 tries=0
-until docker exec "$run-postgres" pg_isready -h 127.0.0.1 -U szechuan > /dev/null 2>&1; do
+until docker exec "$run-postgres" pg_isready -h 127.0.0.1 -U szechuan > /dev/null 2>&1 && docker exec "$run-redis" redis-cli ping > /dev/null 2>&1; do
   tries=$((tries + 1))
-  [ "$tries" -lt 60 ] || { echo 'postgres did not start'; exit 1; }
+  [ "$tries" -lt 60 ] || { echo 'postgres or redis did not start'; exit 1; }
   sleep 1
 done
 
