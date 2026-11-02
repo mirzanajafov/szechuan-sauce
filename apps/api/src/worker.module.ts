@@ -3,6 +3,7 @@ import type { WorkerConfig } from './config.ts'
 import { DatabaseModule } from './database/database.module.ts'
 import { DropJobModule } from './drops/drop-job.module.ts'
 import { HealthModule } from './health/health.module.ts'
+import { RedisModule } from './redis/redis.module.ts'
 import { SweeperModule } from './reservations/sweeper.module.ts'
 
 @Module({})
@@ -10,7 +11,13 @@ export class WorkerModule {
   static register(config: WorkerConfig): DynamicModule {
     return {
       module: WorkerModule,
-      imports: [HealthModule, DatabaseModule.register(config.database), DropJobModule.register(config.dropTickMs), SweeperModule.register(config.sweepTickMs)],
+      imports: [
+        HealthModule,
+        DatabaseModule.register(config.database),
+        RedisModule.register(config.redisUrl),
+        DropJobModule.register(config.dropTickMs),
+        SweeperModule.register(config.sweepTickMs),
+      ],
     }
   }
 }

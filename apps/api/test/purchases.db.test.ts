@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import type { PurchaseAnswer } from '@szechuan/contracts'
+import { Redis } from 'ioredis'
 import pg from 'pg'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
@@ -12,15 +12,16 @@ import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { ForUpdateGate } from '../src/purchases/for-update.gate.ts'
 import { NaiveGate } from '../src/purchases/naive.gate.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
-import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
-import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
+import { DropSlots } from '../src/slots/drop-slots.ts'
+import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { availableIn, insertBuyers } from './support/fixtures.ts'
+import { aBuyer, availableIn } from './support/fixtures.ts'
+import { purchase, signed } from './support/requests.ts'
+import { freeSlots, loadSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 let app: NestFastifyApplication
 let drops: DropsRepository
-const tokens = new SessionTokens(sessionKeys)
 
 beforeAll(async () => {
   Logger.overrideLogger(false)
@@ -35,24 +36,28 @@ beforeAll(async () => {
   return () => app.close()
 })
 
-async function aBuyer(): Promise<SessionClaims> {
-  const [buyer] = await insertBuyers(db.pool, 1)
-  if (!buyer) throw new Error('inserting a buyer returned no session')
-  return buyer
-}
+describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic', 'redis'])('buying under %s', (approach) => {
+  async function aDropOf(stock: number, holdSeconds = 10): Promise<number> {
+    const dropId = await drops.create(aDrop({ approach, stock, holdSeconds }))
+    if (approach === 'redis') await loadSlots(app.get(Redis), dropId, slotsUpTo(stock))
+    return dropId
+  }
 
-async function purchase(dropId: number, buyer: SessionClaims, key = 'key-00000001', authorization = `Bearer ${tokens.sign(buyer)}`) {
-  const response = await app.inject({ method: 'POST', url: `/drops/${String(dropId)}/purchase`, headers: { authorization, 'idempotency-key': key } })
-  return { status: response.statusCode, answer: response.json<PurchaseAnswer>(), retryAfter: response.headers['retry-after'] }
-}
+  async function unitsLeft(dropId: number): Promise<number> {
+    return approach === 'redis' ? (await freeSlots(app.get(Redis), dropId)).length : availableIn(db.pool, dropId)
+  }
 
-describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic'])('buying under %s', (approach) => {
+  async function end(dropId: number): Promise<void> {
+    await db.pool.query(`UPDATE drops SET status = 'ended', ended_at = now() WHERE id = $1`, [dropId])
+    if (approach === 'redis') await app.get(DropSlots).markEnded(dropId)
+  }
+
   it('holds a unit for a new buyer, and answers a retry with the same key with the same hold', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 3, holdSeconds: 30 }))
-    const buyer = await aBuyer()
+    const dropId = await aDropOf(3, 30)
+    const buyer = await aBuyer(db.pool)
 
-    const first = await purchase(dropId, buyer)
-    const retry = await purchase(dropId, buyer)
+    const first = await purchase(app, dropId, buyer)
+    const retry = await purchase(app, dropId, buyer)
 
     expect(first).toMatchObject({ status: 201, answer: { outcome: 'held', reservation: { status: 'held', idempotencyKey: 'key-00000001' } } })
     expect(retry).toEqual({ ...first, status: 200, answer: { ...first.answer, outcome: 'replay' } })
@@ -61,38 +66,38 @@ describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic'])('buying
       [dropId],
     )
     expect(holds.rows.map((hold) => hold.seconds)).toEqual([expect.closeTo(30, 1)])
-    expect(await availableIn(db.pool, dropId)).toBe(2)
+    expect(await unitsLeft(dropId)).toBe(2)
   })
 
   it('names the existing hold to the same account with another key, and takes no second unit', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 3 }))
-    const buyer = await aBuyer()
+    const dropId = await aDropOf(3)
+    const buyer = await aBuyer(db.pool)
 
-    await purchase(dropId, buyer, 'key-00000001')
-    const second = await purchase(dropId, buyer, 'key-00000002')
+    await purchase(app, dropId, buyer, 'key-00000001')
+    const second = await purchase(app, dropId, buyer, 'key-00000002')
 
     expect(second).toMatchObject({ status: 409, answer: { outcome: 'already_reserved', reservation: { idempotencyKey: 'key-00000001' } } })
-    expect(await availableIn(db.pool, dropId)).toBe(2)
+    expect(await unitsLeft(dropId)).toBe(2)
   })
 
   it('answers two requests sent at once with one key as one hold and its replay', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 3 }))
-    const buyer = await aBuyer()
+    const dropId = await aDropOf(3)
+    const buyer = await aBuyer(db.pool)
 
-    const answers = await Promise.all([purchase(dropId, buyer), purchase(dropId, buyer)])
+    const answers = await Promise.all([purchase(app, dropId, buyer), purchase(app, dropId, buyer)])
 
     expect(answers.map((answer) => answer.status).sort()).toEqual([200, 201])
-    expect(await availableIn(db.pool, dropId)).toBe(2)
+    expect(await unitsLeft(dropId)).toBe(2)
   })
 
   it('says sold out but not final while holds may still come back, and final once the drop has ended', async () => {
-    const dropId = await drops.create(aDrop({ approach, stock: 1 }))
-    await purchase(dropId, await aBuyer())
-    const late = await aBuyer()
+    const dropId = await aDropOf(1)
+    await purchase(app, dropId, await aBuyer(db.pool))
+    const late = await aBuyer(db.pool)
 
-    const open = await purchase(dropId, late)
-    await db.pool.query(`UPDATE drops SET status = 'ended', ended_at = now() WHERE id = $1`, [dropId])
-    const ended = await purchase(dropId, late, 'key-00000002')
+    const open = await purchase(app, dropId, late)
+    await end(dropId)
+    const ended = await purchase(app, dropId, late, 'key-00000002')
 
     expect(open).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false } })
     expect(ended).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
@@ -104,23 +109,26 @@ describe('the rules around every approach', () => {
     const startsAt = new Date(Date.now() + 60_000)
     const dropId = await drops.create(aDrop({ approach: 'update', startsAt, endsAt: new Date(startsAt.getTime() + 120_000) }))
 
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 409, answer: { outcome: 'not_started', startsAt: startsAt.toISOString() } })
+    expect(await purchase(app, dropId, await aBuyer(db.pool))).toMatchObject({
+      status: 409,
+      answer: { outcome: 'not_started', startsAt: startsAt.toISOString() },
+    })
   })
 
   it('still answers a retry after the end with the hold, and tells anyone without one that the drop has ended', async () => {
     const dropId = await drops.create(aDrop({ approach: 'update', stock: 5, endsAt: new Date(Date.now() + 1000) }))
-    const holder = await aBuyer()
-    await purchase(dropId, holder)
+    const holder = await aBuyer(db.pool)
+    await purchase(app, dropId, holder)
     await new Promise((resolve) => setTimeout(resolve, 1100))
 
-    expect(await purchase(dropId, holder)).toMatchObject({ status: 200, answer: { outcome: 'replay' } })
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 409, answer: { outcome: 'ended' } })
+    expect(await purchase(app, dropId, holder)).toMatchObject({ status: 200, answer: { outcome: 'replay' } })
+    expect(await purchase(app, dropId, await aBuyer(db.pool))).toMatchObject({ status: 409, answer: { outcome: 'ended' } })
   })
 
   it('refuses a drop with a waiting room to everyone, since nobody can be admitted yet', async () => {
     const dropId = await drops.create(aDrop({ approach: 'update', room: true, admissionRate: 100 }))
 
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 403, answer: { outcome: 'not_admitted' } })
+    expect(await purchase(app, dropId, await aBuyer(db.pool))).toMatchObject({ status: 403, answer: { outcome: 'not_admitted' } })
   })
 
   it.each([
@@ -130,14 +138,14 @@ describe('the rules around every approach', () => {
   ])('refuses a request with %s', async (_, authorization) => {
     const dropId = await drops.create(aDrop({ approach: 'update' }))
 
-    expect((await purchase(dropId, await aBuyer(), 'key-00000001', authorization)).status).toBe(401)
+    expect((await purchase(app, dropId, await aBuyer(db.pool), 'key-00000001', authorization)).status).toBe(401)
   })
 
   it('accepts the bearer scheme written in any case', async () => {
     const dropId = await drops.create(aDrop({ approach: 'update' }))
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
 
-    expect((await purchase(dropId, buyer, 'key-00000001', `bearer ${tokens.sign(buyer)}`)).status).toBe(201)
+    expect((await purchase(app, dropId, buyer, 'key-00000001', `bearer ${signed(buyer)}`)).status).toBe(201)
   })
 
   it.each([
@@ -147,24 +155,24 @@ describe('the rules around every approach', () => {
   ])('refuses an idempotency key that is %s', async (_, key) => {
     const dropId = await drops.create(aDrop({ approach: 'update' }))
 
-    expect((await purchase(dropId, await aBuyer(), key)).status).toBe(400)
+    expect((await purchase(app, dropId, await aBuyer(db.pool), key)).status).toBe(400)
   })
 
   it('answers 404 for a drop that does not exist', async () => {
-    expect((await purchase(999_999, await aBuyer())).status).toBe(404)
+    expect((await purchase(app, 999_999, await aBuyer(db.pool))).status).toBe(404)
   })
 
   it.each<Approach>(['update', 'for_update', 'optimistic'])(
     'answers busy with Retry-After under %s when the hot row stays locked past the statement timeout, and takes nothing',
     async (approach) => {
       const dropId = await drops.create(aDrop({ approach, stock: 2 }))
-      const buyer = await aBuyer()
+      const buyer = await aBuyer(db.pool)
       const locker = await db.pool.connect()
       try {
         await locker.query('BEGIN')
         await locker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
 
-        expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, retryAfter: '1' })
+        expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, retryAfter: '1' })
       } finally {
         await locker.query('ROLLBACK')
         locker.release()
@@ -195,7 +203,7 @@ describe('the rules around every approach', () => {
 
     const outcome = await app.get(gate).purchase({
       drop,
-      accountId: (await aBuyer()).accountId,
+      accountId: (await aBuyer(db.pool)).accountId,
       idempotencyKey: 'key-00000001',
       reservationId: randomUUID(),
       deadline: Date.now() - 1,

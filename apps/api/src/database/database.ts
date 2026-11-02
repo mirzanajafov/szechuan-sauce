@@ -5,14 +5,23 @@ import { connectionWaitMs, type DatabaseConfig } from '../config.ts'
 const busyCodes = new Set(['57014', '53300'])
 const busyMessages = new Set(['timeout exceeded when trying to connect', 'Connection terminated due to connection timeout'])
 const uniqueViolation = '23505'
+const foreignKeyViolation = '23503'
 
 export function isDatabaseBusy(error: unknown): boolean {
   if (error instanceof pg.DatabaseError) return error.code !== undefined && busyCodes.has(error.code)
   return error instanceof Error && busyMessages.has(error.message)
 }
 
+function violates(error: unknown, code: string, constraint: string): boolean {
+  return error instanceof pg.DatabaseError && error.code === code && error.constraint === constraint
+}
+
 export function isUniqueViolation(error: unknown, constraint: string): boolean {
-  return error instanceof pg.DatabaseError && error.code === uniqueViolation && error.constraint === constraint
+  return violates(error, uniqueViolation, constraint)
+}
+
+export function isForeignKeyViolation(error: unknown, constraint: string): boolean {
+  return violates(error, foreignKeyViolation, constraint)
 }
 
 export class Database implements OnApplicationShutdown {

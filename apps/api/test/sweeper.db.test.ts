@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
+import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApp } from '../src/bootstrap.ts'
+import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
@@ -11,6 +13,7 @@ import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { availableIn, insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -31,8 +34,8 @@ beforeAll(async () => {
   return () => worker.close()
 })
 
-async function aSellingDrop(stock: number): Promise<number> {
-  const dropId = await drops.create(aDrop({ stock }))
+async function aSellingDrop(stock: number, approach: Approach = 'update'): Promise<number> {
+  const dropId = await drops.create(aDrop({ stock, approach }))
   await db.pool.query(`UPDATE drops SET status = 'selling' WHERE id = $1`, [dropId])
   return dropId
 }
@@ -75,6 +78,21 @@ describe('the expiry sweeper', () => {
     expect(await statusCounts(dropId)).toEqual({ expired: 600 })
     expect(await availableIn(db.pool, dropId)).toBe(600)
     expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId })).violations).toEqual([])
+  })
+
+  it('gives each slot of an expired redis hold back to Redis after the commit, with two workers sweeping at the same moment', async () => {
+    const dropId = await aSellingDrop(600, 'redis')
+    const changeSlot = `sweep_${randomUUID().replaceAll('-', '')}`
+    await createChangeSlot(db.url, changeSlot)
+    onTestFinished(() => dropChangeSlot(db.url, changeSlot))
+    await holdsIn(dropId, 600, -1000)
+
+    await Promise.all([sweeper.sweep(), sweeper.sweep()])
+
+    const redis = worker.get(Redis)
+    expect(await statusCounts(dropId)).toEqual({ expired: 600 })
+    expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(600))
+    expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId, redis: await slotsAtTheEnd(redis, dropId) })).violations).toEqual([])
   })
 
   it('sweeps the other drops when one of them fails, and reports the one that did', async () => {

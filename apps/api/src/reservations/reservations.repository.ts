@@ -12,6 +12,10 @@ export interface Reservation {
   confirmedAt: Date | null
 }
 
+export interface ReservationWithSlot extends Reservation {
+  slot: number | null
+}
+
 export interface ReservationRow {
   id: string
   idempotency_key: string
@@ -22,6 +26,15 @@ export interface ReservationRow {
 
 export type PaidOutcome = 'confirmed' | 'too_late' | 'payment_gone'
 
+export interface Cancelled extends ReservationWithSlot {
+  dropId: number
+}
+
+export interface Expired {
+  expired: number
+  slots: number[]
+}
+
 export function isSecondForAccount(error: unknown): boolean {
   return isUniqueViolation(error, 'reservations_one_per_account')
 }
@@ -30,13 +43,13 @@ export function toReservation(row: ReservationRow): Reservation {
   return { id: row.id, idempotencyKey: row.idempotency_key, status: row.status, expiresAt: row.expires_at, confirmedAt: row.confirmed_at }
 }
 
-export async function selectForAccount(connection: pg.Pool | pg.PoolClient, dropId: number, accountId: string): Promise<Reservation | undefined> {
-  const { rows } = await connection.query<ReservationRow>(
-    'SELECT id, idempotency_key, status, expires_at, confirmed_at FROM reservations WHERE drop_id = $1 AND account_id = $2',
+export async function selectForAccount(connection: pg.Pool | pg.PoolClient, dropId: number, accountId: string): Promise<ReservationWithSlot | undefined> {
+  const { rows } = await connection.query<ReservationRow & { slot: number | null }>(
+    'SELECT id, idempotency_key, status, expires_at, confirmed_at, slot FROM reservations WHERE drop_id = $1 AND account_id = $2',
     [dropId, accountId],
   )
   const row = rows[0]
-  return row && toReservation(row)
+  return row && { ...toReservation(row), slot: row.slot }
 }
 
 export interface NewHold {
@@ -45,14 +58,15 @@ export interface NewHold {
   accountId: string
   idempotencyKey: string
   holdSeconds: number
+  slot?: number
 }
 
 export async function insertHeld(client: pg.PoolClient, hold: NewHold): Promise<Reservation> {
   const { rows } = await client.query<ReservationRow>(
-    `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
-     VALUES ($1, $2, $3, $4, 'held', clock_timestamp() + make_interval(secs => $5))
+    `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at)
+     VALUES ($1, $2, $3, $4, 'held', $6, clock_timestamp() + make_interval(secs => $5))
      RETURNING id, idempotency_key, status, expires_at, confirmed_at`,
-    [hold.id, hold.dropId, hold.accountId, hold.idempotencyKey, hold.holdSeconds],
+    [hold.id, hold.dropId, hold.accountId, hold.idempotencyKey, hold.holdSeconds, hold.slot ?? null],
   )
   const row = rows[0]
   if (!row) throw new Error('inserting a reservation returned no row')
@@ -99,25 +113,25 @@ export class ReservationsRepository {
     })
   }
 
-  async cancel(id: string, accountId: string): Promise<Reservation | undefined> {
-    const { rows } = await this.db.pool.query<ReservationRow>(
+  async cancel(id: string, accountId: string): Promise<Cancelled | undefined> {
+    const { rows } = await this.db.pool.query<ReservationRow & { drop_id: string; slot: number | null }>(
       `WITH cancelled AS (
          UPDATE reservations SET status = 'cancelled', released_at = clock_timestamp()
          WHERE id = $1 AND account_id = $2 AND status = 'held' AND expires_at > clock_timestamp()
-         RETURNING id, drop_id, idempotency_key, status, expires_at, confirmed_at
+         RETURNING id, drop_id, idempotency_key, status, slot, expires_at, confirmed_at
        ), given_back AS (
          UPDATE drop_stock SET available = available + 1, version = version + 1
          WHERE drop_id = (SELECT drop_id FROM cancelled)
        )
-       SELECT id, idempotency_key, status, expires_at, confirmed_at FROM cancelled`,
+       SELECT id, drop_id, idempotency_key, status, slot, expires_at, confirmed_at FROM cancelled`,
       [id, accountId],
     )
     const row = rows[0]
-    return row && toReservation(row)
+    return row && { ...toReservation(row), dropId: Number(row.drop_id), slot: row.slot }
   }
 
-  async expireDue(dropId: number, limit: number): Promise<number> {
-    const { rows } = await this.db.pool.query<{ expired: number }>(
+  async expireDue(dropId: number, limit: number): Promise<Expired> {
+    const { rows } = await this.db.pool.query<Expired>(
       `WITH due AS (
          SELECT id FROM reservations
          WHERE drop_id = $1 AND status = 'held' AND expires_at <= clock_timestamp()
@@ -126,15 +140,17 @@ export class ReservationsRepository {
        ), expired AS (
          UPDATE reservations r SET status = 'expired', released_at = clock_timestamp()
          FROM due WHERE r.id = due.id
-         RETURNING r.id
+         RETURNING r.id, r.slot
        ), given_back AS (
          UPDATE drop_stock SET available = available + (SELECT count(*) FROM expired), version = version + 1
          WHERE drop_id = $1 AND EXISTS (SELECT 1 FROM expired)
        )
-       SELECT count(*)::int AS expired FROM expired`,
+       SELECT count(*)::int AS expired, coalesce(array_agg(slot) FILTER (WHERE slot IS NOT NULL), '{}') AS slots FROM expired`,
       [dropId, limit],
     )
-    return rows[0]?.expired ?? 0
+    const [expired] = rows
+    if (!expired) throw new Error(`expiring the holds of drop ${String(dropId)} returned no count`)
+    return expired
   }
 
   async dropsToSweep(): Promise<number[]> {

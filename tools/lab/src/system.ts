@@ -44,6 +44,7 @@ const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
 const login = `${postgresUser}:${postgresPassword}`
 const networkAdminUrl = `postgresql://${login}@${containers.postgres}:5432/postgres`
+const networkRedisUrl = `redis://${containers.redis}:6379`
 export const sessionKey = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
 const apps = {
   api: { memory: '256m', port: 3150, command: [] },
@@ -124,11 +125,11 @@ async function startApps(host: Host, app: keyof typeof apps, count: number, envi
 }
 
 export function startApis(host: Host, count: number, database: string, cpus?: string): Promise<void> {
-  return startApps(host, 'api', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), SESSION_KEYS: sessionKey }, cpus)
+  return startApps(host, 'api', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, SESSION_KEYS: sessionKey }, cpus)
 }
 
 export function startWorkers(host: Host, count: number, database: string, cpus?: string): Promise<void> {
-  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database) }, cpus)
+  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl }, cpus)
 }
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {

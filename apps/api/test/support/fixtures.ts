@@ -19,6 +19,12 @@ export async function insertBuyers(pool: pg.Pool, count: number): Promise<Sessio
   return rows.map((row) => ({ sessionId: row.session_id, accountId: row.account_id }))
 }
 
+export async function aBuyer(pool: pg.Pool): Promise<SessionClaims> {
+  const [buyer] = await insertBuyers(pool, 1)
+  if (!buyer) throw new Error('inserting a buyer returned no session')
+  return buyer
+}
+
 export interface Hold {
   id: string
   expiresAt: Date
@@ -28,9 +34,14 @@ export async function insertHold(pool: pg.Pool, dropId: number, accountId: strin
   const {
     rows: [hold],
   } = await pool.query<{ id: string; expires_at: Date }>(
-    `WITH taken AS (UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1 AND available > 0 RETURNING drop_id)
-     INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
-     SELECT gen_random_uuid(), drop_id, $2, 'key-0001', 'held', clock_timestamp() + make_interval(secs => $3::float / 1000) FROM taken
+    `WITH counted AS (
+       UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1 AND available > 0 RETURNING drop_id, NULL::int AS slot
+     ), slotted AS (
+       SELECT id AS drop_id, (SELECT count(*)::int + 1 FROM reservations WHERE drop_id = $1) AS slot FROM drops WHERE id = $1 AND approach = 'redis'
+     )
+     INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at)
+     SELECT gen_random_uuid(), drop_id, $2, 'key-0001', 'held', slot, clock_timestamp() + make_interval(secs => $3::float / 1000)
+     FROM (SELECT * FROM counted UNION ALL SELECT * FROM slotted) taken
      RETURNING id, expires_at`,
     [dropId, accountId, expiresInMs],
   )

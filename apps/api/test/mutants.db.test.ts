@@ -2,16 +2,19 @@ import { randomUUID } from 'node:crypto'
 import { Logger, type Type } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
+import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { UpdateGate } from '../src/purchases/update.gate.ts'
+import { Releases } from '../src/reservations/releases.ts'
 import type { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
+import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { ConfirmsAnyStatus, SweepsByDeadlineAlone } from './mutants/reservations.ts'
-import { aDrop, sessionKeys } from './support/builders.ts'
+import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
@@ -35,10 +38,15 @@ async function instancesWith(database: TestDatabase, swap: [Type, Type], count =
 
 async function raceWith(reservations: (database: Database) => ReservationsRepository) {
   const database = new Database({ url: db.url, poolSize: 20, statementTimeoutMs: 2000 })
-  onTestFinished(() => database.onApplicationShutdown())
+  const redis = new Redis(testRedisUrl, { lazyConnect: true })
+  onTestFinished(async () => {
+    redis.disconnect()
+    await database.onApplicationShutdown()
+  })
   const drops = new DropsRepository(database)
   const lanes = await Promise.all(Array.from({ length: 5 }, () => drops.create(aDrop({ stock: 20 }))))
-  return { pool: database.pool, reservations: reservations(database), lanes, rounds: 20 }
+  const repository = reservations(database)
+  return { pool: database.pool, reservations: repository, releases: new Releases(repository, new DropSlots(redis)), lanes, rounds: 20 }
 }
 
 describe('mutants, each a safety mechanism broken on purpose, that a run has to catch', () => {

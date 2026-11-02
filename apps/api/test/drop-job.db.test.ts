@@ -1,9 +1,11 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApp } from '../src/bootstrap.ts'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { slotKeys } from '../src/slots/drop-slots.ts'
 import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -59,14 +61,29 @@ describe('the drop job', () => {
     expect((await drops.find(id))?.endedAt).toBeInstanceOf(Date)
   })
 
-  it('reads availability for redis from Postgres, not from a counter, and leaves settling to the reconciler', async () => {
+  it('reads availability for redis from Postgres, not from a counter, flags the end in Redis, and leaves settling to the reconciler', async () => {
     const id = await drops.create(aDrop({ stock: 2, approach: 'redis' }))
+    const ended = () => worker.get(Redis).exists(slotKeys(id).ended)
     await insertReservation(db.pool, { dropId: id, status: 'confirmed', slot: 1, confirmedAfter: '1 second' })
     expect(await statusAfterTick(id)).toBe('selling')
+    expect(await ended()).toBe(0)
 
     await insertReservation(db.pool, { dropId: id, status: 'confirmed', slot: 2, confirmedAfter: '1 second' })
     expect(await statusAfterTick(id)).toBe('ended')
+    expect(await ended()).toBe(1)
     expect(await statusAfterTick(id)).toBe('ended')
+  })
+
+  it('ends a counter drop without ever reaching Redis', async () => {
+    const withoutRedis = await createApp(WorkerModule.register({ ...workerConfig(db.url), redisUrl: 'redis://127.0.0.1:1' }))
+    await withoutRedis.init()
+    onTestFinished(() => withoutRedis.close())
+    const id = await drops.create(aDrop({ stock: 1, endsAt: new Date(Date.now() + 200) }))
+    await new Promise((resolve) => setTimeout(resolve, 250))
+
+    await withoutRedis.get(DropJob).tick()
+
+    expect((await drops.find(id))?.status).toBe('ended')
   })
 
   it('keeps moving the other drops when one of them fails to move, and then reports the failure', async () => {

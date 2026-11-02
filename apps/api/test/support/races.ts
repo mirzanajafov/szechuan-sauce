@@ -1,12 +1,16 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import type { Redis } from 'ioredis'
 import type pg from 'pg'
 import { sweepBatch } from '../../src/reservations/expiry-sweeper.ts'
+import type { Releases } from '../../src/reservations/releases.ts'
 import type { ReservationsRepository } from '../../src/reservations/reservations.repository.ts'
 import { type Hold, insertBuyers, insertHold, insertPendingPayment } from './fixtures.ts'
+import { freeSlots } from './slots.ts'
 
 export interface Race {
   pool: pg.Pool
   reservations: ReservationsRepository
+  releases: Releases
   lanes: readonly number[]
   rounds: number
 }
@@ -70,10 +74,10 @@ export async function raceConfirmAgainstExpiry(race: Race): Promise<void> {
     race,
     expiresInMs,
     (hold) => hold.expiresAt.getTime(),
-    ({ dropId }) => race.reservations.expireDue(dropId, sweepBatch),
+    ({ dropId }) => race.releases.expireDue(dropId, sweepBatch),
   )
   await delay(expiresInMs)
-  await Promise.all(race.lanes.map((dropId) => race.reservations.expireDue(dropId, sweepBatch)))
+  await Promise.all(race.lanes.map((dropId) => race.releases.expireDue(dropId, sweepBatch)))
 }
 
 export function raceConfirmAgainstCancel(race: Race): Promise<void> {
@@ -81,7 +85,7 @@ export function raceConfirmAgainstCancel(race: Race): Promise<void> {
     race,
     60_000,
     () => Date.now() + cancelAfterMs,
-    ({ hold, accountId }) => race.reservations.cancel(hold.id, accountId),
+    ({ hold, accountId }) => race.releases.cancel(hold.id, accountId),
   )
 }
 
@@ -103,4 +107,15 @@ export async function lanesOutOfStep(race: Race): Promise<number[]> {
     [race.lanes],
   )
   return rows.map((row) => Number(row.id))
+}
+
+export async function slotsOutOfStep(race: Race, redis: Redis): Promise<number[]> {
+  const { rows } = await race.pool.query<{ drop_id: string; slots: number[] }>(
+    `SELECT drop_id, array_agg(slot ORDER BY slot) AS slots FROM reservations
+     WHERE drop_id = ANY($1) AND status IN ('expired', 'cancelled') GROUP BY drop_id`,
+    [race.lanes],
+  )
+  const released = new Map(rows.map((row) => [Number(row.drop_id), row.slots.join()]))
+  const lanes = await Promise.all(race.lanes.map(async (lane) => ({ lane, free: (await freeSlots(redis, lane)).join() })))
+  return lanes.filter(({ lane, free }) => free !== (released.get(lane) ?? '')).map(({ lane }) => lane)
 }

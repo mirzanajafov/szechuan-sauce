@@ -11,6 +11,7 @@ import { ForUpdateGate } from './for-update.gate.ts'
 import { NaiveGate } from './naive.gate.ts'
 import { OptimisticGate } from './optimistic.gate.ts'
 import type { GateOutcome, PurchaseGate } from './purchase-gate.ts'
+import { RedisGate } from './redis.gate.ts'
 import { UpdateGate } from './update.gate.ts'
 
 export interface PurchaseRequest {
@@ -30,8 +31,9 @@ export class PurchasesService {
     update: UpdateGate,
     forUpdate: ForUpdateGate,
     optimistic: OptimisticGate,
+    redis: RedisGate,
   ) {
-    this.gates = { naive, update, for_update: forUpdate, optimistic }
+    this.gates = { naive, update, for_update: forUpdate, optimistic, redis }
   }
 
   async purchase(request: PurchaseRequest): Promise<PurchaseAnswer | undefined> {

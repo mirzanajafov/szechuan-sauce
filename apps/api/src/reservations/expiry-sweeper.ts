@@ -1,6 +1,7 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import { PaymentsRepository } from '../payments/payments.repository.ts'
 import { messageOf, Periodic } from '../periodic.ts'
+import { Releases } from './releases.ts'
 import { ReservationsRepository } from './reservations.repository.ts'
 
 export const SWEEP_TICK_MS = Symbol('SWEEP_TICK_MS')
@@ -13,6 +14,7 @@ export class ExpirySweeper implements OnApplicationBootstrap, OnApplicationShutd
 
   constructor(
     private readonly reservations: ReservationsRepository,
+    private readonly releases: Releases,
     private readonly payments: PaymentsRepository,
     @Inject(SWEEP_TICK_MS) tickMs: number,
   ) {
@@ -32,7 +34,7 @@ export class ExpirySweeper implements OnApplicationBootstrap, OnApplicationShutd
     for (const dropId of await this.reservations.dropsToSweep()) {
       try {
         let expired = sweepBatch
-        while (expired === sweepBatch) expired = await this.reservations.expireDue(dropId, sweepBatch)
+        while (expired === sweepBatch) expired = await this.releases.expireDue(dropId, sweepBatch)
       } catch (error) {
         failures.push(`drop ${String(dropId)} (${messageOf(error)})`)
       }

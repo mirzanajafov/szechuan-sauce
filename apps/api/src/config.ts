@@ -20,12 +20,14 @@ export interface DatabaseConfig {
 export interface ApiConfig {
   port: number
   database: DatabaseConfig
+  redisUrl: string
   sessionKeys: SessionKeys
 }
 
 export interface WorkerConfig {
   port: number
   database: DatabaseConfig
+  redisUrl: string
   dropTickMs: number
   sweepTickMs: number
 }
@@ -38,6 +40,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
       poolSize: readInteger(env, 'DATABASE_POOL_SIZE', 20, 1, 1000),
       statementTimeoutMs: apiStatementTimeoutMs,
     },
+    redisUrl: readRequired(env, 'REDIS_URL'),
     sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
   }
 }
@@ -46,6 +49,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
   return {
     port: readPort(env, 'WORKER_PORT', 3151),
     database: { url: readRequired(env, 'DATABASE_URL'), poolSize: workerPoolSize, statementTimeoutMs: workerStatementTimeoutMs },
+    redisUrl: readRequired(env, 'REDIS_URL'),
     dropTickMs: readInteger(env, 'DROP_TICK_MS', 200, 10, 60_000),
     sweepTickMs: readInteger(env, 'SWEEP_TICK_MS', 200, 10, 60_000),
   }

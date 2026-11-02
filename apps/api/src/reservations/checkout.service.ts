@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common'
 import type { CancelAnswer, PayAnswer } from '@szechuan/contracts'
 import { PaymentProvider } from '../payments/payment-provider.ts'
 import { isPaymentTaken, type PaymentStatus, PaymentsRepository } from '../payments/payments.repository.ts'
+import { Releases } from './releases.ts'
 import { view } from './reservation-view.ts'
 import { type Reservation, ReservationsRepository } from './reservations.repository.ts'
 
@@ -9,6 +10,7 @@ import { type Reservation, ReservationsRepository } from './reservations.reposit
 export class CheckoutService {
   constructor(
     private readonly reservations: ReservationsRepository,
+    private readonly releases: Releases,
     private readonly payments: PaymentsRepository,
     private readonly provider: PaymentProvider,
   ) {}
@@ -41,7 +43,7 @@ export class CheckoutService {
   }
 
   async cancel(reservationId: string, accountId: string): Promise<CancelAnswer | undefined> {
-    const cancelled = await this.reservations.cancel(reservationId, accountId)
+    const cancelled = await this.releases.cancel(reservationId, accountId)
     if (cancelled) return { outcome: 'cancelled', reservation: view(cancelled) }
     const reservation = await this.reservations.findOwned(reservationId, accountId)
     return reservation && { outcome: 'already_ended', reservation: view(reservation) }

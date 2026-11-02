@@ -3,16 +3,18 @@ import type { DropConfig } from '../../src/drops/drops.repository.ts'
 
 export const sessionKeys: SessionKeys = [{ id: 'k1', secret: Buffer.alloc(32, 1) }]
 
+export const testRedisUrl = process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6391'
+
 function databaseConfig(url: string, poolSize = 4): DatabaseConfig {
   return { url, poolSize, statementTimeoutMs: 2000 }
 }
 
 export function apiConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused', poolSize?: number): ApiConfig {
-  return { port: 0, database: databaseConfig(databaseUrl, poolSize), sessionKeys }
+  return { port: 0, database: databaseConfig(databaseUrl, poolSize), redisUrl: testRedisUrl, sessionKeys }
 }
 
 export function workerConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused'): WorkerConfig {
-  return { port: 0, database: databaseConfig(databaseUrl), dropTickMs: 60_000, sweepTickMs: 60_000 }
+  return { port: 0, database: databaseConfig(databaseUrl), redisUrl: testRedisUrl, dropTickMs: 60_000, sweepTickMs: 60_000 }
 }
 
 export function aDrop(overrides: Partial<DropConfig> = {}): DropConfig {
