@@ -7,8 +7,8 @@ import { createApp } from '../src/bootstrap.ts'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
-import { orphanGraceMs, SlotReconciler, slotChunk } from '../src/slots/slot-reconciler.ts'
-import { notifyConflict } from '../src/slots/slots.repository.ts'
+import { orphanGraceMs, SlotReconciler } from '../src/slots/slot-reconciler.ts'
+import { notifyConflict, slotChunk } from '../src/slots/slots.repository.ts'
 import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -279,7 +279,7 @@ describe("the reconciler's full compare", () => {
     expect(await freeSlots(redis, dropId)).toEqual([2, 3])
   })
 
-  it('walks 200,000 slots in chunks, and a steady pass over them costs a small part of a compare', async () => {
+  it('walks 200,000 slots in chunks of 5,000 on a compare, and never walks them on a steady pass', async () => {
     const patient = new Database({ url: db.url, poolSize: 1, statementTimeoutMs: 60_000 })
     onTestFinished(() => patient.onApplicationShutdown())
     const dropId = await aRedisDrop(200_000, new DropsRepository(patient))
@@ -290,18 +290,21 @@ describe("the reconciler's full compare", () => {
     await redis.sadd(free, slotChunk)
     await redis.srem(free, slotChunk + 1, 200_000)
 
-    const steadyStartedAt = performance.now()
-    await reconciler.tick()
-    const steadyMs = performance.now() - steadyStartedAt
-    expect(await redis.sismember(free, slotChunk)).toBe(1)
-    await notifyConflict(db.pool, dropId)
-    const compareStartedAt = performance.now()
-    await tickUntil(async () => (await redis.sismember(free, slotChunk)) === 0)
-    const compareMs = performance.now() - compareStartedAt
+    const walked = vi.spyOn(worker.get(DropSlots), 'missingBetween')
+    onTestFinished(() => {
+      walked.mockRestore()
+    })
 
+    await reconciler.tick()
+    expect(walked).not.toHaveBeenCalled()
+    expect(await redis.sismember(free, slotChunk)).toBe(1)
+
+    await notifyConflict(db.pool, dropId)
+    await tickUntil(async () => (await redis.sismember(free, slotChunk)) === 0)
+    expect(walked.mock.calls).toContainEqual([dropId, 1, slotChunk])
+    expect(walked.mock.calls).toContainEqual([dropId, 200_000 - slotChunk + 1, 200_000])
     expect(await redis.smismember(free, slotChunk + 1, 200_000)).toEqual([1, 1])
     expect(await redis.scard(free)).toBe(199_999)
-    expect(steadyMs * 4).toBeLessThan(compareMs)
   }, 120_000)
 })
 

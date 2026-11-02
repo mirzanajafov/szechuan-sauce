@@ -2,7 +2,7 @@ import type pg from 'pg'
 
 export const slotConflicts = 'slot_conflicts'
 
-const loadBatch = 5000
+export const slotChunk = 5000
 
 export async function notifyConflict(connection: pg.Pool | pg.ClientBase, dropId: number): Promise<void> {
   await connection.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
@@ -67,7 +67,7 @@ export async function readForLoading(
       [dropId],
     )
     for (;;) {
-      const batch = await client.query<{ slot: number; account_id: string | null }>(`FETCH ${String(loadBatch)} FROM slot_load`)
+      const batch = await client.query<{ slot: number; account_id: string | null }>(`FETCH ${String(slotChunk)} FROM slot_load`)
       if (batch.rows.length === 0) break
       const free: number[] = []
       const claims = new Map<string, number>()

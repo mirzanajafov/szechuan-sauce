@@ -6,12 +6,11 @@ import { holdsMayStillCommit } from '../drops/drop-status.ts'
 import { DropsRepository, type KeptDrop } from '../drops/drops.repository.ts'
 import { messageOf, Periodic } from '../periodic.ts'
 import { DropSlots } from './drop-slots.ts'
-import { databaseNow, heldAmong, heldBetween, lockDrop, readForLoading, releasedBetween, slotConflicts } from './slots.repository.ts'
+import { databaseNow, heldAmong, heldBetween, lockDrop, readForLoading, releasedBetween, slotChunk, slotConflicts } from './slots.repository.ts'
 
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
 export const orphanGraceMs = longestPurchaseMs + 3000
-export const slotChunk = 5000
 const releaseMarginMs = 5000
 const releaseSettleMs = 1000
 
