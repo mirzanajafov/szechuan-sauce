@@ -1,6 +1,23 @@
+import { Injectable } from '@nestjs/common'
 import { Database } from '../../src/database/database.ts'
 import type { PaymentStatus } from '../../src/payments/payments.repository.ts'
+import { Releases } from '../../src/reservations/releases.ts'
 import { type Expired, type PaidOutcome, ReservationsRepository } from '../../src/reservations/reservations.repository.ts'
+import { DropSlots } from '../../src/slots/drop-slots.ts'
+
+@Injectable()
+export class ExpiresWithoutGivingBack extends Releases {
+  constructor(
+    private readonly repository: ReservationsRepository,
+    slots: DropSlots,
+  ) {
+    super(repository, slots)
+  }
+
+  override async expireDue(dropId: number, limit: number): Promise<number> {
+    return (await this.repository.expireDue(dropId, limit)).expired
+  }
+}
 
 export class SweepsByDeadlineAlone extends ReservationsRepository {
   constructor(private readonly database: Database) {

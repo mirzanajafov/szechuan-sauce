@@ -1,15 +1,18 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { slotSampleScript } from '@szechuan/invariants'
 import { describe, expect, it } from 'vitest'
 import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
-import { vmSamplerCommand } from '../src/samplers.ts'
+import { slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
 import {
   clientCommand,
   cpuSplit,
   defaultDatabase,
   images,
+  labSlotSampler,
   labVmSampler,
+  runRedisSettings,
   seriesSplit,
   startApis,
   startPostgres,
@@ -29,12 +32,14 @@ function recordingHost(): Host & { started: string[][] } {
   }
 }
 
-function logDriver(args: readonly string[]): string | undefined {
+function runOption(args: readonly string[], name: string): string | undefined {
   const image = args.findIndex((arg) => Object.values<string>(images).includes(arg))
   if (image === -1) throw new Error(`no lab image in: ${args.join(' ')}`)
-  const flag = args.slice(0, image).indexOf('--log-driver')
+  const flag = args.slice(0, image).indexOf(name)
   return flag === -1 ? undefined : args[flag + 1]
 }
+
+const logDriver = (args: readonly string[]) => runOption(args, '--log-driver')
 
 describe('the lab system', () => {
   it('runs the same Postgres and Redis images as the dev stack and CI', () => {
@@ -45,6 +50,44 @@ describe('the lab system', () => {
   it('keeps no Docker log of what the clients and the VM sampler print, which dockerd would write outside the lab', () => {
     expect(logDriver(clientCommand(laptop, '12', images.loadgen, ['node']))).toBe('none')
     expect(logDriver(vmSamplerCommand(labVmSampler, 5))).toBe('none')
+    expect(logDriver(slotSamplerCommand(labSlotSampler, 7, '0-11'))).toBe('none')
+  })
+
+  it("samples a redis drop's free set and pending claims from the lab network on the system's vCPUs, by Redis's clock", () => {
+    const command = slotSamplerCommand(labSlotSampler, 7, '0-11')
+
+    expect(runOption(command, '--network')).toBe('szechuan-lab')
+    expect(runOption(command, '--cpuset-cpus')).toBe('0-11')
+    expect(command.slice(command.indexOf('redis-cli'))).toEqual([
+      'redis-cli',
+      '-h',
+      'szechuan-lab-redis',
+      '--json',
+      '-r',
+      '-1',
+      '-i',
+      '0.1',
+      'EVAL',
+      slotSampleScript,
+      '2',
+      'drop:7:free',
+      'drop:7:pending',
+    ])
+  })
+
+  it("starts a run's Redis with the AOF on and its automatic rewrite off, so a fault cuts the file it means to", async () => {
+    const host = recordingHost()
+    await startRedis(host, '0-11', runRedisSettings)
+    const [redis] = host.started
+    expect(redis?.slice(redis.indexOf('redis-server'))).toEqual([
+      'redis-server',
+      '--appendonly',
+      'yes',
+      '--appendfsync',
+      'everysec',
+      '--auto-aof-rewrite-percentage',
+      '0',
+    ])
   })
 
   it('keeps the logs of Postgres, Redis, the APIs and the workers', async () => {

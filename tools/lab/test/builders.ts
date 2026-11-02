@@ -70,6 +70,8 @@ export function aVerdict(violated: boolean): Verdict {
     soldOutAt: null,
     unknownOutcomes: 0,
     longestSlotOutMs: null,
+    longestSlotSampleGapMs: null,
+    sparseSampling: null,
   }
 }
 

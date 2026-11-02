@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asExpected } from '../src/runs.ts'
+import { asExpected, problems } from '../src/runs.ts'
 import { aVerdict } from './builders.ts'
 
 describe("a run's verdict", () => {
@@ -11,5 +11,17 @@ describe("a run's verdict", () => {
   it('is as expected when every other approach passes the check', () => {
     expect(asExpected('update', aVerdict(false))).toBe(true)
     expect(asExpected('optimistic', aVerdict(true))).toBe(false)
+  })
+})
+
+describe('a run that cannot be used', () => {
+  const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
+
+  it('is one whose verdict says the slot samples were too sparse to judge by', () => {
+    const sparse = 'the slot sampler went 450 ms without a sample, more than the one missed sample the release bound allows'
+    const verdict = { ...aVerdict(false), longestSlotOutMs: 90, longestSlotSampleGapMs: 450, sparseSampling: sparse }
+
+    expect(problems({ stopped: [], verdict }, fine)).toEqual([sparse])
+    expect(problems({ stopped: [], verdict: aVerdict(false) }, fine)).toEqual([])
   })
 })

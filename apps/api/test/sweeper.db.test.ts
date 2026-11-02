@@ -4,15 +4,14 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createApp } from '../src/bootstrap.ts'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
-import { WorkerModule } from '../src/worker.module.ts'
-import { aDrop, workerConfig } from './support/builders.ts'
+import { startWorker } from './support/apps.ts'
+import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { availableIn, insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { availableIn, insertBuyers, insertHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -27,8 +26,7 @@ beforeAll(async () => {
 })
 
 beforeAll(async () => {
-  worker = await createApp(WorkerModule.register(workerConfig(db.url)))
-  await worker.init()
+  worker = await startWorker(db)
   sweeper = worker.get(ExpirySweeper)
   drops = worker.get(DropsRepository)
   return () => worker.close()
@@ -46,14 +44,6 @@ async function holdsIn(dropId: number, count: number, expiresInMs: number): Prom
   return holds
 }
 
-async function statusCounts(dropId: number): Promise<Record<string, number>> {
-  const { rows } = await db.pool.query<{ status: string; count: number }>(
-    'SELECT status, count(*)::int AS count FROM reservations WHERE drop_id = $1 GROUP BY status',
-    [dropId],
-  )
-  return Object.fromEntries(rows.map((row) => [row.status, row.count]))
-}
-
 describe('the expiry sweeper', () => {
   it('expires every hold past its deadline in one sweep, batch after batch, and gives each unit back with it', async () => {
     const dropId = await aSellingDrop(1300)
@@ -62,7 +52,7 @@ describe('the expiry sweeper', () => {
 
     await sweeper.sweep()
 
-    expect(await statusCounts(dropId)).toEqual({ expired: 1200, held: 3 })
+    expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 1200, held: 3 })
     expect(await availableIn(db.pool, dropId)).toBe(1297)
   })
 
@@ -75,7 +65,7 @@ describe('the expiry sweeper', () => {
 
     await Promise.all([sweeper.sweep(), sweeper.sweep()])
 
-    expect(await statusCounts(dropId)).toEqual({ expired: 600 })
+    expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 600 })
     expect(await availableIn(db.pool, dropId)).toBe(600)
     expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId })).violations).toEqual([])
   })
@@ -90,9 +80,9 @@ describe('the expiry sweeper', () => {
     await Promise.all([sweeper.sweep(), sweeper.sweep()])
 
     const redis = worker.get(Redis)
-    expect(await statusCounts(dropId)).toEqual({ expired: 600 })
+    expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 600 })
     expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(600))
-    expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId, redis: await slotsAtTheEnd(redis, dropId) })).violations).toEqual([])
+    expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId, redis: await slotsAtTheEnd(redis, dropId, null) })).violations).toEqual([])
   })
 
   it('sweeps the other drops when one of them fails, and reports the one that did', async () => {
@@ -110,7 +100,7 @@ describe('the expiry sweeper', () => {
     })
 
     await expect(sweeper.sweep()).rejects.toThrow(`could not sweep drop ${String(failing)} (lock timeout)`)
-    expect(await statusCounts(healthy)).toEqual({ expired: 1 })
+    expect(await statusCounts(db.pool, healthy)).toEqual({ expired: 1 })
   })
 
   it('expires the due holds of a drop whatever status the drop job has given it so far', async () => {
@@ -119,7 +109,7 @@ describe('the expiry sweeper', () => {
 
     await sweeper.sweep()
 
-    expect(await statusCounts(dropId)).toEqual({ expired: 2 })
+    expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 2 })
   })
 
   it('fails a payment left pending for 30 s by a crash, also in a drop that has settled since, and leaves a younger one alone', async () => {

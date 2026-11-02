@@ -1,15 +1,13 @@
+import { longestGap } from './gaps.ts'
 import { longestPurchaseMs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
-
-export interface SlotSample {
-  at: number
-  free: ReadonlySet<number>
-  pending: ReadonlyMap<number, number>
-}
+import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 
 export interface SlotReturns {
   violations: Violation[]
   longestOutMs: number
+  longestGapMs: number
+  sparse: string | null
 }
 
 export const anyRunBoundMs = 12_000
@@ -30,7 +28,7 @@ interface SlotTrack {
   out: OutInterval | undefined
 }
 
-export function checkSlotReturns(stock: number, samples: readonly SlotSample[], changes: readonly SlotChange[], faults: boolean): SlotReturns {
+export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampling, changes: readonly SlotChange[], faults: boolean): SlotReturns {
   const tracks = new Map<number, SlotTrack>()
   for (let slot = 1; slot <= stock; slot += 1) tracks.set(slot, { changes: [], next: 0, live: false, releasedAt: null, out: undefined })
   for (const change of [...changes].sort((a, b) => a.at.getTime() - b.at.getTime())) {
@@ -46,7 +44,8 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
     if (problem) violations.push({ invariant: 'I2', message: `slot ${String(slot)} ${problem}` })
   }
 
-  for (const sample of [...samples].sort((a, b) => a.at - b.at)) {
+  const ordered = [...samples].sort((a, b) => a.at - b.at)
+  for (const sample of ordered) {
     for (const [slot, track] of tracks) {
       for (const change of changesUntil(track, sample.at)) {
         if (change.live && track.out) {
@@ -73,20 +72,24 @@ export function checkSlotReturns(stock: number, samples: readonly SlotSample[], 
     }
   }
 
-  const last = samples.reduce((latest, sample) => Math.max(latest, sample.at), -Infinity)
+  const times = ordered.map((sample) => sample.at)
+  const last = times.at(-1) ?? -Infinity
   for (const [slot, track] of tracks) if (track.out) close(slot, track.out, last)
-  return { violations, longestOutMs }
+  const longestGapMs = longestGap(times, from, to)
+  return { violations, longestOutMs, longestGapMs, sparse: faults ? null : sparseSlotSamples(longestGapMs) }
 }
 
+const seenBy = (change: { at: number; live: boolean }, sampledAt: number) => change.at < sampledAt || (change.at === sampledAt && change.live)
+
 function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number; live: boolean }> {
-  for (let change = track.changes[track.next]; change && change.at <= until; change = track.changes[track.next]) {
+  for (let change = track.changes[track.next]; change && seenBy(change, until); change = track.changes[track.next]) {
     track.next += 1
     yield change
   }
 }
 
 function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
-  if (claimedAt !== undefined && (track.releasedAt === null || claimedAt > track.releasedAt)) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
+  if (claimedAt !== undefined && (track.releasedAt === null || claimedAt >= track.releasedAt)) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
   if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, samplesOut: 0 }
   return { kind: 'unexplained', startedAt: seenAt, samplesOut: 0 }
 }

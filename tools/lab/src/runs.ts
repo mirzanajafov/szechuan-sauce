@@ -1,17 +1,34 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import { type Approach, checkRun, createChangeSlot, type Verdict } from '@szechuan/invariants'
+import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
+import { startSlotSampler } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
-import { apiOrigins, client, images, removeApps, sessionKey, startApis, startWorkers, stoppedContainers } from './system.ts'
+import {
+  apiOrigins,
+  client,
+  containers,
+  freeSlotsOf,
+  images,
+  labSlotSampler,
+  removeApps,
+  runRedisSettings,
+  sessionKey,
+  startApis,
+  startRedis,
+  startWorkers,
+  stoppedContainers,
+  untilRedisHas,
+} from './system.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
 
-export const approaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
+export const postgresApproaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
+export const approaches = [...postgresApproaches, 'redis'] as const satisfies readonly Approach[]
 export type LabApproach = (typeof approaches)[number]
 
 export interface DropSettings {
@@ -78,9 +95,11 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
          INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
          SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
          FROM (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start) planned
-         RETURNING id, stock, starts_at
+         RETURNING id, stock, approach, starts_at
        ), stock AS (
-         INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created
+         INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
+       ), slots AS (
+         INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
        )
        SELECT id, starts_at FROM created`,
       [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds],
@@ -116,6 +135,10 @@ export function dropPlan(approach: LabApproach, burst: number, stock: number): D
 export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
   requireHumans(constantCount(rate, capacityMs))
   return { kind: 'capacity', approach, rate }
+}
+
+function recorded(samples: readonly SlotSample[]) {
+  return samples.map(({ at, free, pending }) => ({ at, free: [...free], pending: [...pending] }))
 }
 
 async function generate(
@@ -165,12 +188,26 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const keep = (measured: object) => {
     writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, ...measured })
   }
+  const redisRun = setup.approach === 'redis'
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
+    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
+    if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
+    const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
+    let samplerStop: Promise<string> | undefined
+    const stopSampler = () =>
+      (samplerStop ??= sampler?.stop().then(
+        () => 'stopped',
+        (reason: unknown) => `could not be stopped: ${String(reason)}`,
+      ))
+    const slotsRecord = async (freeSlots: number[] | string) => {
+      const stop = await stopSampler()
+      return { freeSlots, samples: sampler && recorded(sampler.samples), sampler: stop, firstRejected: sampler?.firstRejected() }
+    }
     const loadStartedAt = Date.now()
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
@@ -179,7 +216,17 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-      const verdict = await checkRun({ databaseUrl: url, changeSlot: database, dropId: drop.id, told })
+      await stopSampler()
+      const freeSlots = redisRun ? await freeSlotsOf(host, drop.id) : undefined
+      const verdict = await checkRun({
+        databaseUrl: url,
+        changeSlot: database,
+        dropId: drop.id,
+        told,
+        ...(freeSlots !== undefined && {
+          redis: { freeSlots, sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null, faults: false },
+        }),
+      })
       const done = {
         database,
         dropId: drop.id,
@@ -192,15 +239,26 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes(),
         stopped: await stoppedContainers(host),
       }
-      keep(done)
+      keep({ ...done, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
     } catch (error) {
       const unread = (reason: unknown) => `could not be read: ${String(reason)}`
+      await stopSampler()
+      const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
-      keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, changes: await changes().catch(unread), stopped, failure: String(error) })
+      keep({
+        dropId: drop.id,
+        load,
+        startsAt: drop.startsAt,
+        records,
+        changes: await changes().catch(unread),
+        stopped,
+        ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
+        failure: String(error),
+      })
       throw error
     }
-  }, [() => removeApps(host), () => clearRuns(lab.admin)])
+  }, [() => removeApps(host), ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []), () => clearRuns(lab.admin)])
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
@@ -242,6 +300,7 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
   return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
 }
 
-export function problems(run: Pick<Run, 'stopped'>, metrics: Signals): string[] {
-  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`)]
+export function problems(run: Pick<Run, 'stopped' | 'verdict'>, metrics: Signals): string[] {
+  const { sparseSampling } = run.verdict
+  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : [])]
 }

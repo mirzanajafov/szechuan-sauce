@@ -2,8 +2,9 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { beforeAll, describe, expect, it } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
+import { startInstances } from './support/apps.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { runSale, startInstances } from './support/sales.ts'
+import { runSale, sampledExpiry } from './support/sales.ts'
 
 let db: TestDatabase
 let instances: NestFastifyApplication[]
@@ -44,5 +45,11 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
     expect(verdict.maxOversell).toBeGreaterThan(0)
     expect(invariantsOf(verdict.violations)).toEqual(new Set(['I1', 'I2']))
     expect(verdict.violations.filter((violation) => violation.invariant === 'I1').length).toBeGreaterThanOrEqual(verdict.maxOversell)
+  }, 60_000)
+})
+
+describe('slots going back under redis, as a sampler of Redis sees them', () => {
+  it('has the slot of every expired hold back in the set within two samples of its release', async () => {
+    expect((await sampledExpiry(db, instances)).verdict.violations).toEqual([])
   }, 60_000)
 })

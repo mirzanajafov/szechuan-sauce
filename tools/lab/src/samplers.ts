@@ -2,6 +2,7 @@ import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
+import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -46,11 +47,6 @@ const windowsCounters = [
   String.raw`\Processor(_Total)\% Processor Time`,
   String.raw`\Process(vmmemWSL)\% Processor Time`,
 ]
-
-export function longestGap(times: readonly number[], from: number, to: number): number {
-  const bounds = [from, ...times.filter((time) => time > from && time < to), to]
-  return Math.max(...bounds.slice(1).map((time, index) => time - (bounds[index] ?? time)))
-}
 
 function sampler<T extends { at: number }>(
   name: string,
@@ -169,15 +165,31 @@ export function vmSamplerCommand(container: VmSamplerContainer, intervalSeconds:
   ]
 }
 
-export function startVmSampler(container: VmSamplerContainer, intervalSeconds: number): Sampler<VmReading> {
-  const docker = spawn('docker', vmSamplerCommand(container, intervalSeconds), { stdio: ['ignore', 'pipe', 'inherit'] })
-  return sampler('VM', intervalSeconds, docker, parseVmReading, async () => {
+function containerSampler<T extends { at: number }>(
+  name: string,
+  intervalSeconds: number,
+  container: string,
+  command: readonly string[],
+  parse: (line: string, at: number) => T | undefined,
+): Sampler<T> {
+  const docker = spawn('docker', command, { stdio: ['ignore', 'pipe', 'inherit'] })
+  const closed = new Promise<void>((resolve) => {
+    docker.on('close', () => {
+      resolve()
+    })
+  })
+  return sampler(name, intervalSeconds, docker, parse, async () => {
     try {
-      await run('docker', ['rm', '-f', container.name])
+      await run('docker', ['rm', '-f', container])
     } finally {
       docker.kill()
+      await closed
     }
   })
+}
+
+export function startVmSampler(container: VmSamplerContainer, intervalSeconds: number): Sampler<VmReading> {
+  return containerSampler('VM', intervalSeconds, container.name, vmSamplerCommand(container, intervalSeconds), parseVmReading)
 }
 
 const snapshotScript = `cat /proc/loadavg; awk '/^some/ { split($2, kv, "="); print kv[2] }' /proc/pressure/cpu /proc/pressure/io; docker stats --no-stream --format '{{.Name}} {{.CPUPerc}}'`
@@ -198,4 +210,79 @@ export function parseServerSnapshot(output: string, at: number, ours: (container
 
 export async function serverSnapshot(server: string, ours: (container: string) => boolean): Promise<ServerSnapshot> {
   return parseServerSnapshot(await run('ssh', [server, snapshotScript]), Date.now(), ours)
+}
+
+interface SlotSamplerContainer {
+  name: string
+  label: string
+  image: string
+  cgroup: string
+  network: string
+  redis: string
+}
+
+export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
+  const { free, pending } = redisKeysOf(dropId)
+  return [
+    'run',
+    '--rm',
+    '--log-driver',
+    'none',
+    '--name',
+    container.name,
+    '--label',
+    container.label,
+    '--cgroup-parent',
+    container.cgroup,
+    '--network',
+    container.network,
+    '--cpuset-cpus',
+    cpus,
+    container.image,
+    'redis-cli',
+    '-h',
+    container.redis,
+    '--json',
+    '-r',
+    '-1',
+    '-i',
+    String(slotSampleEveryMs / 1000),
+    'EVAL',
+    slotSampleScript,
+    '2',
+    free,
+    pending,
+  ]
+}
+
+export function parseSlotSampleLine(line: string): SlotSample | undefined {
+  try {
+    return parseSlotSample(JSON.parse(line))
+  } catch {
+    return undefined
+  }
+}
+
+interface SlotSampler {
+  samples: readonly SlotSample[]
+  stop(): Promise<void>
+  firstRejected(): string | undefined
+}
+
+export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): SlotSampler {
+  let firstRejected: string | undefined
+  let stopping = false
+  const sampler = containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus), (line) => {
+    const sample = parseSlotSampleLine(line)
+    if (!sample && !stopping) firstRejected ??= line
+    return sample
+  })
+  return {
+    samples: sampler.samples,
+    stop: () => {
+      stopping = true
+      return sampler.stop()
+    },
+    firstRejected: () => firstRejected,
+  }
 }

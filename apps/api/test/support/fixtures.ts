@@ -58,6 +58,14 @@ export async function insertPendingPayment(pool: pg.Pool, reservationId: string,
   return id
 }
 
+export async function statusCounts(pool: pg.Pool, dropId: number): Promise<Record<string, number>> {
+  const { rows } = await pool.query<{ status: string; count: number }>(
+    'SELECT status, count(*)::int AS count FROM reservations WHERE drop_id = $1 GROUP BY status',
+    [dropId],
+  )
+  return Object.fromEntries(rows.map((row) => [row.status, row.count]))
+}
+
 export async function availableIn(pool: pg.Pool, dropId: number): Promise<number> {
   const {
     rows: [stock],

@@ -1,7 +1,7 @@
-import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, uniqueDatabaseName, withClient } from '@szechuan/db'
+import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testTemplate, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { clearRuns } from '../src/runs.ts'
+import { clearRuns, createDrop } from '../src/runs.ts'
 
 describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
@@ -28,5 +28,29 @@ describe('clearing a finished run', () => {
       ),
     }))
     expect(left).toEqual({ databases: [other], slots: [other] })
+  })
+})
+
+describe("creating a run's drop", () => {
+  it('gives a redis drop its slots 1 to N and no counter, and a counter drop its counter and no slots', async () => {
+    const name = uniqueDatabaseName('szechuan_test')
+    await createDatabase(admin, name, testTemplate())
+    onTestFinished(() => dropDatabase(admin, name))
+    const url = databaseUrl(admin, name)
+    const settings = { stock: 3, holdSeconds: 10, sellingSeconds: 60 }
+
+    const redis = await createDrop(url, { approach: 'redis', ...settings })
+    const update = await createDrop(url, { approach: 'update', ...settings })
+
+    const rows = await withClient(url, async (db) => ({
+      slots: (await db.query<{ drop_id: string; slot: number }>('SELECT drop_id, slot FROM drop_slots ORDER BY drop_id, slot')).rows,
+      counters: (await db.query<{ drop_id: string; available: number }>('SELECT drop_id, available FROM drop_stock')).rows,
+    }))
+    expect(rows.slots.map((row) => [Number(row.drop_id), row.slot])).toEqual([
+      [redis.id, 1],
+      [redis.id, 2],
+      [redis.id, 3],
+    ])
+    expect(rows.counters.map((row) => [Number(row.drop_id), row.available])).toEqual([[update.id, 3]])
   })
 })

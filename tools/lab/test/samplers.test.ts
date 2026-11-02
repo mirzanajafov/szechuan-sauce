@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { longestGap, parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
+import { parseServerSnapshot, parseSlotSampleLine, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
 
 const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0) => ({
   at,
@@ -25,14 +25,6 @@ describe('the Windows sampler', () => {
 
   it('refuses a value written with a decimal comma instead of reading only its whole part', () => {
     expect(parseTypeperf('"29.10.2026 18:05:04.667","92,5","25,0","200,0"', 0, 16)).toBeUndefined()
-  })
-})
-
-describe('watching a sampler', () => {
-  it('finds the longest stretch without a reading, counting from the start of the window to now', () => {
-    expect(longestGap([105, 110, 115], 100, 120)).toBe(5)
-    expect(longestGap([105, 110], 100, 140)).toBe(30)
-    expect(longestGap([90], 100, 140)).toBe(40)
   })
 })
 
@@ -75,5 +67,17 @@ describe('the server snapshot', () => {
       ioSome: 3.1,
       othersCores: 1.005,
     })
+  })
+})
+
+describe('the slot sampler', () => {
+  it('reads a line of redis-cli --json into a sample and skips any other line, which leaves a gap for the checker to judge', () => {
+    expect(parseSlotSampleLine('["1793636097","290500",["1","3"],["2","1793636097100"]]')).toEqual({
+      at: 1793636097290,
+      free: new Set([1, 3]),
+      pending: new Map([[2, 1793636097100]]),
+    })
+    expect(parseSlotSampleLine('"ERR Error running script"')).toBeUndefined()
+    expect(parseSlotSampleLine('["1793636097"')).toBeUndefined()
   })
 })

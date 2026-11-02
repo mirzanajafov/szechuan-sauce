@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { Logger, type Type } from '@nestjs/common'
+import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
@@ -13,12 +13,15 @@ import type { ReservationsRepository } from '../src/reservations/reservations.re
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
-import { ConfirmsAnyStatus, SweepsByDeadlineAlone } from './mutants/reservations.ts'
+import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
+import { startInstances, type Swap } from './support/apps.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertBuyers } from './support/fixtures.ts'
+import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
-import { runSale, startInstances } from './support/sales.ts'
+import { purchase } from './support/requests.ts'
+import { runSale, sampledExpiry } from './support/sales.ts'
+import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 
@@ -28,7 +31,7 @@ beforeAll(async () => {
   return () => db.drop()
 })
 
-async function instancesWith(database: TestDatabase, swap: [Type, Type], count = 2): Promise<NestFastifyApplication[]> {
+async function instancesWith(database: TestDatabase, swap: Swap, count = 2): Promise<NestFastifyApplication[]> {
   const instances = await startInstances(database, 20, { count, swap })
   onTestFinished(async () => {
     await Promise.all(instances.map((app) => app.close()))
@@ -87,6 +90,47 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     const verdict = await checkRun({ databaseUrl: bare.url, changeSlot, dropId })
     expect(verdict.violations).toContainEqual({ invariant: 'I3', message: `account ${buyer.accountId} has two reservations` })
   })
+
+  it('M9: redis without the slot index lets a second buyer hold a slot Redis wrongly offers, and the checker reports I1', async () => {
+    const bare = await createTestDatabase()
+    onTestFinished(() => bare.drop())
+    await bare.pool.query('DROP INDEX reservations_one_holder_per_slot')
+    const [app] = await startInstances(bare, 4, { count: 1 })
+    if (!app) throw new Error('no instance started')
+    onTestFinished(() => app.close())
+    const dropId = await app.get(DropsRepository).create(aDrop({ approach: 'redis', stock: 1 }))
+    const changeSlot = `mutant_${randomUUID().replaceAll('-', '')}`
+    await createChangeSlot(bare.url, changeSlot)
+    onTestFinished(() => dropChangeSlot(bare.url, changeSlot))
+    await insertReservation(bare.pool, { dropId, slot: 1 })
+    await loadSlots(bare.pool, app.get(Redis), dropId, [1])
+
+    const second = await purchase(app, dropId, await aBuyer(bare.pool))
+    if (second.answer.outcome !== 'held') throw new Error(`the second buyer was answered ${second.answer.outcome}`)
+
+    const verdict = await checkRun({ databaseUrl: bare.url, changeSlot, dropId, redis: await slotsAtTheEnd(app.get(Redis), dropId, null) })
+    expect(verdict.violations).toContainEqual({
+      invariant: 'I1',
+      message: `slot 1 is held twice, the second time by reservation ${second.answer.reservation.id}`,
+    })
+  })
+
+  it('M10: a redis release without its SADD keeps the slot out of the set past two samples, which the sampler reports though the reconciler puts it back', async () => {
+    const instances = await startInstances(db, 4)
+    onTestFinished(async () => {
+      await Promise.all(instances.map((app) => app.close()))
+    })
+    const [first] = instances
+    if (!first) throw new Error('no instance started')
+
+    const { dropId, stock, verdict } = await sampledExpiry(db, instances, [Releases, ExpiresWithoutGivingBack])
+    const late = verdict.violations.filter(
+      ({ invariant, message }) => invariant === 'I2' && message.endsWith('was still out of the set two samples after its release'),
+    )
+    expect(late).toHaveLength(stock)
+    expect(verdict.violations).toEqual(late)
+    expect(await freeSlots(first.get(Redis), dropId)).toEqual(slotsUpTo(stock))
+  }, 60_000)
 
   it('M2: a sweeper that picks holds by deadline alone reaches for orders too, and the constraint on orders fails the expiry race', async () => {
     const race = await raceWith((database) => new SweepsByDeadlineAlone(database))

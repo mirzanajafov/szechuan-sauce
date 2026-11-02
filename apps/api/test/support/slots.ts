@@ -1,5 +1,8 @@
+import { setTimeout as delay } from 'node:timers/promises'
+import { parseSlotSample, type SlotSample, type SlotSampling, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
+import { onTestFinished } from 'vitest'
 import { readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
 import { testRedisUrl } from './builders.ts'
 
@@ -32,8 +35,37 @@ export async function pendingSlots(redis: Redis, dropId: number): Promise<number
   return (await redis.zrange(slotKeys(dropId).pending, '0', '-1')).map(Number).sort((a, b) => a - b)
 }
 
-export async function slotsAtTheEnd(redis: Redis, dropId: number) {
-  return { freeSlots: await freeSlots(redis, dropId), samples: [], faults: false }
+export async function slotsAtTheEnd(redis: Redis, dropId: number, sampling: SlotSampling | null) {
+  return { freeSlots: await freeSlots(redis, dropId), sampling, faults: false }
+}
+
+interface SlotSampler {
+  stop(): Promise<SlotSampling>
+}
+
+export function sampleSlots(redis: Redis, dropId: number): SlotSampler {
+  const samples: SlotSample[] = []
+  const { free, pending } = slotKeys(dropId)
+  const stopped = new AbortController()
+  onTestFinished(() => {
+    stopped.abort()
+  })
+  const loop = (async () => {
+    for (let due = Date.now(); !stopped.signal.aborted; due += slotSampleEveryMs) {
+      samples.push(parseSlotSample(await redis.eval(slotSampleScript, 2, free, pending)))
+      await delay(Math.max(0, due + slotSampleEveryMs - Date.now()))
+    }
+  })().catch((error: unknown) => error)
+  return {
+    async stop() {
+      stopped.abort()
+      const failure = await loop
+      if (failure) throw new Error('sampling the slots failed', { cause: failure })
+      if (samples.length === 0) throw new Error('the slot sampler took no sample')
+      const times = samples.map((sample) => sample.at)
+      return { from: Math.min(...times), to: Math.max(...times), samples }
+    },
+  }
 }
 
 export async function forgetDrops(dropIds: readonly number[]): Promise<void> {

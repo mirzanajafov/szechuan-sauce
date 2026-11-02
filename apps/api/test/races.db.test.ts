@@ -51,7 +51,7 @@ async function aRace(approach: Approach): Promise<Race & { checkFirstLane(): Pro
         databaseUrl: db.url,
         changeSlot,
         dropId: first,
-        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, first) }),
+        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, first, null) }),
       }),
   }
 }
