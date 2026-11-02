@@ -12,6 +12,10 @@ export interface Reservation {
   confirmedAt: Date | null
 }
 
+export interface ReservationWithSlot extends Reservation {
+  slot: number | null
+}
+
 export interface ReservationRow {
   id: string
   idempotency_key: string
@@ -41,13 +45,13 @@ export function toReservation(row: ReservationRow): Reservation {
   return { id: row.id, idempotencyKey: row.idempotency_key, status: row.status, expiresAt: row.expires_at, confirmedAt: row.confirmed_at }
 }
 
-export async function selectForAccount(connection: pg.Pool | pg.PoolClient, dropId: number, accountId: string): Promise<Reservation | undefined> {
-  const { rows } = await connection.query<ReservationRow>(
-    'SELECT id, idempotency_key, status, expires_at, confirmed_at FROM reservations WHERE drop_id = $1 AND account_id = $2',
+export async function selectForAccount(connection: pg.Pool | pg.PoolClient, dropId: number, accountId: string): Promise<ReservationWithSlot | undefined> {
+  const { rows } = await connection.query<ReservationRow & { slot: number | null }>(
+    'SELECT id, idempotency_key, status, expires_at, confirmed_at, slot FROM reservations WHERE drop_id = $1 AND account_id = $2',
     [dropId, accountId],
   )
   const row = rows[0]
-  return row && toReservation(row)
+  return row && { ...toReservation(row), slot: row.slot }
 }
 
 export interface NewHold {

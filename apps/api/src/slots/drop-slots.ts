@@ -8,6 +8,7 @@ type ClaimReply = ['not_loaded' | 'ended' | 'sold_out'] | ['claimed' | 'existing
 declare module 'ioredis' {
   interface RedisCommander<Context> {
     claimSlot(ready: string, claims: string, ended: string, free: string, pending: string, accountId: string, replacing: string): Result<ClaimReply, Context>
+    returnSlot(free: string, pending: string, claims: string, slot: string, accountId: string): Result<null, Context>
   }
 }
 
@@ -32,6 +33,14 @@ redis.call('ZADD', KEYS[5], now[1] * 1000 + math.floor(now[2] / 1000), slot)
 return {'claimed', slot}
 `
 
+const returnSlot = `
+redis.call('SADD', KEYS[1], ARGV[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
+if redis.call('HGET', KEYS[3], ARGV[2]) == ARGV[1] then
+  redis.call('HDEL', KEYS[3], ARGV[2])
+end
+`
+
 export function slotKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
   return { ready: `${drop}:ready`, free: `${drop}:free`, claims: `${drop}:claims`, pending: `${drop}:pending`, ended: `${drop}:ended` }
@@ -41,6 +50,7 @@ export function slotKeys(dropId: number) {
 export class DropSlots {
   constructor(private readonly redis: Redis) {
     redis.defineCommand('claimSlot', { numberOfKeys: 5, lua: claimSlot })
+    redis.defineCommand('returnSlot', { numberOfKeys: 3, lua: returnSlot })
   }
 
   async claim(dropId: number, accountId: string, replacing?: number): Promise<Claim> {
@@ -71,9 +81,9 @@ export class DropSlots {
     await this.redis.zrem(slotKeys(dropId).pending, slot)
   }
 
-  async returnPopped(dropId: number, slot: number): Promise<void> {
+  async returnPopped(dropId: number, accountId: string, slot: number): Promise<void> {
     const keys = slotKeys(dropId)
-    await this.redis.multi().sadd(keys.free, slot).zrem(keys.pending, slot).exec()
+    await this.redis.returnSlot(keys.free, keys.pending, keys.claims, String(slot), accountId)
   }
 
   async giveBack(dropId: number, slots: readonly number[]): Promise<void> {

@@ -1,18 +1,16 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
 import pg from 'pg'
 import { apiStatementTimeoutMs } from '../config.ts'
 import { Database, isForeignKeyViolation, isUniqueViolation } from '../database/database.ts'
-import { insertHeld, isSecondForAccount, type Reservation, type ReservationRow, toReservation } from '../reservations/reservations.repository.ts'
+import { messageOf } from '../periodic.ts'
+import { insertHeld, isSecondForAccount, type Reservation, selectForAccount } from '../reservations/reservations.repository.ts'
 import { type Claim, DropSlots } from '../slots/drop-slots.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const reclaims = 3
+const statementsPerAttempt = 2
 
 type SlotClaim = Extract<Claim, { slot: number }>
-
-interface Holding extends Reservation {
-  slot: number | null
-}
 
 function isSlotRefused(error: unknown): boolean {
   return (
@@ -20,17 +18,10 @@ function isSlotRefused(error: unknown): boolean {
   )
 }
 
-async function selectHolding(client: pg.PoolClient, dropId: number, accountId: string): Promise<Holding | undefined> {
-  const { rows } = await client.query<ReservationRow & { slot: number | null }>(
-    'SELECT id, idempotency_key, status, expires_at, confirmed_at, slot FROM reservations WHERE drop_id = $1 AND account_id = $2',
-    [dropId, accountId],
-  )
-  const row = rows[0]
-  return row && { ...toReservation(row), slot: row.slot }
-}
-
 @Injectable()
 export class RedisGate implements PurchaseGate {
+  private readonly logger = new Logger(RedisGate.name)
+
   constructor(
     private readonly db: Database,
     private readonly slots: DropSlots,
@@ -40,10 +31,13 @@ export class RedisGate implements PurchaseGate {
     const claim = await this.slots.claim(purchase.drop.id, purchase.accountId)
     if (claim.kind === 'not_loaded') return { kind: 'gave_up' }
     if (claim.kind === 'sold_out') return claim
-    const client = await this.db.pool.connect().catch(async (error: unknown) => {
-      await this.returnIfPopped(purchase.drop.id, claim)
+    let client: pg.PoolClient
+    try {
+      client = await this.db.pool.connect()
+    } catch (error) {
+      await this.giveBackIfPopped(purchase, claim)
       throw error
-    })
+    }
     try {
       return await this.hold(client, purchase, claim)
     } finally {
@@ -56,25 +50,24 @@ export class RedisGate implements PurchaseGate {
     let claim = first
     for (let reclaim = 0; ; reclaim += 1) {
       if (claim.kind === 'existing') {
-        const holding = await selectHolding(client, drop.id, accountId)
-        if (holding) return { kind: 'existing', reservation: holding }
+        const existing = await selectForAccount(client, drop.id, accountId)
+        if (existing) return { kind: 'existing', reservation: existing }
       }
-      if (Date.now() + apiStatementTimeoutMs > purchase.deadline) {
-        await this.returnIfPopped(drop.id, claim)
+      if (Date.now() + statementsPerAttempt * apiStatementTimeoutMs > purchase.deadline) {
+        await this.giveBackIfPopped(purchase, claim)
         return { kind: 'gave_up' }
       }
       const reservation = await this.insert(client, purchase, claim)
       if (reservation) {
-        await this.settleIfPopped(drop.id, claim)
+        await this.settleIfPopped(purchase, claim)
         return { kind: 'created', reservation }
       }
-      const winner = await selectHolding(client, drop.id, accountId)
+      const winner = await selectForAccount(client, drop.id, accountId)
       if (winner) {
-        if (winner.slot === claim.slot) await this.settleIfPopped(drop.id, claim)
-        else await this.returnIfPopped(drop.id, claim)
+        await (winner.slot === claim.slot ? this.settleIfPopped(purchase, claim) : this.giveBackIfPopped(purchase, claim))
         return { kind: 'existing', reservation: winner }
       }
-      await this.settleIfPopped(drop.id, claim)
+      await this.settleIfPopped(purchase, claim)
       if (reclaim === reclaims) return { kind: 'gave_up' }
       const next = await this.slots.claim(drop.id, accountId, claim.slot)
       if (next.kind === 'not_loaded') return { kind: 'gave_up' }
@@ -83,25 +76,36 @@ export class RedisGate implements PurchaseGate {
     }
   }
 
-  private async insert(
-    client: pg.PoolClient,
-    { drop, accountId, idempotencyKey, reservationId }: Purchase,
-    claim: SlotClaim,
-  ): Promise<Reservation | undefined> {
+  private async insert(client: pg.PoolClient, purchase: Purchase, claim: SlotClaim): Promise<Reservation | undefined> {
+    const { drop, accountId, idempotencyKey, reservationId } = purchase
     try {
       return await insertHeld(client, { id: reservationId, dropId: drop.id, accountId, idempotencyKey, holdSeconds: drop.holdSeconds, slot: claim.slot })
     } catch (error) {
       if (isSlotRefused(error)) return undefined
-      if (error instanceof pg.DatabaseError) await this.returnIfPopped(drop.id, claim)
+      if (error instanceof pg.DatabaseError) await this.giveBackIfPopped(purchase, claim)
       throw error
     }
   }
 
-  private async settleIfPopped(dropId: number, claim: SlotClaim): Promise<void> {
-    if (claim.kind === 'claimed') await this.slots.settle(dropId, claim.slot)
+  private async settleIfPopped({ drop }: Purchase, claim: SlotClaim): Promise<void> {
+    if (claim.kind === 'claimed')
+      await this.leavingItToTheReconciler(this.slots.settle(drop.id, claim.slot), `settle slot ${String(claim.slot)} of drop ${String(drop.id)}`)
   }
 
-  private async returnIfPopped(dropId: number, claim: SlotClaim): Promise<void> {
-    if (claim.kind === 'claimed') await this.slots.returnPopped(dropId, claim.slot)
+  private async giveBackIfPopped({ drop, accountId }: Purchase, claim: SlotClaim): Promise<void> {
+    if (claim.kind === 'claimed') {
+      await this.leavingItToTheReconciler(
+        this.slots.returnPopped(drop.id, accountId, claim.slot),
+        `give slot ${String(claim.slot)} of drop ${String(drop.id)} back`,
+      )
+    }
+  }
+
+  private async leavingItToTheReconciler(work: Promise<void>, what: string): Promise<void> {
+    try {
+      await work
+    } catch (error) {
+      this.logger.warn(`could not ${what}, so its claim stays pending for the reconciler: ${messageOf(error)}`)
+    }
   }
 }

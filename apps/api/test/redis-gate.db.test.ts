@@ -3,7 +3,6 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { CancelAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
-import type pg from 'pg'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
@@ -76,15 +75,19 @@ async function holdingConnections(app: NestFastifyApplication, count: number): P
   })
 }
 
-async function lockingTheDrop(dropId: number): Promise<pg.PoolClient> {
-  const locker = await db.pool.connect()
+async function lockingTheDrop(database: TestDatabase, dropId: number): Promise<() => Promise<void>> {
+  const locker = await database.pool.connect()
   await locker.query('BEGIN')
   await locker.query('SELECT id FROM drops WHERE id = $1 FOR UPDATE', [dropId])
-  onTestFinished(async () => {
+  let locked = true
+  const unlock = async () => {
+    if (!locked) return
+    locked = false
     await locker.query('ROLLBACK')
     locker.release()
-  })
-  return locker
+  }
+  onTestFinished(unlock)
+  return unlock
 }
 
 describe('buying under redis', () => {
@@ -119,12 +122,18 @@ describe('buying under redis', () => {
     expect(await pendingSlots(redis, dropId)).toEqual([])
   }, 15_000)
 
-  it('gives its slot back at once when the insert fails on the server', async () => {
+  it('gives its slot back at once when the insert fails on the server, and lets the buyer claim afresh', async () => {
     const dropId = await aRedisDrop(1)
-    await lockingTheDrop(dropId)
+    const buyer = await aBuyer()
+    const unlock = await lockingTheDrop(db, dropId)
 
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
+    expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
     expect(await freeSlots(redis, dropId)).toEqual([1])
+    expect(await pendingSlots(redis, dropId)).toEqual([])
+
+    await unlock()
+    expect(await purchase(dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await freeSlots(redis, dropId)).toEqual([])
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
 
@@ -195,14 +204,11 @@ describe.each([
     if (accountIndexLast) onTestFinished(() => api.close())
     const dropId = await aRedisDrop(3, slotsUpTo(3), api)
     const buyer = await aBuyer(database)
-    const locker = await database.pool.connect()
-    await locker.query('BEGIN')
-    await locker.query('SELECT id FROM drops WHERE id = $1 FOR UPDATE', [dropId])
+    const unlock = await lockingTheDrop(database, dropId)
 
     const answers = Promise.all([purchase(dropId, buyer, 'key-00000001', api), purchase(dropId, buyer, 'key-00000001', api)])
     await untilInsertsWait(database, 2)
-    await locker.query('ROLLBACK')
-    locker.release()
+    await unlock()
 
     expect((await answers).map((answer) => answer.status).sort()).toEqual([200, 201])
     const [held] = await slotsHeldIn(database, dropId)

@@ -1,5 +1,6 @@
-import type { Redis } from 'ioredis'
+import { Redis } from 'ioredis'
 import { slotKeys } from '../../src/slots/drop-slots.ts'
+import { testRedisUrl } from './builders.ts'
 
 export async function loadSlots(redis: Redis, dropId: number, slots: readonly number[]): Promise<void> {
   const keys = slotKeys(dropId)
@@ -24,4 +25,14 @@ export async function pendingSlots(redis: Redis, dropId: number): Promise<number
 
 export async function slotsAtTheEnd(redis: Redis, dropId: number) {
   return { freeSlots: await freeSlots(redis, dropId), samples: [], faults: false }
+}
+
+export async function forgetDrops(dropIds: readonly number[]): Promise<void> {
+  if (dropIds.length === 0) return
+  const redis = new Redis(testRedisUrl)
+  try {
+    await redis.unlink(...dropIds.flatMap((dropId) => Object.values(slotKeys(dropId))))
+  } finally {
+    await redis.quit()
+  }
 }

@@ -2,6 +2,7 @@ import { randomInt } from 'node:crypto'
 import pg from 'pg'
 import { inject } from 'vitest'
 import { createDatabase, databaseUrl, dropDatabase, testAdminUrl, uniqueDatabaseName } from '@szechuan/db'
+import { forgetDrops } from './slots.ts'
 
 export interface TestDatabase {
   url: string
@@ -19,7 +20,9 @@ export async function createTestDatabase(): Promise<TestDatabase> {
     url,
     pool,
     async drop() {
+      const { rows } = await pool.query<{ id: string }>('SELECT id FROM drops')
       await pool.end()
+      await forgetDrops(rows.map((row) => Number(row.id)))
       await dropDatabase(testAdminUrl, name)
     },
   }
