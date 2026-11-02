@@ -123,13 +123,13 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     const [first] = instances
     if (!first) throw new Error('no instance started')
 
-    const { dropId, verdict } = await sampledExpiry(db, instances, [Releases, ExpiresWithoutGivingBack])
+    const { dropId, stock, verdict } = await sampledExpiry(db, instances, [Releases, ExpiresWithoutGivingBack])
     const late = verdict.violations.filter(
       ({ invariant, message }) => invariant === 'I2' && message.endsWith('was still out of the set two samples after its release'),
     )
-    expect(late).toHaveLength(20)
+    expect(late).toHaveLength(stock)
     expect(verdict.violations).toEqual(late)
-    expect(await freeSlots(first.get(Redis), dropId)).toEqual(slotsUpTo(20))
+    expect(await freeSlots(first.get(Redis), dropId)).toEqual(slotsUpTo(stock))
   }, 60_000)
 
   it('M2: a sweeper that picks holds by deadline alone reaches for orders too, and the constraint on orders fails the expiry race', async () => {

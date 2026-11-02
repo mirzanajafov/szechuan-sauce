@@ -87,11 +87,16 @@ export async function runSale(
   }
 }
 
-export async function sampledExpiry(db: TestDatabase, instances: NestFastifyApplication[], swap?: Swap): Promise<{ dropId: number; verdict: Verdict }> {
+export async function sampledExpiry(
+  db: TestDatabase,
+  instances: NestFastifyApplication[],
+  swap?: Swap,
+): Promise<{ dropId: number; stock: number; verdict: Verdict }> {
+  const stock = 20
   const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000, ...(swap && { swap }) })
   onTestFinished(() => worker.close())
-  const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
-  await until('every hold to expire', async () => (await statusCounts(db.pool, sale.dropId)).expired === 20)
-  await until('every expired slot back in the set', async () => (await freeSlots(worker.get(Redis), sale.dropId)).length === 20)
-  return { dropId: sale.dropId, verdict: await sale.check() }
+  const sale = await runSale(db, instances, 'redis', 2 * stock, stock, { holdSeconds: 3, sampled: true })
+  await until('every hold to expire', async () => (await statusCounts(db.pool, sale.dropId)).expired === stock)
+  await until('every expired slot back in the set', async () => (await freeSlots(worker.get(Redis), sale.dropId)).length === stock)
+  return { dropId: sale.dropId, stock, verdict: await sale.check() }
 }

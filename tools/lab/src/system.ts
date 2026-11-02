@@ -119,7 +119,7 @@ export async function startRedis(host: Host, cpus?: string, settings: Record<str
   await until('Redis', () => redisCli(host, 'ping'))
 }
 
-export function redisCli(host: Host, ...command: string[]): Promise<string> {
+function redisCli(host: Host, ...command: string[]): Promise<string> {
   return host.docker(['exec', containers.redis, 'redis-cli', ...command])
 }
 
