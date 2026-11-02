@@ -2,16 +2,17 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
-import type { CancelAnswer, PayAnswer, PurchaseAnswer } from '@szechuan/contracts'
+import type { PayAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { type Charge, PaymentProvider } from '../src/payments/payment-provider.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
-import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
-import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
+import type { SessionClaims } from '../src/sessions/session-tokens.ts'
+import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { availableIn, insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { aBuyer, availableIn, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { cancel, signed } from './support/requests.ts'
 
 class ScriptedPayments extends PaymentProvider {
   readonly script: (() => Promise<Charge>)[] = []
@@ -29,7 +30,6 @@ let db: TestDatabase
 let app: NestFastifyApplication
 let drops: DropsRepository
 const payments = new ScriptedPayments()
-const tokens = new SessionTokens(sessionKeys)
 const charged = (charge: Charge) => () => Promise.resolve(charge)
 
 beforeAll(async () => {
@@ -49,14 +49,8 @@ beforeAll(async () => {
   return () => app.close()
 })
 
-async function aBuyer(): Promise<SessionClaims> {
-  const [buyer] = await insertBuyers(db.pool, 1)
-  if (!buyer) throw new Error('inserting a buyer returned no session')
-  return buyer
-}
-
 function post(url: string, buyer: SessionClaims, key?: string) {
-  return app.inject({ method: 'POST', url, headers: { authorization: `Bearer ${tokens.sign(buyer)}`, ...(key && { 'idempotency-key': key }) } })
+  return app.inject({ method: 'POST', url, headers: { authorization: `Bearer ${signed(buyer)}`, ...(key && { 'idempotency-key': key }) } })
 }
 
 async function pay(reservationId: string, buyer: SessionClaims, key = 'pay-00000001') {
@@ -64,14 +58,9 @@ async function pay(reservationId: string, buyer: SessionClaims, key = 'pay-00000
   return { status: response.statusCode, answer: response.json<PayAnswer>() }
 }
 
-async function cancel(reservationId: string, buyer: SessionClaims) {
-  const response = await post(`/reservations/${reservationId}/cancel`, buyer)
-  return { status: response.statusCode, answer: response.json<CancelAnswer>() }
-}
-
 async function aHold(stock = 5): Promise<{ dropId: number; buyer: SessionClaims; reservationId: string }> {
   const dropId = await drops.create(aDrop({ stock }))
-  const buyer = await aBuyer()
+  const buyer = await aBuyer(db.pool)
   const answer = (await post(`/drops/${String(dropId)}/purchase`, buyer, 'buy-00000001')).json<PurchaseAnswer>()
   if (answer.outcome !== 'held') throw new Error(`the purchase was answered ${answer.outcome}`)
   return { dropId, buyer, reservationId: answer.reservation.id }
@@ -127,7 +116,7 @@ describe('paying for a hold', () => {
 
   it('refunds a payment that succeeds after the hold ran out, and answers 410', async () => {
     const dropId = await drops.create(aDrop())
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
     const hold = await insertHold(db.pool, dropId, buyer.accountId, 200)
     payments.script.push(() => delay(400, 'succeeded'))
 
@@ -139,7 +128,7 @@ describe('paying for a hold', () => {
 
   it('does not charge for a hold past its deadline that the sweeper has not reached yet', async () => {
     const dropId = await drops.create(aDrop())
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
     const hold = await insertHold(db.pool, dropId, buyer.accountId, -100)
     const chargesBefore = payments.charges
 
@@ -150,7 +139,7 @@ describe('paying for a hold', () => {
 
   it('records a refund when a charge comes back after its payment was already failed as stale', async () => {
     const dropId = await drops.create(aDrop())
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
     const hold = await insertHold(db.pool, dropId, buyer.accountId, 60_000)
     const paymentId = await insertPendingPayment(db.pool, hold.id)
     await db.pool.query("UPDATE payments SET status = 'failed', decided_at = now() WHERE id = $1", [paymentId])
@@ -161,7 +150,7 @@ describe('paying for a hold', () => {
 
   it('answers 410 to a payment for a hold that was cancelled, without charging', async () => {
     const { buyer, reservationId } = await aHold()
-    await cancel(reservationId, buyer)
+    await cancel(app, reservationId, buyer)
     const chargesBefore = payments.charges
 
     expect(await pay(reservationId, buyer)).toMatchObject({ status: 410, answer: { outcome: 'too_late', reservation: { status: 'cancelled' } } })
@@ -171,7 +160,7 @@ describe('paying for a hold', () => {
   it("answers 404 to a payment for another account's hold", async () => {
     const { reservationId } = await aHold()
 
-    expect((await pay(reservationId, await aBuyer())).status).toBe(404)
+    expect((await pay(reservationId, await aBuyer(db.pool))).status).toBe(404)
   })
 })
 
@@ -179,8 +168,8 @@ describe('cancelling a hold', () => {
   it('gives the unit back at once, and answers a second cancel with the state the hold ended in', async () => {
     const { dropId, buyer, reservationId } = await aHold(5)
 
-    const first = await cancel(reservationId, buyer)
-    const second = await cancel(reservationId, buyer)
+    const first = await cancel(app, reservationId, buyer)
+    const second = await cancel(app, reservationId, buyer)
 
     expect(first).toMatchObject({ status: 200, answer: { outcome: 'cancelled', reservation: { status: 'cancelled' } } })
     expect(second).toMatchObject({ status: 409, answer: { outcome: 'already_ended', reservation: { status: 'cancelled' } } })
@@ -189,10 +178,10 @@ describe('cancelling a hold', () => {
 
   it('refuses to cancel a hold past its deadline, which the sweeper will expire instead', async () => {
     const dropId = await drops.create(aDrop())
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
     const hold = await insertHold(db.pool, dropId, buyer.accountId, -100)
 
-    expect(await cancel(hold.id, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_ended' } })
+    expect(await cancel(app, hold.id, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_ended' } })
   })
 
   it('leaves an order alone', async () => {
@@ -200,7 +189,7 @@ describe('cancelling a hold', () => {
     payments.script.push(charged('succeeded'))
     await pay(reservationId, buyer)
 
-    expect(await cancel(reservationId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_ended', reservation: { status: 'confirmed' } } })
+    expect(await cancel(app, reservationId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_ended', reservation: { status: 'confirmed' } } })
     expect(await availableIn(db.pool, dropId)).toBe(4)
   })
 })

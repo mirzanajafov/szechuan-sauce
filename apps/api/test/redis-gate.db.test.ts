@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import type { CancelAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
@@ -12,17 +11,16 @@ import { Database } from '../src/database/database.ts'
 import { DropConfigs } from '../src/drops/drop-configs.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { RedisGate } from '../src/purchases/redis.gate.ts'
-import { type SessionClaims, SessionTokens } from '../src/sessions/session-tokens.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
-import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
+import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertBuyers, insertReservation } from './support/fixtures.ts'
+import { aBuyer, insertReservation } from './support/fixtures.ts'
+import { cancel, purchase } from './support/requests.ts'
 import { freeSlots, loadSlots, pendingSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 let app: NestFastifyApplication
 let redis: Redis
-const tokens = new SessionTokens(sessionKeys)
 
 beforeAll(async () => {
   Logger.overrideLogger(false)
@@ -46,21 +44,6 @@ async function aRedisDrop(stock: number, loaded: readonly number[] = slotsUpTo(s
   const dropId = await on.get(DropsRepository).create(aDrop({ approach: 'redis', stock }))
   if (loaded.length > 0) await loadSlots(redis, dropId, loaded)
   return dropId
-}
-
-async function aBuyer(database = db): Promise<SessionClaims> {
-  const [buyer] = await insertBuyers(database.pool, 1)
-  if (!buyer) throw new Error('inserting a buyer returned no session')
-  return buyer
-}
-
-async function purchase(dropId: number, buyer: SessionClaims, key = 'key-00000001', on = app) {
-  const response = await on.inject({
-    method: 'POST',
-    url: `/drops/${String(dropId)}/purchase`,
-    headers: { authorization: `Bearer ${tokens.sign(buyer)}`, 'idempotency-key': key },
-  })
-  return { status: response.statusCode, answer: response.json<PurchaseAnswer>() }
 }
 
 async function slotsHeldIn(database: TestDatabase, dropId: number): Promise<number[]> {
@@ -97,19 +80,19 @@ describe('buying under redis', () => {
   it('answers 503 until the drop is loaded into Redis, and takes nothing', async () => {
     const dropId = await aRedisDrop(2, [])
 
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
+    expect(await purchase(app, dropId, await aBuyer(db.pool))).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
     expect(await slotsHeldIn(db, dropId)).toEqual([])
   })
 
   it('answers a loser from Redis alone, not final before the ended flag and final after it, while no database connection is free', async () => {
     const dropId = await aRedisDrop(1)
-    await purchase(dropId, await aBuyer())
-    const late = await aBuyer()
+    await purchase(app, dropId, await aBuyer(db.pool))
+    const late = await aBuyer(db.pool)
     await holdingConnections(app, 2)
 
-    const open = await purchase(dropId, late)
+    const open = await purchase(app, dropId, late)
     await app.get(DropSlots).markEnded(dropId)
-    const ended = await purchase(dropId, late, 'key-00000002')
+    const ended = await purchase(app, dropId, late, 'key-00000002')
 
     expect(open).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false } })
     expect(ended).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
@@ -120,22 +103,22 @@ describe('buying under redis', () => {
     await app.get(DropConfigs).find(dropId)
     await holdingConnections(app, 2)
 
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
+    expect(await purchase(app, dropId, await aBuyer(db.pool))).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
     expect(await freeSlots(redis, dropId)).toEqual([1])
     expect(await pendingSlots(redis, dropId)).toEqual([])
   }, 15_000)
 
   it('gives its slot back at once when the insert fails on the server, and lets the buyer claim afresh', async () => {
     const dropId = await aRedisDrop(1)
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
     const unlock = await lockingTheDrop(db, dropId)
 
-    expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
     expect(await freeSlots(redis, dropId)).toEqual([1])
     expect(await pendingSlots(redis, dropId)).toEqual([])
 
     await unlock()
-    expect(await purchase(dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
     expect(await freeSlots(redis, dropId)).toEqual([])
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
@@ -144,7 +127,7 @@ describe('buying under redis', () => {
     const dropId = await aRedisDrop(2)
     await insertReservation(db.pool, { dropId, slot: 1 })
 
-    const answers = [await purchase(dropId, await aBuyer()), await purchase(dropId, await aBuyer())]
+    const answers = [await purchase(app, dropId, await aBuyer(db.pool)), await purchase(app, dropId, await aBuyer(db.pool))]
 
     expect(answers.map((answer) => answer.answer.outcome).sort()).toEqual(['held', 'sold_out'])
     expect(await slotsHeldIn(db, dropId)).toEqual([1, 2])
@@ -155,9 +138,9 @@ describe('buying under redis', () => {
   it('gives up with 503 after three more claims that all meet held slots', async () => {
     const dropId = await aRedisDrop(5, [1, 2, 3, 4])
     for (const slot of [1, 2, 3, 4]) await insertReservation(db.pool, { dropId, slot })
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
 
-    expect(await purchase(dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
     expect(await slotsHeldIn(db, dropId)).toEqual([1, 2, 3, 4])
     expect(await freeSlots(redis, dropId)).toEqual([])
     expect(await pendingSlots(redis, dropId)).toEqual([])
@@ -165,9 +148,9 @@ describe('buying under redis', () => {
 
   it('treats a slot outside 1 to N, which the foreign key refuses, as Redis being wrong, and forgets the claim on it', async () => {
     const dropId = await aRedisDrop(1, [7])
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
 
-    expect(await purchase(dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false } })
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false } })
     expect(await slotsHeldIn(db, dropId)).toEqual([])
     expect(await freeSlots(redis, dropId)).toEqual([])
     expect(await pendingSlots(redis, dropId)).toEqual([])
@@ -176,21 +159,21 @@ describe('buying under redis', () => {
 
   it('settles the pending claim of an earlier request that died, when the retry holds its slot', async () => {
     const dropId = await aRedisDrop(1)
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
     await app.get(DropSlots).claim(dropId, buyer.accountId)
 
-    expect(await purchase(dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
     expect(await slotsHeldIn(db, dropId)).toEqual([1])
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
 
   it('settles the pending claim of an earlier request that committed and died, when its retry finds the hold', async () => {
     const dropId = await aRedisDrop(1)
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
     await app.get(DropSlots).claim(dropId, buyer.accountId)
     await insertReservation(db.pool, { dropId, slot: 1, accountId: buyer.accountId })
 
-    expect(await purchase(dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
 
@@ -201,7 +184,7 @@ describe('buying under redis', () => {
     const dropId = await aRedisDrop(1)
 
     const started = Date.now()
-    expect((await purchase(dropId, await aBuyer(), 'key-00000001', withoutRedis)).status).toBe(500)
+    expect((await purchase(withoutRedis, dropId, await aBuyer(db.pool))).status).toBe(500)
     expect(Date.now() - started).toBeLessThan(2000)
     expect(await slotsHeldIn(db, dropId)).toEqual([])
   })
@@ -210,7 +193,7 @@ describe('buying under redis', () => {
     const dropId = await aRedisDrop(1)
     const drop = await app.get(DropsRepository).find(dropId)
     if (!drop) throw new Error('the drop was not created')
-    const buyer = await aBuyer()
+    const buyer = await aBuyer(db.pool)
 
     const outcome = await app.get(RedisGate).purchase({
       drop,
@@ -229,38 +212,30 @@ describe('buying under redis', () => {
 
   it('gives back a slot that an account pops again after its own hold on it was cancelled, and answers with that hold', async () => {
     const dropId = await aRedisDrop(1)
-    const buyer = await aBuyer()
-    const held = await purchase(dropId, buyer)
+    const buyer = await aBuyer(db.pool)
+    const held = await purchase(app, dropId, buyer)
     if (held.answer.outcome !== 'held') throw new Error('the buyer got no hold')
-    await app.inject({
-      method: 'POST',
-      url: `/reservations/${held.answer.reservation.id}/cancel`,
-      headers: { authorization: `Bearer ${tokens.sign(buyer)}` },
-    })
+    await cancel(app, held.answer.reservation.id, buyer)
     await redis.hdel(slotKeys(dropId).claims, buyer.accountId)
 
-    expect(await purchase(dropId, buyer)).toMatchObject({ status: 200, answer: { outcome: 'replay', reservation: { status: 'cancelled' } } })
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 200, answer: { outcome: 'replay', reservation: { status: 'cancelled' } } })
     expect(await freeSlots(redis, dropId)).toEqual([1])
     expect(await pendingSlots(redis, dropId)).toEqual([])
-    expect(await purchase(dropId, await aBuyer())).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await purchase(app, dropId, await aBuyer(db.pool))).toMatchObject({ status: 201, answer: { outcome: 'held' } })
   })
 
   it('keeps a slot given back twice in the set once, so it sells once', async () => {
     const dropId = await aRedisDrop(1)
-    const holder = await aBuyer()
-    const held = await purchase(dropId, holder)
+    const holder = await aBuyer(db.pool)
+    const held = await purchase(app, dropId, holder)
     if (held.answer.outcome !== 'held') throw new Error('the first buyer got no hold')
 
-    const cancelled = await app.inject({
-      method: 'POST',
-      url: `/reservations/${held.answer.reservation.id}/cancel`,
-      headers: { authorization: `Bearer ${tokens.sign(holder)}` },
-    })
+    const cancelled = await cancel(app, held.answer.reservation.id, holder)
     await app.get(DropSlots).giveBack(dropId, [1])
 
-    expect(cancelled.json<CancelAnswer>()).toMatchObject({ outcome: 'cancelled' })
+    expect(cancelled.answer).toMatchObject({ outcome: 'cancelled' })
     expect(await freeSlots(redis, dropId)).toEqual([1])
-    const answers = await Promise.all([purchase(dropId, await aBuyer()), purchase(dropId, await aBuyer())])
+    const answers = await Promise.all([purchase(app, dropId, await aBuyer(db.pool)), purchase(app, dropId, await aBuyer(db.pool))])
     expect(answers.map((answer) => answer.answer.outcome).sort()).toEqual(['held', 'sold_out'])
   })
 })
@@ -279,10 +254,10 @@ describe.each([
     const api = accountIndexLast ? await startApi(database, 4) : app
     if (accountIndexLast) onTestFinished(() => api.close())
     const dropId = await aRedisDrop(3, slotsUpTo(3), api)
-    const buyer = await aBuyer(database)
+    const buyer = await aBuyer(database.pool)
     const unlock = await lockingTheDrop(database, dropId)
 
-    const answers = Promise.all([purchase(dropId, buyer, 'key-00000001', api), purchase(dropId, buyer, 'key-00000001', api)])
+    const answers = Promise.all([purchase(api, dropId, buyer), purchase(api, dropId, buyer)])
     await untilInsertsWait(database, 2)
     await unlock()
 

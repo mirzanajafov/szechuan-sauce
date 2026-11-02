@@ -19,6 +19,12 @@ export async function insertBuyers(pool: pg.Pool, count: number): Promise<Sessio
   return rows.map((row) => ({ sessionId: row.session_id, accountId: row.account_id }))
 }
 
+export async function aBuyer(pool: pg.Pool): Promise<SessionClaims> {
+  const [buyer] = await insertBuyers(pool, 1)
+  if (!buyer) throw new Error('inserting a buyer returned no session')
+  return buyer
+}
+
 export interface Hold {
   id: string
   expiresAt: Date
