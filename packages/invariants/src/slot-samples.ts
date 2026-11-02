@@ -5,8 +5,9 @@ export const slotSampleScript =
 
 export const slotSampleEveryMs = 100
 
-export function sampledKeys(dropId: number): [free: string, pending: string] {
-  return [`drop:${String(dropId)}:free`, `drop:${String(dropId)}:pending`]
+export function redisKeysOf(dropId: number) {
+  const drop = `drop:${String(dropId)}`
+  return { ready: `${drop}:ready`, free: `${drop}:free`, pending: `${drop}:pending` }
 }
 
 function isStrings(value: unknown): value is string[] {

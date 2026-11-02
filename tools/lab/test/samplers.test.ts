@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { longestGap, parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
+import { longestGap, parseServerSnapshot, parseTypeperf, parseVmReading, slotSampleGap, vmSamples } from '../src/samplers.ts'
 
 const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0) => ({
   at,
@@ -75,5 +75,20 @@ describe('the server snapshot', () => {
       ioSome: 3.1,
       othersCores: 1.005,
     })
+  })
+})
+
+describe('the slot sampler', () => {
+  const sampleAt = (at: number) => ({ at, free: new Set<number>(), pending: new Map<number, number>() })
+
+  it('passes samples a tenth of a second apart from the start of the drop to its settling', () => {
+    expect(slotSampleGap([0, 100, 200, 300].map(sampleAt), 50, 300)).toBeUndefined()
+  })
+
+  it('fails a sampler that started late, stalled, or stopped before the drop settled', () => {
+    expect(slotSampleGap([1500, 1600].map(sampleAt), 0, 1600)).toBe('the slot sampler went 1500 ms without a sample')
+    expect(slotSampleGap([0, 100, 1300].map(sampleAt), 0, 1300)).toBe('the slot sampler went 1200 ms without a sample')
+    expect(slotSampleGap([0, 100].map(sampleAt), 0, 2000)).toBe('the slot sampler went 1900 ms without a sample')
+    expect(slotSampleGap([], 0, 2000)).toBe('the slot sampler went 2000 ms without a sample')
   })
 })

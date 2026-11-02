@@ -12,7 +12,7 @@ export interface RunToCheck {
   changeSlot: string
   dropId: number
   told?: Told
-  redis?: { freeSlots: readonly number[]; samples: readonly SlotSample[]; faults: boolean }
+  redis?: { freeSlots: readonly number[]; samples?: readonly SlotSample[]; faults: boolean }
 }
 
 export interface Verdict {
@@ -61,7 +61,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   )
   const end = checkEndState({ ...state, ...(run.redis && { freeSlots: run.redis.freeSlots }) })
   const told = run.told && checkTold(run.told, state.reservations)
-  const slots = run.redis && checkSlotReturns(state.drop.stock, run.redis.samples, replayed.slotChanges, run.redis.faults)
+  const slots = run.redis?.samples && checkSlotReturns(state.drop.stock, run.redis.samples, replayed.slotChanges, run.redis.faults)
   return {
     violations: [
       ...replayed.violations,

@@ -12,6 +12,7 @@ import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
 import { runSale, type Sale, startInstances } from './support/sales.ts'
+import { slotKeys } from '../src/slots/drop-slots.ts'
 import { freeSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -139,7 +140,7 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
   it('catches a held slot put back into the free set, from the end state', async () => {
     const sale = await aCleanRedisSale(db, instances)
     const [slot = 0] = sale.held
-    await sale.redis.sadd(`drop:${String(sale.dropId)}:free`, slot)
+    await sale.redis.sadd(slotKeys(sale.dropId).free, slot)
 
     expect(await invariantsOf(sale)).toContain(`I2 slot ${String(slot)} is taken but in Redis's free set`)
   })
@@ -147,7 +148,7 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
   it('catches a free slot taken out of the set, from the end state', async () => {
     const sale = await aCleanRedisSale(db, instances)
     const [slot = 0] = await freeSlots(sale.redis, sale.dropId)
-    await sale.redis.srem(`drop:${String(sale.dropId)}:free`, slot)
+    await sale.redis.srem(slotKeys(sale.dropId).free, slot)
 
     expect(await invariantsOf(sale)).toContain(`I2 slot ${String(slot)} is free but missing from Redis's free set`)
   })
@@ -162,8 +163,12 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
     })
     const sale = await aCleanRedisSale(bare, apis)
     const [kept = 0, moved = 0] = sale.held
-    await bare.pool.query('UPDATE reservations SET slot = $2 WHERE drop_id = $1 AND slot = $3', [sale.dropId, kept, moved])
+    const { rows } = await bare.pool.query<{ id: string }>('UPDATE reservations SET slot = $2 WHERE drop_id = $1 AND slot = $3 RETURNING id', [
+      sale.dropId,
+      kept,
+      moved,
+    ])
 
-    expect((await invariantsOf(sale)).filter((violation) => violation.startsWith('I1 '))).not.toEqual([])
+    expect(await invariantsOf(sale)).toContain(`I1 slot ${String(kept)} is held twice, the second time by reservation ${rows[0]?.id ?? ''}`)
   })
 })

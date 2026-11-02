@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { Type } from '@nestjs/common'
+import type { DynamicModule, Type } from '@nestjs/common'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
@@ -30,24 +30,25 @@ export interface Instances {
   swap?: [Type, Type]
 }
 
+async function compiled(root: DynamicModule, swap?: [Type, Type]): Promise<NestFastifyApplication> {
+  const builder = Test.createTestingModule({ imports: [root] })
+  const module = await (swap ? builder.overrideProvider(swap[0]).useClass(swap[1]) : builder).compile()
+  return module.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { abortOnError: false })
+}
+
 export async function startInstances(db: TestDatabase, poolSize: number, { count = 2, swap }: Instances = {}): Promise<NestFastifyApplication[]> {
   return Promise.all(
     Array.from({ length: count }, async () => {
-      const builder = Test.createTestingModule({ imports: [AppModule.register(apiConfig(db.url, poolSize))] })
-      const module = await (swap ? builder.overrideProvider(swap[0]).useClass(swap[1]) : builder).compile()
-      const app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { abortOnError: false })
+      const app = await compiled(AppModule.register(apiConfig(db.url, poolSize)), swap)
       await app.listen(0, '127.0.0.1')
       return app
     }),
   )
 }
 
-export async function startWorker(db: TestDatabase, ticks: Partial<WorkerConfig>, swap?: [Type, Type]): Promise<NestFastifyApplication> {
-  const builder = Test.createTestingModule({ imports: [WorkerModule.register({ ...workerConfig(db.url), ...ticks })] })
-  const module = await (swap ? builder.overrideProvider(swap[0]).useClass(swap[1]) : builder).compile()
-  const worker = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { abortOnError: false })
+export async function startWorker(db: TestDatabase, ticks: Partial<WorkerConfig> = {}, swap?: [Type, Type]): Promise<NestFastifyApplication> {
+  const worker = await compiled(WorkerModule.register({ ...workerConfig(db.url), ...ticks }), swap)
   await worker.init()
-  onTestFinished(() => worker.close())
   return worker
 }
 
@@ -101,7 +102,7 @@ export async function runSale(
         changeSlot,
         dropId,
         told,
-        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, (await sampling?.stop()) ?? []) }),
+        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, await sampling?.stop()) }),
       }),
   }
 }

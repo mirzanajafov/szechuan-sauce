@@ -2,7 +2,7 @@ import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
-import { parseSlotSample, sampledKeys, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -211,10 +211,19 @@ interface SlotSamplerContainer {
 }
 
 export interface SlotSampler {
-  stop(): Promise<SlotSample[]>
+  stop(from: number, to: number): Promise<SlotSample[]>
 }
 
 const slotSampleGapMs = 1000
+
+export function slotSampleGap(samples: readonly SlotSample[], from: number, to: number): string | undefined {
+  const gap = longestGap(
+    samples.map((sample) => sample.at),
+    from,
+    to,
+  )
+  return gap > slotSampleGapMs ? `the slot sampler went ${String(gap)} ms without a sample` : undefined
+}
 
 export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
   return [
@@ -244,7 +253,8 @@ export function slotSamplerCommand(container: SlotSamplerContainer, dropId: numb
     'EVAL',
     slotSampleScript,
     '2',
-    ...sampledKeys(dropId),
+    redisKeysOf(dropId).free,
+    redisKeysOf(dropId).pending,
   ]
 }
 
@@ -263,11 +273,11 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
     try {
       samples.push(parseSlotSample(JSON.parse(line)))
     } catch (error) {
-      failure ??= error
+      if (!stopping) failure ??= error
     }
   })
   return {
-    async stop() {
+    async stop(from, to) {
       stopping = true
       try {
         await run('docker', ['rm', '-f', container.name])
@@ -275,9 +285,8 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
         docker.kill()
       }
       if (failure) throw new Error('the slot sampler failed', { cause: failure })
-      const times = samples.map((sample) => sample.at)
-      const gap = times.length === 0 ? Infinity : longestGap(times, Math.min(...times), Math.max(...times))
-      if (gap > slotSampleGapMs) throw new Error(`the slot sampler went ${String(gap)} ms without a sample`)
+      const gap = slotSampleGap(samples, from, to)
+      if (gap) throw new Error(gap)
       return samples
     },
   }

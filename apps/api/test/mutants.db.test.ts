@@ -105,24 +105,25 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     await insertReservation(bare.pool, { dropId, slot: 1 })
     await loadSlots(bare.pool, app.get(Redis), dropId, [1])
 
-    expect((await purchase(app, dropId, await aBuyer(bare.pool))).status).toBe(201)
+    const second = await purchase(app, dropId, await aBuyer(bare.pool))
+    if (second.answer.outcome !== 'held') throw new Error(`the second buyer was answered ${second.answer.outcome}`)
 
     const verdict = await checkRun({ databaseUrl: bare.url, changeSlot, dropId, redis: await slotsAtTheEnd(app.get(Redis), dropId) })
     expect(verdict.violations).toContainEqual({
       invariant: 'I1',
-      message: `slot 1 is held twice, the second time by reservation ${await secondHolder(bare, dropId)}`,
+      message: `slot 1 is held twice, the second time by reservation ${second.answer.reservation.id}`,
     })
   })
 
   it('M10: a redis release without its SADD keeps the slot out of the set past two samples, which the sampler reports though the reconciler puts it back', async () => {
-    const instances = await startInstances(db, 20)
+    const instances = await startInstances(db, 4)
+    const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, [Releases, GivesNoSlotBack])
     onTestFinished(async () => {
-      await Promise.all(instances.map((app) => app.close()))
+      await Promise.all([...instances, worker].map((app) => app.close()))
     })
     const [first] = instances
     if (!first) throw new Error('no instance started')
-    await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, [Releases, GivesNoSlotBack])
-    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 1, sampled: true })
+    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
     await untilExpired(db.pool, sale.dropId, 20)
     await delay(3000)
 
@@ -131,6 +132,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
       ({ invariant, message }) => invariant === 'I2' && message.endsWith('was still out of the set two samples after its release'),
     )
     expect(late).toHaveLength(20)
+    expect(verdict.violations).toEqual(late)
     expect(await freeSlots(first.get(Redis), sale.dropId)).toEqual(slotsUpTo(20))
   }, 60_000)
 
@@ -146,10 +148,3 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     await expect(raceConfirmAgainstCancel(race)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_released_when_ended' })
   }, 60_000)
 })
-
-async function secondHolder(database: TestDatabase, dropId: number): Promise<string> {
-  const { rows } = await database.pool.query<{ id: string }>('SELECT id FROM reservations WHERE drop_id = $1 ORDER BY created_at DESC LIMIT 1', [dropId])
-  const [newest] = rows
-  if (!newest) throw new Error(`drop ${String(dropId)} has no reservation`)
-  return newest.id
-}

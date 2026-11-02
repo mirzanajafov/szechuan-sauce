@@ -1,7 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { parseSlotSample, sampledKeys, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
+import { onTestFinished } from 'vitest'
 import { readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
 import { testRedisUrl } from './builders.ts'
 
@@ -34,8 +35,8 @@ export async function pendingSlots(redis: Redis, dropId: number): Promise<number
   return (await redis.zrange(slotKeys(dropId).pending, '0', '-1')).map(Number).sort((a, b) => a - b)
 }
 
-export async function slotsAtTheEnd(redis: Redis, dropId: number, samples: readonly SlotSample[] = []) {
-  return { freeSlots: await freeSlots(redis, dropId), samples, faults: false }
+export async function slotsAtTheEnd(redis: Redis, dropId: number, samples?: readonly SlotSample[]) {
+  return { freeSlots: await freeSlots(redis, dropId), faults: false, ...(samples && { samples }) }
 }
 
 export interface SlotSampling {
@@ -44,17 +45,22 @@ export interface SlotSampling {
 
 export function sampleSlots(redis: Redis, dropId: number): SlotSampling {
   const samples: SlotSample[] = []
+  const { free, pending } = redisKeysOf(dropId)
   const stopped = new AbortController()
+  onTestFinished(() => {
+    stopped.abort()
+  })
   const loop = (async () => {
     while (!stopped.signal.aborted) {
-      samples.push(parseSlotSample(await redis.eval(slotSampleScript, 2, ...sampledKeys(dropId))))
+      samples.push(parseSlotSample(await redis.eval(slotSampleScript, 2, free, pending)))
       await delay(slotSampleEveryMs)
     }
-  })()
+  })().catch((error: unknown) => error)
   return {
     async stop() {
       stopped.abort()
-      await loop
+      const failure = await loop
+      if (failure) throw new Error('sampling the slots failed', { cause: failure })
       return samples
     },
   }

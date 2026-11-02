@@ -32,6 +32,10 @@ export function migrationsHash(): string {
   return hash.digest('hex').slice(0, 16)
 }
 
+export function testTemplate(): string {
+  return `szechuan_template_${migrationsHash()}`
+}
+
 export function uniqueDatabaseName(prefix: string): string {
   return `${prefix}_${randomUUID().replaceAll('-', '')}`
 }

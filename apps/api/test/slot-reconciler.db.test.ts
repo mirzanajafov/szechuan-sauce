@@ -3,16 +3,15 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createApp } from '../src/bootstrap.ts'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
 import { orphanGraceMs, SlotReconciler } from '../src/slots/slot-reconciler.ts'
 import { notifyConflict, slotChunk } from '../src/slots/slots.repository.ts'
-import { WorkerModule } from '../src/worker.module.ts'
-import { aDrop, workerConfig } from './support/builders.ts'
+import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertReservation } from './support/fixtures.ts'
+import { startWorker } from './support/sales.ts'
 import { freeSlots, pendingSlots, slotDrop } from './support/slots.ts'
 
 let db: TestDatabase
@@ -27,17 +26,11 @@ beforeAll(async () => {
 })
 
 beforeAll(async () => {
-  worker = await startWorker()
+  worker = await startWorker(db)
   reconciler = worker.get(SlotReconciler)
   redis = worker.get(Redis)
   return () => worker.close()
 })
-
-async function startWorker(): Promise<NestFastifyApplication> {
-  const started = await createApp(WorkerModule.register(workerConfig(db.url)))
-  await started.init()
-  return started
-}
 
 function keptForThisTest(dropId: number): number {
   onTestFinished(async () => {
@@ -357,7 +350,7 @@ describe('settling a redis drop', () => {
 describe('one reconciler per drop', () => {
   it('lets a second worker take over when the first loses the connection holding its lock, and the first does nothing more', async () => {
     const dropId = await aLoadedDrop(3)
-    const standby = await startWorker()
+    const standby = await startWorker(db)
     onTestFinished(() => standby.close())
     const second = standby.get(SlotReconciler)
     await popped(dropId, 1, orphanGraceMs + 1000)
