@@ -108,6 +108,21 @@ describe('buying under redis', () => {
     expect(await pendingSlots(redis, dropId)).toEqual([])
   }, 15_000)
 
+  it('leaves the claim pending when the server ends the connection during the insert, since the insert may have committed', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await lockingTheDrop(db, dropId)
+
+    const answer = purchase(app, dropId, buyer)
+    await untilInsertsWait(db, 1)
+    await db.pool.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'INSERT INTO reservations%'")
+
+    expect((await answer).status).toBe(500)
+    expect(await freeSlots(redis, dropId)).toEqual([])
+    expect(await pendingSlots(redis, dropId)).toEqual([1])
+    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBe('1')
+  })
+
   it('gives its slot back at once when the insert fails on the server, and lets the buyer claim afresh', async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)

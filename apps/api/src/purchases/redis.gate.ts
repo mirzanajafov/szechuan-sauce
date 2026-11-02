@@ -18,8 +18,12 @@ function isRefusedInsert(error: unknown): boolean {
   )
 }
 
+function isConnectionEnding(error: unknown): boolean {
+  return error instanceof pg.DatabaseError && connectionEndingCodes.some((prefix) => error.code?.startsWith(prefix))
+}
+
 function isNothingWritten(error: unknown): boolean {
-  return error instanceof pg.DatabaseError && !connectionEndingCodes.some((prefix) => error.code?.startsWith(prefix))
+  return error instanceof pg.DatabaseError && !isConnectionEnding(error)
 }
 
 function carries(reservation: ReservationWithSlot, slot: number): boolean {
@@ -48,9 +52,13 @@ export class RedisGate implements PurchaseGate {
     }
     const bookkeeping: Promise<void>[] = []
     try {
-      return await this.hold(client, purchase, claim, bookkeeping)
-    } finally {
+      const outcome = await this.hold(client, purchase, claim, bookkeeping)
       client.release()
+      return outcome
+    } catch (error) {
+      client.release(isConnectionEnding(error))
+      throw error
+    } finally {
       await Promise.all(bookkeeping)
     }
   }
