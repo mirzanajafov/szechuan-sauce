@@ -106,6 +106,11 @@ export class DropSlots {
     return (await this.redis.missingAmong(keys.free, keys.pending, ...slots.map(String))).map(Number)
   }
 
+  async missingBetween(dropId: number, first: number, last: number): Promise<number[]> {
+    const keys = slotKeys(dropId)
+    return (await this.redis.missingBetween(keys.free, keys.pending, String(first), String(last))).map(Number)
+  }
+
   async takeOut(dropId: number, slots: readonly number[]): Promise<number[]> {
     return (await this.redis.takeOutFree(slotKeys(dropId).free, ...slots.map(String))).map(Number)
   }

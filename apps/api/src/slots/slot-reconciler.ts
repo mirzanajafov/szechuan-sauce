@@ -140,7 +140,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     )
     if (ended) await this.write(keeper, () => this.slots.markEnded(drop.id))
     await this.write(keeper, () => this.slots.markLoaded(drop))
-    keeper.compareDueAt = new Date(startedAt.getTime() + longestPurchaseMs)
+    keeper.compareDueAt = new Date(startedAt.getTime() + orphanGraceMs)
   }
 
   private async settleOrphans(drop: KeptDrop, keeper: Keeper): Promise<void> {
@@ -170,10 +170,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
       let changes = 0
       for (let first = 1; first <= drop.stock; first += slotChunk) {
         const last = Math.min(first + slotChunk - 1, drop.stock)
-        const missing = await this.slots.missingAmong(
-          drop.id,
-          Array.from({ length: last - first + 1 }, (_, index) => first + index),
-        )
+        const missing = await this.slots.missingBetween(drop.id, first, last)
         const held = await heldBetween(keeper.client, drop.id, first, last)
         changes += await this.giveBackFree(drop, keeper, missing, new Set(held))
         if (held.length > 0) changes += await this.takeOutHeld(drop, keeper, held)

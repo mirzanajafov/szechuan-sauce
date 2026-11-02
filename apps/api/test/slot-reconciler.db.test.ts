@@ -137,8 +137,8 @@ describe('loading a redis drop', () => {
     await insertReservation(db.pool, { dropId, slot: 3 })
     await reconciler.tick()
     expect(await freeSlots(redis, dropId)).toEqual([1, 3])
-    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1', 10_000)
-  }, 20_000)
+    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1', orphanGraceMs + 3000)
+  }, 30_000)
 
   it('loads an ended drop with its ended flag, so no claim pops a slot after the end', async () => {
     const dropId = await aRedisDrop(2)
@@ -266,9 +266,9 @@ describe("the reconciler's full compare", () => {
     const dropId = await aLoadedDrop(3)
     await heldOutsideRedis(dropId, 1)
     await redis.sadd(slotKeys(dropId).free, 1)
-    const missingAmong = vi.spyOn(worker.get(DropSlots), 'missingAmong').mockRejectedValueOnce(new Error('Redis timed out'))
+    const missingBetween = vi.spyOn(worker.get(DropSlots), 'missingBetween').mockRejectedValueOnce(new Error('Redis timed out'))
     onTestFinished(() => {
-      missingAmong.mockRestore()
+      missingBetween.mockRestore()
     })
 
     await notifyConflict(db.pool, dropId)
@@ -338,15 +338,15 @@ describe('settling a redis drop', () => {
     await reconciler.tick()
     await insertReservation(db.pool, { dropId, slot: 1 })
     await endDrop(dropId, 8000)
-    const missingAmong = vi.spyOn(worker.get(DropSlots), 'missingAmong')
+    const missingBetween = vi.spyOn(worker.get(DropSlots), 'missingBetween')
     onTestFinished(() => {
-      missingAmong.mockRestore()
+      missingBetween.mockRestore()
     })
 
     await reconciler.tick()
     await reconciler.tick()
 
-    expect(missingAmong.mock.calls.filter(([id]) => id === dropId)).toEqual([])
+    expect(missingBetween.mock.calls.filter(([id]) => id === dropId)).toEqual([])
     expect(await statusOf(dropId)).toBe('ended')
   })
 })

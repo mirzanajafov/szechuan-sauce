@@ -10,6 +10,7 @@ declare module 'ioredis' {
     pendingBefore(pending: string, graceMs: string): Result<[number, string[]], Context>
     settleOrphans(free: string, pending: string, threshold: string, ...slotsAndFreedom: string[]): Result<number, Context>
     missingAmong(free: string, pending: string, ...slots: string[]): Result<string[], Context>
+    missingBetween(free: string, pending: string, first: string, last: string): Result<string[], Context>
     returnLost(free: string, pending: string, ...slots: string[]): Result<number, Context>
     takeOutFree(free: string, ...slots: string[]): Result<string[], Context>
   }
@@ -86,6 +87,17 @@ end
 return found
 `
 
+const missingBetween = `${isMissing}
+local found = {}
+for slot = tonumber(ARGV[1]), tonumber(ARGV[2]) do
+  local member = tostring(slot)
+  if missing(member) then
+    found[#found + 1] = member
+  end
+end
+return found
+`
+
 const returnLost = `${isMissing}
 local returned = 0
 for i = 1, #ARGV do
@@ -114,6 +126,7 @@ export function defineSlotScripts(redis: Redis): void {
   redis.defineCommand('pendingBefore', { numberOfKeys: 1, lua: pendingBefore })
   redis.defineCommand('settleOrphans', { numberOfKeys: 2, lua: settleOrphans })
   redis.defineCommand('missingAmong', { numberOfKeys: 2, lua: missingAmong })
+  redis.defineCommand('missingBetween', { numberOfKeys: 2, lua: missingBetween })
   redis.defineCommand('returnLost', { numberOfKeys: 2, lua: returnLost })
   redis.defineCommand('takeOutFree', { numberOfKeys: 1, lua: takeOutFree })
 }
