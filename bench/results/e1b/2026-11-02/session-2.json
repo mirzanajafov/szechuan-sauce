@@ -1,0 +1,2128 @@
+{
+  "series": "e1b",
+  "session": 2,
+  "commit": "b568e27ce75edfac91b50596c90b1b2223f48c00",
+  "environment": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-1270P",
+    "logicalProcessors": 16,
+    "pluggedIn": true,
+    "powerMode": "best performance",
+    "maxProcessorState": 100,
+    "maxProcessorStateClass1": 100,
+    "docker": {
+      "cpus": 16,
+      "memoryBytes": 8325324800,
+      "kernel": "6.18.33.2-microsoft-standard-WSL2",
+      "version": "29.6.2",
+      "system": "Docker Desktop"
+    },
+    "images": {
+      "postgres:17.10-alpine": "sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193",
+      "redis:8.10.2-alpine": "sha256:9f8d2d789b9a1d1e3f283f979aa9cbf393373806472e1ccd460e2f9c869b833b",
+      "grafana/k6:1.8.2": "sha256:00fdcebafbc86cb0137d429529b1caa401a02e09025f02fc74866fa6e2b004d8",
+      "szechuan-lab-api": "sha256:79f1718ea2fff287f16658c968a61d44a13cec030849a1cbd14ded33d762eca4",
+      "szechuan-lab-loadgen": "sha256:056a9890f574d263aa5fe4bea30c8037f4ba3f6ec854ab26d36f00dd963238ac"
+    }
+  },
+  "settings": {
+    "postgres": {
+      "synchronous_commit": "on",
+      "fsync": "on",
+      "wal_level": "logical",
+      "shared_buffers": "256MB",
+      "max_connections": "200"
+    },
+    "cpusets": {
+      "system": "0-11",
+      "clients": "12,13,14,15",
+      "unpinned": "0-15"
+    },
+    "sampleSeconds": 5,
+    "quietLimits": {
+      "windowsMeanPercent": 12,
+      "windowsMaxPercent": 30,
+      "othersMeanCores": 1,
+      "othersMaxCores": 3,
+      "othersIoMaxMBps": 3,
+      "clockDrift": 0.1,
+      "pressurePercent": 5,
+      "busyProcessPercent": 1
+    }
+  },
+  "before": [],
+  "floors": {
+    "fsync": {
+      "opsPerSecond": 499.735,
+      "usecsPerOp": 2001,
+      "startedAt": 1793604945276,
+      "endedAt": 1793604977568
+    },
+    "selectOne": {
+      "p50Ms": 0.047,
+      "p99Ms": 0.211,
+      "startedAt": 1793604977568,
+      "endedAt": 1793604988386
+    },
+    "emptyEndpoint": {
+      "p50Ms": 0.203579,
+      "p99Ms": 1.0951610300000012,
+      "startedAt": 1793604988386,
+      "endedAt": 1793605001503
+    },
+    "redis": {
+      "pingRoundTripMs": 0.053450011144327327,
+      "emptyLuaRoundTripMs": 0.05729999008710172,
+      "startedAt": 1793605001503,
+      "endedAt": 1793605005091
+    }
+  },
+  "reference": {
+    "throughput": 503.016782,
+    "openLoop": {
+      "rate": 252,
+      "expected": 7560,
+      "count": 7566,
+      "p50Ms": 3.435,
+      "p99Ms": 14.733
+    },
+    "startedAt": 1793605005091,
+    "endedAt": 1793605066965
+  },
+  "floorsQuiet": {
+    "stats": {
+      "windowsSamples": 24,
+      "vmSamples": 24,
+      "processorPerformanceMean": 136.73277520833335,
+      "processorPerformanceMin": 95.514083,
+      "outsideVmMeanPercent": 7.346183223958332,
+      "outsideVmMaxPercent": 21.463602125,
+      "othersCoresMean": 0.22404010673227534,
+      "othersCoresMax": 0.7127880478061203,
+      "othersIoMBpsMax": 0.14360478087596118,
+      "cpuSomeMax": 0.63,
+      "ioSomeMax": 58.15
+    },
+    "noise": []
+  },
+  "anchor": {
+    "numbers": {
+      "timeToSellOutMs": 3024,
+      "winnersPurchaseP50Ms": 1483.02099609375
+    },
+    "first": {
+      "timeToSellOutMs": 2975,
+      "winnersPurchaseP50Ms": 1444.878662109375
+    },
+    "drift": []
+  },
+  "runAgain": false,
+  "runs": [
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_3d72e71fcbe94344bb72f55ce2bb812a",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 133.539,
+            "soldOutAt": "2026-11-02T07:38:15.711Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 8,
+            "vmSamples": 8,
+            "processorPerformanceMean": 151.58818100000002,
+            "processorPerformanceMin": 90.266504,
+            "outsideVmMeanPercent": 9.520750554687499,
+            "outsideVmMaxPercent": 19.0720955,
+            "othersCoresMean": 0.16782036543232418,
+            "othersCoresMax": 0.3536426294848601,
+            "othersIoMBpsMax": 0.015502788844743749,
+            "cpuSomeMax": 5.15,
+            "ioSomeMax": 1.8
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "longestOverdueMs": 133.539,
+        "soldOutAt": "2026-11-02T07:38:15.711Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 11000,
+        "winners": 1048,
+        "losers": 9952,
+        "gaveUp": 0,
+        "purchasesPerHuman": 7.3593636363636366,
+        "timeToSellOutMs": 3024,
+        "timeToEndMs": 23810,
+        "purchase": {
+          "all": {
+            "count": 80953,
+            "p50": 7.59130859375,
+            "p99": 4687.059814453125,
+            "p999": 4786.31591796875,
+            "max": 4821.58251953125
+          },
+          "winners": {
+            "count": 1048,
+            "p50": 1483.02099609375,
+            "p99": 2915.924560546875,
+            "p999": 2942.59423828125,
+            "max": 2957.0224609375
+          },
+          "losers": {
+            "count": 74770,
+            "p50": 8.775146484375,
+            "p99": 4696.43408203125,
+            "p999": 4787.2197265625,
+            "max": 4821.58251953125
+          },
+          "queue": {
+            "count": 80953,
+            "p50": 0.006103515625,
+            "p99": 4556.474609375,
+            "p999": 4659.10791015625,
+            "max": 4686.3974609375
+          }
+        },
+        "pay": {
+          "count": 1149,
+          "p50": 2521.23974609375,
+          "p99": 5051.89453125,
+          "p999": 5501.811279296875,
+          "max": 6201.339111328125
+        },
+        "requests": {
+          "count": 82114,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 4.727783203125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.8645038167938931,
+            "pairInversionRate": 0.45885834087964306
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.16125954198473283,
+            "pairInversionRate": 0.024190446202842344
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "naive",
+        "burst": 5000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_0cec0f235b8a4f6abb9955e849eeb1c4",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 2716,
+            "oversellAtEnd": 2242,
+            "unsold": 1106,
+            "stuck": -3348,
+            "longestOverdueMs": 1152.589,
+            "soldOutAt": "2026-11-02T07:39:08.984Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 9532,
+            "firstViolations": [
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27463: available 999, taken 2, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27462: available 999, taken 3, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27456: available 999, taken 4, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27487: available 998, taken 6, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 27464: available 999, taken 7, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27465: available 999, taken 8, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27485: available 998, taken 10, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27484: available 998, taken 11, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 27461: available 999, taken 12, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 27469: available 999, taken 14, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 27483: available 998, taken 17, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 27457: available 999, taken 18, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27509: available 997, taken 21, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27511: available 996, taken 23, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27513: available 995, taken 25, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27515: available 994, taken 27, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 27517: available 993, taken 29, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -6 out of step with the holds in transaction 27472: available 998, taken 30, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved 5 out of step with the holds in transaction 27518: available 992, taken 31, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -8 out of step with the holds in transaction 27454: available 999, taken 32, stock 1000"
+              }
+            ]
+          },
+          "quiet": {
+            "windowsSamples": 9,
+            "vmSamples": 9,
+            "processorPerformanceMean": 154.4366757777778,
+            "processorPerformanceMin": 88.532416,
+            "outsideVmMeanPercent": 8.56041565972222,
+            "outsideVmMaxPercent": 20.923147625,
+            "othersCoresMean": 0.1482621903677655,
+            "othersCoresMax": 0.35443473053826324,
+            "othersIoMBpsMax": 0.0065405189620636895,
+            "cpuSomeMax": 3.18,
+            "ioSomeMax": 3.95
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 2716,
+        "oversellAtEnd": 2242,
+        "unsold": 1106,
+        "stuck": -3348,
+        "longestOverdueMs": 1152.589,
+        "soldOutAt": "2026-11-02T07:39:08.984Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 9532,
+        "firstViolations": [
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27463: available 999, taken 2, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27462: available 999, taken 3, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27456: available 999, taken 4, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27487: available 998, taken 6, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 27464: available 999, taken 7, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27465: available 999, taken 8, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27485: available 998, taken 10, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27484: available 998, taken 11, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 27461: available 999, taken 12, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 27469: available 999, taken 14, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 27483: available 998, taken 17, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 27457: available 999, taken 18, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27509: available 997, taken 21, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27511: available 996, taken 23, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27513: available 995, taken 25, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27515: available 994, taken 27, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 27517: available 993, taken 29, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -6 out of step with the holds in transaction 27472: available 998, taken 30, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved 5 out of step with the holds in transaction 27518: available 992, taken 31, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -8 out of step with the holds in transaction 27454: available 999, taken 32, stock 1000"
+          }
+        ]
+      },
+      "metrics": {
+        "humans": 5500,
+        "winners": 5500,
+        "losers": 0,
+        "gaveUp": 0,
+        "purchasesPerHuman": 1.9041818181818182,
+        "timeToSellOutMs": 3571,
+        "timeToEndMs": 120028,
+        "purchase": {
+          "all": {
+            "count": 10473,
+            "p50": 5615.463134765625,
+            "p99": 10000.58251953125,
+            "p999": 10002.94677734375,
+            "max": 10013.823974609375
+          },
+          "winners": {
+            "count": 4816,
+            "p50": 5764.25146484375,
+            "p99": 9845.8818359375,
+            "p999": 9984.43603515625,
+            "max": 9995.485107421875
+          },
+          "losers": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "queue": {
+            "count": 10473,
+            "p50": 4286.78125,
+            "p99": 9999.76611328125,
+            "p999": 10002.282958984375,
+            "max": 10013.669677734375
+          }
+        },
+        "pay": {
+          "count": 5903,
+          "p50": 5480.9013671875,
+          "p99": 10000.084228515625,
+          "p999": 10000.8046875,
+          "max": 10000.945556640625
+        },
+        "requests": {
+          "count": 16395,
+          "errorShare": 0.15211954864287894,
+          "busyShare": 0.00018298261665141812,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 3.394775390625,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "naive",
+        "burst": 10000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_94a1af6461b147c0b7df4091d8dcef0d",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 4991,
+            "oversellAtEnd": 4416,
+            "unsold": 1253,
+            "stuck": -5669,
+            "longestOverdueMs": 1440.444,
+            "soldOutAt": "2026-11-02T07:41:37.763Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 20440,
+            "firstViolations": [
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41198: available 999, taken 2, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41215: available 999, taken 3, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41225: available 999, taken 4, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41230: available 999, taken 5, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 41218: available 999, taken 7, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 41223: available 999, taken 9, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41239: available 998, taken 11, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 41199: available 999, taken 12, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 41202: available 999, taken 14, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved 1 out of step with the holds in transaction 41247: available 997, taken 15, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -3 out of step with the holds in transaction 41208: available 999, taken 16, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 41232: available 999, taken 18, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved 1 out of step with the holds in transaction 41242: available 997, taken 19, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 41235: available 998, taken 20, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 41211: available 999, taken 21, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved 1 out of step with the holds in transaction 41253: available 997, taken 22, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -3 out of step with the holds in transaction 41221: available 999, taken 23, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41204: available 999, taken 24, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41216: available 999, taken 25, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 41214: available 999, taken 26, stock 1000"
+              }
+            ]
+          },
+          "quiet": {
+            "windowsSamples": 11,
+            "vmSamples": 11,
+            "processorPerformanceMean": 156.70809663636362,
+            "processorPerformanceMin": 86.60986,
+            "outsideVmMeanPercent": 8.26672905681818,
+            "outsideVmMaxPercent": 21.298673249999997,
+            "othersCoresMean": 0.1486538779016478,
+            "othersCoresMax": 0.3403147704584492,
+            "othersIoMBpsMax": 0.0065405189620636895,
+            "cpuSomeMax": 1.73,
+            "ioSomeMax": 4.88
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 4991,
+        "oversellAtEnd": 4416,
+        "unsold": 1253,
+        "stuck": -5669,
+        "longestOverdueMs": 1440.444,
+        "soldOutAt": "2026-11-02T07:41:37.763Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 20440,
+        "firstViolations": [
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41198: available 999, taken 2, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41215: available 999, taken 3, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41225: available 999, taken 4, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41230: available 999, taken 5, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 41218: available 999, taken 7, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 41223: available 999, taken 9, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41239: available 998, taken 11, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 41199: available 999, taken 12, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 41202: available 999, taken 14, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved 1 out of step with the holds in transaction 41247: available 997, taken 15, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -3 out of step with the holds in transaction 41208: available 999, taken 16, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 41232: available 999, taken 18, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved 1 out of step with the holds in transaction 41242: available 997, taken 19, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 41235: available 998, taken 20, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 41211: available 999, taken 21, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved 1 out of step with the holds in transaction 41253: available 997, taken 22, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -3 out of step with the holds in transaction 41221: available 999, taken 23, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41204: available 999, taken 24, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41216: available 999, taken 25, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 41214: available 999, taken 26, stock 1000"
+          }
+        ]
+      },
+      "metrics": {
+        "humans": 11000,
+        "winners": 11000,
+        "losers": 0,
+        "gaveUp": 0,
+        "purchasesPerHuman": 2.926727272727273,
+        "timeToSellOutMs": 3510,
+        "timeToEndMs": 120052,
+        "purchase": {
+          "all": {
+            "count": 32194,
+            "p50": 9705.95166015625,
+            "p99": 10000.928955078125,
+            "p999": 10011.668701171875,
+            "max": 10031.357666015625
+          },
+          "winners": {
+            "count": 8650,
+            "p50": 6006.402099609375,
+            "p99": 9897.06494140625,
+            "p999": 9992.14013671875,
+            "max": 9999.190185546875
+          },
+          "losers": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "queue": {
+            "count": 32194,
+            "p50": 8445.58935546875,
+            "p99": 10000.062255859375,
+            "p999": 10010.04248046875,
+            "max": 10030.123779296875
+          }
+        },
+        "pay": {
+          "count": 13086,
+          "p50": 6310.872802734375,
+          "p99": 10000.335693359375,
+          "p999": 10004.613037109375,
+          "max": 10021.377685546875
+        },
+        "requests": {
+          "count": 45301,
+          "errorShare": 0.38851239486987044,
+          "busyShare": 0.00006622370367100064,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 5.440185546875,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 2500,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_fe49a3c232314b8fa041760c083b06ab",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 163.908,
+            "soldOutAt": "2026-11-02T07:44:06.071Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 8,
+            "vmSamples": 8,
+            "processorPerformanceMean": 147.683785,
+            "processorPerformanceMin": 84.849371,
+            "outsideVmMeanPercent": 7.4719416171874995,
+            "outsideVmMaxPercent": 17.054875374999998,
+            "othersCoresMean": 0.18720873735597648,
+            "othersCoresMax": 0.5119806772889369,
+            "othersIoMBpsMax": 0.0065405189620636895,
+            "cpuSomeMax": 1.44,
+            "ioSomeMax": 1.83
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "longestOverdueMs": 163.908,
+        "soldOutAt": "2026-11-02T07:44:06.071Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 2750,
+        "winners": 1061,
+        "losers": 1689,
+        "gaveUp": 0,
+        "purchasesPerHuman": 6.134545454545455,
+        "timeToSellOutMs": 2968,
+        "timeToEndMs": 25993,
+        "purchase": {
+          "all": {
+            "count": 16870,
+            "p50": 2.31494140625,
+            "p99": 2886.955810546875,
+            "p999": 2901.4375,
+            "max": 2915.0771484375
+          },
+          "winners": {
+            "count": 1061,
+            "p50": 1322.4443359375,
+            "p99": 2739.345703125,
+            "p999": 2758.843994140625,
+            "max": 2766.794921875
+          },
+          "losers": {
+            "count": 14505,
+            "p50": 2.314208984375,
+            "p99": 2888.6875,
+            "p999": 2902.26416015625,
+            "max": 2915.0771484375
+          },
+          "queue": {
+            "count": 16870,
+            "p50": 0.00439453125,
+            "p99": 2745.1513671875,
+            "p999": 2759.29541015625,
+            "max": 2761.6884765625
+          }
+        },
+        "pay": {
+          "count": 1123,
+          "p50": 686.949951171875,
+          "p99": 3087.369873046875,
+          "p999": 3214.556396484375,
+          "max": 3718.68408203125
+        },
+        "requests": {
+          "count": 17999,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 1.62451171875,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.5372290292177191,
+            "pairInversionRate": 0.3147256509976327
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.1526861451460886,
+            "pairInversionRate": 0.02459949029842709
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 5000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_f5e315b6dd144fa98d6b84b8df2f85be",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 142.853,
+            "soldOutAt": "2026-11-02T07:44:59.485Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 9,
+            "vmSamples": 8,
+            "processorPerformanceMean": 153.10645144444442,
+            "processorPerformanceMin": 104.119753,
+            "outsideVmMeanPercent": 8.606894381944445,
+            "outsideVmMaxPercent": 23.0627665,
+            "othersCoresMean": 0.1674503409516769,
+            "othersCoresMax": 0.34307445109716667,
+            "othersIoMBpsMax": 0.0065405189620636895,
+            "cpuSomeMax": 2.78,
+            "ioSomeMax": 1.49
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "longestOverdueMs": 142.853,
+        "soldOutAt": "2026-11-02T07:44:59.485Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 5500,
+        "winners": 1064,
+        "losers": 4436,
+        "gaveUp": 0,
+        "purchasesPerHuman": 7.484545454545454,
+        "timeToSellOutMs": 2815,
+        "timeToEndMs": 25427,
+        "purchase": {
+          "all": {
+            "count": 41165,
+            "p50": 2.313232421875,
+            "p99": 3316.734130859375,
+            "p999": 3359.078857421875,
+            "max": 3370.063232421875
+          },
+          "winners": {
+            "count": 1064,
+            "p50": 1283.673828125,
+            "p99": 2655.885498046875,
+            "p999": 2685.10888671875,
+            "max": 2687.4375
+          },
+          "losers": {
+            "count": 37508,
+            "p50": 2.33544921875,
+            "p99": 3320.467041015625,
+            "p999": 3359.99951171875,
+            "max": 3370.063232421875
+          },
+          "queue": {
+            "count": 41165,
+            "p50": 0.003662109375,
+            "p99": 3180.485107421875,
+            "p999": 3228.5947265625,
+            "max": 3241.275390625
+          }
+        },
+        "pay": {
+          "count": 1123,
+          "p50": 1359.055908203125,
+          "p99": 3754.664306640625,
+          "p999": 4312.737548828125,
+          "max": 4340.962646484375
+        },
+        "requests": {
+          "count": 42303,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 2.217041015625,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.6644736842105263,
+            "pairInversionRate": 0.39108963089146426
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.18890977443609022,
+            "pairInversionRate": 0.025302421405181123
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_d321bb76c01b4c38bb8d1106471de0f7",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 163.124,
+            "soldOutAt": "2026-11-02T07:45:53.302Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 8,
+            "vmSamples": 8,
+            "processorPerformanceMean": 151.9714985,
+            "processorPerformanceMin": 128.317614,
+            "outsideVmMeanPercent": 8.398668585937498,
+            "outsideVmMaxPercent": 23.906312812499998,
+            "othersCoresMean": 0.17904445252973675,
+            "othersCoresMax": 0.39831394422624816,
+            "othersIoMBpsMax": 0.006527490039816417,
+            "cpuSomeMax": 6.58,
+            "ioSomeMax": 1.5
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "longestOverdueMs": 163.124,
+        "soldOutAt": "2026-11-02T07:45:53.302Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 11000,
+        "winners": 1046,
+        "losers": 9954,
+        "gaveUp": 0,
+        "purchasesPerHuman": 6.986727272727273,
+        "timeToSellOutMs": 3132,
+        "timeToEndMs": 23039,
+        "purchase": {
+          "all": {
+            "count": 76854,
+            "p50": 45.455322265625,
+            "p99": 4903.10302734375,
+            "p999": 4985.55078125,
+            "max": 5007.29931640625
+          },
+          "winners": {
+            "count": 1046,
+            "p50": 1585.669921875,
+            "p99": 3024.872802734375,
+            "p999": 3043.65966796875,
+            "max": 3049.542724609375
+          },
+          "losers": {
+            "count": 70645,
+            "p50": 74.187744140625,
+            "p99": 4911.3935546875,
+            "p999": 4986.396728515625,
+            "max": 5007.29931640625
+          },
+          "queue": {
+            "count": 76854,
+            "p50": 0.009033203125,
+            "p99": 4771.729248046875,
+            "p999": 4849.6181640625,
+            "max": 4872.472900390625
+          }
+        },
+        "pay": {
+          "count": 1123,
+          "p50": 2727.146728515625,
+          "p99": 5347.251953125,
+          "p999": 6075.51171875,
+          "max": 6791.21923828125
+        },
+        "requests": {
+          "count": 77987,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 5.057373046875,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.8804971319311663,
+            "pairInversionRate": 0.4640933254945239
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.18451242829827916,
+            "pairInversionRate": 0.022454245552485985
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "for_update",
+        "burst": 2500,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_c63673e6bad2453ca83309cf1d20fe2f",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 180.21,
+            "soldOutAt": "2026-11-02T07:46:46.219Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 9,
+            "vmSamples": 9,
+            "processorPerformanceMean": 146.840422,
+            "processorPerformanceMin": 87.70266,
+            "outsideVmMeanPercent": 8.93789854861111,
+            "outsideVmMaxPercent": 20.870609875000003,
+            "othersCoresMean": 0.2257933626371347,
+            "othersCoresMax": 0.7324332669295532,
+            "othersIoMBpsMax": 0.09954422310720036,
+            "cpuSomeMax": 3.82,
+            "ioSomeMax": 1.51
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "longestOverdueMs": 180.21,
+        "soldOutAt": "2026-11-02T07:46:46.219Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 2750,
+        "winners": 1063,
+        "losers": 1687,
+        "gaveUp": 0,
+        "purchasesPerHuman": 5.651272727272727,
+        "timeToSellOutMs": 3554,
+        "timeToEndMs": 24241,
+        "purchase": {
+          "all": {
+            "count": 15541,
+            "p50": 2.24609375,
+            "p99": 3731.544677734375,
+            "p999": 3761.328369140625,
+            "max": 3771.631103515625
+          },
+          "winners": {
+            "count": 1063,
+            "p50": 1612.95166015625,
+            "p99": 3316.513916015625,
+            "p999": 3348.127685546875,
+            "max": 3357.38232421875
+          },
+          "losers": {
+            "count": 13175,
+            "p50": 2.249267578125,
+            "p99": 3736.83837890625,
+            "p999": 3761.50927734375,
+            "max": 3771.631103515625
+          },
+          "queue": {
+            "count": 15541,
+            "p50": 0.00390625,
+            "p99": 3479.060302734375,
+            "p999": 3513.358154296875,
+            "max": 3522.03662109375
+          }
+        },
+        "pay": {
+          "count": 1127,
+          "p50": 1095.4599609375,
+          "p99": 3900.882568359375,
+          "p999": 4562.560302734375,
+          "max": 4697.14013671875
+        },
+        "requests": {
+          "count": 16680,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 1.55810546875,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.5333960489181562,
+            "pairInversionRate": 0.3101753896471281
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.18438381937911572,
+            "pairInversionRate": 0.025399254216154635
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "for_update",
+        "burst": 5000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_9dff9e50b16843f89b2497acf0da0bb4",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 141.811,
+            "soldOutAt": "2026-11-02T07:47:37.569Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 8,
+            "vmSamples": 8,
+            "processorPerformanceMean": 149.399826625,
+            "processorPerformanceMin": 83.672365,
+            "outsideVmMeanPercent": 8.451989554687499,
+            "outsideVmMaxPercent": 21.748128187500004,
+            "othersCoresMean": 0.16712768337795547,
+            "othersCoresMax": 0.3575904191610119,
+            "othersIoMBpsMax": 0.0065405189620636895,
+            "cpuSomeMax": 1.74,
+            "ioSomeMax": 1.23
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "longestOverdueMs": 141.811,
+        "soldOutAt": "2026-11-02T07:47:37.569Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 5500,
+        "winners": 1058,
+        "losers": 4442,
+        "gaveUp": 0,
+        "purchasesPerHuman": 5.294,
+        "timeToSellOutMs": 3417,
+        "timeToEndMs": 18187,
+        "purchase": {
+          "all": {
+            "count": 29117,
+            "p50": 2.855712890625,
+            "p99": 4741.193359375,
+            "p999": 4795.823486328125,
+            "max": 4810.6220703125
+          },
+          "winners": {
+            "count": 1058,
+            "p50": 1614.546630859375,
+            "p99": 3254.6005859375,
+            "p999": 3278.65478515625,
+            "max": 3284.6953125
+          },
+          "losers": {
+            "count": 25477,
+            "p50": 3.054931640625,
+            "p99": 4750.057373046875,
+            "p999": 4796.421142578125,
+            "max": 4810.6220703125
+          },
+          "queue": {
+            "count": 29117,
+            "p50": 0.00390625,
+            "p99": 4496.654296875,
+            "p999": 4552.283935546875,
+            "max": 4566.121826171875
+          }
+        },
+        "pay": {
+          "count": 1143,
+          "p50": 2259.039306640625,
+          "p99": 4807.465087890625,
+          "p999": 5838.488525390625,
+          "max": 5854.40380859375
+        },
+        "requests": {
+          "count": 30271,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 2.085205078125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.6691871455576559,
+            "pairInversionRate": 0.39135033604111946
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.222117202268431,
+            "pairInversionRate": 0.02499555284707156
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "for_update",
+        "burst": 10000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_ec985abae60847c381072cbd20260245",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 187.149,
+            "soldOutAt": "2026-11-02T07:48:28.694Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 9,
+            "vmSamples": 9,
+            "processorPerformanceMean": 154.45268233333334,
+            "processorPerformanceMin": 80.640663,
+            "outsideVmMeanPercent": 8.477509291666667,
+            "outsideVmMaxPercent": 21.12036375,
+            "othersCoresMean": 0.15946606494853927,
+            "othersCoresMax": 0.39191314740890437,
+            "othersIoMBpsMax": 0.006540518962139679,
+            "cpuSomeMax": 2.3,
+            "ioSomeMax": 1.08
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "longestOverdueMs": 187.149,
+        "soldOutAt": "2026-11-02T07:48:28.694Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 11000,
+        "winners": 1168,
+        "losers": 9832,
+        "gaveUp": 0,
+        "purchasesPerHuman": 5.747545454545454,
+        "timeToSellOutMs": 3394,
+        "timeToEndMs": 29561,
+        "purchase": {
+          "all": {
+            "count": 63223,
+            "p50": 2248.832763671875,
+            "p99": 7384.40087890625,
+            "p999": 7555.17626953125,
+            "max": 7591.669677734375
+          },
+          "winners": {
+            "count": 1168,
+            "p50": 2002.748779296875,
+            "p99": 3277.73193359375,
+            "p999": 3301.88623046875,
+            "max": 3308.72900390625
+          },
+          "losers": {
+            "count": 56887,
+            "p50": 2302.536376953125,
+            "p99": 7409.207763671875,
+            "p999": 7563.875244140625,
+            "max": 7591.669677734375
+          },
+          "queue": {
+            "count": 63223,
+            "p50": 1977.757568359375,
+            "p99": 7127.33447265625,
+            "p999": 7259.457763671875,
+            "max": 7293.663330078125
+          }
+        },
+        "pay": {
+          "count": 1261,
+          "p50": 5075.802001953125,
+          "p99": 8017.82763671875,
+          "p999": 8457.237060546875,
+          "max": 8554.32666015625
+        },
+        "requests": {
+          "count": 64491,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 4.6953125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.8347602739726028,
+            "pairInversionRate": 0.45722930743343254
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.3724315068493151,
+            "pairInversionRate": 0.06132582175061582
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "optimistic",
+        "burst": 2500,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_0e41470506a04562bef350cbe92e4750",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 821,
+            "stuck": 0,
+            "longestOverdueMs": 302.657,
+            "soldOutAt": null,
+            "unknownOutcomes": 985,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 20,
+            "vmSamples": 21,
+            "processorPerformanceMean": 147.34620225,
+            "processorPerformanceMin": 100.612157,
+            "outsideVmMeanPercent": 7.088075418749999,
+            "outsideVmMaxPercent": 19.185987875000002,
+            "othersCoresMean": 0.1796689517907188,
+            "othersCoresMax": 0.6250059880227902,
+            "othersIoMBpsMax": 0.07358083832321652,
+            "cpuSomeMax": 2.54,
+            "ioSomeMax": 7.69
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 821,
+        "stuck": 0,
+        "longestOverdueMs": 302.657,
+        "soldOutAt": null,
+        "unknownOutcomes": 985,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 2750,
+        "winners": 2210,
+        "losers": 0,
+        "gaveUp": 540,
+        "purchasesPerHuman": 6.340727272727273,
+        "timeToSellOutMs": null,
+        "timeToEndMs": 120201,
+        "purchase": {
+          "all": {
+            "count": 17437,
+            "p50": 9999.421630859375,
+            "p99": 10000.788818359375,
+            "p999": 10002.560302734375,
+            "max": 10014.743896484375
+          },
+          "winners": {
+            "count": 460,
+            "p50": 5417.3544921875,
+            "p99": 9886.028564453125,
+            "p999": 9987.65625,
+            "max": 9987.65625
+          },
+          "losers": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "queue": {
+            "count": 17437,
+            "p50": 9360.720458984375,
+            "p99": 9999.79150390625,
+            "p999": 10000.119384765625,
+            "max": 10014.391357421875
+          }
+        },
+        "pay": {
+          "count": 2900,
+          "p50": 9999.077880859375,
+          "p99": 10000.67822265625,
+          "p999": 10002.921875,
+          "max": 10006.890869140625
+        },
+        "requests": {
+          "count": 20342,
+          "errorShare": 0.7429947891062826,
+          "busyShare": 0.0743289745354439,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 1.467041015625,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.583710407239819,
+            "pairInversionRate": 0.6270083164756125
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "optimistic",
+        "burst": 5000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_984dac073c174d5cb0099a75fa7ebdd0",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 879,
+            "stuck": 0,
+            "longestOverdueMs": 272.507,
+            "soldOutAt": null,
+            "unknownOutcomes": 1665,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 23,
+            "vmSamples": 23,
+            "processorPerformanceMean": 148.27591939130437,
+            "processorPerformanceMin": 115.153963,
+            "outsideVmMeanPercent": 6.920721836956522,
+            "outsideVmMaxPercent": 21.3123273125,
+            "othersCoresMean": 0.17479266203244895,
+            "othersCoresMax": 0.5142764471048324,
+            "othersIoMBpsMax": 0.04905389221547768,
+            "cpuSomeMax": 1.81,
+            "ioSomeMax": 7.83
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 879,
+        "stuck": 0,
+        "longestOverdueMs": 272.507,
+        "soldOutAt": null,
+        "unknownOutcomes": 1665,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 5500,
+        "winners": 2244,
+        "losers": 0,
+        "gaveUp": 3256,
+        "purchasesPerHuman": 6.7192727272727275,
+        "timeToSellOutMs": null,
+        "timeToEndMs": 120111,
+        "purchase": {
+          "all": {
+            "count": 36956,
+            "p50": 9999.507568359375,
+            "p99": 10000.912353515625,
+            "p999": 10005.29638671875,
+            "max": 10014.26953125
+          },
+          "winners": {
+            "count": 395,
+            "p50": 4064.269287109375,
+            "p99": 9797.171142578125,
+            "p999": 9988.526123046875,
+            "max": 9988.526123046875
+          },
+          "losers": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "queue": {
+            "count": 36956,
+            "p50": 9998.16552734375,
+            "p99": 10000.013916015625,
+            "p999": 10004.214599609375,
+            "max": 10013.37255859375
+          }
+        },
+        "pay": {
+          "count": 2176,
+          "p50": 9999.333251953125,
+          "p99": 10000.757080078125,
+          "p999": 10002.251220703125,
+          "max": 10003.364990234375
+        },
+        "requests": {
+          "count": 39132,
+          "errorShare": 0.875114995400184,
+          "busyShare": 0.03595522845752837,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 2.296142578125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.6581996434937611,
+            "pairInversionRate": 0.6078922876445083
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "optimistic",
+        "burst": 10000,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_f62fdafbf13e4edfad4be8c0228b2402",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 811,
+            "stuck": 0,
+            "longestOverdueMs": 293.097,
+            "soldOutAt": null,
+            "unknownOutcomes": 1809,
+            "longestSlotOutMs": null,
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 23,
+            "vmSamples": 23,
+            "processorPerformanceMean": 149.9206100434783,
+            "processorPerformanceMin": 131.336168,
+            "outsideVmMeanPercent": 7.0199179836956525,
+            "outsideVmMaxPercent": 17.275674374999998,
+            "othersCoresMean": 0.18257515150553197,
+            "othersCoresMax": 0.4637902195600161,
+            "othersIoMBpsMax": 0.006540518962139679,
+            "cpuSomeMax": 1.79,
+            "ioSomeMax": 7.66
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 0,
+        "oversellAtEnd": 0,
+        "unsold": 811,
+        "stuck": 0,
+        "longestOverdueMs": 293.097,
+        "soldOutAt": null,
+        "unknownOutcomes": 1809,
+        "longestSlotOutMs": null,
+        "violations": 0,
+        "firstViolations": []
+      },
+      "metrics": {
+        "humans": 11000,
+        "winners": 2491,
+        "losers": 0,
+        "gaveUp": 8509,
+        "purchasesPerHuman": 6.867818181818182,
+        "timeToSellOutMs": null,
+        "timeToEndMs": 120073,
+        "purchase": {
+          "all": {
+            "count": 75546,
+            "p50": 9999.506103515625,
+            "p99": 10001.1962890625,
+            "p999": 10009.37158203125,
+            "max": 10028.533203125
+          },
+          "winners": {
+            "count": 453,
+            "p50": 4251.571533203125,
+            "p99": 9898.364501953125,
+            "p999": 9969.598388671875,
+            "max": 9969.598388671875
+          },
+          "losers": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "queue": {
+            "count": 75546,
+            "p50": 9998.731689453125,
+            "p99": 10000.181396484375,
+            "p999": 10007.716064453125,
+            "max": 10028.39306640625
+          }
+        },
+        "pay": {
+          "count": 2311,
+          "p50": 9999.22998046875,
+          "p99": 10000.74951171875,
+          "p999": 10004.383544921875,
+          "max": 10008.905029296875
+        },
+        "requests": {
+          "count": 77857,
+          "errorShare": 0.9004456888911723,
+          "busyShare": 0.019869761228919685,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 2.917724609375,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.7450822962665596,
+            "pairInversionRate": 0.646586240315968
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "naive",
+        "burst": 2500,
+        "stock": 1000
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_7e640c9cb89441fa8f568412687b2c39",
+          "problems": [],
+          "asExpected": true,
+          "verdict": {
+            "maxOversell": 1574,
+            "oversellAtEnd": 1568,
+            "unsold": 933,
+            "stuck": -2501,
+            "longestOverdueMs": 196.253,
+            "soldOutAt": "2026-11-02T07:56:52.016Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "violations": 4210,
+            "firstViolations": [
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320913: available 999, taken 2, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320922: available 999, taken 3, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320949: available 998, taken 5, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320950: available 998, taken 6, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 320928: available 999, taken 7, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320921: available 999, taken 8, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 320918: available 999, taken 10, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved 1 out of step with the holds in transaction 320960: available 997, taken 11, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -3 out of step with the holds in transaction 320929: available 999, taken 12, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320939: available 998, taken 14, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320954: available 998, taken 15, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 320931: available 999, taken 16, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved 1 out of step with the holds in transaction 320957: available 997, taken 17, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320955: available 997, taken 18, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -2 out of step with the holds in transaction 320945: available 998, taken 19, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320937: available 998, taken 20, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -3 out of step with the holds in transaction 320923: available 999, taken 22, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320920: available 999, taken 23, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320963: available 998, taken 25, stock 1000"
+              },
+              {
+                "invariant": "I2",
+                "message": "the counter moved -1 out of step with the holds in transaction 320942: available 998, taken 26, stock 1000"
+              }
+            ]
+          },
+          "quiet": {
+            "windowsSamples": 9,
+            "vmSamples": 9,
+            "processorPerformanceMean": 139.44139444444443,
+            "processorPerformanceMin": 93.733122,
+            "outsideVmMeanPercent": 9.050317256944446,
+            "outsideVmMaxPercent": 18.521225500000003,
+            "othersCoresMean": 0.13269684791598646,
+            "othersCoresMax": 0.302198403193051,
+            "othersIoMBpsMax": 0.0057229540918057285,
+            "cpuSomeMax": 2.14,
+            "ioSomeMax": 3.1
+          }
+        }
+      ],
+      "used": true,
+      "asExpected": true,
+      "verdict": {
+        "maxOversell": 1574,
+        "oversellAtEnd": 1568,
+        "unsold": 933,
+        "stuck": -2501,
+        "longestOverdueMs": 196.253,
+        "soldOutAt": "2026-11-02T07:56:52.016Z",
+        "unknownOutcomes": 0,
+        "longestSlotOutMs": null,
+        "violations": 4210,
+        "firstViolations": [
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320913: available 999, taken 2, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320922: available 999, taken 3, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320949: available 998, taken 5, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320950: available 998, taken 6, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 320928: available 999, taken 7, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320921: available 999, taken 8, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 320918: available 999, taken 10, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved 1 out of step with the holds in transaction 320960: available 997, taken 11, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -3 out of step with the holds in transaction 320929: available 999, taken 12, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320939: available 998, taken 14, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320954: available 998, taken 15, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 320931: available 999, taken 16, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved 1 out of step with the holds in transaction 320957: available 997, taken 17, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320955: available 997, taken 18, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -2 out of step with the holds in transaction 320945: available 998, taken 19, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320937: available 998, taken 20, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -3 out of step with the holds in transaction 320923: available 999, taken 22, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320920: available 999, taken 23, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320963: available 998, taken 25, stock 1000"
+          },
+          {
+            "invariant": "I2",
+            "message": "the counter moved -1 out of step with the holds in transaction 320942: available 998, taken 26, stock 1000"
+          }
+        ]
+      },
+      "metrics": {
+        "humans": 2750,
+        "winners": 2750,
+        "losers": 0,
+        "gaveUp": 0,
+        "purchasesPerHuman": 1.5014545454545454,
+        "timeToSellOutMs": 3722,
+        "timeToEndMs": 120085,
+        "purchase": {
+          "all": {
+            "count": 4129,
+            "p50": 1894.42578125,
+            "p99": 8244.82763671875,
+            "p999": 8455.49853515625,
+            "max": 8589.71044921875
+          },
+          "winners": {
+            "count": 2750,
+            "p50": 4026.638427734375,
+            "p99": 8280.711669921875,
+            "p999": 8520.09326171875,
+            "max": 8524.73876953125
+          },
+          "losers": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "queue": {
+            "count": 4129,
+            "p50": 282.78125,
+            "p99": 6422.4453125,
+            "p999": 6529.78466796875,
+            "max": 6538.63134765625
+          }
+        },
+        "pay": {
+          "count": 2886,
+          "p50": 3059.485107421875,
+          "p99": 8157.133056640625,
+          "p999": 8748.136962890625,
+          "max": 9051.709228515625
+        },
+        "requests": {
+          "count": 7037,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 1.55029296875,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        }
+      }
+    }
+  ]
+}
