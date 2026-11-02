@@ -9,18 +9,7 @@ import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../ru
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startRedis } from '../system.ts'
 import { refuseNoise, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
-import {
-  type AnchorNumbers,
-  anchorDrift,
-  anchorNumbers,
-  type Attempt,
-  heldAnchor,
-  type PastSession,
-  pastSession,
-  referenceAnchor,
-  rotated,
-  tryAgain,
-} from './rules.ts'
+import { anchorDrift, anchorNumbers, type Attempt, heldAnchor, type PastSession, pastSession, referenceAnchor, rotated, tryAgain } from './rules.ts'
 import { type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
@@ -28,10 +17,12 @@ const [name = '', flag] = process.argv.slice(2)
 const chosen = series.get(name)
 const rehearsal = flag === '--rehearsal'
 if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
+const anchorSeries = chosen.anchorFrom ?? name
+const held = chosen.anchorFrom === undefined ? undefined : heldAnchor(chosen.anchorFrom, readSummaries(chosen.anchorFrom, 'session-').map(pastSession))
 
 const retries = rehearsal ? 0 : 3
 
-async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[], held: AnchorNumbers | undefined): Promise<boolean> {
+async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[]): Promise<boolean> {
   const { cpusets } = lab.split
   const watch = watchQuiet()
   const tried: (Attempt & { plan: Plan })[] = []
@@ -81,7 +72,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const anchor = await attempt(planned.anchor)
     const numbers = anchorNumbers(anchor.measured)
     const first = held ?? referenceAnchor(past, numbers)
-    const drift = anchorDrift(first, numbers, planned.anchorFrom ?? name)
+    const drift = anchorDrift(first, numbers, anchorSeries)
     const anchorStands = drift.length === 0 && anchor.used && anchor.asExpected
     const cells: (typeof anchor)[] = []
     if (anchorStands || rehearsal) {
@@ -98,7 +89,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
-      anchor: { numbers, first, firstOf: planned.anchorFrom ?? name, drift },
+      anchor: { numbers, first, firstOf: anchorSeries, drift },
       runAgain: !anchorStands || runs.some((run) => !run.used || !run.asExpected),
       runs,
     }
@@ -118,10 +109,9 @@ refuseNoise("the laptop isn't set up for a session", await setupNoise(), rehears
 
 await withLab(seriesSplit, async (lab) => {
   const past = readSummaries(name, 'session-').map(pastSession)
-  const held = chosen.anchorFrom === undefined ? undefined : heldAnchor(chosen.anchorFrom, readSummaries(chosen.anchorFrom, 'session-').map(pastSession))
   const number = rehearsal ? null : Math.max(0, ...past.map(({ session }) => session)) + 1
   progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}`)
-  const runAgain = await session(lab, chosen, number, past, held)
+  const runAgain = await session(lab, chosen, number, past)
   progress(runAgain ? 'this session has to be run again' : 'written')
   process.exitCode = runAgain ? 1 : 0
 })

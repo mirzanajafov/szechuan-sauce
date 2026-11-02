@@ -152,6 +152,7 @@ async function generate(
 }
 
 async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
+  const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
   const url = databaseUrl(lab.admin, database)
@@ -162,16 +163,16 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     return rows.map((row) => row.data)
   }
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets: lab.split.cpusets, setup, generator, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, ...measured })
   }
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
-    await allSucceeded([startApis(host, apiInstances, database, lab.split.cpusets.system), startWorkers(host, workers, database, lab.split.cpusets.system)])
+    await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
     await createChangeSlot(url, database)
     const loadStartedAt = Date.now()
-    const { records, failures } = await generate(host, lab.split.clientVcpus, generator, drop.id)
+    const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records })
     try {
