@@ -5,10 +5,10 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { slotKeys } from '../src/slots/drop-slots.ts'
+import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertReservation } from './support/fixtures.ts'
-import { startWorker } from './support/apps.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication

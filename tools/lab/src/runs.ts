@@ -235,6 +235,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       return done
     } catch (error) {
       const unread = (reason: unknown) => `could not be read: ${String(reason)}`
+      const samplerStopped = await sampler?.stop().then(() => true, unread)
       const stopped = await stoppedContainers(host).catch(unread)
       keep({
         dropId: drop.id,
@@ -243,7 +244,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         records,
         changes: await changes().catch(unread),
         stopped,
-        ...(sampler && { slots: { samples: recorded(sampler.samples) } }),
+        ...(sampler && { slots: { samples: recorded(sampler.samples), stopped: samplerStopped } }),
         failure: String(error),
       })
       throw error

@@ -39,7 +39,7 @@ export async function slotsAtTheEnd(redis: Redis, dropId: number, sampling: Slot
   return { freeSlots: await freeSlots(redis, dropId), sampling, faults: false }
 }
 
-export interface SlotSampler {
+interface SlotSampler {
   stop(): Promise<SlotSampling>
 }
 

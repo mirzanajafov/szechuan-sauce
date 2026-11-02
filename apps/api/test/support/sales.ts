@@ -4,7 +4,7 @@ import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } f
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
-import { onTestFinished, vi } from 'vitest'
+import { onTestFinished } from 'vitest'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
@@ -13,6 +13,7 @@ import { aDrop, sessionKeys } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 import { insertBuyers } from './fixtures.ts'
 import { loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo } from './slots.ts'
+import { until } from './until.ts'
 
 export interface Sale {
   dropId: number
@@ -20,7 +21,7 @@ export interface Sale {
   check(): Promise<Verdict>
 }
 
-export interface SaleOptions {
+interface SaleOptions {
   holdSeconds?: number
   sampled?: boolean
 }
@@ -35,17 +36,18 @@ export async function runSale(
 ): Promise<Sale> {
   const [first] = instances
   if (!first) throw new Error('a sale needs an API instance')
+  if (sampled && approach !== 'redis') throw new Error(`only a redis sale can be sampled, not ${approach}`)
   const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, ...settings }))
   const redis = first.get(Redis)
   if (approach === 'redis') {
     if (sampled) {
       const drop = await slotDrop(db.pool, dropId)
-      await vi.waitUntil(() => first.get(DropSlots).isLoaded(drop), { timeout: 10_000 })
+      await until(`the worker to load sampled drop ${String(dropId)}`, () => first.get(DropSlots).isLoaded(drop))
     } else {
       await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
     }
   }
-  const sampler = approach === 'redis' && sampled ? sampleSlots(redis, dropId) : undefined
+  const sampler = sampled ? sampleSlots(redis, dropId) : undefined
   const changeSlot = `sale_${randomUUID().replaceAll('-', '')}`
   await createChangeSlot(db.url, changeSlot)
   onTestFinished(() => dropChangeSlot(db.url, changeSlot))
@@ -86,13 +88,10 @@ export async function runSale(
 }
 
 export async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promise<void> {
-  await vi.waitUntil(
-    async () => {
-      const { rows } = await pool.query<{ expired: number }>("SELECT count(*)::int AS expired FROM reservations WHERE drop_id = $1 AND status = 'expired'", [
-        dropId,
-      ])
-      return rows[0]?.expired === count
-    },
-    { timeout: 10_000 },
-  )
+  await until(`${String(count)} expired holds in drop ${String(dropId)}`, async () => {
+    const { rows } = await pool.query<{ expired: number }>("SELECT count(*)::int AS expired FROM reservations WHERE drop_id = $1 AND status = 'expired'", [
+      dropId,
+    ])
+    return rows[0]?.expired === count
+  })
 }

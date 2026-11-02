@@ -8,7 +8,7 @@ import { WorkerModule } from '../../src/worker.module.ts'
 import { apiConfig, workerConfig } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 
-export interface Instances {
+interface Instances {
   count?: number
   swap?: [Type, Type]
 }

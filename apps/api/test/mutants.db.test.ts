@@ -3,7 +3,7 @@ import { Logger, type Type } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
@@ -14,14 +14,15 @@ import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
+import { startInstances, startWorker } from './support/apps.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
 import { purchase } from './support/requests.ts'
-import { startInstances, startWorker } from './support/apps.ts'
 import { runSale, untilExpired } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
+import { until } from './support/until.ts'
 
 let db: TestDatabase
 
@@ -125,7 +126,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     if (!first) throw new Error('no instance started')
     const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
     await untilExpired(db.pool, sale.dropId, 20)
-    await vi.waitUntil(async () => (await freeSlots(first.get(Redis), sale.dropId)).length === 20, { timeout: 10_000 })
+    await until('the reconciler to put all 20 slots back', async () => (await freeSlots(first.get(Redis), sale.dropId)).length === 20)
 
     const verdict = await sale.check()
     const late = verdict.violations.filter(
