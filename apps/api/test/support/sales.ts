@@ -9,6 +9,7 @@ import { Redis } from 'ioredis'
 import type pg from 'pg'
 import { onTestFinished } from 'vitest'
 import { AppModule } from '../../src/app.module.ts'
+import { createApp } from '../../src/bootstrap.ts'
 import type { WorkerConfig } from '../../src/config.ts'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
@@ -30,16 +31,19 @@ export interface Instances {
   swap?: [Type, Type]
 }
 
-async function compiled(root: DynamicModule, swap?: [Type, Type]): Promise<NestFastifyApplication> {
-  const builder = Test.createTestingModule({ imports: [root] })
-  const module = await (swap ? builder.overrideProvider(swap[0]).useClass(swap[1]) : builder).compile()
+async function built(root: DynamicModule, swap?: [Type, Type]): Promise<NestFastifyApplication> {
+  if (!swap) return createApp(root)
+  const module = await Test.createTestingModule({ imports: [root] })
+    .overrideProvider(swap[0])
+    .useClass(swap[1])
+    .compile()
   return module.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { abortOnError: false })
 }
 
 export async function startInstances(db: TestDatabase, poolSize: number, { count = 2, swap }: Instances = {}): Promise<NestFastifyApplication[]> {
   return Promise.all(
     Array.from({ length: count }, async () => {
-      const app = await compiled(AppModule.register(apiConfig(db.url, poolSize)), swap)
+      const app = await built(AppModule.register(apiConfig(db.url, poolSize)), swap)
       await app.listen(0, '127.0.0.1')
       return app
     }),
@@ -47,7 +51,7 @@ export async function startInstances(db: TestDatabase, poolSize: number, { count
 }
 
 export async function startWorker(db: TestDatabase, settings: Partial<WorkerConfig> = {}, swap?: [Type, Type]): Promise<NestFastifyApplication> {
-  const worker = await compiled(WorkerModule.register({ ...workerConfig(db.url), ...settings }), swap)
+  const worker = await built(WorkerModule.register({ ...workerConfig(db.url), ...settings }), swap)
   await worker.init()
   return worker
 }
