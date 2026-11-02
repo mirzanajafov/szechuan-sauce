@@ -27,17 +27,20 @@ export function isForeignKeyViolation(error: unknown, constraint: string): boole
 export class Database implements OnApplicationShutdown {
   readonly pool: pg.Pool
   private readonly logger = new Logger(Database.name)
+  private readonly clientConfig: pg.ClientConfig
 
   constructor(config: DatabaseConfig) {
-    this.pool = new pg.Pool({
-      connectionString: config.url,
-      max: config.poolSize,
-      connectionTimeoutMillis: connectionWaitMs,
-      statement_timeout: config.statementTimeoutMs,
-    })
+    this.clientConfig = { connectionString: config.url, connectionTimeoutMillis: connectionWaitMs, statement_timeout: config.statementTimeoutMs }
+    this.pool = new pg.Pool({ ...this.clientConfig, max: config.poolSize })
     this.pool.on('error', (error) => {
       this.logger.error(`idle database connection failed: ${error.message}`)
     })
+  }
+
+  async connectAlone(applicationName: string): Promise<pg.Client> {
+    const client = new pg.Client({ ...this.clientConfig, application_name: applicationName })
+    await client.connect()
+    return client
   }
 
   async transaction<T>(work: (client: pg.PoolClient) => Promise<T>, keep: (result: T) => boolean = () => true): Promise<T> {

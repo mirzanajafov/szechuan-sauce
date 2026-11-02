@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import type pg from 'pg'
 import { Database } from '../database/database.ts'
 import type { Approach, DropStatus, LifecycleFacts } from './drop-status.ts'
 
@@ -19,6 +20,18 @@ export interface Drop extends DropConfig {
   status: DropStatus
   endedAt: Date | null
   settledAt: Date | null
+  createdAt: Date
+}
+
+export interface KeptDrop {
+  id: number
+  status: DropStatus
+  createdAt: Date
+  endsAt: Date
+  endedAt: Date | null
+  stock: number
+  hasLiveHolds: boolean
+  now: Date
 }
 
 export interface LifecycleDrop extends LifecycleFacts {
@@ -39,6 +52,18 @@ interface DropRow {
   status: DropStatus
   ended_at: Date | null
   settled_at: Date | null
+  created_at: Date
+}
+
+interface KeptRow {
+  id: string
+  status: DropStatus
+  created_at: Date
+  ends_at: Date
+  ended_at: Date | null
+  stock: number
+  has_live_holds: boolean
+  now: Date
 }
 
 interface LifecycleRow {
@@ -80,7 +105,7 @@ export class DropsRepository {
 
   async find(id: number): Promise<Drop | undefined> {
     const { rows } = await this.db.pool.query<DropRow>(
-      `SELECT id, name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate, status, ended_at, settled_at
+      `SELECT id, name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate, status, ended_at, settled_at, created_at
        FROM drops WHERE id = $1`,
       [id],
     )
@@ -101,7 +126,7 @@ export class DropsRepository {
          END AS has_available,
          EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
        FROM drops d CROSS JOIN (SELECT clock_timestamp() AS now) c
-       WHERE d.status <> 'settled' AND NOT (d.approach = 'redis' AND d.status = 'ended')
+       WHERE d.status <> 'settled'
          AND CASE WHEN d.approach = 'redis' THEN EXISTS (SELECT 1 FROM drop_slots WHERE drop_id = d.id) ELSE EXISTS (SELECT 1 FROM drop_stock WHERE drop_id = d.id) END`,
     )
     return rows.map((row) => ({
@@ -119,8 +144,28 @@ export class DropsRepository {
     }))
   }
 
-  async advance(id: number, from: DropStatus, to: DropStatus): Promise<void> {
-    await this.db.pool.query(
+  async redisDropsToKeep(): Promise<KeptDrop[]> {
+    const { rows } = await this.db.pool.query<KeptRow>(
+      `SELECT d.id, d.status, d.created_at, d.ends_at, d.ended_at, d.stock, clock_timestamp() AS now,
+         EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
+       FROM drops d
+       WHERE d.approach = 'redis' AND d.status <> 'settled' AND EXISTS (SELECT 1 FROM drop_slots s WHERE s.drop_id = d.id)
+       ORDER BY d.id`,
+    )
+    return rows.map((row) => ({
+      id: Number(row.id),
+      status: row.status,
+      createdAt: row.created_at,
+      endsAt: row.ends_at,
+      endedAt: row.ended_at,
+      stock: row.stock,
+      hasLiveHolds: row.has_live_holds,
+      now: row.now,
+    }))
+  }
+
+  async advance(id: number, from: DropStatus, to: DropStatus, connection: pg.Pool | pg.ClientBase = this.db.pool): Promise<void> {
+    await connection.query(
       `UPDATE drops SET status = $3::drop_status,
          ended_at = CASE WHEN $3::drop_status = 'ended' THEN clock_timestamp() ELSE ended_at END,
          settled_at = CASE WHEN $3::drop_status = 'settled' THEN clock_timestamp() ELSE settled_at END
@@ -146,5 +191,6 @@ function toDrop(row: DropRow): Drop {
     status: row.status,
     endedAt: row.ended_at,
     settledAt: row.settled_at,
+    createdAt: row.created_at,
   }
 }

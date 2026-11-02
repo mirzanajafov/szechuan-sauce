@@ -1,13 +1,22 @@
 import { Redis } from 'ioredis'
-import { slotKeys } from '../../src/slots/drop-slots.ts'
+import type pg from 'pg'
+import { readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
 import { testRedisUrl } from './builders.ts'
 
-export async function loadSlots(redis: Redis, dropId: number, slots: readonly number[]): Promise<void> {
+export async function slotDrop(pool: pg.Pool, dropId: number): Promise<SlotDrop> {
+  const { rows } = await pool.query<{ created_at: Date }>('SELECT created_at FROM drops WHERE id = $1', [dropId])
+  const [drop] = rows
+  if (!drop) throw new Error(`drop ${String(dropId)} does not exist`)
+  return { id: dropId, createdAt: drop.created_at }
+}
+
+export async function loadSlots(pool: pg.Pool, redis: Redis, dropId: number, slots: readonly number[]): Promise<void> {
   const keys = slotKeys(dropId)
+  const stamp = readyStamp(await slotDrop(pool, dropId))
   await redis
     .multi()
     .sadd(keys.free, ...slots)
-    .set(keys.ready, '1')
+    .set(keys.ready, stamp)
     .exec()
 }
 

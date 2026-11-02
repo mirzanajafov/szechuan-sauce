@@ -12,11 +12,12 @@ import { DropConfigs } from '../src/drops/drop-configs.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { RedisGate } from '../src/purchases/redis.gate.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
+import { slotConflicts } from '../src/slots/slots.repository.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertReservation } from './support/fixtures.ts'
 import { cancel, purchase } from './support/requests.ts'
-import { freeSlots, loadSlots, pendingSlots, slotsUpTo } from './support/slots.ts'
+import { freeSlots, loadSlots, pendingSlots, slotDrop, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
 let app: NestFastifyApplication
@@ -42,7 +43,7 @@ async function startApi(database: TestDatabase, poolSize: number): Promise<NestF
 
 async function aRedisDrop(stock: number, loaded: readonly number[] = slotsUpTo(stock), on = app): Promise<number> {
   const dropId = await on.get(DropsRepository).create(aDrop({ approach: 'redis', stock }))
-  if (loaded.length > 0) await loadSlots(redis, dropId, loaded)
+  if (loaded.length > 0) await loadSlots(on.get(Database).pool, redis, dropId, loaded)
   return dropId
 }
 
@@ -150,6 +151,28 @@ describe('buying under redis', () => {
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
 
+  it('wakes the reconciler with a notification when Redis handed out a slot someone holds', async () => {
+    const dropId = await aRedisDrop(2, [1])
+    await insertReservation(db.pool, { dropId, slot: 1 })
+    const conflicts = await listeningForConflicts()
+
+    await purchase(app, dropId, await aBuyer(db.pool))
+
+    await untilNotified(conflicts, dropId)
+  })
+
+  it('wakes the reconciler too when an account that already holds a slot popped another, which someone else may hold', async () => {
+    const dropId = await aRedisDrop(2, [2])
+    const buyer = await aBuyer(db.pool)
+    await insertReservation(db.pool, { dropId, slot: 1, accountId: buyer.accountId })
+    const conflicts = await listeningForConflicts()
+
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
+
+    await untilNotified(conflicts, dropId)
+    expect(await freeSlots(redis, dropId)).toEqual([2])
+  })
+
   it('gives up with 503 after three more claims that all meet held slots', async () => {
     const dropId = await aRedisDrop(5, [1, 2, 3, 4])
     for (const slot of [1, 2, 3, 4]) await insertReservation(db.pool, { dropId, slot })
@@ -172,24 +195,36 @@ describe('buying under redis', () => {
     expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBeNull()
   })
 
-  it('settles the pending claim of an earlier request that died, when the retry holds its slot', async () => {
-    const dropId = await aRedisDrop(1)
+  it('sells the retry of a request that died another slot, and leaves the dead claim pending for the reconciler', async () => {
+    const dropId = await aRedisDrop(2)
     const buyer = await aBuyer(db.pool)
-    await app.get(DropSlots).claim(dropId, buyer.accountId)
+    await app.get(DropSlots).claim(await slotDrop(db.pool, dropId), buyer.accountId)
+    const [dead] = await pendingSlots(redis, dropId)
 
     expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
-    expect(await slotsHeldIn(db, dropId)).toEqual([1])
-    expect(await pendingSlots(redis, dropId)).toEqual([])
+    expect(await slotsHeldIn(db, dropId)).toEqual(slotsUpTo(2).filter((slot) => slot !== dead))
+    expect(await pendingSlots(redis, dropId)).toEqual([dead])
+    expect(await freeSlots(redis, dropId)).toEqual([])
   })
 
   it('settles the pending claim of an earlier request that committed and died, when its retry finds the hold', async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)
-    await app.get(DropSlots).claim(dropId, buyer.accountId)
+    await app.get(DropSlots).claim(await slotDrop(db.pool, dropId), buyer.accountId)
     await insertReservation(db.pool, { dropId, slot: 1, accountId: buyer.accountId })
 
     expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
     expect(await pendingSlots(redis, dropId)).toEqual([])
+  })
+
+  it('claims afresh when the slot its claim names is back in the free set, so it never holds a slot Redis still offers', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await redis.hset(slotKeys(dropId).claims, buyer.accountId, '1')
+
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await slotsHeldIn(db, dropId)).toEqual([1])
+    expect(await freeSlots(redis, dropId)).toEqual([])
   })
 
   it('fails fast and takes nothing when Redis is unreachable', async () => {
@@ -258,8 +293,8 @@ describe('buying under redis', () => {
 describe.each([
   ['as migrated', false],
   ['with the account index created after the slot index', true],
-])('two requests from one account racing to insert the same claimed slot, %s', (_, accountIndexLast) => {
-  it('are answered as one hold and its replay, never as a slot conflict', async () => {
+])('two requests from one account buying at once, %s', (_, accountIndexLast) => {
+  it('are answered as one hold and its replay, with every other slot back in the set', async () => {
     const database = accountIndexLast ? await createTestDatabase() : db
     if (accountIndexLast) {
       onTestFinished(() => database.drop())
@@ -280,9 +315,30 @@ describe.each([
     const [held] = await slotsHeldIn(database, dropId)
     expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(3).filter((slot) => slot !== held))
     expect(await pendingSlots(redis, dropId)).toEqual([])
-    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBe(String(held))
+    expect(await redis.hexists(slotKeys(dropId).claims, buyer.accountId)).toBe(1)
   })
 })
+
+async function listeningForConflicts(): Promise<string[]> {
+  const listener = await db.pool.connect()
+  onTestFinished(() => {
+    listener.release(true)
+  })
+  const payloads: string[] = []
+  listener.on('notification', (message) => {
+    if (message.channel === slotConflicts && message.payload) payloads.push(message.payload)
+  })
+  await listener.query(`LISTEN ${slotConflicts}`)
+  return payloads
+}
+
+async function untilNotified(payloads: readonly string[], dropId: number): Promise<void> {
+  for (let tries = 0; tries < 100; tries += 1) {
+    if (payloads.includes(String(dropId))) return
+    await delay(20)
+  }
+  throw new Error(`no conflict was notified for drop ${String(dropId)}`)
+}
 
 async function untilInsertsWait(database: TestDatabase, count: number): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {

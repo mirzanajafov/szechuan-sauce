@@ -5,6 +5,7 @@ import { Database, isForeignKeyViolation, isUniqueViolation } from '../database/
 import { messageOf } from '../periodic.ts'
 import { insertHeld, isSecondForAccount, type Reservation, type ReservationWithSlot, selectForAccount } from '../reservations/reservations.repository.ts'
 import { type Claim, DropSlots } from '../slots/drop-slots.ts'
+import { notifyConflict } from '../slots/slots.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const reclaims = 3
@@ -40,14 +41,14 @@ export class RedisGate implements PurchaseGate {
   ) {}
 
   async purchase(purchase: Purchase): Promise<GateOutcome> {
-    const claim = await this.slots.claim(purchase.drop.id, purchase.accountId)
+    const claim = await this.slots.claim(purchase.drop, purchase.accountId)
     if (claim.kind === 'not_loaded') return { kind: 'gave_up' }
     if (claim.kind === 'sold_out') return claim
     let client: pg.PoolClient
     try {
       client = await this.db.pool.connect()
     } catch (error) {
-      await this.returnUnused(purchase, claim)
+      if (claim.kind === 'claimed') await this.returnUnused(purchase, claim.slot)
       throw error
     }
     const bookkeeping: Promise<void>[] = []
@@ -67,63 +68,77 @@ export class RedisGate implements PurchaseGate {
     const { drop, accountId } = purchase
     let claim = first
     for (let reclaim = 0; ; reclaim += 1) {
-      if (claim.kind === 'existing') {
-        const existing = await selectForAccount(client, drop.id, accountId)
-        if (existing) {
-          if (carries(existing, claim.slot)) bookkeeping.push(this.settle(purchase, claim))
-          return { kind: 'existing', reservation: existing }
-        }
-      }
-      if (Date.now() + apiStatementTimeoutMs > purchase.deadline) {
-        bookkeeping.push(this.returnUnused(purchase, claim))
-        return { kind: 'gave_up' }
-      }
-      const reservation = await this.insert(client, purchase, claim).catch((error: unknown) => {
-        if (isNothingWritten(error)) bookkeeping.push(this.returnUnused(purchase, claim))
-        throw error
-      })
-      if (reservation) {
-        bookkeeping.push(this.settle(purchase, claim))
-        return { kind: 'created', reservation }
-      }
-      const holder = await selectForAccount(client, drop.id, accountId)
-      if (holder) {
-        bookkeeping.push(carries(holder, claim.slot) ? this.settle(purchase, claim) : this.returnPopped(purchase, claim))
-        return { kind: 'existing', reservation: holder }
-      }
-      bookkeeping.push(this.settle(purchase, claim))
+      const outcome =
+        claim.kind === 'existing'
+          ? await this.answerExisting(client, purchase, claim.slot, bookkeeping)
+          : await this.insertPopped(client, purchase, claim.slot, bookkeeping)
+      if (outcome) return outcome
       await this.slots.forgetClaim(drop.id, accountId, claim.slot)
       if (reclaim === reclaims) return { kind: 'gave_up' }
-      const next = await this.slots.claim(drop.id, accountId)
+      const next = await this.slots.claim(drop, accountId)
       if (next.kind === 'not_loaded') return { kind: 'gave_up' }
       if (next.kind === 'sold_out') return next
       claim = next
     }
   }
 
-  private async insert(client: pg.PoolClient, purchase: Purchase, claim: SlotClaim): Promise<Reservation | undefined> {
+  private async answerExisting(client: pg.PoolClient, purchase: Purchase, slot: number, bookkeeping: Promise<void>[]): Promise<GateOutcome | undefined> {
+    const existing = await selectForAccount(client, purchase.drop.id, purchase.accountId)
+    if (!existing) return undefined
+    if (carries(existing, slot)) bookkeeping.push(this.settle(purchase, slot))
+    return { kind: 'existing', reservation: existing }
+  }
+
+  private async insertPopped(client: pg.PoolClient, purchase: Purchase, slot: number, bookkeeping: Promise<void>[]): Promise<GateOutcome | undefined> {
+    if (Date.now() + apiStatementTimeoutMs > purchase.deadline) {
+      bookkeeping.push(this.returnUnused(purchase, slot))
+      return { kind: 'gave_up' }
+    }
+    const reservation = await this.insert(client, purchase, slot).catch((error: unknown) => {
+      if (isNothingWritten(error)) bookkeeping.push(this.returnUnused(purchase, slot))
+      throw error
+    })
+    if (reservation) {
+      bookkeeping.push(this.settle(purchase, slot))
+      return { kind: 'created', reservation }
+    }
+    const holder = await selectForAccount(client, purchase.drop.id, purchase.accountId)
+    if (holder) {
+      if (carries(holder, slot)) {
+        bookkeeping.push(this.settle(purchase, slot))
+      } else {
+        bookkeeping.push(this.returnPopped(purchase, slot))
+        await this.repairable(notifyConflict(client, purchase.drop.id), 'wake the reconciler')
+      }
+      return { kind: 'existing', reservation: holder }
+    }
+    bookkeeping.push(this.settle(purchase, slot))
+    await this.repairable(notifyConflict(client, purchase.drop.id), 'wake the reconciler')
+    return undefined
+  }
+
+  private async insert(client: pg.PoolClient, purchase: Purchase, slot: number): Promise<Reservation | undefined> {
     const { drop, accountId, idempotencyKey, reservationId } = purchase
     try {
-      return await insertHeld(client, { id: reservationId, dropId: drop.id, accountId, idempotencyKey, holdSeconds: drop.holdSeconds, slot: claim.slot })
+      return await insertHeld(client, { id: reservationId, dropId: drop.id, accountId, idempotencyKey, holdSeconds: drop.holdSeconds, slot })
     } catch (error) {
       if (isRefusedInsert(error)) return undefined
       throw error
     }
   }
 
-  private settle({ drop }: Purchase, claim: SlotClaim): Promise<void> {
-    return this.repairable(this.slots.settle(drop.id, claim.slot), 'settle a claim')
+  private settle({ drop }: Purchase, slot: number): Promise<void> {
+    return this.repairable(this.slots.settle(drop.id, slot), 'settle a claim')
   }
 
-  private returnPopped({ drop }: Purchase, claim: SlotClaim): Promise<void> {
-    return claim.kind === 'claimed' ? this.repairable(this.slots.returnPopped(drop.id, claim.slot), 'give a slot back') : Promise.resolve()
+  private returnPopped({ drop }: Purchase, slot: number): Promise<void> {
+    return this.repairable(this.slots.returnPopped(drop.id, slot), 'give a slot back')
   }
 
-  private async returnUnused(purchase: Purchase, claim: SlotClaim): Promise<void> {
-    if (claim.kind !== 'claimed') return
+  private async returnUnused(purchase: Purchase, slot: number): Promise<void> {
     await Promise.all([
-      this.returnPopped(purchase, claim),
-      this.repairable(this.slots.forgetClaim(purchase.drop.id, purchase.accountId, claim.slot), 'forget a claim'),
+      this.returnPopped(purchase, slot),
+      this.repairable(this.slots.forgetClaim(purchase.drop.id, purchase.accountId, slot), 'forget a claim'),
     ])
   }
 
@@ -131,7 +146,7 @@ export class RedisGate implements PurchaseGate {
     try {
       await write
     } catch (error) {
-      this.logger.warn(`could not ${what} in Redis, which stays behind Postgres until the reconciler or the buyer's retry repairs it: ${messageOf(error)}`)
+      this.logger.warn(`could not ${what}, so Redis stays behind Postgres until the reconciler or the buyer's retry repairs it: ${messageOf(error)}`)
     }
   }
 }

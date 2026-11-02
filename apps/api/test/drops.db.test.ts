@@ -51,6 +51,7 @@ describe('reading a drop', () => {
 
     const response = await app.inject({ method: 'GET', url: `/drops/${String(id)}` })
 
+    const { rows } = await db.pool.query<{ created_at: Date }>('SELECT created_at FROM drops WHERE id = $1', [id])
     expect(response.statusCode).toBe(200)
     expect(response.json()).toEqual({
       id,
@@ -66,6 +67,7 @@ describe('reading a drop', () => {
       status: 'scheduled',
       endedAt: null,
       settledAt: null,
+      createdAt: rows[0]?.created_at.toISOString(),
     })
   })
 
