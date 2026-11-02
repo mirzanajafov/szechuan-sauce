@@ -4,7 +4,8 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { runSale, startInstances, startWorker, untilExpired } from './support/sales.ts'
+import { startInstances, startWorker } from './support/apps.ts'
+import { runSale, untilExpired } from './support/sales.ts'
 
 let db: TestDatabase
 let instances: NestFastifyApplication[]

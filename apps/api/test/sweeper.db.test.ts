@@ -11,7 +11,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { availableIn, insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
-import { startWorker } from './support/sales.ts'
+import { startWorker } from './support/apps.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase

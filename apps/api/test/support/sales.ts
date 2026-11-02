@@ -1,60 +1,23 @@
 import { randomUUID } from 'node:crypto'
-import type { DynamicModule, Type } from '@nestjs/common'
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
-import { Test } from '@nestjs/testing'
+import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
-import { onTestFinished } from 'vitest'
-import { AppModule } from '../../src/app.module.ts'
-import { createApp } from '../../src/bootstrap.ts'
-import type { WorkerConfig } from '../../src/config.ts'
+import { onTestFinished, vi } from 'vitest'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
 import { DropSlots } from '../../src/slots/drop-slots.ts'
-import { WorkerModule } from '../../src/worker.module.ts'
-import { aDrop, apiConfig, sessionKeys, workerConfig } from './builders.ts'
+import { aDrop, sessionKeys } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 import { insertBuyers } from './fixtures.ts'
 import { loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo } from './slots.ts'
-import { until } from './until.ts'
 
 export interface Sale {
   dropId: number
   told: Told
   check(): Promise<Verdict>
-}
-
-export interface Instances {
-  count?: number
-  swap?: [Type, Type]
-}
-
-async function built(root: DynamicModule, swap?: [Type, Type]): Promise<NestFastifyApplication> {
-  if (!swap) return createApp(root)
-  const module = await Test.createTestingModule({ imports: [root] })
-    .overrideProvider(swap[0])
-    .useClass(swap[1])
-    .compile()
-  return module.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { abortOnError: false })
-}
-
-export async function startInstances(db: TestDatabase, poolSize: number, { count = 2, swap }: Instances = {}): Promise<NestFastifyApplication[]> {
-  return Promise.all(
-    Array.from({ length: count }, async () => {
-      const app = await built(AppModule.register(apiConfig(db.url, poolSize)), swap)
-      await app.listen(0, '127.0.0.1')
-      return app
-    }),
-  )
-}
-
-export async function startWorker(db: TestDatabase, settings: Partial<WorkerConfig> = {}, swap?: [Type, Type]): Promise<NestFastifyApplication> {
-  const worker = await built(WorkerModule.register({ ...workerConfig(db.url), ...settings }), swap)
-  await worker.init()
-  return worker
 }
 
 export interface SaleOptions {
@@ -77,7 +40,7 @@ export async function runSale(
   if (approach === 'redis') {
     if (sampled) {
       const drop = await slotDrop(db.pool, dropId)
-      await until(`the worker to load sampled drop ${String(dropId)}`, () => first.get(DropSlots).isLoaded(drop))
+      await vi.waitUntil(() => first.get(DropSlots).isLoaded(drop), { timeout: 10_000 })
     } else {
       await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
     }
@@ -123,10 +86,13 @@ export async function runSale(
 }
 
 export async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promise<void> {
-  await until(`${String(count)} expired holds in drop ${String(dropId)}`, async () => {
-    const { rows } = await pool.query<{ expired: number }>("SELECT count(*)::int AS expired FROM reservations WHERE drop_id = $1 AND status = 'expired'", [
-      dropId,
-    ])
-    return rows[0]?.expired === count
-  })
+  await vi.waitUntil(
+    async () => {
+      const { rows } = await pool.query<{ expired: number }>("SELECT count(*)::int AS expired FROM reservations WHERE drop_id = $1 AND status = 'expired'", [
+        dropId,
+      ])
+      return rows[0]?.expired === count
+    },
+    { timeout: 10_000 },
+  )
 }

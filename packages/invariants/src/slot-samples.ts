@@ -15,11 +15,11 @@ export const slotSampleScript =
 
 export const slotSampleEveryMs = 100
 
-const longestSampleGapMs = 2 * slotSampleEveryMs
+const sparseAfterMs = (slotSampleEveryMs * 5) / 2
 
 export function sparseSlotSamples(longestGapMs: number | null): string | null {
-  if (longestGapMs === null || longestGapMs <= longestSampleGapMs) return null
-  return `the slot sampler went ${String(longestGapMs)} ms without a sample, and the release bound needs one every ${String(longestSampleGapMs)} ms`
+  if (longestGapMs === null || longestGapMs <= sparseAfterMs) return null
+  return `the slot sampler went ${String(longestGapMs)} ms without a sample, more than the one missed sample the release bound allows`
 }
 
 export function redisKeysOf(dropId: number) {

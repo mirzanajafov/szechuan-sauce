@@ -8,7 +8,7 @@ import { slotKeys } from '../src/slots/drop-slots.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertReservation } from './support/fixtures.ts'
-import { startWorker } from './support/sales.ts'
+import { startWorker } from './support/apps.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication

@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { parseSlotSample, redisKeysOf, type SlotSample, type SlotSampling, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { parseSlotSample, type SlotSample, type SlotSampling, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
 import { onTestFinished } from 'vitest'
@@ -45,7 +45,7 @@ export interface SlotSampler {
 
 export function sampleSlots(redis: Redis, dropId: number): SlotSampler {
   const samples: SlotSample[] = []
-  const { free, pending } = redisKeysOf(dropId)
+  const { free, pending } = slotKeys(dropId)
   const stopped = new AbortController()
   onTestFinished(() => {
     stopped.abort()

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import { apiStatementTimeoutMs } from '../src/config.ts'
@@ -17,7 +17,6 @@ import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertReservation } from './support/fixtures.ts'
 import { cancel, purchase } from './support/requests.ts'
 import { freeSlots, loadSlots, pendingSlots, slotDrop, slotsUpTo } from './support/slots.ts'
-import { until } from './support/until.ts'
 
 let db: TestDatabase
 let app: NestFastifyApplication
@@ -158,7 +157,7 @@ describe('buying under redis', () => {
 
     await purchase(app, dropId, await aBuyer(db.pool))
 
-    await untilNotified(conflicts, dropId)
+    await vi.waitUntil(() => conflicts.includes(String(dropId)), { timeout: 2000, interval: 20 })
   })
 
   it('wakes the reconciler too when an account that already holds a slot popped another, which someone else may hold', async () => {
@@ -169,7 +168,7 @@ describe('buying under redis', () => {
 
     expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
 
-    await untilNotified(conflicts, dropId)
+    await vi.waitUntil(() => conflicts.includes(String(dropId)), { timeout: 2000, interval: 20 })
     expect(await freeSlots(redis, dropId)).toEqual([2])
   })
 
@@ -332,19 +331,14 @@ async function listeningForConflicts(): Promise<string[]> {
   return payloads
 }
 
-async function untilNotified(payloads: readonly string[], dropId: number): Promise<void> {
-  await until(`a conflict notified for drop ${String(dropId)}`, () => payloads.includes(String(dropId)), { everyMs: 20, withinMs: 2000 })
-}
-
 async function untilInsertsWait(database: TestDatabase, count: number): Promise<void> {
-  await until(
-    `${String(count)} inserts waiting on the drop's lock`,
+  await vi.waitUntil(
     async () => {
       const { rows } = await database.pool.query<{ waiting: number }>(
         "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO reservations%'",
       )
       return rows[0]?.waiting === count
     },
-    { everyMs: 10, withinMs: 2000 },
+    { timeout: 2000, interval: 10 },
   )
 }

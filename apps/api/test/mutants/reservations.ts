@@ -6,7 +6,7 @@ import { type Expired, type PaidOutcome, ReservationsRepository } from '../../sr
 import { DropSlots } from '../../src/slots/drop-slots.ts'
 
 @Injectable()
-export class GivesNoSlotBack extends Releases {
+export class ExpiresWithoutGivingBack extends Releases {
   constructor(
     private readonly repository: ReservationsRepository,
     slots: DropSlots,

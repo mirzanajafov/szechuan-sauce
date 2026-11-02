@@ -1,4 +1,3 @@
-import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
@@ -11,7 +10,7 @@ import { notifyConflict, slotChunk } from '../src/slots/slots.repository.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertReservation } from './support/fixtures.ts'
-import { startWorker } from './support/sales.ts'
+import { startWorker } from './support/apps.ts'
 import { freeSlots, pendingSlots, slotDrop } from './support/slots.ts'
 
 let db: TestDatabase
@@ -80,26 +79,24 @@ async function heldOutsideRedis(dropId: number, slot: number): Promise<void> {
 }
 
 async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise<void> {
-  const deadline = Date.now() + withinMs
-  while (Date.now() < deadline) {
-    await reconciler.tick()
-    if (await done()) return
-    await delay(20)
-  }
-  throw new Error('the reconciler never got there')
+  await vi.waitUntil(
+    async () => {
+      await reconciler.tick()
+      return done()
+    },
+    { timeout: withinMs, interval: 20 },
+  )
 }
 
 async function tickUntilItFails(): Promise<Error> {
-  const deadline = Date.now() + 2000
-  while (Date.now() < deadline) {
-    const failure = await reconciler.tick().then(
-      () => undefined,
-      (error: unknown) => error,
-    )
-    if (failure instanceof Error) return failure
-    await delay(20)
-  }
-  throw new Error('no tick failed')
+  return vi.waitUntil(
+    () =>
+      reconciler.tick().then(
+        () => false as const,
+        (error: unknown) => (error instanceof Error ? error : false),
+      ),
+    { timeout: 2000, interval: 20 },
+  )
 }
 
 describe('loading a redis drop', () => {

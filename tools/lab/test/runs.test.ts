@@ -18,7 +18,7 @@ describe('a run that cannot be used', () => {
   const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
 
   it('is one whose verdict says the slot samples were too sparse to judge by', () => {
-    const sparse = 'the slot sampler went 450 ms without a sample, and the release bound needs one every 200 ms'
+    const sparse = 'the slot sampler went 450 ms without a sample, more than the one missed sample the release bound allows'
     const verdict = { ...aVerdict(false), longestSlotOutMs: 90, longestSlotSampleGapMs: 450, sparseSampling: sparse }
 
     expect(problems({ stopped: [], verdict }, fine)).toEqual([sparse])

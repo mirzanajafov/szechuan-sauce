@@ -12,7 +12,8 @@ import { slotKeys } from '../src/slots/drop-slots.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
-import { runSale, type Sale, startInstances } from './support/sales.ts'
+import { startInstances } from './support/apps.ts'
+import { runSale, type Sale } from './support/sales.ts'
 import { freeSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase

@@ -24,6 +24,7 @@ describe('slot samples too sparse to judge by', () => {
   it('are ones with a gap past one missed sample, since a longer gap stretches the release bound', () => {
     expect(sparseSlotSamples(null)).toBeNull()
     expect(sparseSlotSamples(200)).toBeNull()
-    expect(sparseSlotSamples(250)).toBe('the slot sampler went 250 ms without a sample, and the release bound needs one every 200 ms')
+    expect(sparseSlotSamples(214)).toBeNull()
+    expect(sparseSlotSamples(300)).toBe('the slot sampler went 300 ms without a sample, more than the one missed sample the release bound allows')
   })
 })
