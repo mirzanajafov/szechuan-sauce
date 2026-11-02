@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { DynamicModule, Type } from '@nestjs/common'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
-import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
+import { checkRun, createChangeSlot, dropChangeSlot, sparseSlotSamples, type Told, type Verdict } from '@szechuan/invariants'
 import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
@@ -100,14 +100,18 @@ export async function runSale(
   return {
     dropId,
     told,
-    check: async () =>
-      checkRun({
+    check: async () => {
+      const verdict = await checkRun({
         databaseUrl: db.url,
         changeSlot,
         dropId,
         told,
         ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, (await sampler?.stop()) ?? null) }),
-      }),
+      })
+      const sparse = sparseSlotSamples(verdict.longestSlotSampleGapMs)
+      if (sparse) throw new Error(sparse)
+      return verdict
+    },
   }
 }
 

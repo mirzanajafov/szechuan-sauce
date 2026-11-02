@@ -17,11 +17,17 @@ export interface SlotSampling {
 export interface SlotReturns {
   violations: Violation[]
   longestOutMs: number
+  longestGapMs: number
 }
 
 export const anyRunBoundMs = 12_000
 
 const longestSampleGapMs = 2 * slotSampleEveryMs
+
+export function sparseSlotSamples(longestGapMs: number | null): string | undefined {
+  if (longestGapMs === null || longestGapMs <= longestSampleGapMs) return undefined
+  return `the slot sampler went ${String(longestGapMs)} ms without a sample, and the release bound needs one every ${String(longestSampleGapMs)} ms`
+}
 
 type OutKind = 'release' | 'pop' | 'unexplained'
 
@@ -45,13 +51,6 @@ export function longestGap(times: readonly number[], from: number, to: number): 
 }
 
 export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampling, changes: readonly SlotChange[], faults: boolean): SlotReturns {
-  const gap = longestGap(
-    samples.map((sample) => sample.at),
-    from,
-    to,
-  )
-  if (gap > longestSampleGapMs)
-    throw new Error(`the slot samples went ${String(gap)} ms without one, and the release bound needs one every ${String(longestSampleGapMs)} ms`)
   const tracks = new Map<number, SlotTrack>()
   for (let slot = 1; slot <= stock; slot += 1) tracks.set(slot, { changes: [], next: 0, live: false, releasedAt: null, out: undefined })
   for (const change of [...changes].sort((a, b) => a.at.getTime() - b.at.getTime())) {
@@ -96,7 +95,12 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
 
   const last = samples.reduce((latest, sample) => Math.max(latest, sample.at), -Infinity)
   for (const [slot, track] of tracks) if (track.out) close(slot, track.out, last)
-  return { violations, longestOutMs }
+  const longestGapMs = longestGap(
+    samples.map((sample) => sample.at),
+    from,
+    to,
+  )
+  return { violations, longestOutMs, longestGapMs }
 }
 
 function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number; live: boolean }> {

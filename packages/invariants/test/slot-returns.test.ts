@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SlotChange } from '../src/replay.ts'
-import { checkSlotReturns, longestGap, type SlotSample, type SlotSampling } from '../src/slot-returns.ts'
+import { checkSlotReturns, longestGap, type SlotSample, type SlotSampling, sparseSlotSamples } from '../src/slot-returns.ts'
 
 const stock = 2
 const t0 = Date.UTC(2026, 9, 28, 12)
@@ -166,17 +166,32 @@ describe('the samples the release bound is judged by', () => {
     expect(longestGap([90], 100, 140)).toBe(40)
   })
 
-  it('accepts one missed sample, a gap of two intervals', () => {
-    expect(checkSlotReturns(stock, { from: t0, to: t0 + 400, samples: [0, 100, 300, 400].map((ms) => sampleAt(t0 + ms)) }, [], false).violations).toEqual([])
+  it('reports the longest gap in the window, whether the samples started late, stalled, or stopped before it ended', () => {
+    const gapOf = (from: number, to: number, times: number[]) =>
+      checkSlotReturns(stock, { from: t0 + from, to: t0 + to, samples: times.map((ms) => sampleAt(t0 + ms)) }, [], false).longestGapMs
+
+    expect(gapOf(0, 400, [0, 100, 300, 400])).toBe(200)
+    expect(gapOf(0, 350, [250, 350])).toBe(250)
+    expect(gapOf(0, 350, [0, 100, 350])).toBe(250)
+    expect(gapOf(0, 2000, [0, 100])).toBe(1900)
+    expect(gapOf(0, 2000, [])).toBe(2000)
   })
 
-  it('refuses samples that started late, stalled, or stopped before the window ended, since a longer gap stretches the release bound', () => {
-    const judged = (from: number, to: number, times: number[]) => () =>
-      checkSlotReturns(stock, { from: t0 + from, to: t0 + to, samples: times.map((ms) => sampleAt(t0 + ms)) }, [], false)
+  it('calls the samples too sparse past one missed sample, since a longer gap stretches the release bound', () => {
+    expect(sparseSlotSamples(null)).toBeUndefined()
+    expect(sparseSlotSamples(200)).toBeUndefined()
+    expect(sparseSlotSamples(250)).toBe('the slot sampler went 250 ms without a sample, and the release bound needs one every 200 ms')
+  })
 
-    expect(judged(0, 350, [250, 350])).toThrow('the slot samples went 250 ms without one, and the release bound needs one every 200 ms')
-    expect(judged(0, 350, [0, 100, 350])).toThrow('went 250 ms without one')
-    expect(judged(0, 2000, [0, 100])).toThrow('went 1900 ms without one')
-    expect(judged(0, 2000, [])).toThrow('went 2000 ms without one')
+  it('still reports what the sparse samples did see', () => {
+    const returns = checkSlotReturns(
+      stock,
+      { from: t0, to: t0 + 3000, samples: [0, 100, 1500, 1600, 3000].map((ms) => sampleAt(t0 + ms, ms >= 100 && ms < 3000 ? [2] : [1, 2])) },
+      [change(1, 0.05, true), change(1, 0.08, false)],
+      false,
+    )
+
+    expect(returns.longestGapMs).toBe(1400)
+    expect(returns.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
   })
 })

@@ -25,6 +25,7 @@ export interface Verdict {
   soldOutAt: Date | null
   unknownOutcomes: number | null
   longestSlotOutMs: number | null
+  longestSlotSampleGapMs: number | null
 }
 
 export async function createChangeSlot(databaseUrl: string, name: string): Promise<void> {
@@ -78,6 +79,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     soldOutAt: replayed.soldOutAt,
     unknownOutcomes: told?.unknownOutcomes ?? null,
     longestSlotOutMs: slots?.longestOutMs ?? null,
+    longestSlotSampleGapMs: slots?.longestGapMs ?? null,
   }
 }
 
