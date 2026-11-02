@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SlotChange } from '../src/replay.ts'
-import { checkSlotReturns, longestGap, type SlotSample, type SlotSampling, sparseSlotSamples } from '../src/slot-returns.ts'
+import { checkSlotReturns, type SlotSample, type SlotSampling, sparseSlotSamples } from '../src/slot-returns.ts'
 
 const stock = 2
 const t0 = Date.UTC(2026, 9, 28, 12)
@@ -147,6 +147,24 @@ describe('slots coming back to the set', () => {
     expect(returns.longestOutMs).toBe(11_970)
   })
 
+  it('settles a change in the same millisecond as a sample toward the slot being held, so a tie never makes a violation', () => {
+    const releasedOnASample = checkSlotReturns(
+      stock,
+      sampling(3, (at) => ({ free: at >= t0 + 1000 && at < t0 + 1150 ? [2] : [1, 2] })),
+      [change(1, 0.05, true), change(1, 1, false)],
+      false,
+    )
+    const heldOnASample = checkSlotReturns(
+      stock,
+      sampling(3, (at) => ({ free: at < t0 + 500 ? [1, 2] : [2] })),
+      [change(1, 0.5, true)],
+      false,
+    )
+
+    expect(releasedOnASample.violations).toEqual([])
+    expect(heldOnASample.violations).toEqual([])
+  })
+
   it('holds every run, faults or not, to the reconciler bound', () => {
     const returns = checkSlotReturns(
       stock,
@@ -160,12 +178,6 @@ describe('slots coming back to the set', () => {
 })
 
 describe('the samples the release bound is judged by', () => {
-  it('finds the longest stretch without a sample, counting from the start of the window to its end', () => {
-    expect(longestGap([105, 110, 115], 100, 120)).toBe(5)
-    expect(longestGap([105, 110], 100, 140)).toBe(30)
-    expect(longestGap([90], 100, 140)).toBe(40)
-  })
-
   it('reports the longest gap in the window, whether the samples started late, stalled, or stopped before it ended', () => {
     const gapOf = (from: number, to: number, times: number[]) =>
       checkSlotReturns(stock, { from: t0 + from, to: t0 + to, samples: times.map((ms) => sampleAt(t0 + ms)) }, [], false).longestGapMs

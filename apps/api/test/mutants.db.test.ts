@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
 import { Logger, type Type } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
@@ -21,7 +20,7 @@ import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, startInstances, startWorker, untilExpired } from './support/sales.ts'
-import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
+import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo, untilFree } from './support/slots.ts'
 
 let db: TestDatabase
 
@@ -117,16 +116,15 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
 
   it('M10: a redis release without its SADD keeps the slot out of the set past two samples, which the sampler reports though the reconciler puts it back', async () => {
     const instances = await startInstances(db, 4)
+    const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, [Releases, GivesNoSlotBack])
     onTestFinished(async () => {
-      await Promise.all(instances.map((app) => app.close()))
+      await Promise.all([...instances, worker].map((app) => app.close()))
     })
     const [first] = instances
     if (!first) throw new Error('no instance started')
-    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
-    const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 }, [Releases, GivesNoSlotBack])
-    onTestFinished(() => worker.close())
+    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true, loadedByWorker: true })
     await untilExpired(db.pool, sale.dropId, 20)
-    await delay(3000)
+    await untilFree(first.get(Redis), sale.dropId, 20)
 
     const verdict = await sale.check()
     const late = verdict.violations.filter(

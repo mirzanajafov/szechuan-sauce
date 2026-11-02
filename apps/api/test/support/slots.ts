@@ -3,7 +3,7 @@ import { parseSlotSample, redisKeysOf, type SlotSample, type SlotSampling, slotS
 import { Redis } from 'ioredis'
 import type pg from 'pg'
 import { onTestFinished } from 'vitest'
-import { readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
+import { type DropSlots, readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
 import { testRedisUrl } from './builders.ts'
 
 export async function slotDrop(pool: pg.Pool, dropId: number): Promise<SlotDrop> {
@@ -21,6 +21,22 @@ export async function loadSlots(pool: pg.Pool, redis: Redis, dropId: number, slo
     .sadd(keys.free, ...slots)
     .set(keys.ready, stamp)
     .exec()
+}
+
+export async function untilLoaded(slots: DropSlots, drop: SlotDrop): Promise<void> {
+  for (let tries = 0; tries < 200; tries += 1) {
+    if (await slots.isLoaded(drop)) return
+    await delay(50)
+  }
+  throw new Error(`drop ${String(drop.id)} was never loaded`)
+}
+
+export async function untilFree(redis: Redis, dropId: number, count: number): Promise<void> {
+  for (let tries = 0; tries < 200; tries += 1) {
+    if ((await redis.scard(slotKeys(dropId).free)) === count) return
+    await delay(50)
+  }
+  throw new Error(`drop ${String(dropId)} never had ${String(count)} free slots`)
 }
 
 export function slotsUpTo(stock: number): number[] {

@@ -50,9 +50,9 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
 
 describe('slots going back under redis, as a sampler of Redis sees them', () => {
   it('has the slot of every expired hold back in the set within two samples of its release', async () => {
-    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true })
     const worker = await startWorker(db, { sweepTickMs: 200, reconcileTickMs: 1000 })
     onTestFinished(() => worker.close())
+    const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true, loadedByWorker: true })
     await untilExpired(db.pool, sale.dropId, 20)
     await delay(500)
 

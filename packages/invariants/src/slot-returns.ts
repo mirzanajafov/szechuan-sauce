@@ -1,3 +1,4 @@
+import { longestGap } from './gaps.ts'
 import { longestPurchaseMs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
 import { slotSampleEveryMs } from './slot-samples.ts'
@@ -43,11 +44,6 @@ interface SlotTrack {
   live: boolean
   releasedAt: number | null
   out: OutInterval | undefined
-}
-
-export function longestGap(times: readonly number[], from: number, to: number): number {
-  const bounds = [from, ...times.filter((time) => time > from && time < to), to]
-  return Math.max(...bounds.slice(1).map((time, index) => time - (bounds[index] ?? time)))
 }
 
 export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampling, changes: readonly SlotChange[], faults: boolean): SlotReturns {
@@ -103,8 +99,10 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
   return { violations, longestOutMs, longestGapMs }
 }
 
+const seenBy = (change: { at: number; live: boolean }, sampledAt: number) => change.at < sampledAt || (change.at === sampledAt && change.live)
+
 function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number; live: boolean }> {
-  for (let change = track.changes[track.next]; change && change.at <= until; change = track.changes[track.next]) {
+  for (let change = track.changes[track.next]; change && seenBy(change, until); change = track.changes[track.next]) {
     track.next += 1
     yield change
   }

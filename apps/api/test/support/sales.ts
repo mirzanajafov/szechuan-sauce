@@ -14,11 +14,12 @@ import type { WorkerConfig } from '../../src/config.ts'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
+import { DropSlots } from '../../src/slots/drop-slots.ts'
 import { WorkerModule } from '../../src/worker.module.ts'
 import { aDrop, apiConfig, sessionKeys, workerConfig } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 import { insertBuyers } from './fixtures.ts'
-import { loadSlots, sampleSlots, slotsAtTheEnd, slotsUpTo } from './slots.ts'
+import { loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo, untilLoaded } from './slots.ts'
 
 export interface Sale {
   dropId: number
@@ -59,6 +60,7 @@ export async function startWorker(db: TestDatabase, settings: Partial<WorkerConf
 export interface SaleOptions {
   holdSeconds?: number
   sampled?: boolean
+  loadedByWorker?: boolean
 }
 
 export async function runSale(
@@ -67,13 +69,16 @@ export async function runSale(
   approach: Approach,
   buyers: number,
   stock: number,
-  { sampled = false, ...settings }: SaleOptions = {},
+  { sampled = false, loadedByWorker = false, ...settings }: SaleOptions = {},
 ): Promise<Sale> {
   const [first] = instances
   if (!first) throw new Error('a sale needs an API instance')
   const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, ...settings }))
   const redis = first.get(Redis)
-  if (approach === 'redis') await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
+  if (approach === 'redis') {
+    if (loadedByWorker) await untilLoaded(first.get(DropSlots), await slotDrop(db.pool, dropId))
+    else await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
+  }
   const sampler = sampled ? sampleSlots(redis, dropId) : undefined
   const changeSlot = `sale_${randomUUID().replaceAll('-', '')}`
   await createChangeSlot(db.url, changeSlot)
