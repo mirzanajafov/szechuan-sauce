@@ -201,6 +201,15 @@ describe('the samples the release bound is judged by', () => {
     expect(gapOf(0, 2000, [])).toBe(2000)
   })
 
+  it('calls sparse samples too sparse to judge by only in a run without faults, since only that run is held to the release bound', () => {
+    const sparse = { from: t0, to: t0 + 1000, samples: [0, 1000].map((ms) => sampleAt(t0 + ms)) }
+
+    expect(checkSlotReturns(stock, sparse, [], false).sparse).toBe(
+      'the slot sampler went 1000 ms without a sample, more than the one missed sample the release bound allows',
+    )
+    expect(checkSlotReturns(stock, sparse, [], true).sparse).toBeNull()
+  })
+
   it('still reports what the sparse samples did see', () => {
     const returns = checkSlotReturns(
       stock,

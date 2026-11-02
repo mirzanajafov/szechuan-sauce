@@ -17,8 +17,8 @@ export const slotSampleEveryMs = 100
 
 const sparseAfterMs = (slotSampleEveryMs * 5) / 2
 
-export function sparseSlotSamples(longestGapMs: number | null): string | null {
-  if (longestGapMs === null || longestGapMs <= sparseAfterMs) return null
+export function sparseSlotSamples(longestGapMs: number): string | null {
+  if (longestGapMs <= sparseAfterMs) return null
   return `the slot sampler went ${String(longestGapMs)} ms without a sample, more than the one missed sample the release bound allows`
 }
 

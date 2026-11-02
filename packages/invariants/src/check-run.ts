@@ -5,7 +5,7 @@ import type { Approach, DropFacts, PaymentStatus, Reservation, ReservationStatus
 import { checkStreamAgainstEnd, replay } from './replay.ts'
 import { visibleIn } from './snapshot.ts'
 import { checkSlotReturns } from './slot-returns.ts'
-import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
+import type { SlotSampling } from './slot-samples.ts'
 import { checkTold, type Told } from './told.ts'
 
 export interface RunToCheck {
@@ -82,7 +82,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     unknownOutcomes: told?.unknownOutcomes ?? null,
     longestSlotOutMs: slots?.longestOutMs ?? null,
     longestSlotSampleGapMs: slots?.longestGapMs ?? null,
-    sparseSampling: sparseSlotSamples(slots?.longestGapMs ?? null),
+    sparseSampling: slots?.sparse ?? null,
   }
 }
 

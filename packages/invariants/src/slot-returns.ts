@@ -1,12 +1,13 @@
 import { longestGap } from './gaps.ts'
 import { longestPurchaseMs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
-import type { SlotSampling } from './slot-samples.ts'
+import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 
 export interface SlotReturns {
   violations: Violation[]
   longestOutMs: number
   longestGapMs: number
+  sparse: string | null
 }
 
 export const anyRunBoundMs = 12_000
@@ -77,7 +78,7 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
     from,
     to,
   )
-  return { violations, longestOutMs, longestGapMs }
+  return { violations, longestOutMs, longestGapMs, sparse: faults ? null : sparseSlotSamples(longestGapMs) }
 }
 
 const seenBy = (change: { at: number; live: boolean }, sampledAt: number) => change.at < sampledAt || (change.at === sampledAt && change.live)
