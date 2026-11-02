@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
 import type { DynamicModule, Type } from '@nestjs/common'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
@@ -19,7 +18,8 @@ import { WorkerModule } from '../../src/worker.module.ts'
 import { aDrop, apiConfig, sessionKeys, workerConfig } from './builders.ts'
 import type { TestDatabase } from './database.ts'
 import { insertBuyers } from './fixtures.ts'
-import { loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo, untilLoaded } from './slots.ts'
+import { loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo } from './slots.ts'
+import { until } from './until.ts'
 
 export interface Sale {
   dropId: number
@@ -76,8 +76,12 @@ export async function runSale(
   const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, ...settings }))
   const redis = first.get(Redis)
   if (approach === 'redis') {
-    if (loadedByWorker) await untilLoaded(first.get(DropSlots), await slotDrop(db.pool, dropId))
-    else await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
+    if (loadedByWorker) {
+      const drop = await slotDrop(db.pool, dropId)
+      await until(`the worker to load drop ${String(dropId)}`, () => first.get(DropSlots).isLoaded(drop))
+    } else {
+      await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
+    }
   }
   const sampler = sampled ? sampleSlots(redis, dropId) : undefined
   const changeSlot = `sale_${randomUUID().replaceAll('-', '')}`
@@ -121,12 +125,10 @@ export async function runSale(
 }
 
 export async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promise<void> {
-  for (let tries = 0; tries < 200; tries += 1) {
+  await until(`${String(count)} expired holds in drop ${String(dropId)}`, async () => {
     const { rows } = await pool.query<{ expired: number }>("SELECT count(*)::int AS expired FROM reservations WHERE drop_id = $1 AND status = 'expired'", [
       dropId,
     ])
-    if (rows[0]?.expired === count) return
-    await delay(50)
-  }
-  throw new Error(`drop ${String(dropId)} never had ${String(count)} expired holds`)
+    return rows[0]?.expired === count
+  })
 }

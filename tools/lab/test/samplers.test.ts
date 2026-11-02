@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseServerSnapshot, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
+import { parseServerSnapshot, parseSlotSampleLine, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
 
 const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0) => ({
   at,
@@ -67,5 +67,17 @@ describe('the server snapshot', () => {
       ioSome: 3.1,
       othersCores: 1.005,
     })
+  })
+})
+
+describe('the slot sampler', () => {
+  it('reads a line of redis-cli --json into a sample and skips any other line, which leaves a gap for the checker to judge', () => {
+    expect(parseSlotSampleLine('["1793636097","290500",["1","3"],["2","1793636097100"]]')).toEqual({
+      at: 1793636097290,
+      free: new Set([1, 3]),
+      pending: new Map([[2, 1793636097100]]),
+    })
+    expect(parseSlotSampleLine('"ERR Error running script"')).toBeUndefined()
+    expect(parseSlotSampleLine('["1793636097"')).toBeUndefined()
   })
 })

@@ -165,15 +165,31 @@ export function vmSamplerCommand(container: VmSamplerContainer, intervalSeconds:
   ]
 }
 
-export function startVmSampler(container: VmSamplerContainer, intervalSeconds: number): Sampler<VmReading> {
-  const docker = spawn('docker', vmSamplerCommand(container, intervalSeconds), { stdio: ['ignore', 'pipe', 'inherit'] })
-  return sampler('VM', intervalSeconds, docker, parseVmReading, async () => {
+function containerSampler<T extends { at: number }>(
+  name: string,
+  intervalSeconds: number,
+  container: string,
+  command: readonly string[],
+  parse: (line: string, at: number) => T | undefined,
+): Sampler<T> {
+  const docker = spawn('docker', command, { stdio: ['ignore', 'pipe', 'inherit'] })
+  const closed = new Promise<void>((resolve) => {
+    docker.on('close', () => {
+      resolve()
+    })
+  })
+  return sampler(name, intervalSeconds, docker, parse, async () => {
     try {
-      await run('docker', ['rm', '-f', container.name])
+      await run('docker', ['rm', '-f', container])
     } finally {
       docker.kill()
     }
+    await closed
   })
+}
+
+export function startVmSampler(container: VmSamplerContainer, intervalSeconds: number): Sampler<VmReading> {
+  return containerSampler('VM', intervalSeconds, container.name, vmSamplerCommand(container, intervalSeconds), parseVmReading)
 }
 
 const snapshotScript = `cat /proc/loadavg; awk '/^some/ { split($2, kv, "="); print kv[2] }' /proc/pressure/cpu /proc/pressure/io; docker stats --no-stream --format '{{.Name}} {{.CPUPerc}}'`
@@ -203,11 +219,6 @@ interface SlotSamplerContainer {
   cgroup: string
   network: string
   redis: string
-}
-
-export interface SlotSampler {
-  samples: readonly SlotSample[]
-  stop(): Promise<readonly SlotSample[]>
 }
 
 export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
@@ -244,41 +255,14 @@ export function slotSamplerCommand(container: SlotSamplerContainer, dropId: numb
   ]
 }
 
-export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): SlotSampler {
-  const docker = spawn('docker', slotSamplerCommand(container, dropId, cpus), { stdio: ['ignore', 'pipe', 'inherit'] })
-  const closed = new Promise<void>((resolve) => {
-    docker.on('close', () => {
-      resolve()
-    })
-  })
-  const samples: SlotSample[] = []
-  let failure: unknown
-  let stopping = false
-  docker.on('error', (error) => {
-    failure ??= error
-  })
-  docker.on('exit', (status, signal) => {
-    if (!stopping) failure ??= new Error(`the process exited with ${String(status ?? signal)}`)
-  })
-  createInterface({ input: docker.stdout }).on('line', (line) => {
-    try {
-      samples.push(parseSlotSample(JSON.parse(line)))
-    } catch (error) {
-      if (!stopping) failure ??= error
-    }
-  })
-  return {
-    samples,
-    async stop() {
-      stopping = true
-      try {
-        await run('docker', ['rm', '-f', container.name])
-      } finally {
-        docker.kill()
-      }
-      await closed
-      if (failure) throw new Error('the slot sampler failed', { cause: failure })
-      return samples
-    },
+export function parseSlotSampleLine(line: string): SlotSample | undefined {
+  try {
+    return parseSlotSample(JSON.parse(line))
+  } catch {
+    return undefined
   }
+}
+
+export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): Sampler<SlotSample> {
+  return containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus), parseSlotSampleLine)
 }

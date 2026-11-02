@@ -20,7 +20,8 @@ import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, startInstances, startWorker, untilExpired } from './support/sales.ts'
-import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo, untilFree } from './support/slots.ts'
+import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
+import { until } from './support/until.ts'
 
 let db: TestDatabase
 
@@ -124,7 +125,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     if (!first) throw new Error('no instance started')
     const sale = await runSale(db, instances, 'redis', 40, 20, { holdSeconds: 3, sampled: true, loadedByWorker: true })
     await untilExpired(db.pool, sale.dropId, 20)
-    await untilFree(first.get(Redis), sale.dropId, 20)
+    await until('the reconciler to put all 20 slots back', async () => (await freeSlots(first.get(Redis), sale.dropId)).length === 20)
 
     const verdict = await sale.check()
     const late = verdict.violations.filter(
