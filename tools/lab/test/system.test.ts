@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { slotSampleScript } from '@szechuan/invariants'
 import { describe, expect, it } from 'vitest'
 import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
@@ -57,9 +58,21 @@ describe('the lab system', () => {
 
     expect(runOption(command, '--network')).toBe('szechuan-lab')
     expect(runOption(command, '--cpuset-cpus')).toBe('0-11')
-    expect(command.slice(command.indexOf('redis-cli'))).toEqual(
-      expect.arrayContaining(['-h', 'szechuan-lab-redis', '--json', '-i', '0.1', 'drop:7:free', 'drop:7:pending']),
-    )
+    expect(command.slice(command.indexOf('redis-cli'))).toEqual([
+      'redis-cli',
+      '-h',
+      'szechuan-lab-redis',
+      '--json',
+      '-r',
+      '-1',
+      '-i',
+      '0.1',
+      'EVAL',
+      slotSampleScript,
+      '2',
+      'drop:7:free',
+      'drop:7:pending',
+    ])
   })
 
   it("starts a run's Redis with the AOF on and its automatic rewrite off, so a fault cuts the file it means to", async () => {

@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
+import { redisKeysOf } from '@szechuan/invariants'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { allSucceeded } from './settle.ts'
@@ -120,6 +121,12 @@ export async function startRedis(host: Host, cpus?: string, settings: Record<str
 
 export function redisCli(host: Host, ...command: string[]): Promise<string> {
   return host.docker(['exec', containers.redis, 'redis-cli', ...command])
+}
+
+export async function freeSlotsOf(host: Host, dropId: number): Promise<number[]> {
+  const members = (await redisCli(host, 'SMEMBERS', redisKeysOf(dropId).free)).split('\n').filter(Boolean)
+  if (!members.every((member) => /^\d+$/.test(member))) throw new Error(`the free set of drop ${String(dropId)} read back as ${members.join(' ')}`)
+  return members.map(Number)
 }
 
 export async function untilRedisHas(host: Host, key: string): Promise<void> {

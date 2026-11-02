@@ -12,9 +12,9 @@ import {
   apiOrigins,
   client,
   containers,
+  freeSlotsOf,
   images,
   labSlotSampler,
-  redisCli,
   removeApps,
   runRedisSettings,
   sessionKey,
@@ -135,12 +135,6 @@ export function dropPlan(approach: LabApproach, burst: number, stock: number): D
 export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
   requireHumans(constantCount(rate, capacityMs))
   return { kind: 'capacity', approach, rate }
-}
-
-async function freeSlotsOf(host: Host, dropId: number): Promise<number[]> {
-  const members = (await redisCli(host, 'SMEMBERS', redisKeysOf(dropId).free)).split('\n').filter(Boolean)
-  if (!members.every((member) => /^\d+$/.test(member))) throw new Error(`the free set of drop ${String(dropId)} read back as ${members.join(' ')}`)
-  return members.map(Number)
 }
 
 function recorded(samples: readonly SlotSample[]) {

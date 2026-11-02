@@ -12,7 +12,7 @@ import { DropSlots } from '../../src/slots/drop-slots.ts'
 import { startWorker, type Swap } from './apps.ts'
 import { aDrop, sessionKeys } from './builders.ts'
 import type { TestDatabase } from './database.ts'
-import { insertBuyers } from './fixtures.ts'
+import { insertBuyers, statusCounts } from './fixtures.ts'
 import { freeSlots, loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo } from './slots.ts'
 import { until } from './until.ts'
 
@@ -89,12 +89,7 @@ export async function runSale(
 }
 
 async function untilExpired(pool: pg.Pool, dropId: number, count: number): Promise<void> {
-  await until(`${String(count)} expired holds in drop ${String(dropId)}`, async () => {
-    const { rows } = await pool.query<{ expired: number }>("SELECT count(*)::int AS expired FROM reservations WHERE drop_id = $1 AND status = 'expired'", [
-      dropId,
-    ])
-    return rows[0]?.expired === count
-  })
+  await until(`${String(count)} expired holds in drop ${String(dropId)}`, async () => (await statusCounts(pool, dropId)).expired === count)
 }
 
 export async function sampledExpiry(db: TestDatabase, instances: NestFastifyApplication[], swap?: Swap): Promise<{ dropId: number; verdict: Verdict }> {
