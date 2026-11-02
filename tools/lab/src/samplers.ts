@@ -183,8 +183,8 @@ function containerSampler<T extends { at: number }>(
       await run('docker', ['rm', '-f', container])
     } finally {
       docker.kill()
+      await closed
     }
-    await closed
   })
 }
 
@@ -271,10 +271,18 @@ interface SlotSampler {
 
 export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): SlotSampler {
   let firstRejected: string | undefined
+  let stopping = false
   const sampler = containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus), (line) => {
     const sample = parseSlotSampleLine(line)
-    if (!sample) firstRejected ??= line
+    if (!sample && !stopping) firstRejected ??= line
     return sample
   })
-  return { samples: sampler.samples, stop: () => sampler.stop(), firstRejected: () => firstRejected }
+  return {
+    samples: sampler.samples,
+    stop: () => {
+      stopping = true
+      return sampler.stop()
+    },
+    firstRejected: () => firstRejected,
+  }
 }
