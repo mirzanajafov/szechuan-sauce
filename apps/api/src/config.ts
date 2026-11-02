@@ -30,6 +30,7 @@ export interface WorkerConfig {
   redisUrl: string
   dropTickMs: number
   sweepTickMs: number
+  reconcileTickMs: number
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
@@ -52,6 +53,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     redisUrl: readRequired(env, 'REDIS_URL'),
     dropTickMs: readInteger(env, 'DROP_TICK_MS', 200, 10, 60_000),
     sweepTickMs: readInteger(env, 'SWEEP_TICK_MS', 200, 10, 60_000),
+    reconcileTickMs: readInteger(env, 'RECONCILE_TICK_MS', 1000, 10, 60_000),
   }
 }
 

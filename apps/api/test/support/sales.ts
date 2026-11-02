@@ -43,7 +43,7 @@ export async function runSale(db: TestDatabase, instances: NestFastifyApplicatio
   if (!first) throw new Error('a sale needs an API instance')
   const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock }))
   const redis = first.get(Redis)
-  if (approach === 'redis') await loadSlots(redis, dropId, slotsUpTo(stock))
+  if (approach === 'redis') await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
   const changeSlot = `sale_${randomUUID().replaceAll('-', '')}`
   await createChangeSlot(db.url, changeSlot)
   onTestFinished(() => dropChangeSlot(db.url, changeSlot))

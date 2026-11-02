@@ -39,7 +39,7 @@ beforeAll(async () => {
 describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic', 'redis'])('buying under %s', (approach) => {
   async function aDropOf(stock: number, holdSeconds = 10): Promise<number> {
     const dropId = await drops.create(aDrop({ approach, stock, holdSeconds }))
-    if (approach === 'redis') await loadSlots(app.get(Redis), dropId, slotsUpTo(stock))
+    if (approach === 'redis') await loadSlots(db.pool, app.get(Redis), dropId, slotsUpTo(stock))
     return dropId
   }
 

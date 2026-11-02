@@ -5,6 +5,7 @@ import { Database, isForeignKeyViolation, isUniqueViolation } from '../database/
 import { messageOf } from '../periodic.ts'
 import { insertHeld, isSecondForAccount, type Reservation, type ReservationWithSlot, selectForAccount } from '../reservations/reservations.repository.ts'
 import { type Claim, DropSlots } from '../slots/drop-slots.ts'
+import { notifyConflict } from '../slots/slots.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const reclaims = 3
@@ -40,7 +41,7 @@ export class RedisGate implements PurchaseGate {
   ) {}
 
   async purchase(purchase: Purchase): Promise<GateOutcome> {
-    const claim = await this.slots.claim(purchase.drop.id, purchase.accountId)
+    const claim = await this.slots.claim(purchase.drop, purchase.accountId)
     if (claim.kind === 'not_loaded') return { kind: 'gave_up' }
     if (claim.kind === 'sold_out') return claim
     let client: pg.PoolClient
@@ -92,9 +93,10 @@ export class RedisGate implements PurchaseGate {
         return { kind: 'existing', reservation: holder }
       }
       bookkeeping.push(this.settle(purchase, claim))
+      await notifyConflict(client, drop.id)
       await this.slots.forgetClaim(drop.id, accountId, claim.slot)
       if (reclaim === reclaims) return { kind: 'gave_up' }
-      const next = await this.slots.claim(drop.id, accountId)
+      const next = await this.slots.claim(drop, accountId)
       if (next.kind === 'not_loaded') return { kind: 'gave_up' }
       if (next.kind === 'sold_out') return next
       claim = next

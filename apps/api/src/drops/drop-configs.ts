@@ -3,6 +3,7 @@ import { type DropConfig, DropsRepository } from './drops.repository.ts'
 
 export interface ConfiguredDrop extends DropConfig {
   id: number
+  createdAt: Date
 }
 
 @Injectable()

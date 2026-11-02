@@ -28,7 +28,7 @@ export class Database implements OnApplicationShutdown {
   readonly pool: pg.Pool
   private readonly logger = new Logger(Database.name)
 
-  constructor(config: DatabaseConfig) {
+  constructor(private readonly config: DatabaseConfig) {
     this.pool = new pg.Pool({
       connectionString: config.url,
       max: config.poolSize,
@@ -38,6 +38,17 @@ export class Database implements OnApplicationShutdown {
     this.pool.on('error', (error) => {
       this.logger.error(`idle database connection failed: ${error.message}`)
     })
+  }
+
+  async connectAlone(applicationName: string): Promise<pg.Client> {
+    const client = new pg.Client({
+      connectionString: this.config.url,
+      connectionTimeoutMillis: connectionWaitMs,
+      statement_timeout: this.config.statementTimeoutMs,
+      application_name: applicationName,
+    })
+    await client.connect()
+    return client
   }
 
   async transaction<T>(work: (client: pg.PoolClient) => Promise<T>, keep: (result: T) => boolean = () => true): Promise<T> {

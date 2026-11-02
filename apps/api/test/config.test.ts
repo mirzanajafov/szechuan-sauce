@@ -46,10 +46,10 @@ describe('the API configuration', () => {
 })
 
 describe('the worker configuration', () => {
-  it('gives the worker 8 connections with a 10 s statement timeout, and a drop tick and a sweep of 200 ms each', () => {
+  it('gives the worker 8 connections with a 10 s statement timeout, a drop tick and a sweep of 200 ms each, and a reconciler pass every second', () => {
     const config = loadWorkerConfig({ DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL })
 
     expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 8, statementTimeoutMs: 10_000 })
-    expect(config).toMatchObject({ redisUrl: env.REDIS_URL, dropTickMs: 200, sweepTickMs: 200 })
+    expect(config).toMatchObject({ redisUrl: env.REDIS_URL, dropTickMs: 200, sweepTickMs: 200, reconcileTickMs: 1000 })
   })
 })

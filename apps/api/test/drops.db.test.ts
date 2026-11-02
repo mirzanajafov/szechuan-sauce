@@ -51,8 +51,10 @@ describe('reading a drop', () => {
 
     const response = await app.inject({ method: 'GET', url: `/drops/${String(id)}` })
 
+    const { createdAt, ...drop } = response.json<Record<string, unknown>>()
     expect(response.statusCode).toBe(200)
-    expect(response.json()).toEqual({
+    expect(Date.parse(String(createdAt))).toBeGreaterThan(Date.now() - 60_000)
+    expect(drop).toEqual({
       id,
       name: 'evening drop',
       stock: 7,
