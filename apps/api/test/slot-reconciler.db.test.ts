@@ -2,12 +2,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApp } from '../src/bootstrap.ts'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { slotKeys } from '../src/slots/drop-slots.ts'
-import { orphanGraceMs, SlotReconciler } from '../src/slots/slot-reconciler.ts'
+import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
+import { orphanGraceMs, SlotReconciler, slotChunk } from '../src/slots/slot-reconciler.ts'
 import { slotConflicts } from '../src/slots/slots.repository.ts'
 import { WorkerModule } from '../src/worker.module.ts'
 import { aDrop, workerConfig } from './support/builders.ts'
@@ -39,8 +39,15 @@ async function startWorker(): Promise<NestFastifyApplication> {
   return started
 }
 
-async function aRedisDrop(stock: number): Promise<number> {
-  return worker.get(DropsRepository).create(aDrop({ approach: 'redis', stock }))
+function keptForThisTest(dropId: number): number {
+  onTestFinished(async () => {
+    await db.pool.query(`UPDATE drops SET status = 'settled' WHERE id = $1`, [dropId])
+  })
+  return dropId
+}
+
+async function aRedisDrop(stock: number, drops = worker.get(DropsRepository)): Promise<number> {
+  return keptForThisTest(await drops.create(aDrop({ approach: 'redis', stock })))
 }
 
 async function aLoadedDrop(stock: number): Promise<number> {
@@ -75,13 +82,21 @@ async function heldOutsideRedis(dropId: number, slot: number): Promise<void> {
   await redis.srem(slotKeys(dropId).free, slot)
 }
 
-async function untilNotified(dropId: number): Promise<void> {
+async function notifyConflict(dropId: number): Promise<void> {
   await db.pool.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
-  await delay(100)
+}
+
+async function tickUntil(done: () => Promise<boolean>): Promise<void> {
+  for (let tries = 0; tries < 100; tries += 1) {
+    await reconciler.tick()
+    if (await done()) return
+    await delay(20)
+  }
+  throw new Error('the reconciler never got there')
 }
 
 describe('loading a redis drop', () => {
-  it('writes every slot no live hold carries into the free set, a claim for every reservation, and ready last', async () => {
+  it('writes every slot no live hold carries into the free set, and a claim for every reservation', async () => {
     const dropId = await aRedisDrop(5)
     await insertReservation(db.pool, { dropId, slot: 1 })
     await insertReservation(db.pool, { dropId, slot: 2, status: 'confirmed', confirmedAfter: '1 second' })
@@ -116,6 +131,33 @@ describe('loading a redis drop', () => {
     expect(await freeSlots(redis, dropId)).toEqual([1, 2])
     expect(await redis.hgetall(keys.claims)).toEqual({})
     expect(await redis.exists(keys.ended)).toBe(0)
+  })
+
+  it('leaves ready unset when loading fails halfway, so purchases keep answering 503 until a load completes', async () => {
+    const dropId = await aRedisDrop(2)
+    await insertReservation(db.pool, { dropId, slot: 1 })
+    const addClaims = vi.spyOn(worker.get(DropSlots), 'addClaims').mockRejectedValueOnce(new Error('Redis went away'))
+    onTestFinished(() => {
+      addClaims.mockRestore()
+    })
+
+    await expect(reconciler.tick()).rejects.toThrow('Redis went away')
+    expect(await redis.exists(slotKeys(dropId).ready)).toBe(0)
+
+    await reconciler.tick()
+    expect(await redis.get(slotKeys(dropId).ready)).toBe(String((await slotDrop(db.pool, dropId)).createdAt.getTime()))
+  })
+
+  it('leaves alone a redis drop that has no slots', async () => {
+    const { rows } = await db.pool.query<{ id: string }>(
+      `INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
+       VALUES ('no slots', 5, 'redis', false, now(), now(), now() + interval '2 minutes', 10) RETURNING id`,
+    )
+    const dropId = keptForThisTest(Number(rows[0]?.id))
+
+    await reconciler.tick()
+
+    expect(await redis.exists(slotKeys(dropId).ready)).toBe(0)
   })
 })
 
@@ -184,31 +226,49 @@ describe("the reconciler's full compare", () => {
     await reconciler.tick()
     expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
 
-    await untilNotified(dropId)
+    await notifyConflict(dropId)
+    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '2,3')
+  })
+
+  it('compares again on the next pass when a compare fails halfway, without letting the drop go', async () => {
+    const dropId = await aLoadedDrop(3)
+    await heldOutsideRedis(dropId, 1)
+    await redis.sadd(slotKeys(dropId).free, 1)
+    const missingAmong = vi.spyOn(worker.get(DropSlots), 'missingAmong').mockRejectedValueOnce(new Error('Redis timed out'))
+    onTestFinished(() => {
+      missingAmong.mockRestore()
+    })
+
+    await expect(reconciler.tick()).rejects.toThrow('Redis timed out')
+    expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
     await reconciler.tick()
+
     expect(await freeSlots(redis, dropId)).toEqual([2, 3])
   })
 
-  it('walks 200,000 slots in chunks, and the steady pass stays short', async () => {
+  it('walks 200,000 slots in chunks, and a steady pass over them costs a small part of a compare', async () => {
     const patient = new Database({ url: db.url, poolSize: 1, statementTimeoutMs: 60_000 })
     onTestFinished(() => patient.onApplicationShutdown())
-    const dropId = await new DropsRepository(patient).create(aDrop({ approach: 'redis', stock: 200_000 }))
+    const dropId = await aRedisDrop(200_000, new DropsRepository(patient))
     await reconciler.tick()
     await reconciler.tick()
-    await heldOutsideRedis(dropId, 4999)
-    await redis.sadd(slotKeys(dropId).free, 4999)
-    await redis.srem(slotKeys(dropId).free, 150_001)
+    const free = slotKeys(dropId).free
+    await heldOutsideRedis(dropId, slotChunk)
+    await redis.sadd(free, slotChunk)
+    await redis.srem(free, slotChunk + 1, 200_000)
 
     const steadyStartedAt = performance.now()
     await reconciler.tick()
     const steadyMs = performance.now() - steadyStartedAt
-    await untilNotified(dropId)
-    await reconciler.tick()
+    expect(await redis.sismember(free, slotChunk)).toBe(1)
+    await notifyConflict(dropId)
+    const compareStartedAt = performance.now()
+    await tickUntil(async () => (await redis.sismember(free, slotChunk)) === 0)
+    const compareMs = performance.now() - compareStartedAt
 
-    expect(await redis.sismember(slotKeys(dropId).free, 4999)).toBe(0)
-    expect(await redis.sismember(slotKeys(dropId).free, 150_001)).toBe(1)
-    expect(await redis.scard(slotKeys(dropId).free)).toBe(199_999)
-    expect(steadyMs).toBeLessThan(250)
+    expect(await redis.smismember(free, slotChunk + 1, 200_000)).toEqual([1, 1])
+    expect(await redis.scard(free)).toBe(199_999)
+    expect(steadyMs * 4).toBeLessThan(compareMs)
   }, 120_000)
 })
 
@@ -239,6 +299,23 @@ describe('settling a redis drop', () => {
     expect(await statusOf(pending)).toBe('ended')
     expect(await statusOf(recent)).toBe('ended')
   })
+
+  it('does not compare an ended drop over and over while one of its holds is still live', async () => {
+    const dropId = await aLoadedDrop(2)
+    await reconciler.tick()
+    await insertReservation(db.pool, { dropId, slot: 1 })
+    await endDrop(dropId, 8000)
+    const missingAmong = vi.spyOn(worker.get(DropSlots), 'missingAmong')
+    onTestFinished(() => {
+      missingAmong.mockRestore()
+    })
+
+    await reconciler.tick()
+    await reconciler.tick()
+
+    expect(missingAmong.mock.calls.filter(([id]) => id === dropId)).toEqual([])
+    expect(await statusOf(dropId)).toBe('ended')
+  })
 })
 
 describe('one reconciler per drop', () => {
@@ -252,10 +329,9 @@ describe('one reconciler per drop', () => {
     expect(await freeSlots(redis, dropId)).toEqual([2, 3])
 
     await db.pool.query(
-      `SELECT pg_terminate_backend(pid) FROM pg_locks
+      `SELECT pg_terminate_backend(pid, 5000) FROM pg_locks
        WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
     )
-    await delay(100)
     await second.tick()
     expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
 

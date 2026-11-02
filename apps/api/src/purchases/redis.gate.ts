@@ -93,7 +93,7 @@ export class RedisGate implements PurchaseGate {
         return { kind: 'existing', reservation: holder }
       }
       bookkeeping.push(this.settle(purchase, claim))
-      await notifyConflict(client, drop.id)
+      await this.repairable(notifyConflict(client, drop.id), 'wake the reconciler')
       await this.slots.forgetClaim(drop.id, accountId, claim.slot)
       if (reclaim === reclaims) return { kind: 'gave_up' }
       const next = await this.slots.claim(drop, accountId)
@@ -133,7 +133,7 @@ export class RedisGate implements PurchaseGate {
     try {
       await write
     } catch (error) {
-      this.logger.warn(`could not ${what} in Redis, which stays behind Postgres until the reconciler or the buyer's retry repairs it: ${messageOf(error)}`)
+      this.logger.warn(`could not ${what}, so Redis stays behind Postgres until the reconciler or the buyer's retry repairs it: ${messageOf(error)}`)
     }
   }
 }

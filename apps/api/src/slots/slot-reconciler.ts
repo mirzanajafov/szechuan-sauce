@@ -10,8 +10,8 @@ import { databaseNow, heldAmong, heldBetween, lockDrop, readForLoading, released
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
 export const orphanGraceMs = 10_000
+export const slotChunk = 5000
 const releaseMarginMs = 5000
-const compareChunk = 5000
 
 interface Keeper {
   client: pg.Client
@@ -19,6 +19,10 @@ interface Keeper {
   lost: boolean
   compareWanted: boolean
   lastPassAt: Date | undefined
+}
+
+function chunks<T>(items: readonly T[]): T[][] {
+  return Array.from({ length: Math.ceil(items.length / slotChunk) }, (_, index) => items.slice(index * slotChunk, (index + 1) * slotChunk))
 }
 
 @Injectable()
@@ -54,7 +58,8 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
         const keeper = await this.keeperOf(drop.id)
         if (keeper.owner) await this.pass(drop, keeper)
       } catch (error) {
-        await this.letGo(drop.id)
+        const keeper = this.keepers.get(drop.id)
+        if (!keeper || keeper.lost) await this.letGo(drop.id)
         failures.push(`drop ${String(drop.id)} (${messageOf(error)})`)
       }
     }
@@ -98,16 +103,15 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     if (!(await this.slots.isLoaded(drop))) {
       await this.load(drop, keeper)
     } else {
+      if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
       await this.settleOrphans(drop, keeper)
       if (keeper.lastPassAt) await this.returnLost(drop, keeper, keeper.lastPassAt)
-      const settling = drop.status === 'ended' && !holdsMayStillCommit(drop) && (await this.slots.pendingCount(drop.id)) === 0
+      const settling = drop.status === 'ended' && !drop.hasLiveHolds && !holdsMayStillCommit(drop) && (await this.slots.pendingCount(drop.id)) === 0
       if (keeper.compareWanted || settling) {
-        keeper.compareWanted = false
         const changes = await this.compare(drop, keeper)
         if (settling && changes === 0) await this.drops.advance(drop.id, 'ended', 'settled', keeper.client)
       }
     }
-    if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
     keeper.lastPassAt = startedAt
   }
 
@@ -119,30 +123,50 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
         if (claims.size > 0) await this.slots.addClaims(drop.id, claims)
       }),
     )
+    if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
     await this.write(keeper, () => this.slots.markLoaded(drop))
-    keeper.compareWanted = false
   }
 
   private async settleOrphans(drop: KeptDrop, keeper: Keeper): Promise<void> {
     const orphans = await this.slots.orphans(drop.id, orphanGraceMs)
-    if (orphans.slots.length === 0) return
-    const held = await heldAmong(keeper.client, drop.id, orphans.slots)
-    await this.write(keeper, () => this.slots.settleOrphans(drop.id, orphans, held))
+    for (const slots of chunks(orphans.slots)) {
+      const held = await heldAmong(keeper.client, drop.id, slots)
+      await this.write(keeper, () => this.slots.settleOrphans(drop.id, { threshold: orphans.threshold, slots }, held))
+    }
   }
 
   private async returnLost(drop: KeptDrop, keeper: Keeper, previousPassAt: Date): Promise<void> {
     const released = await releasedSince(keeper.client, drop.id, new Date(previousPassAt.getTime() - releaseMarginMs))
-    if (released.length > 0) await this.write(keeper, () => this.slots.returnLost(drop.id, released))
+    for (const slots of chunks(released)) {
+      const missing = await this.slots.missingAmong(drop.id, slots)
+      await this.giveBackFree(drop, keeper, missing, await heldAmong(keeper.client, drop.id, missing))
+    }
   }
 
   private async compare(drop: KeptDrop, keeper: Keeper): Promise<number> {
-    let changes = 0
-    for (let first = 1; first <= drop.stock; first += compareChunk) {
-      const last = Math.min(first + compareChunk - 1, drop.stock)
-      const held = await heldBetween(keeper.client, drop.id, first, last)
-      changes += await this.write(keeper, () => this.slots.compare(drop.id, first, last, held))
+    keeper.compareWanted = false
+    try {
+      let changes = 0
+      for (let first = 1; first <= drop.stock; first += slotChunk) {
+        const last = Math.min(first + slotChunk - 1, drop.stock)
+        const missing = await this.slots.missingAmong(
+          drop.id,
+          Array.from({ length: last - first + 1 }, (_, index) => first + index),
+        )
+        const held = await heldBetween(keeper.client, drop.id, first, last)
+        changes += await this.giveBackFree(drop, keeper, missing, new Set(held))
+        if (held.length > 0) changes += await this.write(keeper, () => this.slots.takeOut(drop.id, held))
+      }
+      return changes
+    } catch (error) {
+      keeper.compareWanted = true
+      throw error
     }
-    return changes
+  }
+
+  private async giveBackFree(drop: KeptDrop, keeper: Keeper, missing: readonly number[], held: ReadonlySet<number>): Promise<number> {
+    const free = missing.filter((slot) => !held.has(slot))
+    return free.length > 0 ? this.write(keeper, () => this.slots.returnLost(drop.id, free)) : 0
   }
 
   private write<T>(keeper: Keeper, work: () => Promise<T>): Promise<T> {

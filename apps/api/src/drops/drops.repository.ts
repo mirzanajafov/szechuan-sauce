@@ -30,6 +30,7 @@ export interface KeptDrop {
   endsAt: Date
   endedAt: Date | null
   stock: number
+  hasLiveHolds: boolean
   now: Date
 }
 
@@ -52,6 +53,17 @@ interface DropRow {
   ended_at: Date | null
   settled_at: Date | null
   created_at: Date
+}
+
+interface KeptRow {
+  id: string
+  status: DropStatus
+  created_at: Date
+  ends_at: Date
+  ended_at: Date | null
+  stock: number
+  has_live_holds: boolean
+  now: Date
 }
 
 interface LifecycleRow {
@@ -133,17 +145,12 @@ export class DropsRepository {
   }
 
   async redisDropsToKeep(): Promise<KeptDrop[]> {
-    const { rows } = await this.db.pool.query<{
-      id: string
-      status: DropStatus
-      created_at: Date
-      ends_at: Date
-      ended_at: Date | null
-      stock: number
-      now: Date
-    }>(
-      `SELECT id, status, created_at, ends_at, ended_at, stock, clock_timestamp() AS now
-       FROM drops WHERE approach = 'redis' AND status <> 'settled' ORDER BY id`,
+    const { rows } = await this.db.pool.query<KeptRow>(
+      `SELECT d.id, d.status, d.created_at, d.ends_at, d.ended_at, d.stock, clock_timestamp() AS now,
+         EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
+       FROM drops d
+       WHERE d.approach = 'redis' AND d.status <> 'settled' AND EXISTS (SELECT 1 FROM drop_slots s WHERE s.drop_id = d.id)
+       ORDER BY d.id`,
     )
     return rows.map((row) => ({
       id: Number(row.id),
@@ -152,6 +159,7 @@ export class DropsRepository {
       endsAt: row.ends_at,
       endedAt: row.ended_at,
       stock: row.stock,
+      hasLiveHolds: row.has_live_holds,
       now: row.now,
     }))
   }
