@@ -1,6 +1,6 @@
 export { checkRun, createChangeSlot, dropChangeSlot, type RunToCheck, type Verdict } from './check-run.ts'
 export { type Contender, earlierLoserShare, pairInversionRate } from './fairness.ts'
 export type { Approach, Violation } from './model.ts'
-export type { SlotSample } from './slot-returns.ts'
+export { longestGap, type SlotSample, type SlotSampling } from './slot-returns.ts'
 export { parseSlotSample, redisKeysOf, slotSampleEveryMs, slotSampleScript } from './slot-samples.ts'
 export type { Told, ToldHold } from './told.ts'

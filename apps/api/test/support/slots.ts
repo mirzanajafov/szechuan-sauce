@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { parseSlotSample, redisKeysOf, type SlotSample, type SlotSampling, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
 import { onTestFinished } from 'vitest'
@@ -35,15 +35,15 @@ export async function pendingSlots(redis: Redis, dropId: number): Promise<number
   return (await redis.zrange(slotKeys(dropId).pending, '0', '-1')).map(Number).sort((a, b) => a - b)
 }
 
-export async function slotsAtTheEnd(redis: Redis, dropId: number, samples: readonly SlotSample[] | null) {
-  return { freeSlots: await freeSlots(redis, dropId), samples, faults: false }
+export async function slotsAtTheEnd(redis: Redis, dropId: number, sampling: SlotSampling | null) {
+  return { freeSlots: await freeSlots(redis, dropId), sampling, faults: false }
 }
 
-export interface SlotSampling {
-  stop(): Promise<SlotSample[]>
+export interface SlotSampler {
+  stop(): Promise<SlotSampling>
 }
 
-export function sampleSlots(redis: Redis, dropId: number): SlotSampling {
+export function sampleSlots(redis: Redis, dropId: number): SlotSampler {
   const samples: SlotSample[] = []
   const { free, pending } = redisKeysOf(dropId)
   const stopped = new AbortController()
@@ -61,7 +61,10 @@ export function sampleSlots(redis: Redis, dropId: number): SlotSampling {
       stopped.abort()
       const failure = await loop
       if (failure) throw new Error('sampling the slots failed', { cause: failure })
-      return samples
+      const [first] = samples
+      const last = samples.at(-1)
+      if (!first || !last) throw new Error('the slot sampler took no sample')
+      return { from: first.at, to: last.at, samples }
     },
   }
 }

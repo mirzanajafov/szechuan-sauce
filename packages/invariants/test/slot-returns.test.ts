@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { SlotChange } from '../src/replay.ts'
-import { checkSlotReturns, type SlotSample } from '../src/slot-returns.ts'
+import { checkSlotReturns, longestGap, type SlotSample, type SlotSampling } from '../src/slot-returns.ts'
 
 const stock = 2
 const t0 = Date.UTC(2026, 9, 28, 12)
 
-function samples(seconds: number, state: (at: number) => { free: number[]; pending?: [number, number][] }): SlotSample[] {
-  return Array.from({ length: seconds * 10 + 1 }, (_, index) => {
+const sampleAt = (at: number, free: number[] = [1, 2], pending: [number, number][] = []): SlotSample => ({ at, free: new Set(free), pending: new Map(pending) })
+
+function sampling(seconds: number, state: (at: number) => { free: number[]; pending?: [number, number][] }): SlotSampling {
+  const samples = Array.from({ length: seconds * 10 + 1 }, (_, index) => {
     const at = t0 + index * 100
-    const { free, pending = [] } = state(at)
-    return { at, free: new Set(free), pending: new Map(pending) }
+    const { free, pending } = state(at)
+    return sampleAt(at, free, pending)
   })
+  return { from: t0, to: t0 + seconds * 1000, samples }
 }
 
 const change = (slot: number, seconds: number, live: boolean): SlotChange => ({ slot, at: new Date(t0 + seconds * 1000), live })
@@ -19,7 +22,7 @@ describe('slots coming back to the set', () => {
   it('passes a release whose slot is back by the next sample', () => {
     const returns = checkSlotReturns(
       stock,
-      samples(3, (at) => ({ free: at < t0 + 1050 ? [2] : [1, 2] })),
+      sampling(3, (at) => ({ free: at < t0 + 1050 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 1, false)],
       false,
     )
@@ -30,7 +33,7 @@ describe('slots coming back to the set', () => {
   it('catches a release whose slot is still out two samples later, the way a release without its SADD looks', () => {
     const returns = checkSlotReturns(
       stock,
-      samples(3, (at) => ({ free: at < t0 + 1250 ? [2] : [1, 2] })),
+      sampling(3, (at) => ({ free: at < t0 + 1250 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 1, false)],
       false,
     )
@@ -42,7 +45,7 @@ describe('slots coming back to the set', () => {
     const popped = t0 + 500
     const returns = checkSlotReturns(
       stock,
-      samples(7, (at) => (at >= popped && at < popped + 5000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
+      sampling(7, (at) => (at >= popped && at < popped + 5000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [],
       false,
     )
@@ -55,7 +58,7 @@ describe('slots coming back to the set', () => {
     const popped = t0 + 500
     const returns = checkSlotReturns(
       stock,
-      samples(10, (at) => (at >= popped && at < popped + 8000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
+      sampling(10, (at) => (at >= popped && at < popped + 8000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [],
       false,
     )
@@ -69,7 +72,7 @@ describe('slots coming back to the set', () => {
     const popped = t0 + 500
     const returns = checkSlotReturns(
       stock,
-      samples(8, (at) => (at < popped ? { free: [1, 2] } : at < t0 + 6500 ? { free: [2], pending: [[1, popped]] } : { free: [2] })),
+      sampling(8, (at) => (at < popped ? { free: [1, 2] } : at < t0 + 6500 ? { free: [2], pending: [[1, popped]] } : { free: [2] })),
       [change(1, 6.5, true)],
       false,
     )
@@ -80,17 +83,17 @@ describe('slots coming back to the set', () => {
   it('catches a slot that leaves the set with no release and no claim, unless faults were injected', () => {
     const state = (at: number) => ({ free: at >= t0 + 1000 && at < t0 + 2000 ? [2] : [1, 2] })
 
-    expect(checkSlotReturns(stock, samples(3, state), [], false).violations.map((violation) => violation.message)).toEqual([
+    expect(checkSlotReturns(stock, sampling(3, state), [], false).violations.map((violation) => violation.message)).toEqual([
       'slot 1 left the set with no release and no claim in a run without faults',
     ])
-    expect(checkSlotReturns(stock, samples(3, state), [], true).violations).toEqual([])
+    expect(checkSlotReturns(stock, sampling(3, state), [], true).violations).toEqual([])
   })
 
   it('treats a claim left pending from before a release as stale, not as a pop that started back then', () => {
     const popped = t0 + 100
     const returns = checkSlotReturns(
       stock,
-      samples(3, (at) => (at < t0 + 1050 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
+      sampling(3, (at) => (at < t0 + 1050 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [change(1, 0.2, true), change(1, 1, false)],
       false,
     )
@@ -102,7 +105,7 @@ describe('slots coming back to the set', () => {
     const popped = t0 + 450
     const returns = checkSlotReturns(
       stock,
-      samples(3, (at) =>
+      sampling(3, (at) =>
         at < popped ? { free: [1, 2] } : at < t0 + 600 ? { free: [2], pending: [[1, popped]] } : at < t0 + 1500 ? { free: [2] } : { free: [1, 2] },
       ),
       [change(1, 0.52, true), change(1, 0.54, false)],
@@ -115,7 +118,7 @@ describe('slots coming back to the set', () => {
   it('times a slot popped again between two samples from the newer claim, not from the one that gave it back', () => {
     const returns = checkSlotReturns(
       stock,
-      samples(9, (at) =>
+      sampling(9, (at) =>
         at < t0 + 500
           ? { free: [1, 2] }
           : at < t0 + 600
@@ -135,7 +138,7 @@ describe('slots coming back to the set', () => {
   it('ends a release interval when a newer claim shows the slot was back in the set, not at the sample that saw the claim', () => {
     const returns = checkSlotReturns(
       stock,
-      samples(15, (at) => (at < t0 + 12_100 ? { free: [2] } : at < t0 + 12_400 ? { free: [2], pending: [[1, t0 + 12_020]] } : { free: [1, 2] })),
+      sampling(15, (at) => (at < t0 + 12_100 ? { free: [2] } : at < t0 + 12_400 ? { free: [2], pending: [[1, t0 + 12_020]] } : { free: [1, 2] })),
       [change(1, 0, true), change(1, 0.05, false)],
       true,
     )
@@ -147,11 +150,33 @@ describe('slots coming back to the set', () => {
   it('holds every run, faults or not, to the reconciler bound', () => {
     const returns = checkSlotReturns(
       stock,
-      samples(15, (at) => ({ free: at < t0 + 13_500 ? [2] : [1, 2] })),
+      sampling(15, (at) => ({ free: at < t0 + 13_500 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 0.5, false)],
       true,
     )
 
     expect(returns.violations.map((violation) => violation.message)).toEqual(["slot 1 was out of the set for 13.0 s, longer than the reconciler's bound"])
+  })
+})
+
+describe('the samples the release bound is judged by', () => {
+  it('finds the longest stretch without a sample, counting from the start of the window to its end', () => {
+    expect(longestGap([105, 110, 115], 100, 120)).toBe(5)
+    expect(longestGap([105, 110], 100, 140)).toBe(30)
+    expect(longestGap([90], 100, 140)).toBe(40)
+  })
+
+  it('accepts one missed sample, a gap of two intervals', () => {
+    expect(checkSlotReturns(stock, { from: t0, to: t0 + 400, samples: [0, 100, 300, 400].map((ms) => sampleAt(t0 + ms)) }, [], false).violations).toEqual([])
+  })
+
+  it('refuses samples that started late, stalled, or stopped before the window ended, since a longer gap stretches the release bound', () => {
+    const judged = (from: number, to: number, times: number[]) => () =>
+      checkSlotReturns(stock, { from: t0 + from, to: t0 + to, samples: times.map((ms) => sampleAt(t0 + ms)) }, [], false)
+
+    expect(judged(0, 350, [250, 350])).toThrow('the slot samples went 250 ms without one, and the release bound needs one every 200 ms')
+    expect(judged(0, 350, [0, 100, 350])).toThrow('went 250 ms without one')
+    expect(judged(0, 2000, [0, 100])).toThrow('went 1900 ms without one')
+    expect(judged(0, 2000, [])).toThrow('went 2000 ms without one')
   })
 })

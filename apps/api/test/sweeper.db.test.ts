@@ -4,15 +4,14 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createApp } from '../src/bootstrap.ts'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
-import { WorkerModule } from '../src/worker.module.ts'
-import { aDrop, workerConfig } from './support/builders.ts'
+import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { availableIn, insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { startWorker } from './support/sales.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -27,8 +26,7 @@ beforeAll(async () => {
 })
 
 beforeAll(async () => {
-  worker = await createApp(WorkerModule.register(workerConfig(db.url)))
-  await worker.init()
+  worker = await startWorker(db)
   sweeper = worker.get(ExpirySweeper)
   drops = worker.get(DropsRepository)
   return () => worker.close()

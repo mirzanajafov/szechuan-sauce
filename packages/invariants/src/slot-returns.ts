@@ -1,10 +1,17 @@
 import { longestPurchaseMs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
+import { slotSampleEveryMs } from './slot-samples.ts'
 
 export interface SlotSample {
   at: number
   free: ReadonlySet<number>
   pending: ReadonlyMap<number, number>
+}
+
+export interface SlotSampling {
+  from: number
+  to: number
+  samples: readonly SlotSample[]
 }
 
 export interface SlotReturns {
@@ -13,6 +20,8 @@ export interface SlotReturns {
 }
 
 export const anyRunBoundMs = 12_000
+
+const longestSampleGapMs = 2 * slotSampleEveryMs
 
 type OutKind = 'release' | 'pop' | 'unexplained'
 
@@ -30,7 +39,19 @@ interface SlotTrack {
   out: OutInterval | undefined
 }
 
-export function checkSlotReturns(stock: number, samples: readonly SlotSample[], changes: readonly SlotChange[], faults: boolean): SlotReturns {
+export function longestGap(times: readonly number[], from: number, to: number): number {
+  const bounds = [from, ...times.filter((time) => time > from && time < to), to]
+  return Math.max(...bounds.slice(1).map((time, index) => time - (bounds[index] ?? time)))
+}
+
+export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampling, changes: readonly SlotChange[], faults: boolean): SlotReturns {
+  const gap = longestGap(
+    samples.map((sample) => sample.at),
+    from,
+    to,
+  )
+  if (gap > longestSampleGapMs)
+    throw new Error(`the slot samples went ${String(gap)} ms without one, and the release bound needs one every ${String(longestSampleGapMs)} ms`)
   const tracks = new Map<number, SlotTrack>()
   for (let slot = 1; slot <= stock; slot += 1) tracks.set(slot, { changes: [], next: 0, live: false, releasedAt: null, out: undefined })
   for (const change of [...changes].sort((a, b) => a.at.getTime() - b.at.getTime())) {

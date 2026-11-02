@@ -2,7 +2,7 @@ import { type ChildProcessByStdio, spawn } from 'node:child_process'
 import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
-import { parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -47,11 +47,6 @@ const windowsCounters = [
   String.raw`\Processor(_Total)\% Processor Time`,
   String.raw`\Process(vmmemWSL)\% Processor Time`,
 ]
-
-export function longestGap(times: readonly number[], from: number, to: number): number {
-  const bounds = [from, ...times.filter((time) => time > from && time < to), to]
-  return Math.max(...bounds.slice(1).map((time, index) => time - (bounds[index] ?? time)))
-}
 
 function sampler<T extends { at: number }>(
   name: string,
@@ -212,21 +207,11 @@ interface SlotSamplerContainer {
 
 export interface SlotSampler {
   samples: readonly SlotSample[]
-  stop(from: number, to: number): Promise<readonly SlotSample[]>
-}
-
-const slotSampleGapMs = 2 * slotSampleEveryMs
-
-export function slotSampleGap(samples: readonly SlotSample[], from: number, to: number): string | undefined {
-  const gap = longestGap(
-    samples.map((sample) => sample.at),
-    from,
-    to,
-  )
-  return gap > slotSampleGapMs ? `the slot sampler went ${String(gap)} ms without a sample` : undefined
+  stop(): Promise<readonly SlotSample[]>
 }
 
 export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
+  const { free, pending } = redisKeysOf(dropId)
   return [
     'run',
     '--rm',
@@ -254,8 +239,8 @@ export function slotSamplerCommand(container: SlotSamplerContainer, dropId: numb
     'EVAL',
     slotSampleScript,
     '2',
-    redisKeysOf(dropId).free,
-    redisKeysOf(dropId).pending,
+    free,
+    pending,
   ]
 }
 
@@ -284,7 +269,7 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
   })
   return {
     samples,
-    async stop(from, to) {
+    async stop() {
       stopping = true
       try {
         await run('docker', ['rm', '-f', container.name])
@@ -293,8 +278,6 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
       }
       await closed
       if (failure) throw new Error('the slot sampler failed', { cause: failure })
-      const gap = slotSampleGap(samples, from, to)
-      if (gap) throw new Error(gap)
       return samples
     },
   }

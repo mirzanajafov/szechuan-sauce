@@ -8,11 +8,11 @@ import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
+import { slotKeys } from '../src/slots/drop-slots.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
 import { runSale, type Sale, startInstances } from './support/sales.ts'
-import { slotKeys } from '../src/slots/drop-slots.ts'
 import { freeSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase

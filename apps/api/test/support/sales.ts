@@ -63,14 +63,14 @@ export async function runSale(
   approach: Approach,
   buyers: number,
   stock: number,
-  { holdSeconds = 10, sampled = false }: SaleOptions = {},
+  { sampled = false, ...settings }: SaleOptions = {},
 ): Promise<Sale> {
   const [first] = instances
   if (!first) throw new Error('a sale needs an API instance')
-  const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, holdSeconds }))
+  const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, ...settings }))
   const redis = first.get(Redis)
   if (approach === 'redis') await loadSlots(db.pool, redis, dropId, slotsUpTo(stock))
-  const sampling = sampled ? sampleSlots(redis, dropId) : undefined
+  const sampler = sampled ? sampleSlots(redis, dropId) : undefined
   const changeSlot = `sale_${randomUUID().replaceAll('-', '')}`
   await createChangeSlot(db.url, changeSlot)
   onTestFinished(() => dropChangeSlot(db.url, changeSlot))
@@ -102,7 +102,7 @@ export async function runSale(
         changeSlot,
         dropId,
         told,
-        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, (await sampling?.stop()) ?? null) }),
+        ...(approach === 'redis' && { redis: await slotsAtTheEnd(redis, dropId, (await sampler?.stop()) ?? null) }),
       }),
   }
 }

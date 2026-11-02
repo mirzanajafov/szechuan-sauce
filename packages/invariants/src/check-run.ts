@@ -4,7 +4,7 @@ import { checkEndState, type FinalState, type Payment } from './end-state.ts'
 import type { Approach, DropFacts, PaymentStatus, Reservation, ReservationStatus, Violation } from './model.ts'
 import { checkStreamAgainstEnd, replay } from './replay.ts'
 import { visibleIn } from './snapshot.ts'
-import { checkSlotReturns, type SlotSample } from './slot-returns.ts'
+import { checkSlotReturns, type SlotSampling } from './slot-returns.ts'
 import { checkTold, type Told } from './told.ts'
 
 export interface RunToCheck {
@@ -12,7 +12,7 @@ export interface RunToCheck {
   changeSlot: string
   dropId: number
   told?: Told
-  redis?: { freeSlots: readonly number[]; samples: readonly SlotSample[] | null; faults: boolean }
+  redis?: { freeSlots: readonly number[]; sampling: SlotSampling | null; faults: boolean }
 }
 
 export interface Verdict {
@@ -61,7 +61,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   )
   const end = checkEndState({ ...state, ...(run.redis && { freeSlots: run.redis.freeSlots }) })
   const told = run.told && checkTold(run.told, state.reservations)
-  const slots = run.redis?.samples && checkSlotReturns(state.drop.stock, run.redis.samples, replayed.slotChanges, run.redis.faults)
+  const slots = run.redis?.sampling && checkSlotReturns(state.drop.stock, run.redis.sampling, replayed.slotChanges, run.redis.faults)
   return {
     violations: [
       ...replayed.violations,

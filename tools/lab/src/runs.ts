@@ -210,14 +210,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-      const samples = await slots?.stop(drop.startsAt, settledAt)
+      const samples = await slots?.stop()
       const freeSlots = redis ? await freeSlotsOf(host, drop.id) : undefined
       const verdict = await checkRun({
         databaseUrl: url,
         changeSlot: database,
         dropId: drop.id,
         told,
-        ...(freeSlots && { redis: { freeSlots, samples: samples ?? null, faults: false } }),
+        ...(freeSlots && { redis: { freeSlots, sampling: samples ? { from: drop.startsAt, to: settledAt, samples } : null, faults: false } }),
       })
       const done = {
         database,
