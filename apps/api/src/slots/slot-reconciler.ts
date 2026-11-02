@@ -10,7 +10,7 @@ import { databaseNow, heldAmong, heldBetween, lockDrop, readForLoading, released
 
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
-export const orphanGraceMs = 10_000
+export const orphanGraceMs = longestPurchaseMs + 3000
 export const slotChunk = 5000
 const releaseMarginMs = 5000
 const releaseSettleMs = 1000
@@ -70,9 +70,13 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
   }
 
   private async keeperOf(dropId: number): Promise<Keeper> {
-    const known = this.keepers.get(dropId)
-    if (known?.lost) throw new Error('the connection holding its lock ended')
-    const keeper = known ?? (await this.open(dropId))
+    let keeper = this.keepers.get(dropId)
+    if (keeper?.lost) {
+      if (keeper.owner) throw new Error('the connection holding its lock ended')
+      await this.letGo(dropId)
+      keeper = undefined
+    }
+    keeper ??= await this.open(dropId)
     if (!keeper.owner) keeper.owner = await lockDrop(keeper.client, dropId)
     return keeper
   }
@@ -172,13 +176,20 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
         )
         const held = await heldBetween(keeper.client, drop.id, first, last)
         changes += await this.giveBackFree(drop, keeper, missing, new Set(held))
-        if (held.length > 0) changes += await this.write(keeper, () => this.slots.takeOut(drop.id, held))
+        if (held.length > 0) changes += await this.takeOutHeld(drop, keeper, held)
       }
       return changes
     } catch (error) {
       keeper.compareWanted = true
       throw error
     }
+  }
+
+  private async takeOutHeld(drop: KeptDrop, keeper: Keeper, held: readonly number[]): Promise<number> {
+    const taken = await this.write(keeper, () => this.slots.takeOut(drop.id, held))
+    if (taken.length === 0) return 0
+    await this.giveBackFree(drop, keeper, taken, await heldAmong(keeper.client, drop.id, taken))
+    return taken.length
   }
 
   private async giveBackFree(drop: KeptDrop, keeper: Keeper, missing: readonly number[], held: ReadonlySet<number>): Promise<number> {

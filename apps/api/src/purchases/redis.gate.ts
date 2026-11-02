@@ -104,7 +104,12 @@ export class RedisGate implements PurchaseGate {
     }
     const holder = await selectForAccount(client, purchase.drop.id, purchase.accountId)
     if (holder) {
-      bookkeeping.push(carries(holder, slot) ? this.settle(purchase, slot) : this.returnPopped(purchase, slot))
+      if (carries(holder, slot)) {
+        bookkeeping.push(this.settle(purchase, slot))
+      } else {
+        bookkeeping.push(this.returnPopped(purchase, slot))
+        await this.repairable(notifyConflict(client, purchase.drop.id), 'wake the reconciler')
+      }
       return { kind: 'existing', reservation: holder }
     }
     bookkeeping.push(this.settle(purchase, slot))

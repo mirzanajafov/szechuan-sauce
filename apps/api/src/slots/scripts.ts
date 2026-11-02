@@ -11,6 +11,7 @@ declare module 'ioredis' {
     settleOrphans(free: string, pending: string, threshold: string, ...slotsAndFreedom: string[]): Result<number, Context>
     missingAmong(free: string, pending: string, ...slots: string[]): Result<string[], Context>
     returnLost(free: string, pending: string, ...slots: string[]): Result<number, Context>
+    takeOutFree(free: string, ...slots: string[]): Result<string[], Context>
   }
 }
 
@@ -69,25 +70,41 @@ end
 return settled
 `
 
-const missingAmong = `
-local missing = {}
-for i = 1, #ARGV do
-  if redis.call('SISMEMBER', KEYS[1], ARGV[i]) == 0 and not redis.call('ZSCORE', KEYS[2], ARGV[i]) then
-    missing[#missing + 1] = ARGV[i]
-  end
+const isMissing = `
+local function missing(slot)
+  return redis.call('SISMEMBER', KEYS[1], slot) == 0 and not redis.call('ZSCORE', KEYS[2], slot)
 end
-return missing
 `
 
-const returnLost = `
+const missingAmong = `${isMissing}
+local found = {}
+for i = 1, #ARGV do
+  if missing(ARGV[i]) then
+    found[#found + 1] = ARGV[i]
+  end
+end
+return found
+`
+
+const returnLost = `${isMissing}
 local returned = 0
 for i = 1, #ARGV do
-  if redis.call('SISMEMBER', KEYS[1], ARGV[i]) == 0 and not redis.call('ZSCORE', KEYS[2], ARGV[i]) then
+  if missing(ARGV[i]) then
     redis.call('SADD', KEYS[1], ARGV[i])
     returned = returned + 1
   end
 end
 return returned
+`
+
+const takeOutFree = `
+local taken = {}
+for i = 1, #ARGV do
+  if redis.call('SREM', KEYS[1], ARGV[i]) == 1 then
+    taken[#taken + 1] = ARGV[i]
+  end
+end
+return taken
 `
 
 export function defineSlotScripts(redis: Redis): void {
@@ -98,4 +115,5 @@ export function defineSlotScripts(redis: Redis): void {
   redis.defineCommand('settleOrphans', { numberOfKeys: 2, lua: settleOrphans })
   redis.defineCommand('missingAmong', { numberOfKeys: 2, lua: missingAmong })
   redis.defineCommand('returnLost', { numberOfKeys: 2, lua: returnLost })
+  redis.defineCommand('takeOutFree', { numberOfKeys: 1, lua: takeOutFree })
 }

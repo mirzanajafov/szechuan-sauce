@@ -154,20 +154,23 @@ describe('buying under redis', () => {
   it('wakes the reconciler with a notification when Redis handed out a slot someone holds', async () => {
     const dropId = await aRedisDrop(2, [1])
     await insertReservation(db.pool, { dropId, slot: 1 })
-    const listener = await db.pool.connect()
-    onTestFinished(() => {
-      listener.release(true)
-    })
-    const payloads: string[] = []
-    listener.on('notification', (message) => {
-      if (message.channel === slotConflicts && message.payload) payloads.push(message.payload)
-    })
-    await listener.query(`LISTEN ${slotConflicts}`)
+    const conflicts = await listeningForConflicts()
 
     await purchase(app, dropId, await aBuyer(db.pool))
-    await delay(100)
 
-    expect(payloads).toContain(String(dropId))
+    await untilNotified(conflicts, dropId)
+  })
+
+  it('wakes the reconciler too when an account that already holds a slot popped another, which someone else may hold', async () => {
+    const dropId = await aRedisDrop(2, [2])
+    const buyer = await aBuyer(db.pool)
+    await insertReservation(db.pool, { dropId, slot: 1, accountId: buyer.accountId })
+    const conflicts = await listeningForConflicts()
+
+    expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
+
+    await untilNotified(conflicts, dropId)
+    expect(await freeSlots(redis, dropId)).toEqual([2])
   })
 
   it('gives up with 503 after three more claims that all meet held slots', async () => {
@@ -315,6 +318,27 @@ describe.each([
     expect(await redis.hexists(slotKeys(dropId).claims, buyer.accountId)).toBe(1)
   })
 })
+
+async function listeningForConflicts(): Promise<string[]> {
+  const listener = await db.pool.connect()
+  onTestFinished(() => {
+    listener.release(true)
+  })
+  const payloads: string[] = []
+  listener.on('notification', (message) => {
+    if (message.channel === slotConflicts && message.payload) payloads.push(message.payload)
+  })
+  await listener.query(`LISTEN ${slotConflicts}`)
+  return payloads
+}
+
+async function untilNotified(payloads: readonly string[], dropId: number): Promise<void> {
+  for (let tries = 0; tries < 100; tries += 1) {
+    if (payloads.includes(String(dropId))) return
+    await delay(20)
+  }
+  throw new Error(`no conflict was notified for drop ${String(dropId)}`)
+}
 
 async function untilInsertsWait(database: TestDatabase, count: number): Promise<void> {
   for (let tries = 0; tries < 200; tries += 1) {
