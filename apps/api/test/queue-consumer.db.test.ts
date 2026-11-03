@@ -36,8 +36,8 @@ async function aClient(): Promise<pg.Client> {
   return client
 }
 
-async function aQueueDrop(drops: DropsRepository, stock: number, endsInMs = 120_000): Promise<number> {
-  return drops.create(aDrop({ approach: 'queue', stock, endsAt: new Date(Date.now() + endsInMs) }))
+async function aQueueDrop(drops: DropsRepository, stock: number): Promise<number> {
+  return drops.create(aDrop({ approach: 'queue', stock }))
 }
 
 const times = (count: number, status: string) => Array.from({ length: count }, () => status)
@@ -66,16 +66,23 @@ describe('the queue consumer', () => {
     expect(await availableIn(db.pool, dropId)).toBe(0)
   })
 
-  it('keeps waiting the requests that live holds could still serve when they lie past the first read, and reads on only after it', async () => {
+  it('reads on past a first read the waiting window fills, so the requests behind the window are told sold out', async () => {
     const { consumer, drops } = await aWorker()
-    const dropId = await aQueueDrop(drops, 5)
-    await liveHold(dropId)
-    await liveHold(dropId)
-    await insertRequests(db.pool, dropId, 1100)
+    const dropId = await aQueueDrop(drops, 1000)
+    await db.pool.query(
+      `WITH holders AS (INSERT INTO accounts (id) SELECT gen_random_uuid() FROM generate_series(1, 1000) RETURNING id),
+         held AS (
+           INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
+           SELECT gen_random_uuid(), $1, id, 'key-0001', 'held', clock_timestamp() + interval '1 minute' FROM holders
+         )
+       UPDATE drop_stock SET available = 0 WHERE drop_id = $1`,
+      [dropId],
+    )
+    await insertRequests(db.pool, dropId, 2001)
 
     await consumer.tick()
 
-    expect(await requestStatuses(db.pool, dropId)).toEqual([...times(3, 'reserved'), ...times(5, 'pending'), ...times(1092, 'sold_out')])
+    expect(await requestStatuses(db.pool, dropId)).toEqual([...times(1000, 'pending'), ...times(1001, 'sold_out')])
   })
 
   it('keeps deciding the drops it holds when listing the drops fails', async () => {
@@ -107,7 +114,9 @@ describe('the queue consumer', () => {
     await other.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [dropId])
     const deciding = aClient().then((client) => queue.decideBatch(client, dropId))
     await until('the batch to wait on the counter row', async () => {
-      const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT s.available%'")
+      const { rows } = await db.pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT s.available%'",
+      )
       return rows.length > 0
     })
 
@@ -174,9 +183,11 @@ describe('the queue consumer', () => {
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'pending', 'pending'])
 
     await standby.consumer.tick()
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'reserved'])
+    await insertRequests(db.pool, dropId, 1)
     await holder.consumer.tick()
 
-    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'reserved'])
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'reserved', 'pending'])
     expect(await availableIn(db.pool, dropId)).toBe(2)
   })
 
@@ -263,7 +274,7 @@ describe('the queue consumer', () => {
 
   it('holds a drop shortly before its start, so its first requests find a connection ready, and decides nothing until the start', async () => {
     const { consumer, drops } = await aWorker()
-    const startsAt = new Date(Date.now() + 500)
+    const startsAt = new Date(Date.now() + 950)
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt, opensAt: new Date(startsAt.getTime() - 60_000) }))
     await insertRequests(db.pool, dropId, 1)
 
@@ -280,7 +291,7 @@ describe('the queue consumer', () => {
 
   it('tells every request still pending sold out once the drop has ended, though units are left', async () => {
     const { consumer, drops } = await aWorker()
-    const dropId = await aQueueDrop(drops, 5, 1000)
+    const dropId = await aQueueDrop(drops, 5)
     await insertRequests(db.pool, dropId, 3)
     await db.pool.query('UPDATE drops SET ends_at = clock_timestamp() WHERE id = $1', [dropId])
 

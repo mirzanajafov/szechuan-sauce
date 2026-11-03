@@ -133,6 +133,16 @@ describe('the drop job', () => {
     expect((await drops.find(id))?.status).toBe('ended')
   })
 
+  it('does not settle a queue drop when a request committed after the facts were read but before the move', async () => {
+    const id = await drops.create(aDrop({ approach: 'queue', startsAt: new Date(Date.now() - 2000), endsAt: new Date(Date.now() - 1000) }))
+    expect(await statusAfterTick(id)).toBe('ended')
+    await insertRequests(db.pool, id, 1)
+
+    await drops.advance(id, 'ended', 'settled')
+
+    expect((await drops.find(id))?.status).toBe('ended')
+  })
+
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
     const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 20_000), endsAt: new Date(Date.now() - 8000) }))
     const reservation = await insertReservation(db.pool, { dropId: id })
