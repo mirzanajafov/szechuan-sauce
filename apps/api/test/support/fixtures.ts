@@ -49,6 +49,15 @@ export async function insertHold(pool: pg.Pool, dropId: number, accountId: strin
   return { id: hold.id, expiresAt: hold.expires_at }
 }
 
+export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number, accountId: string): Promise<string> {
+  const { id } = await insertHold(pool, dropId, accountId, -1000)
+  await pool.query(
+    "UPDATE reservations SET status = 'confirmed', created_at = expires_at - interval '10 seconds', confirmed_at = expires_at - interval '5 seconds' WHERE id = $1",
+    [id],
+  )
+  return id
+}
+
 export async function insertPendingPayment(pool: pg.Pool, reservationId: string, createdAgoMs = 0): Promise<string> {
   const id = randomUUID()
   await pool.query(

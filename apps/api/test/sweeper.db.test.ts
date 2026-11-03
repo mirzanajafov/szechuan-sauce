@@ -11,7 +11,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { availableIn, insertBuyers, insertHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
+import { aBuyer, availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -54,6 +54,17 @@ describe('the expiry sweeper', () => {
 
     expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 1200, held: 3 })
     expect(await availableIn(db.pool, dropId)).toBe(1297)
+  })
+
+  it('leaves an order alone once its hold time has passed, and gives back only the units of the holds it expires', async () => {
+    const dropId = await aSellingDrop(5)
+    await insertOrderPastItsHold(db.pool, dropId, (await aBuyer(db.pool)).accountId)
+    await holdsIn(dropId, 1, -1000)
+
+    await sweeper.sweep()
+
+    expect(await statusCounts(db.pool, dropId)).toEqual({ confirmed: 1, expired: 1 })
+    expect(await availableIn(db.pool, dropId)).toBe(4)
   })
 
   it('expires each hold once and gives its unit back once when two workers sweep at the same moment', async () => {
