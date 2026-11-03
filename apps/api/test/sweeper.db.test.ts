@@ -6,12 +6,12 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
+import { ExpirySweeper, sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { availableIn, insertBuyers, insertHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
+import { aBuyer, availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -54,6 +54,16 @@ describe('the expiry sweeper', () => {
 
     expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 1200, held: 3 })
     expect(await availableIn(db.pool, dropId)).toBe(1297)
+  })
+
+  it('leaves an order alone once its hold time has passed, and expires and gives back only the holds that are due', async () => {
+    const dropId = await drops.create(aDrop({ stock: 5 }))
+    await insertOrderPastItsHold(db.pool, dropId)
+    await insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, -1000)
+
+    expect(await worker.get(ReservationsRepository).expireDue(dropId, sweepBatch)).toEqual({ expired: 1, slots: [] })
+    expect(await statusCounts(db.pool, dropId)).toEqual({ confirmed: 1, expired: 1 })
+    expect(await availableIn(db.pool, dropId)).toBe(4)
   })
 
   it('expires each hold once and gives its unit back once when two workers sweep at the same moment', async () => {

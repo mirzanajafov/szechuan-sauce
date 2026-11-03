@@ -8,6 +8,7 @@ export interface ReservationFixture {
   slot?: number | null
   accountId?: string
   confirmedAfter?: string | null
+  expiresIn?: string
 }
 
 export async function insertBuyers(pool: pg.Pool, count: number): Promise<SessionClaims[]> {
@@ -49,6 +50,23 @@ export async function insertHold(pool: pg.Pool, dropId: number, accountId: strin
   return { id: hold.id, expiresAt: hold.expires_at }
 }
 
+export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Promise<void> {
+  const order = await insertHold(pool, dropId, (await aBuyer(pool)).accountId, 60_000)
+  const paymentId = randomUUID()
+  await pool.query(
+    `WITH confirmed AS (
+       UPDATE reservations r SET status = 'confirmed', expires_at = c.deadline, created_at = c.deadline - make_interval(secs => d.hold_seconds),
+         confirmed_at = c.deadline - make_interval(secs => d.hold_seconds / 2.0)
+       FROM drops d, (SELECT clock_timestamp() - interval '1 second' AS deadline) c
+       WHERE r.id = $1 AND d.id = r.drop_id
+       RETURNING r.id, r.created_at, r.confirmed_at
+     )
+     INSERT INTO payments (id, reservation_id, idempotency_key, status, created_at, decided_at)
+     SELECT $2, id, $3, 'succeeded', created_at, confirmed_at FROM confirmed`,
+    [order.id, paymentId, `pay-${paymentId}`],
+  )
+}
+
 export async function insertPendingPayment(pool: pg.Pool, reservationId: string, createdAgoMs = 0): Promise<string> {
   const id = randomUUID()
   await pool.query(
@@ -84,7 +102,7 @@ export async function insertReservation(connection: pg.Pool | pg.PoolClient, fix
   const id = randomUUID()
   await connection.query(
     `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at, confirmed_at, released_at)
-     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + interval '10 seconds', now() + $6::interval,
+     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + $6::interval, now() + $7::interval,
        CASE WHEN $4::reservation_status IN ('expired', 'cancelled') THEN now() END)`,
     [
       id,
@@ -92,6 +110,7 @@ export async function insertReservation(connection: pg.Pool | pg.PoolClient, fix
       fixture.accountId ?? (await insertAccount(connection)),
       fixture.status ?? 'held',
       fixture.slot ?? null,
+      fixture.expiresIn ?? '10 seconds',
       fixture.confirmedAfter ?? null,
     ],
   )
