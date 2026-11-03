@@ -57,7 +57,7 @@ describe('the expiry sweeper', () => {
   })
 
   it('leaves an order alone once its hold time has passed, and expires and gives back only the holds that are due', async () => {
-    const dropId = await aSellingDrop(5)
+    const dropId = await drops.create(aDrop({ stock: 5 }))
     await insertOrderPastItsHold(db.pool, dropId)
     await holdsIn(dropId, 1, -1000)
 

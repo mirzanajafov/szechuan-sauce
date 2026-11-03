@@ -8,6 +8,7 @@ export interface ReservationFixture {
   slot?: number | null
   accountId?: string
   confirmedAfter?: string | null
+  expiresIn?: string
 }
 
 export async function insertBuyers(pool: pg.Pool, count: number): Promise<SessionClaims[]> {
@@ -60,7 +61,7 @@ export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Pro
        RETURNING r.id, r.created_at, r.confirmed_at
      )
      INSERT INTO payments (id, reservation_id, idempotency_key, status, created_at, decided_at)
-     SELECT gen_random_uuid(), id, 'pay-' || id, 'succeeded', created_at, confirmed_at FROM confirmed`,
+     SELECT p.id, confirmed.id, 'pay-' || p.id, 'succeeded', confirmed.created_at, confirmed.confirmed_at FROM confirmed, (SELECT gen_random_uuid() AS id) p`,
     [order.id],
   )
 }
@@ -100,7 +101,7 @@ export async function insertReservation(connection: pg.Pool | pg.PoolClient, fix
   const id = randomUUID()
   await connection.query(
     `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at, confirmed_at, released_at)
-     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + interval '10 seconds', now() + $6::interval,
+     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + $7::interval, now() + $6::interval,
        CASE WHEN $4::reservation_status IN ('expired', 'cancelled') THEN now() END)`,
     [
       id,
@@ -109,6 +110,7 @@ export async function insertReservation(connection: pg.Pool | pg.PoolClient, fix
       fixture.status ?? 'held',
       fixture.slot ?? null,
       fixture.confirmedAfter ?? null,
+      fixture.expiresIn ?? '10 seconds',
     ],
   )
   return id

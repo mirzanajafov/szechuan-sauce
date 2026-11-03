@@ -140,7 +140,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
   it('M3: a confirm that ignores the status reaches a hold its buyer cancelled, and the constraint on released holds refuses it', async () => {
     const { database, reservations } = reservationsWith(ConfirmsAnyStatus)
     const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
-    const hold = await insertReservation(database.pool, { dropId, status: 'cancelled' })
+    const hold = await insertReservation(database.pool, { dropId, status: 'cancelled', expiresIn: '1 minute' })
 
     await expect(reservations.confirmPaid(hold, await insertPendingPayment(database.pool, hold))).rejects.toMatchObject({
       code: '23514',
