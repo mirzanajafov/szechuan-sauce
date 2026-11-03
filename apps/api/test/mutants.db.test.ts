@@ -18,8 +18,7 @@ import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } fr
 import { startInstances, type Swap } from './support/apps.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, insertBuyers, insertOrderPastItsHold, insertReservation } from './support/fixtures.ts'
-import { raceConfirmAgainstCancel } from './support/races.ts'
+import { aBuyer, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation } from './support/fixtures.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
@@ -40,22 +39,15 @@ async function instancesWith(database: TestDatabase, swap: Swap, count = 2): Pro
   return instances
 }
 
-function releasesWith(reservations: (database: Database) => ReservationsRepository) {
-  const database = new Database({ url: db.url, poolSize: 20, statementTimeoutMs: 2000 })
+function reservationsWith(Reservations: new (database: Database) => ReservationsRepository) {
+  const database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: 2000 })
   const redis = new Redis(testRedisUrl, { lazyConnect: true })
   onTestFinished(async () => {
     redis.disconnect()
     await database.onApplicationShutdown()
   })
-  const repository = reservations(database)
-  return { database, repository, releases: new Releases(repository, new DropSlots(redis)) }
-}
-
-async function raceWith(reservations: (database: Database) => ReservationsRepository) {
-  const { database, repository, releases } = releasesWith(reservations)
-  const drops = new DropsRepository(database)
-  const lanes = await Promise.all(Array.from({ length: 5 }, () => drops.create(aDrop({ stock: 20 }))))
-  return { pool: database.pool, reservations: repository, releases, lanes, rounds: 20 }
+  const reservations = new Reservations(database)
+  return { database, reservations, releases: new Releases(reservations, new DropSlots(redis)) }
 }
 
 describe('mutants, each a safety mechanism broken on purpose, that a run has to catch', () => {
@@ -143,16 +135,22 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
   )
 
   it('M2: a sweeper that picks holds by deadline alone reaches for an order once its hold time has passed, and the constraint on orders refuses it', async () => {
-    const { database, releases } = releasesWith((database) => new SweepsByDeadlineAlone(database))
+    const { database, releases } = reservationsWith(SweepsByDeadlineAlone)
     const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
-    await insertOrderPastItsHold(db.pool, dropId)
+    await insertOrderPastItsHold(database.pool, dropId)
+    await insertHold(database.pool, dropId, (await aBuyer(database.pool)).accountId, -1000)
 
     await expect(releases.expireDue(dropId, sweepBatch)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_confirmed_before_expiry' })
   })
 
-  it('M3: a confirm that ignores the status confirms cancelled holds, and the constraint on released holds fails the cancel race', async () => {
-    const race = await raceWith((database) => new ConfirmsAnyStatus(database))
+  it('M3: a confirm that ignores the status reaches a hold its buyer cancelled, and the constraint on released holds refuses it', async () => {
+    const { database, reservations } = reservationsWith(ConfirmsAnyStatus)
+    const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
+    const hold = await insertReservation(database.pool, { dropId, status: 'cancelled' })
 
-    await expect(raceConfirmAgainstCancel(race)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_released_when_ended' })
-  }, 60_000)
+    await expect(reservations.confirmPaid(hold, await insertPendingPayment(database.pool, hold))).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'reservations_released_when_ended',
+    })
+  })
 })

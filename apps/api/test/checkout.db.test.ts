@@ -11,7 +11,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, insertHold, insertPendingPayment } from './support/fixtures.ts'
+import { aBuyer, availableIn, insertHold, insertPendingPayment, insertReservation, statusCounts } from './support/fixtures.ts'
 import { cancel, signed } from './support/requests.ts'
 
 class ScriptedPayments extends PaymentProvider {
@@ -146,6 +146,15 @@ describe('paying for a hold', () => {
 
     expect(await app.get(ReservationsRepository).confirmPaid(hold.id, paymentId)).toBe('payment_gone')
     expect(await paymentsOf(hold.id)).toEqual(['refunded'])
+  })
+
+  it('refunds a payment whose confirm comes after its hold was cancelled, and leaves the hold cancelled', async () => {
+    const dropId = await drops.create(aDrop())
+    const hold = await insertReservation(db.pool, { dropId, status: 'cancelled' })
+
+    expect(await app.get(ReservationsRepository).confirmPaid(hold, await insertPendingPayment(db.pool, hold))).toBe('too_late')
+    expect(await paymentsOf(hold)).toEqual(['refunded'])
+    expect(await statusCounts(db.pool, dropId)).toEqual({ cancelled: 1 })
   })
 
   it('answers 410 to a payment for a hold that was cancelled, without charging', async () => {
