@@ -33,11 +33,11 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
 
       const verdict = await sale.check()
       const holds = await db.pool.query('SELECT count(*)::int AS count FROM reservations WHERE drop_id = $1', [sale.dropId])
-      expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
-      expect(holds.rows).toEqual([{ count: 100 }])
       const { held = 0, replay = 0, sold_out: soldOut = 0, ...others } = sale.endings
-      expect(others, 'how the buyers who were neither held nor sold out ended').toEqual({})
-      expect({ told: held + replay, soldOut }).toEqual({ told: 100, soldOut: 1900 })
+      expect.soft(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
+      expect.soft(holds.rows).toEqual([{ count: 100 }])
+      expect.soft(others, 'how the buyers who were neither held nor sold out ended').toEqual({})
+      expect.soft({ told: held + replay, soldOut }).toEqual({ told: 100, soldOut: 1900 })
     },
   )
 
