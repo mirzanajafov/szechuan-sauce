@@ -61,7 +61,7 @@ interface Instance {
 
 const connectTimeoutMs = 3000
 const lateAnswerLimitMs = 30_000
-export const longestAttemptMs = connectTimeoutMs + lateAnswerLimitMs
+export const longestAnswerWaitMs = connectTimeoutMs + lateAnswerLimitMs
 export const connectionsPerInstance = 256
 
 export function connectionsPerShard(perInstance: number, shards: number): number {
