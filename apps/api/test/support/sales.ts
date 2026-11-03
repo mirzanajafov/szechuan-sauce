@@ -5,6 +5,7 @@ import type { PurchaseAnswer } from '@szechuan/contracts'
 import {
   type Delivery,
   type Exchange,
+  lateAnswerLimitMs,
   maxRetries,
   now,
   ProxyLayer,
@@ -41,12 +42,15 @@ export interface Sale {
 
 const retryWindowMs = 30_000
 
+export const saleTimeoutMs = retryWindowMs + lateAnswerLimitMs + 15_000
+
+function endingOf(record: RequestRecord): Ending {
+  if (record.delivery !== 'answered') return record.delivery
+  return purchaseAnswer(record.answer)?.outcome ?? 'unreadable'
+}
+
 function endingsOf(records: readonly RequestRecord[]): Partial<Record<Ending, number>> {
-  const last = new Map<number, Ending>()
-  for (const record of records) {
-    const heard = record.delivery === 'answered' ? record.answer : record.late?.answer
-    last.set(record.buyer, record.delivery !== 'answered' && heard === undefined ? record.delivery : (purchaseAnswer(heard)?.outcome ?? 'unreadable'))
-  }
+  const last = new Map(records.map((record) => [record.buyer, endingOf(record)]))
   const endings: Partial<Record<Ending, number>> = {}
   for (const ending of last.values()) endings[ending] = (endings[ending] ?? 0) + 1
   return endings
@@ -68,7 +72,8 @@ export async function runSale(
   const [first] = instances
   if (!first) throw new Error('a sale needs an API instance')
   if (sampled && approach !== 'redis') throw new Error(`only a redis sale can be sampled, not ${approach}`)
-  const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, ...settings }))
+  const drop = aDrop({ approach, stock, ...settings })
+  const dropId = await first.get(DropsRepository).create(drop)
   const redis = first.get(Redis)
   if (approach === 'redis') {
     if (sampled) {
@@ -87,7 +92,7 @@ export async function runSale(
   const tokens = new SessionTokens(sessionKeys)
   const proxy = new ProxyLayer(await Promise.all(instances.map((app) => app.getUrl())), 256)
   const recorder = new Recorder(proxy)
-  const lastTryAt = now() + retryWindowMs
+  const lastTryAt = now() + (sampled ? drop.holdSeconds * 1000 : retryWindowMs)
   await Promise.all(
     sessions.map(async (session, buyer) => {
       const key = `buyer-${String(buyer)}-key-1`

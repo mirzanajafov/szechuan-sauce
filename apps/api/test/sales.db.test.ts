@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { startInstances } from './support/apps.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { runSale, sampledExpiry } from './support/sales.ts'
+import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 
 let db: TestDatabase
 let instances: NestFastifyApplication[]
@@ -27,31 +27,36 @@ const invariantsOf = (violations: { invariant: string }[]) => new Set(violations
 describe('a drop of 100 units for 2,000 buyers pressing at once, across two API instances', () => {
   it.each<Approach>(['update', 'for_update', 'optimistic', 'redis'])(
     'sells exactly the stock under %s, and the checker finds the run clean',
+    { timeout: saleTimeoutMs },
     async (approach) => {
       const sale = await runSale(db, instances, approach, 2000, 100)
 
       const verdict = await sale.check()
       const holds = await db.pool.query('SELECT count(*)::int AS count FROM reservations WHERE drop_id = $1', [sale.dropId])
-      const { held = 0, replay = 0, sold_out: soldOut = 0, ...unfinished } = sale.endings
-      expect(unfinished, 'how the buyers left without a final answer ended').toEqual({})
+      const { held = 0, replay = 0, sold_out: soldOut = 0, ...others } = sale.endings
+      expect(others, 'how the buyers who were neither held nor sold out ended').toEqual({})
       expect({ told: held + replay, soldOut }).toEqual({ told: 100, soldOut: 1900 })
       expect(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
       expect(holds.rows).toEqual([{ count: 100 }])
     },
   )
 
-  it('oversells under naive, and the checker reports it from the change stream while one item per buyer and every answer still hold', async () => {
-    const sale = await runSale(db, instances, 'naive', 2000, 100)
+  it(
+    'oversells under naive, and the checker reports it from the change stream while one item per buyer and every answer still hold',
+    { timeout: saleTimeoutMs },
+    async () => {
+      const sale = await runSale(db, instances, 'naive', 2000, 100)
 
-    const verdict = await sale.check()
-    expect(verdict.maxOversell).toBeGreaterThan(0)
-    expect(invariantsOf(verdict.violations)).toEqual(new Set(['I1', 'I2']))
-    expect(verdict.violations.filter((violation) => violation.invariant === 'I1').length).toBeGreaterThanOrEqual(verdict.maxOversell)
-  })
+      const verdict = await sale.check()
+      expect(verdict.maxOversell).toBeGreaterThan(0)
+      expect(invariantsOf(verdict.violations)).toEqual(new Set(['I1', 'I2']))
+      expect(verdict.violations.filter((violation) => violation.invariant === 'I1').length).toBeGreaterThanOrEqual(verdict.maxOversell)
+    },
+  )
 })
 
 describe('slots going back under redis, as a sampler of Redis sees them', () => {
-  it('has the slot of every expired hold back in the set within two samples of its release', async () => {
+  it('has the slot of every expired hold back in the set within two samples of its release', { timeout: saleTimeoutMs }, async () => {
     expect((await sampledExpiry(db, instances)).verdict.violations).toEqual([])
   })
 })

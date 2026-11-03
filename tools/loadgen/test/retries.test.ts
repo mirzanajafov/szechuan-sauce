@@ -25,7 +25,7 @@ describe('retrying a request', () => {
     expect(retryAt(longest, 3, 1000) - now()).toBe(2000)
   })
 
-  it('spreads the backoff from no wait at all, so buyers who failed together come back apart', () => {
+  it('draws the backoff anywhere from no wait up to its cap', () => {
     expect(retryAt(shortest, 5) - now()).toBe(0)
     expect(retryAt(shortest, 5, 1000) - now()).toBe(1000)
   })
