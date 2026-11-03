@@ -335,21 +335,43 @@ describe('the queue consumer', () => {
     expect(keepers.rowCount).toBe(0)
   })
 
-  it('holds a drop shortly before its start, so its first requests find a connection ready, and decides nothing until the start', async () => {
-    const { consumer, drops } = await aWorker()
-    const startsAt = new Date(Date.now() + 950)
+  it('holds a drop from a second before its start, so its first requests find a connection ready, and decides nothing before the start', async () => {
+    const { consumer, queue, drops } = await aWorker()
+    const startsAt = new Date(Date.now() + 60_000)
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt, opensAt: new Date(startsAt.getTime() - 60_000) }))
     await insertRequests(db.pool, dropId, 1)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    vi.setSystemTime(startsAt.getTime() - 500)
 
     await consumer.tick()
 
-    expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
     const keepers = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
     expect(keepers.rowCount).toBe(1)
+    expect(await queue.decideBatch(await aClient(), dropId)).toMatchObject({ decided: 0 })
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
+  })
+
+  it("decides a request only once the database's clock has passed the drop's start", async () => {
+    const { consumer, drops } = await aWorker()
+    const startsAt = new Date(Date.now() + 300)
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt, opensAt: new Date(startsAt.getTime() - 60_000) }))
+    await insertRequests(db.pool, dropId, 1)
+
     await until('the start to pass and the request to be decided', async () => {
       await consumer.tick()
       return (await requestStatuses(db.pool, dropId))[0] === 'reserved'
     })
+
+    const {
+      rows: [request],
+    } = await db.pool.query<{ before_start: boolean }>(
+      'SELECT p.decided_at < d.starts_at AS before_start FROM purchase_requests p JOIN drops d ON d.id = p.drop_id WHERE p.drop_id = $1',
+      [dropId],
+    )
+    expect(request?.before_start).toBe(false)
   })
 
   it('tells every request still pending sold out once the drop has ended early, though units are left', async () => {
