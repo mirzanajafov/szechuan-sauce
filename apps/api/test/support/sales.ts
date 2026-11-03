@@ -103,13 +103,14 @@ export async function runSale(
         headers: { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key },
       }
       const random = seededRandom(buyer)
+      let at = now()
       let failures = 0
       for (;;) {
-        const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, now())).answer)
+        const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, at)).answer)
         if (!retryable(answer)) return
         failures += 1
         if (failures > retryLimit) return
-        const at = retryAt(random, failures, answer?.retryAfterMs)
+        at = retryAt(random, failures, answer?.retryAfterMs)
         if (at > lastTryAt) return
         await sleepUntil(at)
       }
