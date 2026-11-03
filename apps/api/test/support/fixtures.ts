@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
+import { sweepBatch } from '../../src/reservations/expiry-sweeper.ts'
+import type { ReservationsRepository } from '../../src/reservations/reservations.repository.ts'
 import type { SessionClaims } from '../../src/sessions/session-tokens.ts'
 
 export interface ReservationFixture {
@@ -65,6 +67,13 @@ export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Pro
      SELECT $2, id, $3, 'succeeded', created_at, confirmed_at FROM confirmed`,
     [order.id, paymentId, `pay-${paymentId}`],
   )
+}
+
+export async function sweepTwoHoldsInTurn(pool: pg.Pool, reservations: ReservationsRepository, dropId: number): Promise<void> {
+  await insertHold(pool, dropId, (await aBuyer(pool)).accountId, -1000)
+  await reservations.expireDue(dropId, sweepBatch)
+  await insertHold(pool, dropId, (await aBuyer(pool)).accountId, -1000)
+  await reservations.expireDue(dropId, sweepBatch)
 }
 
 export async function insertPendingPayment(pool: pg.Pool, reservationId: string, createdAgoMs = 0): Promise<string> {

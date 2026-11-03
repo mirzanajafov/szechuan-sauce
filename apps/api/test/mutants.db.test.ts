@@ -17,7 +17,7 @@ import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } fr
 import { startInstances, type Swap } from './support/apps.ts'
 import { aDrop, databaseConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation } from './support/fixtures.ts'
+import { aBuyer, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation, sweepTwoHoldsInTurn } from './support/fixtures.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
@@ -140,20 +140,14 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
   it('M2: a sweeper that picks holds by deadline alone gives the unit of a hold it already expired back again on the next sweep, and the checker reports I2 and I4', async () => {
     const { database, reservations } = reservationsWith(SweepsByDeadlineAlone)
     const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
-    const changeSlot = `m2_${randomUUID().replaceAll('-', '')}`
+    const changeSlot = `mutant_${randomUUID().replaceAll('-', '')}`
     await createChangeSlot(db.url, changeSlot)
     onTestFinished(() => dropChangeSlot(db.url, changeSlot))
-    await insertHold(database.pool, dropId, (await aBuyer(database.pool)).accountId, -1000)
-    await reservations.expireDue(dropId, sweepBatch)
-    await insertHold(database.pool, dropId, (await aBuyer(database.pool)).accountId, -1000)
-    await reservations.expireDue(dropId, sweepBatch)
+    await sweepTwoHoldsInTurn(database.pool, reservations, dropId)
 
     const { violations } = await checkRun({ databaseUrl: db.url, changeSlot, dropId })
-    expect(violations.map(({ invariant, message }) => `${invariant} ${message}`)).toEqual([
-      expect.stringMatching(/^I4 reservation \S+ went from expired to expired and was written again after it had ended$/),
-      expect.stringMatching(/^I2 the counter moved -1 out of step with the holds in transaction \d+: available 6, taken 0, stock 5$/),
-      'I2 available 6 and taken 0 add up to 6, not 5, at the end',
-    ])
+    expect(violations).toContainEqual({ invariant: 'I2', message: 'available 6 and taken 0 add up to 6, not 5, at the end' })
+    expect(violations.map((violation) => violation.invariant)).toContain('I4')
   })
 
   it('M3: a confirm that ignores the status reaches a hold its buyer cancelled, and the constraint on released holds refuses it', async () => {

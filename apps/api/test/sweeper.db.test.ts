@@ -11,7 +11,16 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
+import {
+  aBuyer,
+  availableIn,
+  insertBuyers,
+  insertHold,
+  insertOrderPastItsHold,
+  insertPendingPayment,
+  statusCounts,
+  sweepTwoHoldsInTurn,
+} from './support/fixtures.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -66,16 +75,12 @@ describe('the expiry sweeper', () => {
     expect(await availableIn(db.pool, dropId)).toBe(4)
   })
 
-  it('gives the unit of an expired hold back once, however many sweeps of its drop come after', async () => {
-    const reservations = worker.get(ReservationsRepository)
+  it('gives the unit of an expired hold back once, and not again on the next sweep of its drop', async () => {
     const dropId = await drops.create(aDrop({ stock: 5 }))
     const changeSlot = `sweep_${randomUUID().replaceAll('-', '')}`
     await createChangeSlot(db.url, changeSlot)
     onTestFinished(() => dropChangeSlot(db.url, changeSlot))
-    await insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, -1000)
-    await reservations.expireDue(dropId, sweepBatch)
-    await insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, -1000)
-    await reservations.expireDue(dropId, sweepBatch)
+    await sweepTwoHoldsInTurn(db.pool, worker.get(ReservationsRepository), dropId)
 
     expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 2 })
     expect(await availableIn(db.pool, dropId)).toBe(5)
