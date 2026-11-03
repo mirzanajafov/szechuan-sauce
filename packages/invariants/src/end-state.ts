@@ -131,15 +131,15 @@ function checkRequests(drop: DropFacts, requests: readonly QueuedRequest[], rese
 function reservedPastTheLine(requests: readonly QueuedRequest[]): Violation[] {
   const violations: Violation[] = []
   let firstToldSoldOut: { id: number; at: number } | undefined
-  for (const { id, status, decidedAt } of [...requests].sort((a, b) => a.id - b.id)) {
-    if (decidedAt === null) continue
-    if (status === 'reserved' && firstToldSoldOut && decidedAt.getTime() > firstToldSoldOut.at) {
+  for (const { id, status, decidedAtMicros } of [...requests].sort((a, b) => a.id - b.id)) {
+    if (decidedAtMicros === null) continue
+    if (status === 'reserved' && firstToldSoldOut && decidedAtMicros > firstToldSoldOut.at) {
       violations.push({
         invariant: 'I4',
         message: `request ${String(id)} was reserved after request ${String(firstToldSoldOut.id)}, which came before it, was told sold out`,
       })
     }
-    if (status === 'sold_out' && (!firstToldSoldOut || decidedAt.getTime() < firstToldSoldOut.at)) firstToldSoldOut = { id, at: decidedAt.getTime() }
+    if (status === 'sold_out' && (!firstToldSoldOut || decidedAtMicros < firstToldSoldOut.at)) firstToldSoldOut = { id, at: decidedAtMicros }
   }
   return violations
 }

@@ -92,7 +92,7 @@ describe('the end state', () => {
   })
 
   it('passes a queue request reserved after a later one was told sold out, as one that arrived first but committed late is', () => {
-    const requests = [aRequest(1, 'a', 'reserved', { decidedAt: at(9) }), aRequest(2, 'c', 'sold_out')]
+    const requests = [aRequest(1, 'a', 'reserved', { decidedAtMicros: at(9).getTime() * 1000 }), aRequest(2, 'c', 'sold_out')]
 
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
@@ -120,6 +120,11 @@ describe('the end state', () => {
     [
       'is reserved after a request before it was told sold out',
       [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved')],
+      ['request 3 was reserved after request 2, which came before it, was told sold out'],
+    ],
+    [
+      'is reserved half a millisecond after a request before it was told sold out',
+      [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved', { decidedAtMicros: at(2).getTime() * 1000 + 500 })],
       ['request 3 was reserved after request 2, which came before it, was told sold out'],
     ],
   ])('catches a queue request that %s', (_, requests, messages) => {

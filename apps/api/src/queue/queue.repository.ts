@@ -36,7 +36,7 @@ export class QueueRepository {
     const {
       rows: [stock],
     } = await client.query<{ available: number; sold_out_from: string | null; early: boolean; over: boolean; hold_seconds: number }>(
-      `SELECT s.available, s.sold_out_from, clock_timestamp() < d.starts_at AS early, clock_timestamp() >= d.ends_at AS over, d.hold_seconds
+      `SELECT s.available, s.sold_out_from, clock_timestamp() < d.starts_at AS early, (clock_timestamp() >= d.ends_at OR d.status IN ('ended', 'settled')) AS over, d.hold_seconds
        FROM drop_stock s JOIN drops d ON d.id = s.drop_id
        WHERE s.drop_id = $1
        FOR UPDATE OF s`,
@@ -53,7 +53,7 @@ export class QueueRepository {
     if (!stock.over && belowLine(pending) > available) {
       waiting = (await this.liveHolds(client, dropId)) + available
       const last = pending.at(-1)
-      if (more && waiting > 0 && last !== undefined && last < line) {
+      if (more && waiting > 0 && last !== undefined) {
         const further = await this.pending(client, dropId, waiting, last)
         pending = [...pending, ...further]
         more = further.length === waiting
@@ -103,7 +103,7 @@ export class QueueRepository {
          WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'
          RETURNING id
        ), line AS (
-         UPDATE drop_stock SET sold_out_from = LEAST(sold_out_from, first_told.id)
+         UPDATE drop_stock SET sold_out_from = LEAST(sold_out_from, first_told.id), version = version + 1
          FROM (SELECT min(id) AS id FROM told) first_told
          WHERE drop_id = $1 AND sold_out_from IS DISTINCT FROM LEAST(sold_out_from, first_told.id)
        )

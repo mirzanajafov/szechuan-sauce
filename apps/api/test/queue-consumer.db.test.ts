@@ -352,6 +352,18 @@ describe('the queue consumer', () => {
     })
   })
 
+  it('tells every request still pending sold out once the drop has ended early, though units are left', async () => {
+    const { consumer, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 5)
+    await insertRequests(db.pool, dropId, 2)
+    await db.pool.query(`UPDATE drops SET status = 'ended', ended_at = now() WHERE id = $1`, [dropId])
+
+    await consumer.tick()
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['sold_out', 'sold_out'])
+    expect(await availableIn(db.pool, dropId)).toBe(5)
+  })
+
   it('tells every request still pending sold out once the drop has ended, though units are left', async () => {
     const { consumer, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 5)

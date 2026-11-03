@@ -33,6 +33,11 @@ async function statusAfterTick(id: number): Promise<string | undefined> {
   return (await drops.find(id))?.status
 }
 
+async function tellSoldOut(dropId: number, requestId: number): Promise<void> {
+  await db.pool.query(`UPDATE purchase_requests SET status = 'sold_out', decided_at = now() WHERE id = $1`, [requestId])
+  await db.pool.query('UPDATE drop_stock SET sold_out_from = LEAST(sold_out_from, $2) WHERE drop_id = $1', [dropId, requestId])
+}
+
 describe('the drop job', () => {
   it('keeps a drop scheduled before its start and opens its room ahead of it', async () => {
     const plain = await drops.create(aDrop({ startsAt: new Date(Date.now() + 60_000) }))
@@ -71,6 +76,18 @@ describe('the drop job', () => {
     await db.pool.query(`UPDATE purchase_requests SET status = 'sold_out', decided_at = now() WHERE id = $1`, [request.id])
 
     expect(await statusAfterTick(id)).toBe('settled')
+  })
+
+  it('keeps a queue drop with units left selling while a request below its line is pending, and ends it once none is', async () => {
+    const id = await drops.create(aDrop({ stock: 1, approach: 'queue' }))
+    const [earlier, later] = await insertRequests(db.pool, id, 2)
+    if (!earlier || !later) throw new Error('inserting the requests returned none')
+    await tellSoldOut(id, later.id)
+    expect(await statusAfterTick(id)).toBe('selling')
+
+    await tellSoldOut(id, earlier.id)
+
+    expect(await statusAfterTick(id)).toBe('ended')
   })
 
   it('reads availability for redis from Postgres, not from a counter, flags the end in Redis, and leaves settling to the reconciler', async () => {

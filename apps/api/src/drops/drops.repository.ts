@@ -128,7 +128,10 @@ export class DropsRepository {
              SELECT 1 FROM drop_slots s
              WHERE s.drop_id = d.id AND NOT EXISTS (
                SELECT 1 FROM reservations r WHERE r.drop_id = s.drop_id AND r.slot = s.slot AND r.status IN ('held', 'confirmed')))
-           ELSE (SELECT available > 0 FROM drop_stock WHERE drop_id = d.id)
+           ELSE (
+             SELECT s.available > 0 AND (s.sold_out_from IS NULL OR EXISTS (
+               SELECT 1 FROM purchase_requests p WHERE p.drop_id = s.drop_id AND p.status = 'pending' AND p.id < s.sold_out_from))
+             FROM drop_stock s WHERE s.drop_id = d.id)
          END AS has_available,
          EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds,
          d.approach = 'queue' AND EXISTS (SELECT 1 FROM purchase_requests p WHERE p.drop_id = d.id AND p.status = 'pending') AS has_pending_requests

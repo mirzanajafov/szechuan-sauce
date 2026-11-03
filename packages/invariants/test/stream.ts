@@ -49,7 +49,7 @@ export function aRequest(id: number, account: string, status: QueuedRequestStatu
     accountId: `account-${account}`,
     status,
     reservationId: status === 'reserved' ? account : null,
-    decidedAt: status === 'pending' ? null : at(id),
+    decidedAtMicros: status === 'pending' ? null : at(id).getTime() * 1000,
     ...overrides,
   }
 }
