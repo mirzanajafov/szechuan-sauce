@@ -68,9 +68,10 @@ model drops {
 }
 
 model drop_stock {
-  drop_id   BigInt @id
-  available Int
-  version   BigInt @default(0)
+  drop_id       BigInt  @id
+  available     Int
+  version       BigInt  @default(0)
+  sold_out_from BigInt?
 
   drop drops @relation(fields: [drop_id], references: [id])
 }

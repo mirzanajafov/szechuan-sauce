@@ -107,6 +107,7 @@ function checkRequests(drop: DropFacts, requests: readonly QueuedRequest[], rese
     for (const reservation of reservations) {
       if (!named.has(reservation.id)) violations.push({ invariant: 'I4', message: `reservation ${reservation.id} is named by no reserved request` })
     }
+    violations.push(...reservedPastTheLine(requests))
   }
   for (const request of requests) {
     const reservation = reservationOf.get(request.accountId)
@@ -123,6 +124,22 @@ function checkRequests(drop: DropFacts, requests: readonly QueuedRequest[], rese
         message: `request ${String(request.id)} told account ${request.accountId} sold out, but it has reservation ${reservation.id}`,
       })
     }
+  }
+  return violations
+}
+
+function reservedPastTheLine(requests: readonly QueuedRequest[]): Violation[] {
+  const violations: Violation[] = []
+  let firstToldSoldOut: { id: number; at: number } | undefined
+  for (const { id, status, decidedAtMicros } of [...requests].sort((a, b) => a.id - b.id)) {
+    if (decidedAtMicros === null) continue
+    if (status === 'reserved' && firstToldSoldOut && decidedAtMicros > firstToldSoldOut.at) {
+      violations.push({
+        invariant: 'I4',
+        message: `request ${String(id)} was reserved after request ${String(firstToldSoldOut.id)}, which came before it, was told sold out`,
+      })
+    }
+    if (status === 'sold_out' && (!firstToldSoldOut || decidedAtMicros < firstToldSoldOut.at)) firstToldSoldOut = { id, at: decidedAtMicros }
   }
   return violations
 }

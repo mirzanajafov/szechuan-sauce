@@ -1,10 +1,14 @@
 import type { ColumnValue, RowChange, Transaction } from '../src/decoding.ts'
-import type { DropFacts, Reservation } from '../src/model.ts'
+import type { DropFacts, QueuedRequest, QueuedRequestStatus, Reservation } from '../src/model.ts'
 
 export const start = new Date('2026-10-28T12:00:00Z')
 
 export function at(seconds: number): Date {
   return new Date(start.getTime() + seconds * 1000)
+}
+
+export function microsAt(seconds: number): number {
+  return start.getTime() * 1000 + Math.round(seconds * 1_000_000)
 }
 
 export function aDrop(overrides: Partial<DropFacts> = {}): DropFacts {
@@ -41,6 +45,17 @@ function reservationColumns(reservation: Reservation, dropId: number): Map<strin
     ['confirmed_at', streamTime(reservation.confirmedAt)],
     ['released_at', streamTime(reservation.releasedAt)],
   ])
+}
+
+export function aRequest(id: number, account: string, status: QueuedRequestStatus, overrides: Partial<QueuedRequest> = {}): QueuedRequest {
+  return {
+    id,
+    accountId: `account-${account}`,
+    status,
+    reservationId: status === 'reserved' ? account : null,
+    decidedAtMicros: status === 'pending' ? null : microsAt(id),
+    ...overrides,
+  }
 }
 
 export function inserted(reservation: Reservation, dropId = 7): RowChange {

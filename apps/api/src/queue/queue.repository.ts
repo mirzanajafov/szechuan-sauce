@@ -35,8 +35,8 @@ export class QueueRepository {
   private async decide(client: pg.ClientBase, dropId: number): Promise<Batch> {
     const {
       rows: [stock],
-    } = await client.query<{ available: number; early: boolean; over: boolean; hold_seconds: number }>(
-      `SELECT s.available, clock_timestamp() < d.starts_at AS early, clock_timestamp() >= d.ends_at AS over, d.hold_seconds
+    } = await client.query<{ available: number; sold_out_from: string | null; early: boolean; over: boolean; hold_seconds: number }>(
+      `SELECT s.available, s.sold_out_from, clock_timestamp() < d.starts_at AS early, (clock_timestamp() >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds
        FROM drop_stock s JOIN drops d ON d.id = s.drop_id
        WHERE s.drop_id = $1
        FOR UPDATE OF s`,
@@ -45,10 +45,12 @@ export class QueueRepository {
     if (!stock) throw new Error(`drop ${String(dropId)} has no counter row`)
     if (stock.early) return { decided: 0, highestRead: undefined, more: false }
     const available = stock.over ? 0 : stock.available
+    const line = stock.sold_out_from === null ? Infinity : Number(stock.sold_out_from)
+    const belowLine = (ids: readonly number[]) => ids.filter((id) => id < line).length
     let pending = await this.pending(client, dropId, available + readAhead)
     let more = pending.length === available + readAhead
     let waiting = 0
-    if (!stock.over && pending.length > available) {
+    if (!stock.over && belowLine(pending) > available) {
       waiting = (await this.liveHolds(client, dropId)) + available
       const last = pending.at(-1)
       if (more && waiting > 0 && last !== undefined) {
@@ -57,9 +59,17 @@ export class QueueRepository {
         more = further.length === waiting
       }
     }
-    const reserved = await this.reserve(client, dropId, pending.slice(0, available), stock.hold_seconds)
-    const soldOut = await this.sellOut(client, dropId, pending.slice(available + waiting))
-    if (reserved > 0) await client.query('UPDATE drop_stock SET available = available - $2, version = version + 1 WHERE drop_id = $1', [dropId, reserved])
+    const open = belowLine(pending)
+    const toSellOut = pending.slice(Math.min(available + waiting, open))
+    const reserved = await this.reserve(client, dropId, pending.slice(0, Math.min(available, open)), stock.hold_seconds)
+    const soldOut = await this.sellOut(client, dropId, toSellOut)
+    const [lowestSoldOut] = toSellOut
+    if (reserved > 0 || (lowestSoldOut !== undefined && lowestSoldOut < line)) {
+      await client.query(
+        'UPDATE drop_stock SET available = available - $2, sold_out_from = LEAST(sold_out_from, $3), version = version + 1 WHERE drop_id = $1',
+        [dropId, reserved, lowestSoldOut ?? null],
+      )
+    }
     return { decided: reserved + soldOut, highestRead: pending.at(-1), more }
   }
 

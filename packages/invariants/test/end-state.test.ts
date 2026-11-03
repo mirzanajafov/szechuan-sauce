@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { checkEndState, type FinalState } from '../src/end-state.ts'
 import type { QueuedRequest } from '../src/model.ts'
-import { aDrop, aReservation, at } from './stream.ts'
+import { aDrop, aRequest, aReservation, at, microsAt } from './stream.ts'
 
 function finalState(overrides: Partial<FinalState>): FinalState {
   return { drop: aDrop(), readAt: at(5), available: 0, reservations: [aReservation('a'), aReservation('b')], payments: [], requests: [], ...overrides }
@@ -86,16 +86,19 @@ describe('the end state', () => {
   })
 
   it('passes a queue whose every request was decided as its reservations say', () => {
-    const requests: QueuedRequest[] = [
-      { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
-      { id: 2, accountId: 'account-c', status: 'sold_out', reservationId: null },
-    ]
+    const requests = [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out')]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
+  })
+
+  it('passes a queue request reserved after a later one was told sold out, as one that arrived first but committed late is', () => {
+    const requests = [aRequest(1, 'a', 'reserved', { decidedAtMicros: microsAt(9) }), aRequest(2, 'c', 'sold_out')]
 
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
 
   it('catches a reservation in a queue drop that no reserved request names', () => {
-    const requests: QueuedRequest[] = [{ id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' }]
+    const requests = [aRequest(1, 'a', 'reserved')]
 
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
       { invariant: 'I4', message: 'reservation b is named by no reserved request' },
@@ -103,31 +106,36 @@ describe('the end state', () => {
   })
 
   it.each<[string, QueuedRequest[], string[]]>([
-    [
-      'is still pending',
-      [
-        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
-        { id: 2, accountId: 'account-b', status: 'reserved', reservationId: 'b' },
-        { id: 3, accountId: 'account-c', status: 'pending', reservationId: null },
-      ],
-      ['request 3 is still pending at the end'],
-    ],
+    ['is still pending', [aRequest(1, 'a', 'reserved'), aRequest(2, 'b', 'reserved'), aRequest(3, 'c', 'pending')], ['request 3 is still pending at the end']],
     [
       "is reserved as another account's reservation",
-      [
-        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
-        { id: 2, accountId: 'account-b', status: 'reserved', reservationId: 'b' },
-        { id: 3, accountId: 'account-c', status: 'reserved', reservationId: 'a' },
-      ],
+      [aRequest(1, 'a', 'reserved'), aRequest(2, 'b', 'reserved'), aRequest(3, 'c', 'reserved', { reservationId: 'a' })],
       ['request 3 is reserved as a, which is not a reservation of account account-c'],
     ],
     [
       'told its account sold out while the account has a unit',
-      [
-        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
-        { id: 3, accountId: 'account-b', status: 'sold_out', reservationId: null },
-      ],
+      [aRequest(1, 'a', 'reserved'), aRequest(3, 'b', 'sold_out')],
       ['reservation b is named by no reserved request', 'request 3 told account account-b sold out, but it has reservation b'],
+    ],
+    [
+      'is reserved after a request before it was told sold out',
+      [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved')],
+      ['request 3 was reserved after request 2, which came before it, was told sold out'],
+    ],
+    [
+      'is reserved half a millisecond after a request before it was told sold out',
+      [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved', { decidedAtMicros: microsAt(2.0005) })],
+      ['request 3 was reserved after request 2, which came before it, was told sold out'],
+    ],
+    [
+      'is reserved after a request before it was told sold out, though a request lower still was told later',
+      [
+        aRequest(1, 'a', 'reserved'),
+        aRequest(2, 'c', 'sold_out', { decidedAtMicros: microsAt(9) }),
+        aRequest(3, 'd', 'sold_out'),
+        aRequest(4, 'b', 'reserved'),
+      ],
+      ['request 4 was reserved after request 3, which came before it, was told sold out'],
     ],
   ])('catches a queue request that %s', (_, requests, messages) => {
     const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
