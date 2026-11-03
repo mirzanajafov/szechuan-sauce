@@ -11,17 +11,9 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import {
-  aBuyer,
-  availableIn,
-  insertBuyers,
-  insertHold,
-  insertOrderPastItsHold,
-  insertPendingPayment,
-  statusCounts,
-  sweepTwoHoldsInTurn,
-} from './support/fixtures.ts'
+import { aBuyer, availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
+import { sweepTwoHoldsInTurn } from './support/sweeps.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -76,15 +68,11 @@ describe('the expiry sweeper', () => {
   })
 
   it('gives the unit of an expired hold back once, and not again on the next sweep of its drop', async () => {
-    const dropId = await drops.create(aDrop({ stock: 5 }))
-    const changeSlot = `sweep_${randomUUID().replaceAll('-', '')}`
-    await createChangeSlot(db.url, changeSlot)
-    onTestFinished(() => dropChangeSlot(db.url, changeSlot))
-    await sweepTwoHoldsInTurn(db.pool, worker.get(ReservationsRepository), dropId)
+    const { dropId, stock, verdict } = await sweepTwoHoldsInTurn(db, drops, worker.get(ReservationsRepository))
 
     expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 2 })
-    expect(await availableIn(db.pool, dropId)).toBe(5)
-    expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId })).violations).toEqual([])
+    expect(await availableIn(db.pool, dropId)).toBe(stock)
+    expect(verdict.violations).toEqual([])
   })
 
   it('expires each hold once and gives its unit back once when two workers sweep at the same moment', async () => {
