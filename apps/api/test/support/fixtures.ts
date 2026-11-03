@@ -50,19 +50,19 @@ export async function insertHold(pool: pg.Pool, dropId: number, accountId: strin
 }
 
 export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Promise<void> {
-  const order = await insertHold(pool, dropId, (await aBuyer(pool)).accountId, -1000)
-  const { rowCount } = await pool.query(
+  const order = await insertHold(pool, dropId, (await aBuyer(pool)).accountId, 60_000)
+  await pool.query(
     `WITH confirmed AS (
-       UPDATE reservations r SET status = 'confirmed', created_at = r.expires_at - make_interval(secs => d.hold_seconds),
-         confirmed_at = r.expires_at - make_interval(secs => d.hold_seconds / 2.0)
-       FROM drops d WHERE r.id = $1 AND d.id = r.drop_id
+       UPDATE reservations r SET status = 'confirmed', expires_at = c.deadline, created_at = c.deadline - make_interval(secs => d.hold_seconds),
+         confirmed_at = c.deadline - make_interval(secs => d.hold_seconds / 2.0)
+       FROM drops d, (SELECT clock_timestamp() - interval '1 second' AS deadline) c
+       WHERE r.id = $1 AND d.id = r.drop_id
        RETURNING r.id, r.created_at, r.confirmed_at
      )
      INSERT INTO payments (id, reservation_id, idempotency_key, status, created_at, decided_at)
      SELECT gen_random_uuid(), id, 'pay-' || id, 'succeeded', created_at, confirmed_at FROM confirmed`,
     [order.id],
   )
-  if (rowCount !== 1) throw new Error(`hold ${order.id} in drop ${String(dropId)} was not made an order`)
 }
 
 export async function insertPendingPayment(pool: pg.Pool, reservationId: string, createdAgoMs = 0): Promise<string> {

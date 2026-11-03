@@ -12,11 +12,10 @@ import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import type { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
-import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
 import { startInstances, type Swap } from './support/apps.ts'
-import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
+import { aDrop, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation } from './support/fixtures.ts'
 import { purchase } from './support/requests.ts'
@@ -41,13 +40,8 @@ async function instancesWith(database: TestDatabase, swap: Swap, count = 2): Pro
 
 function reservationsWith(Reservations: new (database: Database) => ReservationsRepository) {
   const database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: 2000 })
-  const redis = new Redis(testRedisUrl, { lazyConnect: true })
-  onTestFinished(async () => {
-    redis.disconnect()
-    await database.onApplicationShutdown()
-  })
-  const reservations = new Reservations(database)
-  return { database, reservations, releases: new Releases(reservations, new DropSlots(redis)) }
+  onTestFinished(() => database.onApplicationShutdown())
+  return { database, reservations: new Reservations(database) }
 }
 
 describe('mutants, each a safety mechanism broken on purpose, that a run has to catch', () => {
@@ -135,12 +129,12 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
   )
 
   it('M2: a sweeper that picks holds by deadline alone reaches for an order once its hold time has passed, and the constraint on orders refuses it', async () => {
-    const { database, releases } = reservationsWith(SweepsByDeadlineAlone)
+    const { database, reservations } = reservationsWith(SweepsByDeadlineAlone)
     const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
     await insertOrderPastItsHold(database.pool, dropId)
     await insertHold(database.pool, dropId, (await aBuyer(database.pool)).accountId, -1000)
 
-    await expect(releases.expireDue(dropId, sweepBatch)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_confirmed_before_expiry' })
+    await expect(reservations.expireDue(dropId, sweepBatch)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_confirmed_before_expiry' })
   })
 
   it('M3: a confirm that ignores the status reaches a hold its buyer cancelled, and the constraint on released holds refuses it', async () => {
