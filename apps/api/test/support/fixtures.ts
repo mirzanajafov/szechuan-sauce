@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
+import { databaseNow } from '../../src/database/database.ts'
 import type { SessionClaims } from '../../src/sessions/session-tokens.ts'
 
 export interface ReservationFixture {
@@ -95,6 +96,18 @@ export async function insertPendingPayment(pool: pg.Pool, reservationId: string,
     [id, reservationId, `pay-${id}`, createdAgoMs],
   )
   return id
+}
+
+export interface Deadlines {
+  earliest: number
+  latest: number
+}
+
+export async function deadlinesAround<T>(pool: pg.Pool, holdSeconds: number, act: () => Promise<T>): Promise<[T, Deadlines]> {
+  const before = await databaseNow(pool)
+  const result = await act()
+  const after = await databaseNow(pool)
+  return [result, { earliest: before.getTime() + holdSeconds * 1000, latest: after.getTime() + holdSeconds * 1000 }]
 }
 
 export async function statusCounts(pool: pg.Pool, dropId: number): Promise<Record<string, number>> {

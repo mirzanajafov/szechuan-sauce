@@ -1,12 +1,12 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import { longestPurchaseMs } from '../config.ts'
-import { Database } from '../database/database.ts'
+import { Database, databaseNow } from '../database/database.ts'
 import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
 import { holdsMayStillCommit } from '../drops/drop-status.ts'
 import { DropsRepository, type KeptDrop } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
 import { DropSlots } from './drop-slots.ts'
-import { databaseNow, heldAmong, heldBetween, readForLoading, releasedBetween, slotChunk, slotConflicts } from './slots.repository.ts'
+import { heldAmong, heldBetween, readForLoading, releasedBetween, slotChunk, slotConflicts } from './slots.repository.ts'
 
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 

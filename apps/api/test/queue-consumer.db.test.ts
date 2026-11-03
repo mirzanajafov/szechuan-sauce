@@ -12,7 +12,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { startWorker } from './support/apps.ts'
 import { aDrop, never } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
+import { aBuyer, availableIn, deadlinesAround, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
 import { until } from './support/until.ts'
 
 let db: TestDatabase
@@ -64,6 +64,25 @@ describe('the queue consumer', () => {
     )
     expect(reserved.rowCount).toBe(3)
     expect(await availableIn(db.pool, dropId)).toBe(0)
+  })
+
+  it("holds a reserved request's unit for the drop's hold time, counted from the batch that reserved it", async () => {
+    const { queue, drops } = await aWorker()
+    const holdSeconds = 20
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, holdSeconds }))
+    await insertRequests(db.pool, dropId, 1)
+    await db.pool.query("UPDATE purchase_requests SET created_at = created_at - interval '1 minute' WHERE drop_id = $1", [dropId])
+    const client = await aClient()
+
+    const [, deadlines] = await deadlinesAround(db.pool, holdSeconds, () => queue.decideBatch(client, dropId))
+
+    const holds = await db.pool.query<{ expires_at: Date }>(
+      'SELECT r.expires_at FROM purchase_requests p JOIN reservations r ON r.id = p.reservation_id WHERE p.drop_id = $1',
+      [dropId],
+    )
+    expect(holds.rows).toHaveLength(1)
+    expect(holds.rows[0]?.expires_at.getTime()).toBeGreaterThanOrEqual(deadlines.earliest)
+    expect(holds.rows[0]?.expires_at.getTime()).toBeLessThanOrEqual(deadlines.latest)
   })
 
   it('reads on past a first read the waiting window fills, so the requests behind the window are told sold out', async () => {

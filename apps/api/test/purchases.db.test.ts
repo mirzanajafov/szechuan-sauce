@@ -15,7 +15,7 @@ import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn } from './support/fixtures.ts'
+import { aBuyer, availableIn, deadlinesAround } from './support/fixtures.ts'
 import { purchase, signed } from './support/requests.ts'
 import { freeSlots, loadSlots, slotsUpTo } from './support/slots.ts'
 
@@ -53,19 +53,20 @@ describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic', 'redis']
   }
 
   it('holds a unit for a new buyer, and answers a retry with the same key with the same hold', async () => {
-    const dropId = await aDropOf(3, 30)
+    const holdSeconds = 30
+    const dropId = await aDropOf(3, holdSeconds)
     const buyer = await aBuyer(db.pool)
 
-    const first = await purchase(app, dropId, buyer)
+    const [first, deadlines] = await deadlinesAround(db.pool, holdSeconds, () => purchase(app, dropId, buyer))
     const retry = await purchase(app, dropId, buyer)
 
     expect(first).toMatchObject({ status: 201, answer: { outcome: 'held', reservation: { status: 'held', idempotencyKey: 'key-00000001' } } })
     expect(retry).toEqual({ ...first, status: 200, answer: { ...first.answer, outcome: 'replay' } })
-    const holds = await db.pool.query<{ seconds: number }>(
-      'SELECT extract(epoch FROM expires_at - created_at)::float AS seconds FROM reservations WHERE drop_id = $1',
-      [dropId],
-    )
-    expect(holds.rows.map((hold) => hold.seconds)).toEqual([expect.closeTo(30, 1)])
+    const holds = await db.pool.query<{ expires_at: Date }>('SELECT expires_at FROM reservations WHERE drop_id = $1', [dropId])
+    expect(holds.rows).toHaveLength(1)
+    expect(holds.rows[0]?.expires_at.getTime()).toBeGreaterThanOrEqual(deadlines.earliest)
+    expect(holds.rows[0]?.expires_at.getTime()).toBeLessThanOrEqual(deadlines.latest)
+    expect(first.answer).toMatchObject({ reservation: { expiresAt: holds.rows[0]?.expires_at.toISOString() } })
     expect(await unitsLeft(dropId)).toBe(2)
   })
 
