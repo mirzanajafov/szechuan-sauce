@@ -5,7 +5,7 @@ import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } f
 import {
   type Delivery,
   type Exchange,
-  lateAnswerLimitMs,
+  longestAttemptMs,
   maxRetries,
   now,
   ProxyLayer,
@@ -43,7 +43,7 @@ export interface Sale {
 
 const retryWindowMs = 30_000
 
-export const saleTimeoutMs = retryWindowMs + requestTimeoutMs + lateAnswerLimitMs + 15_000
+export const saleTimeoutMs = retryWindowMs + requestTimeoutMs + longestAttemptMs + 15_000
 
 function endingOf(record: RequestRecord): Ending {
   if (record.delivery !== 'answered') return record.delivery
