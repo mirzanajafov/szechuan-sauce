@@ -6,7 +6,8 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
+import { ExpirySweeper, sweepBatch } from '../src/reservations/expiry-sweeper.ts'
+import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
@@ -60,8 +61,7 @@ describe('the expiry sweeper', () => {
     const dropId = await aSellingDrop(5)
     await insertOrderAndDueHold(db.pool, dropId)
 
-    await sweeper.sweep()
-
+    expect(await worker.get(Releases).expireDue(dropId, sweepBatch)).toBe(1)
     expect(await statusCounts(db.pool, dropId)).toEqual({ confirmed: 1, expired: 1 })
     expect(await availableIn(db.pool, dropId)).toBe(4)
   })

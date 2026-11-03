@@ -10,12 +10,12 @@ import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { UpdateGate } from '../src/purchases/update.gate.ts'
 import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
-import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
+import type { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
-import { startInstances, startWorker, type Swap } from './support/apps.ts'
+import { startInstances, type Swap } from './support/apps.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertBuyers, insertOrderAndDueHold, insertReservation } from './support/fixtures.ts'
@@ -40,17 +40,22 @@ async function instancesWith(database: TestDatabase, swap: Swap, count = 2): Pro
   return instances
 }
 
-async function raceWith(reservations: (database: Database) => ReservationsRepository) {
+function releasesWith(reservations: (database: Database) => ReservationsRepository) {
   const database = new Database({ url: db.url, poolSize: 20, statementTimeoutMs: 2000 })
   const redis = new Redis(testRedisUrl, { lazyConnect: true })
   onTestFinished(async () => {
     redis.disconnect()
     await database.onApplicationShutdown()
   })
+  const repository = reservations(database)
+  return { database, repository, releases: new Releases(repository, new DropSlots(redis)) }
+}
+
+async function raceWith(reservations: (database: Database) => ReservationsRepository) {
+  const { database, repository, releases } = releasesWith(reservations)
   const drops = new DropsRepository(database)
   const lanes = await Promise.all(Array.from({ length: 5 }, () => drops.create(aDrop({ stock: 20 }))))
-  const repository = reservations(database)
-  return { pool: database.pool, reservations: repository, releases: new Releases(repository, new DropSlots(redis)), lanes, rounds: 20 }
+  return { pool: database.pool, reservations: repository, releases, lanes, rounds: 20 }
 }
 
 describe('mutants, each a safety mechanism broken on purpose, that a run has to catch', () => {
@@ -138,15 +143,11 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
   )
 
   it('M2: a sweeper that picks holds by deadline alone reaches for an order once its hold time has passed, and the constraint on orders refuses it', async () => {
-    const worker = await startWorker(db, { swap: [ReservationsRepository, SweepsByDeadlineAlone] })
-    onTestFinished(() => worker.close())
-    const dropId = await worker.get(DropsRepository).create(aDrop({ stock: 5 }))
+    const { database, releases } = releasesWith((database) => new SweepsByDeadlineAlone(database))
+    const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
     await insertOrderAndDueHold(db.pool, dropId)
 
-    await expect(worker.get(Releases).expireDue(dropId, sweepBatch)).rejects.toMatchObject({
-      code: '23514',
-      constraint: 'reservations_confirmed_before_expiry',
-    })
+    await expect(releases.expireDue(dropId, sweepBatch)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_confirmed_before_expiry' })
   })
 
   it('M3: a confirm that ignores the status confirms cancelled holds, and the constraint on released holds fails the cancel race', async () => {
