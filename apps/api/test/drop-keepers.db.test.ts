@@ -53,6 +53,23 @@ async function passes(keepers: DropKeepers<Counted>, dropId: number): Promise<{ 
   return { ran, failure }
 }
 
+async function aHolder(keepers: DropKeepers<Counted>, dropId: number): Promise<{ ended: Promise<void> }> {
+  let held: pg.Client | undefined
+  await keepers.keep(dropId, (keeper) => {
+    held = keeper.client
+    return Promise.resolve()
+  })
+  if (!held) throw new Error(`the keeper ran no pass for drop ${String(dropId)}`)
+  const client = held
+  return {
+    ended: new Promise((resolve) => {
+      client.once('end', () => {
+        resolve()
+      })
+    }),
+  }
+}
+
 describe('the keepers of drops', () => {
   it('let one keeper hold a drop at a time, and run a pass only while it holds the drop', async () => {
     const lock = `keep_${randomUUID().slice(0, 8)}`
@@ -68,19 +85,8 @@ describe('the keepers of drops', () => {
     const lock = `keep_${randomUUID().slice(0, 8)}`
     const holder = aWorkersKeepers(lock)
     const standby = aWorkersKeepers(lock)
-    let held: pg.Client | undefined
-    await holder.keep(1, (keeper) => {
-      held = keeper.client
-      return Promise.resolve()
-    })
+    const { ended } = await aHolder(holder, 1)
     expect(await passes(standby, 1)).toEqual({ ran: false, failure: undefined })
-    if (!held) throw new Error('the holder ran no pass')
-    const client = held
-    const ended = new Promise<void>((resolve) => {
-      client.once('end', () => {
-        resolve()
-      })
-    })
 
     await db.pool.query(
       `SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'advisory' AND l.granted
@@ -97,18 +103,7 @@ describe('the keepers of drops', () => {
   it('let a holder whose connection dies in the middle of a pass go on its next pass, and take the drop again on the one after', async () => {
     const lock = `keep_${randomUUID().slice(0, 8)}`
     const holder = aWorkersKeepers(lock)
-    let held: pg.Client | undefined
-    await holder.keep(1, (keeper) => {
-      held = keeper.client
-      return Promise.resolve()
-    })
-    if (!held) throw new Error('the holder ran no pass')
-    const client = held
-    const ended = new Promise<void>((resolve) => {
-      client.once('end', () => {
-        resolve()
-      })
-    })
+    const { ended } = await aHolder(holder, 1)
 
     const interrupted = holder.keep(1, async (keeper) => {
       await keeper.client.query('SET statement_timeout = 0')
