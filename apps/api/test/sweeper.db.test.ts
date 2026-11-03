@@ -66,6 +66,22 @@ describe('the expiry sweeper', () => {
     expect(await availableIn(db.pool, dropId)).toBe(4)
   })
 
+  it('gives the unit of an expired hold back once, however many sweeps of its drop come after', async () => {
+    const reservations = worker.get(ReservationsRepository)
+    const dropId = await drops.create(aDrop({ stock: 5 }))
+    const changeSlot = `sweep_${randomUUID().replaceAll('-', '')}`
+    await createChangeSlot(db.url, changeSlot)
+    onTestFinished(() => dropChangeSlot(db.url, changeSlot))
+    await insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, -1000)
+    await reservations.expireDue(dropId, sweepBatch)
+    await insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, -1000)
+    await reservations.expireDue(dropId, sweepBatch)
+
+    expect(await statusCounts(db.pool, dropId)).toEqual({ expired: 2 })
+    expect(await availableIn(db.pool, dropId)).toBe(5)
+    expect((await checkRun({ databaseUrl: db.url, changeSlot, dropId })).violations).toEqual([])
+  })
+
   it('expires each hold once and gives its unit back once when two workers sweep at the same moment', async () => {
     const dropId = await aSellingDrop(600)
     const changeSlot = `sweep_${randomUUID().replaceAll('-', '')}`
