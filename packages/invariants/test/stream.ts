@@ -7,6 +7,10 @@ export function at(seconds: number): Date {
   return new Date(start.getTime() + seconds * 1000)
 }
 
+export function microsAt(seconds: number): number {
+  return start.getTime() * 1000 + Math.round(seconds * 1_000_000)
+}
+
 export function aDrop(overrides: Partial<DropFacts> = {}): DropFacts {
   return { id: 7, stock: 2, approach: 'update', startsAt: start, endsAt: at(120), endedAt: null, ...overrides }
 }
@@ -49,7 +53,7 @@ export function aRequest(id: number, account: string, status: QueuedRequestStatu
     accountId: `account-${account}`,
     status,
     reservationId: status === 'reserved' ? account : null,
-    decidedAtMicros: status === 'pending' ? null : at(id).getTime() * 1000,
+    decidedAtMicros: status === 'pending' ? null : microsAt(id),
     ...overrides,
   }
 }

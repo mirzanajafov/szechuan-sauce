@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { checkEndState, type FinalState } from '../src/end-state.ts'
 import type { QueuedRequest } from '../src/model.ts'
-import { aDrop, aRequest, aReservation, at } from './stream.ts'
+import { aDrop, aRequest, aReservation, at, microsAt } from './stream.ts'
 
 function finalState(overrides: Partial<FinalState>): FinalState {
   return { drop: aDrop(), readAt: at(5), available: 0, reservations: [aReservation('a'), aReservation('b')], payments: [], requests: [], ...overrides }
@@ -92,7 +92,7 @@ describe('the end state', () => {
   })
 
   it('passes a queue request reserved after a later one was told sold out, as one that arrived first but committed late is', () => {
-    const requests = [aRequest(1, 'a', 'reserved', { decidedAtMicros: at(9).getTime() * 1000 }), aRequest(2, 'c', 'sold_out')]
+    const requests = [aRequest(1, 'a', 'reserved', { decidedAtMicros: microsAt(9) }), aRequest(2, 'c', 'sold_out')]
 
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
@@ -124,14 +124,14 @@ describe('the end state', () => {
     ],
     [
       'is reserved half a millisecond after a request before it was told sold out',
-      [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved', { decidedAtMicros: at(2).getTime() * 1000 + 500 })],
+      [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved', { decidedAtMicros: microsAt(2.0005) })],
       ['request 3 was reserved after request 2, which came before it, was told sold out'],
     ],
     [
       'is reserved after a request before it was told sold out, though a request lower still was told later',
       [
         aRequest(1, 'a', 'reserved'),
-        aRequest(2, 'c', 'sold_out', { decidedAtMicros: at(9).getTime() * 1000 }),
+        aRequest(2, 'c', 'sold_out', { decidedAtMicros: microsAt(9) }),
         aRequest(3, 'd', 'sold_out'),
         aRequest(4, 'b', 'reserved'),
       ],

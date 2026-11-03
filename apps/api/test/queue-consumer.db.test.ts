@@ -46,6 +46,11 @@ async function liveHold(dropId: number, expiresInMs = 60_000) {
   return insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, expiresInMs)
 }
 
+async function keeperConnections(dropId: number): Promise<number | null> {
+  const { rowCount } = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
+  return rowCount
+}
+
 async function lapseHolds(dropId: number) {
   await db.pool.query("UPDATE reservations SET expires_at = clock_timestamp() - interval '1 second' WHERE drop_id = $1 AND status = 'held'", [dropId])
 }
@@ -331,14 +336,16 @@ describe('the queue consumer', () => {
     await consumer.tick()
 
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
-    const keepers = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
-    expect(keepers.rowCount).toBe(0)
+    expect(await keeperConnections(dropId)).toBe(0)
   })
 
   it('holds a drop from a second before its start, so its first requests find a connection ready, and decides nothing before the start', async () => {
     const { consumer, queue, drops } = await aWorker()
     const startsAt = new Date(Date.now() + 60_000)
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt, opensAt: new Date(startsAt.getTime() - 60_000) }))
+    const laterId = await drops.create(
+      aDrop({ approach: 'queue', stock: 5, startsAt: new Date(startsAt.getTime() + 1000), opensAt: new Date(startsAt.getTime() - 60_000) }),
+    )
     await insertRequests(db.pool, dropId, 1)
     vi.useFakeTimers({ toFake: ['Date'] })
     onTestFinished(() => {
@@ -348,8 +355,8 @@ describe('the queue consumer', () => {
 
     await consumer.tick()
 
-    const keepers = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
-    expect(keepers.rowCount).toBe(1)
+    expect(await keeperConnections(dropId)).toBe(1)
+    expect(await keeperConnections(laterId)).toBe(0)
     expect(await queue.decideBatch(await aClient(), dropId)).toMatchObject({ decided: 0 })
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
   })
