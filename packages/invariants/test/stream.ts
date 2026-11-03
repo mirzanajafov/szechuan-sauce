@@ -1,5 +1,5 @@
 import type { ColumnValue, RowChange, Transaction } from '../src/decoding.ts'
-import type { DropFacts, Reservation } from '../src/model.ts'
+import type { DropFacts, QueuedRequest, QueuedRequestStatus, Reservation } from '../src/model.ts'
 
 export const start = new Date('2026-10-28T12:00:00Z')
 
@@ -41,6 +41,17 @@ function reservationColumns(reservation: Reservation, dropId: number): Map<strin
     ['confirmed_at', streamTime(reservation.confirmedAt)],
     ['released_at', streamTime(reservation.releasedAt)],
   ])
+}
+
+export function aRequest(id: number, account: string, status: QueuedRequestStatus, overrides: Partial<QueuedRequest> = {}): QueuedRequest {
+  return {
+    id,
+    accountId: `account-${account}`,
+    status,
+    reservationId: status === 'reserved' ? account : null,
+    decidedAt: status === 'pending' ? null : at(id),
+    ...overrides,
+  }
 }
 
 export function inserted(reservation: Reservation, dropId = 7): RowChange {

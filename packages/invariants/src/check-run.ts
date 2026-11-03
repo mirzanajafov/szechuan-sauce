@@ -105,8 +105,8 @@ async function readFinalState(client: pg.Client, dropId: number, readAt: Date): 
     confirmed_at: Date | null
     released_at: Date | null
   }>('SELECT id, account_id, idempotency_key, status, slot, expires_at, confirmed_at, released_at FROM reservations WHERE drop_id = $1', [dropId])
-  const requests = await client.query<{ id: string; account_id: string; status: QueuedRequestStatus; reservation_id: string | null }>(
-    'SELECT id, account_id, status, reservation_id FROM purchase_requests WHERE drop_id = $1',
+  const requests = await client.query<{ id: string; account_id: string; status: QueuedRequestStatus; reservation_id: string | null; decided_at: Date | null }>(
+    'SELECT id, account_id, status, reservation_id, decided_at FROM purchase_requests WHERE drop_id = $1',
     [dropId],
   )
   const payments = await client.query<{ reservation_id: string; status: PaymentStatus }>(
@@ -133,6 +133,7 @@ async function readFinalState(client: pg.Client, dropId: number, readAt: Date): 
       accountId: request.account_id,
       status: request.status,
       reservationId: request.reservation_id,
+      decidedAt: request.decided_at,
     })),
   }
 }

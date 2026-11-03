@@ -40,6 +40,7 @@ export interface QueuedRequest {
   accountId: string
   status: QueuedRequestStatus
   reservationId: string | null
+  decidedAt: Date | null
 }
 
 export const longestPurchaseMs = 7000

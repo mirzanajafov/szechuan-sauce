@@ -46,6 +46,10 @@ async function liveHold(dropId: number, expiresInMs = 60_000) {
   return insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, expiresInMs)
 }
 
+async function lapseHolds(dropId: number) {
+  await db.pool.query("UPDATE reservations SET expires_at = clock_timestamp() - interval '1 second' WHERE drop_id = $1 AND status = 'held'", [dropId])
+}
+
 describe('the queue consumer', () => {
   it('reserves the first requests up to what is available, keeps waiting as many as there are holds that could come back, its own new ones too, and tells the rest sold out', async () => {
     const { consumer, drops } = await aWorker()
@@ -223,6 +227,46 @@ describe('the queue consumer', () => {
     await consumer.tick()
 
     expect(batches.mock.calls.filter(([, id]) => id === dropId)).toEqual([])
+  })
+
+  it('tells a request that arrives after one was told sold out sold out as well, though a unit comes back to the waiting request and then again', async () => {
+    const { queue, drops, worker } = await aWorker()
+    const dropId = await aQueueDrop(drops, 1)
+    await insertRequests(db.pool, dropId, 3)
+    const client = await aClient()
+    await queue.decideBatch(client, dropId)
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
+    await lapseHolds(dropId)
+    await worker.get(ExpirySweeper).sweep()
+    await queue.decideBatch(client, dropId)
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'sold_out'])
+    await lapseHolds(dropId)
+    await worker.get(ExpirySweeper).sweep()
+
+    await insertRequests(db.pool, dropId, 1)
+    await queue.decideBatch(client, dropId)
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'sold_out', 'sold_out'])
+    expect(await availableIn(db.pool, dropId)).toBe(1)
+  })
+
+  it('still reserves a request below the first one told sold out that committed after it, when a unit comes back', async () => {
+    const { queue, drops, worker } = await aWorker()
+    const dropId = await aQueueDrop(drops, 1)
+    const late = await aClient()
+    await late.query('BEGIN')
+    await insertRequests(late, dropId, 1)
+    await insertRequests(db.pool, dropId, 3)
+    const client = await aClient()
+    await queue.decideBatch(client, dropId)
+    await late.query('COMMIT')
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'reserved', 'pending', 'sold_out'])
+    await lapseHolds(dropId)
+    await worker.get(ExpirySweeper).sweep()
+
+    await queue.decideBatch(client, dropId)
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'pending', 'sold_out'])
   })
 
   it('decides a request with a lower id that committed after a higher one through its timer, with nothing arriving after it', async () => {
