@@ -20,7 +20,7 @@ import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertBuyers, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel, raceConfirmAgainstExpiry } from './support/races.ts'
 import { purchase } from './support/requests.ts'
-import { runSale, sampledExpiry } from './support/sales.ts'
+import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -53,21 +53,21 @@ async function raceWith(reservations: (database: Database) => ReservationsReposi
 }
 
 describe('mutants, each a safety mechanism broken on purpose, that a run has to catch', () => {
-  it('M1: a conditional update that inserts even when it took no unit oversells, and the checker reports I1', async () => {
+  it('M1: a conditional update that inserts even when it took no unit oversells, and the checker reports I1', { timeout: saleTimeoutMs }, async () => {
     const sale = await runSale(db, await instancesWith(db, [UpdateGate, InsertsWithoutStock]), 'update', 400, 20)
 
     const verdict = await sale.check()
     expect(verdict.maxOversell).toBeGreaterThan(0)
     expect(verdict.violations.map((violation) => violation.invariant)).toContain('I1')
-  }, 60_000)
+  })
 
-  it('M8: optimistic writing back the value it read, without the version, loses updates and oversells', async () => {
+  it('M8: optimistic writing back the value it read, without the version, loses updates and oversells', { timeout: saleTimeoutMs }, async () => {
     const sale = await runSale(db, await instancesWith(db, [OptimisticGate, WritesBackWhatItRead]), 'optimistic', 400, 20)
 
     const verdict = await sale.check()
     expect(verdict.maxOversell).toBeGreaterThan(0)
     expect(verdict.violations.map((violation) => violation.invariant)).toContain('I1')
-  }, 60_000)
+  })
 
   it('M7: no account lookup and no account index give one account two reservations, and the checker reports I3', async () => {
     const bare = await createTestDatabase()
@@ -115,22 +115,26 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     })
   })
 
-  it('M10: a redis release without its SADD keeps the slot out of the set past two samples, which the sampler reports though the reconciler puts it back', async () => {
-    const instances = await startInstances(db, 4)
-    onTestFinished(async () => {
-      await Promise.all(instances.map((app) => app.close()))
-    })
-    const [first] = instances
-    if (!first) throw new Error('no instance started')
+  it(
+    'M10: a redis release without its SADD keeps the slot out of the set past two samples, which the sampler reports though the reconciler puts it back',
+    { timeout: saleTimeoutMs },
+    async () => {
+      const instances = await startInstances(db, 4)
+      onTestFinished(async () => {
+        await Promise.all(instances.map((app) => app.close()))
+      })
+      const [first] = instances
+      if (!first) throw new Error('no instance started')
 
-    const { dropId, stock, verdict } = await sampledExpiry(db, instances, [Releases, ExpiresWithoutGivingBack])
-    const late = verdict.violations.filter(
-      ({ invariant, message }) => invariant === 'I2' && message.endsWith('was still out of the set two samples after its release'),
-    )
-    expect(late).toHaveLength(stock)
-    expect(verdict.violations).toEqual(late)
-    expect(await freeSlots(first.get(Redis), dropId)).toEqual(slotsUpTo(stock))
-  }, 60_000)
+      const { dropId, stock, verdict } = await sampledExpiry(db, instances, [Releases, ExpiresWithoutGivingBack])
+      const late = verdict.violations.filter(
+        ({ invariant, message }) => invariant === 'I2' && message.endsWith('was still out of the set two samples after its release'),
+      )
+      expect(late).toHaveLength(stock)
+      expect(verdict.violations).toEqual(late)
+      expect(await freeSlots(first.get(Redis), dropId)).toEqual(slotsUpTo(stock))
+    },
+  )
 
   it('M2: a sweeper that picks holds by deadline alone reaches for orders too, and the constraint on orders fails the expiry race', async () => {
     const race = await raceWith((database) => new SweepsByDeadlineAlone(database))

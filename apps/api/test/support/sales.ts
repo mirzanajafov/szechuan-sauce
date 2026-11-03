@@ -1,7 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import type { PurchaseAnswer } from '@szechuan/contracts'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
-import { now, ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
+import {
+  type Delivery,
+  type Exchange,
+  longestAnswerWaitMs,
+  maxRetries,
+  now,
+  ProxyLayer,
+  purchaseAnswer,
+  Recorder,
+  type RequestRecord,
+  requestTimeoutMs,
+  retryable,
+  retryAt,
+  seededRandom,
+  sleepUntil,
+  toldFrom,
+} from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
 import { onTestFinished } from 'vitest'
 import type { Approach } from '../../src/drops/drop-status.ts'
@@ -15,10 +32,29 @@ import { insertBuyers, statusCounts } from './fixtures.ts'
 import { freeSlots, loadSlots, sampleSlots, slotDrop, slotsAtTheEnd, slotsUpTo } from './slots.ts'
 import { until } from './until.ts'
 
+type Ending = PurchaseAnswer['outcome'] | 'unreadable' | Exclude<Delivery['kind'], 'answered'>
+
 export interface Sale {
   dropId: number
   told: Told
+  endings: Partial<Record<Ending, number>>
   check(): Promise<Verdict>
+}
+
+const retryWindowMs = 30_000
+
+export const saleTimeoutMs = retryWindowMs + requestTimeoutMs + longestAnswerWaitMs + 15_000
+
+function endingOf(record: RequestRecord): Ending {
+  if (record.delivery !== 'answered') return record.delivery
+  return purchaseAnswer(record.answer)?.outcome ?? 'unreadable'
+}
+
+function endingsOf(records: readonly RequestRecord[]): Partial<Record<Ending, number>> {
+  const last = new Map(records.map((record) => [record.buyer, endingOf(record)]))
+  const endings: Partial<Record<Ending, number>> = {}
+  for (const ending of last.values()) endings[ending] = (endings[ending] ?? 0) + 1
+  return endings
 }
 
 interface SaleOptions {
@@ -56,11 +92,28 @@ export async function runSale(
   const tokens = new SessionTokens(sessionKeys)
   const proxy = new ProxyLayer(await Promise.all(instances.map((app) => app.getUrl())), 256)
   const recorder = new Recorder(proxy)
+  const retryLimit = sampled ? 0 : maxRetries
+  const lastTryAt = now() + retryWindowMs
   await Promise.all(
-    sessions.map((session, buyer) => {
+    sessions.map(async (session, buyer) => {
       const key = `buyer-${String(buyer)}-key-1`
-      const headers = { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key }
-      return recorder.send(buyer, 'purchase', key, { method: 'POST', path: `/drops/${String(dropId)}/purchase`, headers }, now())
+      const request: Exchange = {
+        method: 'POST',
+        path: `/drops/${String(dropId)}/purchase`,
+        headers: { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key },
+      }
+      const random = seededRandom(buyer)
+      let at = now()
+      let failures = 0
+      for (;;) {
+        const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, at)).answer)
+        if (!retryable(answer)) return
+        failures += 1
+        if (failures > retryLimit) return
+        at = retryAt(random, failures, answer?.retryAfterMs)
+        if (at > lastTryAt) return
+        await sleepUntil(at)
+      }
     }),
   )
   await proxy.close()
@@ -73,6 +126,7 @@ export async function runSale(
   return {
     dropId,
     told,
+    endings: endingsOf(recorder.records),
     check: async () => {
       const verdict = await checkRun({
         databaseUrl: db.url,

@@ -13,7 +13,7 @@ import { startInstances } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers, insertHold, insertPendingPayment } from './support/fixtures.ts'
-import { runSale, type Sale } from './support/sales.ts'
+import { runSale, type Sale, saleTimeoutMs } from './support/sales.ts'
 import { freeSlots, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -70,7 +70,7 @@ async function aCleanCheckout(): Promise<CleanCheckout> {
 }
 
 describe('a clean run corrupted one way at a time, which the check that owns each corruption has to report', () => {
-  it('catches a unit added to the counter, from the stream and from the end state', async () => {
+  it('catches a unit added to the counter, from the stream and from the end state', { timeout: saleTimeoutMs }, async () => {
     const sale = await aCleanSale()
     await db.pool.query('UPDATE drop_stock SET available = available + 1 WHERE drop_id = $1', [sale.dropId])
 
@@ -78,7 +78,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     expect(messages).toEqual([expect.stringMatching(/^I2 the counter moved -1 out of step/), 'I2 available 1 and taken 20 add up to 21, not 20, at the end'])
   })
 
-  it('catches a hold a buyer was told about that is gone from Postgres', async () => {
+  it('catches a hold a buyer was told about that is gone from Postgres', { timeout: saleTimeoutMs }, async () => {
     const sale = await aCleanSale()
     await db.pool.query('DELETE FROM reservations WHERE id = $1', [sale.toldHold])
 
@@ -86,7 +86,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     expect(verdict.violations).toContainEqual({ invariant: 'I4', message: `told hold ${sale.toldHold} is not in Postgres` })
   })
 
-  it('catches a deadline moved after the buyer was told it', async () => {
+  it('catches a deadline moved after the buyer was told it', { timeout: saleTimeoutMs }, async () => {
     const sale = await aCleanSale()
     await db.pool.query(`UPDATE reservations SET expires_at = expires_at + interval '1 minute' WHERE id = $1`, [sale.toldHold])
 
@@ -97,7 +97,7 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
     ])
   })
 
-  it('catches a hold confirmed without a payment', async () => {
+  it('catches a hold confirmed without a payment', { timeout: saleTimeoutMs }, async () => {
     const sale = await aCleanSale()
     await db.pool.query(`UPDATE reservations SET status = 'confirmed', confirmed_at = clock_timestamp() WHERE id = $1`, [sale.toldHold])
 
@@ -141,7 +141,7 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
     return { ...sale, redis, held }
   }
 
-  it('catches a held slot put back into the free set, from the end state', async () => {
+  it('catches a held slot put back into the free set, from the end state', { timeout: saleTimeoutMs }, async () => {
     const sale = await aCleanRedisSale(db, instances)
     const [slot = 0] = sale.held
     await sale.redis.sadd(slotKeys(sale.dropId).free, slot)
@@ -149,7 +149,7 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
     expect(await invariantsOf(sale)).toContain(`I2 slot ${String(slot)} is taken but in Redis's free set`)
   })
 
-  it('catches a free slot taken out of the set, from the end state', async () => {
+  it('catches a free slot taken out of the set, from the end state', { timeout: saleTimeoutMs }, async () => {
     const sale = await aCleanRedisSale(db, instances)
     const [slot = 0] = await freeSlots(sale.redis, sale.dropId)
     await sale.redis.srem(slotKeys(sale.dropId).free, slot)
@@ -157,7 +157,7 @@ describe('a clean redis run corrupted one way at a time, which the check that ow
     expect(await invariantsOf(sale)).toContain(`I2 slot ${String(slot)} is free but missing from Redis's free set`)
   })
 
-  it('catches two holds given one slot in a copy without the slot index, from the stream', async () => {
+  it('catches two holds given one slot in a copy without the slot index, from the stream', { timeout: saleTimeoutMs }, async () => {
     const bare = await createTestDatabase()
     onTestFinished(() => bare.drop())
     await bare.pool.query('DROP INDEX reservations_one_holder_per_slot')

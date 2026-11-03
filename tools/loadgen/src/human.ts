@@ -3,6 +3,7 @@ import { payAnswer, purchaseAnswer } from './answers.ts'
 import { now, sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
 import type { Recorder } from './records.ts'
+import { maxRetries, retryable, retryAt } from './retries.ts'
 
 export interface Human {
   buyer: number
@@ -12,8 +13,6 @@ export interface Human {
   random: Random
 }
 
-const maxRetries = 6
-const longestBackoffMs = 8000
 const giveUpOnSoldOutMs = 60_000
 
 export async function actAsHuman(human: Human, recorder: Recorder): Promise<void> {
@@ -28,7 +27,6 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   }
   let keys = 0
   const newKey = (): string => `buyer-${String(human.buyer)}-key-${String((keys += 1))}`
-  const backoff = (attempt: number): number => now() + random.between(0, Math.min(longestBackoffMs, 500 * 2 ** (attempt - 1)))
   const authorization = `Bearer ${human.token}`
 
   const purchase = async (key: string, at: number) => {
@@ -63,7 +61,13 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
     for (;;) {
       await sleepUntil(at)
       const answer = await purchase(key, at)
-      switch (answer?.outcome) {
+      if (retryable(answer)) {
+        failures += 1
+        if (failures > maxRetries) return undefined
+        at = retryAt(random, failures, answer?.retryAfterMs)
+        continue
+      }
+      switch (answer.outcome) {
         case 'held':
         case 'replay':
         case 'already_reserved':
@@ -77,13 +81,6 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
           soldOutSince ??= now()
           if (answer.final || now() - soldOutSince > giveUpOnSoldOutMs) return undefined
           at = now() + random.between(2000, 4000)
-          break
-        case 'busy':
-        case 'rate_limited':
-        case undefined:
-          failures += 1
-          if (failures > maxRetries) return undefined
-          at = Math.max(backoff(failures), now() + (answer?.retryAfterMs ?? 0))
           break
         default:
           return undefined
@@ -116,7 +113,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
         case undefined:
           failures += 1
           if (failures > maxRetries) return
-          await sleepUntil(Math.max(backoff(failures), now() + (answer?.outcome === 'busy' ? answer.retryAfterMs : 0)))
+          await sleepUntil(retryAt(random, failures, answer?.outcome === 'busy' ? answer.retryAfterMs : undefined))
       }
     }
   }
