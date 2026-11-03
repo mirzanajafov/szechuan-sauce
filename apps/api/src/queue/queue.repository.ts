@@ -10,11 +10,6 @@ export interface Batch {
 
 @Injectable()
 export class QueueRepository {
-  async lock(client: pg.ClientBase, dropId: number): Promise<boolean> {
-    const { rows } = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtextextended('queue ' || $1::bigint, 0)) AS locked", [dropId])
-    return rows[0]?.locked === true
-  }
-
   async highestPending(client: pg.ClientBase, dropId: number): Promise<number | undefined> {
     const { rows } = await client.query<{ highest: string | null }>(
       "SELECT max(id) AS highest FROM purchase_requests WHERE drop_id = $1 AND status = 'pending'",
