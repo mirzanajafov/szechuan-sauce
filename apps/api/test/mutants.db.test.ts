@@ -17,10 +17,11 @@ import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } fr
 import { startInstances, type Swap } from './support/apps.ts'
 import { aDrop, databaseConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation } from './support/fixtures.ts'
+import { aBuyer, availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation } from './support/fixtures.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
+import { sweepTwoHoldsInTurn } from './support/sweeps.ts'
 
 let db: TestDatabase
 
@@ -135,6 +136,21 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     await insertHold(database.pool, dropId, (await aBuyer(database.pool)).accountId, -1000)
 
     await expect(reservations.expireDue(dropId, sweepBatch)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_confirmed_before_expiry' })
+  })
+
+  it('M2: a sweeper that picks holds by deadline alone gives the unit of a hold it already expired back again on the next sweep, and the checker reports I2 and I4', async () => {
+    const { database, reservations } = reservationsWith(SweepsByDeadlineAlone)
+    const { dropId, stock, firstHold, verdict } = await sweepTwoHoldsInTurn(db, new DropsRepository(database), reservations)
+
+    expect(await availableIn(db.pool, dropId)).toBe(stock + 1)
+    expect(verdict.violations).toContainEqual({
+      invariant: 'I2',
+      message: `available ${String(stock + 1)} and taken 0 add up to ${String(stock + 1)}, not ${String(stock)}, at the end`,
+    })
+    expect(verdict.violations).toContainEqual({
+      invariant: 'I4',
+      message: `reservation ${firstHold} went from expired to expired and was written again after it had ended`,
+    })
   })
 
   it('M3: a confirm that ignores the status reaches a hold its buyer cancelled, and the constraint on released holds refuses it', async () => {
