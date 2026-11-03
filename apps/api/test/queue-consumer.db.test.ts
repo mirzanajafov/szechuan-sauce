@@ -67,12 +67,13 @@ describe('the queue consumer', () => {
   })
 
   it("holds a reserved request's unit for the drop's hold time, counted from the batch that reserved it", async () => {
-    const { consumer, drops } = await aWorker()
+    const { queue, drops } = await aWorker()
     const holdSeconds = 20
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, holdSeconds }))
     await insertRequests(db.pool, dropId, 1)
+    const client = await aClient()
 
-    const [, deadlines] = await deadlinesAround(db.pool, holdSeconds, () => consumer.tick())
+    const [, deadlines] = await deadlinesAround(db.pool, holdSeconds, () => queue.decideBatch(client, dropId))
 
     const holds = await db.pool.query<{ expires_at: Date }>(
       'SELECT r.expires_at FROM purchase_requests p JOIN reservations r ON r.id = p.reservation_id WHERE p.drop_id = $1',

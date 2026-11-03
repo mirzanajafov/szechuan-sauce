@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
 import type { SessionClaims } from '../../src/sessions/session-tokens.ts'
+import { databaseNow } from '../../src/slots/slots.repository.ts'
 
 export interface ReservationFixture {
   dropId: number
@@ -106,14 +107,7 @@ export async function deadlinesAround<T>(pool: pg.Pool, holdSeconds: number, act
   const before = await databaseNow(pool)
   const result = await act()
   const after = await databaseNow(pool)
-  return [result, { earliest: before + holdSeconds * 1000, latest: after + holdSeconds * 1000 }]
-}
-
-async function databaseNow(pool: pg.Pool): Promise<number> {
-  const { rows } = await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now')
-  const [row] = rows
-  if (!row) throw new Error('reading the database clock returned no row')
-  return row.now.getTime()
+  return [result, { earliest: before.getTime() + holdSeconds * 1000, latest: after.getTime() + holdSeconds * 1000 }]
 }
 
 export async function statusCounts(pool: pg.Pool, dropId: number): Promise<Record<string, number>> {

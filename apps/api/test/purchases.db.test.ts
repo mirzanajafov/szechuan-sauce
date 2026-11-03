@@ -53,10 +53,11 @@ describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic', 'redis']
   }
 
   it('holds a unit for a new buyer, and answers a retry with the same key with the same hold', async () => {
-    const dropId = await aDropOf(3, 30)
+    const holdSeconds = 30
+    const dropId = await aDropOf(3, holdSeconds)
     const buyer = await aBuyer(db.pool)
 
-    const [first, deadlines] = await deadlinesAround(db.pool, 30, () => purchase(app, dropId, buyer))
+    const [first, deadlines] = await deadlinesAround(db.pool, holdSeconds, () => purchase(app, dropId, buyer))
     const retry = await purchase(app, dropId, buyer)
 
     expect(first).toMatchObject({ status: 201, answer: { outcome: 'held', reservation: { status: 'held', idempotencyKey: 'key-00000001' } } })
