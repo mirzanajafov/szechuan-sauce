@@ -8,7 +8,7 @@ import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { UpdateGate } from '../src/purchases/update.gate.ts'
-import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
+import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
@@ -143,9 +143,10 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     const dropId = await worker.get(DropsRepository).create(aDrop({ stock: 5 }))
     await insertOrderAndDueHold(db.pool, dropId)
 
-    await expect(worker.get(ExpirySweeper).sweep()).rejects.toThrow(
-      `could not sweep drop ${String(dropId)} (new row for relation "reservations" violates check constraint "reservations_confirmed_before_expiry")`,
-    )
+    await expect(worker.get(Releases).expireDue(dropId, sweepBatch)).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'reservations_confirmed_before_expiry',
+    })
   })
 
   it('M3: a confirm that ignores the status confirms cancelled holds, and the constraint on released holds fails the cancel race', async () => {
