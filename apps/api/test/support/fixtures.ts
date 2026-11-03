@@ -49,20 +49,19 @@ export async function insertHold(pool: pg.Pool, dropId: number, accountId: strin
   return { id: hold.id, expiresAt: hold.expires_at }
 }
 
-export async function insertOrderAndDueHold(pool: pg.Pool, dropId: number): Promise<void> {
+export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Promise<void> {
   const order = await insertHold(pool, dropId, (await aBuyer(pool)).accountId, -1000)
   await pool.query(
     `WITH confirmed AS (
        UPDATE reservations r SET status = 'confirmed', created_at = r.expires_at - make_interval(secs => d.hold_seconds),
          confirmed_at = r.expires_at - make_interval(secs => d.hold_seconds / 2.0)
        FROM drops d WHERE r.id = $1 AND d.id = r.drop_id
-       RETURNING r.id, r.confirmed_at
+       RETURNING r.id, r.created_at, r.confirmed_at
      )
      INSERT INTO payments (id, reservation_id, idempotency_key, status, created_at, decided_at)
-     SELECT gen_random_uuid(), id, 'pay-' || id, 'succeeded', confirmed_at, confirmed_at FROM confirmed`,
+     SELECT gen_random_uuid(), id, 'pay-' || id, 'succeeded', created_at, confirmed_at FROM confirmed`,
     [order.id],
   )
-  await insertHold(pool, dropId, (await aBuyer(pool)).accountId, -1000)
 }
 
 export async function insertPendingPayment(pool: pg.Pool, reservationId: string, createdAgoMs = 0): Promise<string> {

@@ -6,13 +6,12 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { ExpirySweeper, sweepBatch } from '../src/reservations/expiry-sweeper.ts'
-import { Releases } from '../src/reservations/releases.ts'
+import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { availableIn, insertBuyers, insertHold, insertOrderAndDueHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
+import { availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -59,9 +58,11 @@ describe('the expiry sweeper', () => {
 
   it('leaves an order alone once its hold time has passed, and gives back only the units of the holds it expires', async () => {
     const dropId = await aSellingDrop(5)
-    await insertOrderAndDueHold(db.pool, dropId)
+    await insertOrderPastItsHold(db.pool, dropId)
+    await holdsIn(dropId, 1, -1000)
 
-    expect(await worker.get(Releases).expireDue(dropId, sweepBatch)).toBe(1)
+    await sweeper.sweep()
+
     expect(await statusCounts(db.pool, dropId)).toEqual({ confirmed: 1, expired: 1 })
     expect(await availableIn(db.pool, dropId)).toBe(4)
   })

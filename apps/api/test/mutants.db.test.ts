@@ -18,7 +18,7 @@ import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } fr
 import { startInstances, type Swap } from './support/apps.ts'
 import { aDrop, sessionKeys, testRedisUrl } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, insertBuyers, insertOrderAndDueHold, insertReservation } from './support/fixtures.ts'
+import { aBuyer, insertBuyers, insertOrderPastItsHold, insertReservation } from './support/fixtures.ts'
 import { raceConfirmAgainstCancel } from './support/races.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
@@ -145,7 +145,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
   it('M2: a sweeper that picks holds by deadline alone reaches for an order once its hold time has passed, and the constraint on orders refuses it', async () => {
     const { database, releases } = releasesWith((database) => new SweepsByDeadlineAlone(database))
     const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
-    await insertOrderAndDueHold(db.pool, dropId)
+    await insertOrderPastItsHold(db.pool, dropId)
 
     await expect(releases.expireDue(dropId, sweepBatch)).rejects.toMatchObject({ code: '23514', constraint: 'reservations_confirmed_before_expiry' })
   })
