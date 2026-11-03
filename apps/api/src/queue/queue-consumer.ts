@@ -1,13 +1,15 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import type pg from 'pg'
 import { Database } from '../database/database.ts'
-import { DropsRepository } from '../drops/drops.repository.ts'
+import { DropsRepository, type QueueDrop } from '../drops/drops.repository.ts'
 import { messageOf, Periodic } from '../periodic.ts'
 import { unitsBack } from '../reservations/reservations.repository.ts'
 import { QueueRepository } from './queue.repository.ts'
 
 export const QUEUE_TICK_MS = Symbol('QUEUE_TICK_MS')
 export const QUEUE_IDLE_MS = Symbol('QUEUE_IDLE_MS')
+
+const listingEveryMs = 200
 
 interface Keeper {
   client: pg.Client
@@ -22,6 +24,8 @@ interface Keeper {
 export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly periodic: Periodic
   private readonly keepers = new Map<number, Keeper>()
+  private listed: QueueDrop[] = []
+  private listedAt = -Infinity
 
   constructor(
     private readonly db: Database,
@@ -43,11 +47,15 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   async tick(): Promise<void> {
-    const dropIds = await this.drops.queueDropsToDecide()
-    const listed = new Set(dropIds)
-    for (const dropId of this.keepers.keys()) if (!listed.has(dropId)) await this.letGo(dropId)
+    if (performance.now() - this.listedAt >= listingEveryMs) {
+      this.listed = await this.drops.queueDropsToDecide()
+      this.listedAt = performance.now()
+      const ids = new Set(this.listed.map((drop) => drop.id))
+      for (const dropId of this.keepers.keys()) if (!ids.has(dropId)) await this.letGo(dropId)
+    }
     const failures: string[] = []
-    for (const dropId of dropIds) {
+    for (const { id: dropId, startsAt } of this.listed) {
+      if (Date.now() < startsAt.getTime()) continue
       try {
         const keeper = await this.keeperOf(dropId)
         if (keeper.owner) await this.decide(dropId, keeper)

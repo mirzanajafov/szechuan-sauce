@@ -56,7 +56,7 @@ export class QueueRepository {
     }
     const reserved = await this.reserve(client, dropId, pending.slice(0, available), stock.hold_seconds)
     const soldOut = await this.sellOut(client, dropId, pending.slice(available + live))
-    if (reserved > 0) await client.query('UPDATE drop_stock SET available = available - $2 WHERE drop_id = $1', [dropId, reserved])
+    if (reserved > 0) await client.query('UPDATE drop_stock SET available = available - $2, version = version + 1 WHERE drop_id = $1', [dropId, reserved])
     return { decided: reserved + soldOut, highestRead: pending.at(-1) }
   }
 

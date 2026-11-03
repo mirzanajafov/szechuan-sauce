@@ -1,4 +1,4 @@
-import { type DropFacts, isLive, type PaymentStatus, type PurchaseRequest, type Reservation, type Violation } from './model.ts'
+import { type DropFacts, isLive, type PaymentStatus, type QueuedRequest, type Reservation, type Violation } from './model.ts'
 
 export interface Payment {
   reservationId: string
@@ -11,7 +11,7 @@ export interface FinalState {
   available: number | null
   reservations: readonly Reservation[]
   payments: readonly Payment[]
-  requests: readonly PurchaseRequest[]
+  requests: readonly QueuedRequest[]
   freeSlots?: readonly number[]
 }
 
@@ -99,22 +99,22 @@ function checkPayments(reservations: readonly Reservation[], payments: readonly 
   return violations
 }
 
-function checkRequests(requests: readonly PurchaseRequest[], reservations: readonly Reservation[]): Violation[] {
+function checkRequests(requests: readonly QueuedRequest[], reservations: readonly Reservation[]): Violation[] {
   const reservationOf = new Map(reservations.map((reservation) => [reservation.accountId, reservation]))
   const violations: Violation[] = []
   for (const request of requests) {
-    const held = reservationOf.get(request.accountId)
+    const reservation = reservationOf.get(request.accountId)
     if (request.status === 'pending') violations.push({ invariant: 'I4', message: `request ${String(request.id)} is still pending at the end` })
-    if (request.status === 'reserved' && held?.id !== request.reservationId) {
+    if (request.status === 'reserved' && reservation?.id !== request.reservationId) {
       violations.push({
         invariant: 'I4',
         message: `request ${String(request.id)} is reserved as ${request.reservationId ?? 'nothing'}, which is not a reservation of account ${request.accountId}`,
       })
     }
-    if (request.status === 'sold_out' && held) {
+    if (request.status === 'sold_out' && reservation) {
       violations.push({
         invariant: 'I4',
-        message: `request ${String(request.id)} told account ${request.accountId} sold out, but it holds reservation ${held.id}`,
+        message: `request ${String(request.id)} told account ${request.accountId} sold out, but it has reservation ${reservation.id}`,
       })
     }
   }

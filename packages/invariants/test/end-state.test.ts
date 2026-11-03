@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkEndState, type FinalState } from '../src/end-state.ts'
-import type { PurchaseRequest } from '../src/model.ts'
+import type { QueuedRequest } from '../src/model.ts'
 import { aDrop, aReservation, at } from './stream.ts'
 
 function finalState(overrides: Partial<FinalState>): FinalState {
@@ -86,7 +86,7 @@ describe('the end state', () => {
   })
 
   it('passes a queue whose every request was decided as its reservations say', () => {
-    const requests: PurchaseRequest[] = [
+    const requests: QueuedRequest[] = [
       { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
       { id: 2, accountId: 'account-c', status: 'sold_out', reservationId: null },
     ]
@@ -94,7 +94,7 @@ describe('the end state', () => {
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
 
-  it.each<[string, PurchaseRequest, string]>([
+  it.each<[string, QueuedRequest, string]>([
     ['is still pending', { id: 3, accountId: 'account-c', status: 'pending', reservationId: null }, 'request 3 is still pending at the end'],
     [
       "is reserved as another account's reservation",
@@ -104,7 +104,7 @@ describe('the end state', () => {
     [
       'told its account sold out while the account holds a unit',
       { id: 3, accountId: 'account-b', status: 'sold_out', reservationId: null },
-      'request 3 told account account-b sold out, but it holds reservation b',
+      'request 3 told account account-b sold out, but it has reservation b',
     ],
   ])('catches a queue request that %s', (_, request, message) => {
     const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests: [request] }))

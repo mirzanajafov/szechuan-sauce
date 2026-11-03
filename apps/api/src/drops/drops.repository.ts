@@ -38,6 +38,11 @@ export interface LifecycleDrop extends LifecycleFacts {
   id: number
 }
 
+export interface QueueDrop {
+  id: number
+  startsAt: Date
+}
+
 interface DropRow {
   id: string
   name: string
@@ -147,13 +152,13 @@ export class DropsRepository {
     }))
   }
 
-  async queueDropsToDecide(): Promise<number[]> {
-    const { rows } = await this.db.pool.query<{ id: string }>(
-      `SELECT d.id FROM drops d
+  async queueDropsToDecide(): Promise<QueueDrop[]> {
+    const { rows } = await this.db.pool.query<{ id: string; starts_at: Date }>(
+      `SELECT d.id, d.starts_at FROM drops d
        WHERE d.approach = 'queue' AND d.status <> 'settled' AND EXISTS (SELECT 1 FROM drop_stock s WHERE s.drop_id = d.id)
        ORDER BY d.id`,
     )
-    return rows.map((row) => Number(row.id))
+    return rows.map((row) => ({ id: Number(row.id), startsAt: row.starts_at }))
   }
 
   async redisDropsToKeep(): Promise<KeptDrop[]> {

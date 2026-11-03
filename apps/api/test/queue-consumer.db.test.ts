@@ -197,6 +197,18 @@ describe('the queue consumer', () => {
     expect(await availableIn(db.pool, dropId)).toBe(0)
   })
 
+  it('leaves a drop before its start alone, with no connection of its own and no probe', async () => {
+    const { consumer, drops } = await aWorker()
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt: new Date(Date.now() + 60_000) }))
+    await insertRequests(db.pool, dropId, 1)
+
+    await consumer.tick()
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
+    const keepers = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
+    expect(keepers.rowCount).toBe(0)
+  })
+
   it('tells every request still pending sold out once the drop has ended, though units are left', async () => {
     const { consumer, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 5, 1000)

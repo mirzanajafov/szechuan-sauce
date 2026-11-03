@@ -6,7 +6,7 @@ export type ReservationStatus = (typeof reservationStatuses)[number]
 
 export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'refunded'
 
-export type PurchaseRequestStatus = 'pending' | 'reserved' | 'sold_out'
+export type QueuedRequestStatus = 'pending' | 'reserved' | 'sold_out'
 
 export type Invariant = 'I1' | 'I2' | 'I3' | 'I4' | 'schedule' | 'stream'
 
@@ -35,10 +35,10 @@ export interface Reservation {
   releasedAt: Date | null
 }
 
-export interface PurchaseRequest {
+export interface QueuedRequest {
   id: number
   accountId: string
-  status: PurchaseRequestStatus
+  status: QueuedRequestStatus
   reservationId: string | null
 }
 
