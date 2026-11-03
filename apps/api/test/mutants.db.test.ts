@@ -15,7 +15,7 @@ import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
 import { startInstances, type Swap } from './support/apps.ts'
-import { aDrop, sessionKeys } from './support/builders.ts'
+import { aDrop, databaseConfig, sessionKeys } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation } from './support/fixtures.ts'
 import { purchase } from './support/requests.ts'
@@ -39,7 +39,7 @@ async function instancesWith(database: TestDatabase, swap: Swap, count = 2): Pro
 }
 
 function reservationsWith(Reservations: new (database: Database) => ReservationsRepository) {
-  const database = new Database({ url: db.url, poolSize: 2, statementTimeoutMs: 2000 })
+  const database = new Database(databaseConfig(db.url, 2))
   onTestFinished(() => database.onApplicationShutdown())
   return { database, reservations: new Reservations(database) }
 }
@@ -140,9 +140,9 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
   it('M3: a confirm that ignores the status reaches a hold its buyer cancelled, and the constraint on released holds refuses it', async () => {
     const { database, reservations } = reservationsWith(ConfirmsAnyStatus)
     const dropId = await new DropsRepository(database).create(aDrop({ stock: 5 }))
-    const hold = await insertReservation(database.pool, { dropId, status: 'cancelled', expiresIn: '1 minute' })
+    const reservationId = await insertReservation(database.pool, { dropId, status: 'cancelled', expiresIn: '1 minute' })
 
-    await expect(reservations.confirmPaid(hold, await insertPendingPayment(database.pool, hold))).rejects.toMatchObject({
+    await expect(reservations.confirmPaid(reservationId, await insertPendingPayment(database.pool, reservationId))).rejects.toMatchObject({
       code: '23514',
       constraint: 'reservations_released_when_ended',
     })

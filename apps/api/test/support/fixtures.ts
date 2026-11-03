@@ -52,6 +52,7 @@ export async function insertHold(pool: pg.Pool, dropId: number, accountId: strin
 
 export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Promise<void> {
   const order = await insertHold(pool, dropId, (await aBuyer(pool)).accountId, 60_000)
+  const paymentId = randomUUID()
   await pool.query(
     `WITH confirmed AS (
        UPDATE reservations r SET status = 'confirmed', expires_at = c.deadline, created_at = c.deadline - make_interval(secs => d.hold_seconds),
@@ -61,8 +62,8 @@ export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Pro
        RETURNING r.id, r.created_at, r.confirmed_at
      )
      INSERT INTO payments (id, reservation_id, idempotency_key, status, created_at, decided_at)
-     SELECT p.id, confirmed.id, 'pay-' || p.id, 'succeeded', confirmed.created_at, confirmed.confirmed_at FROM confirmed, (SELECT gen_random_uuid() AS id) p`,
-    [order.id],
+     SELECT $2, id, $3, 'succeeded', created_at, confirmed_at FROM confirmed`,
+    [order.id, paymentId, `pay-${paymentId}`],
   )
 }
 
@@ -101,7 +102,7 @@ export async function insertReservation(connection: pg.Pool | pg.PoolClient, fix
   const id = randomUUID()
   await connection.query(
     `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, slot, expires_at, confirmed_at, released_at)
-     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + $7::interval, now() + $6::interval,
+     VALUES ($1, $2, $3, 'key-0001', $4, $5, now() + $6::interval, now() + $7::interval,
        CASE WHEN $4::reservation_status IN ('expired', 'cancelled') THEN now() END)`,
     [
       id,
@@ -109,8 +110,8 @@ export async function insertReservation(connection: pg.Pool | pg.PoolClient, fix
       fixture.accountId ?? (await insertAccount(connection)),
       fixture.status ?? 'held',
       fixture.slot ?? null,
-      fixture.confirmedAfter ?? null,
       fixture.expiresIn ?? '10 seconds',
+      fixture.confirmedAfter ?? null,
     ],
   )
   return id

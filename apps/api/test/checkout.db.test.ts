@@ -150,10 +150,10 @@ describe('paying for a hold', () => {
 
   it('refunds a payment whose confirm comes after its hold was cancelled, and leaves the hold cancelled', async () => {
     const dropId = await drops.create(aDrop())
-    const hold = await insertReservation(db.pool, { dropId, status: 'cancelled', expiresIn: '1 minute' })
+    const reservationId = await insertReservation(db.pool, { dropId, status: 'cancelled', expiresIn: '1 minute' })
 
-    expect(await app.get(ReservationsRepository).confirmPaid(hold, await insertPendingPayment(db.pool, hold))).toBe('too_late')
-    expect(await paymentsOf(hold)).toEqual(['refunded'])
+    expect(await app.get(ReservationsRepository).confirmPaid(reservationId, await insertPendingPayment(db.pool, reservationId))).toBe('too_late')
+    expect(await paymentsOf(reservationId)).toEqual(['refunded'])
     expect(await statusCounts(db.pool, dropId)).toEqual({ cancelled: 1 })
   })
 

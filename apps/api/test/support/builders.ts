@@ -7,7 +7,7 @@ const never = 2 ** 31 - 1
 
 export const testRedisUrl = process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6391'
 
-function databaseConfig(url: string, poolSize = 4): DatabaseConfig {
+export function databaseConfig(url: string, poolSize = 4): DatabaseConfig {
   return { url, poolSize, statementTimeoutMs: 2000 }
 }
 
