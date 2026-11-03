@@ -60,9 +60,16 @@ export class QueueRepository {
       }
     }
     const open = belowLine(pending)
+    const toSellOut = pending.slice(Math.min(available + waiting, open))
     const reserved = await this.reserve(client, dropId, pending.slice(0, Math.min(available, open)), stock.hold_seconds)
-    const soldOut = await this.sellOut(client, dropId, pending.slice(Math.min(available + waiting, open)))
-    if (reserved > 0) await client.query('UPDATE drop_stock SET available = available - $2, version = version + 1 WHERE drop_id = $1', [dropId, reserved])
+    const soldOut = await this.sellOut(client, dropId, toSellOut)
+    const [lowestSoldOut] = toSellOut
+    if (reserved > 0 || (lowestSoldOut !== undefined && lowestSoldOut < line)) {
+      await client.query(
+        'UPDATE drop_stock SET available = available - $2, sold_out_from = LEAST(sold_out_from, $3), version = version + 1 WHERE drop_id = $1',
+        [dropId, reserved, lowestSoldOut ?? null],
+      )
+    }
     return { decided: reserved + soldOut, highestRead: pending.at(-1), more }
   }
 
@@ -97,19 +104,10 @@ export class QueueRepository {
 
   private async sellOut(client: pg.ClientBase, dropId: number, requests: readonly number[]): Promise<number> {
     if (requests.length === 0) return 0
-    const { rows } = await client.query<{ told: number }>(
-      `WITH told AS (
-         UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp()
-         WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'
-         RETURNING id
-       ), line AS (
-         UPDATE drop_stock SET sold_out_from = LEAST(sold_out_from, first_told.id), version = version + 1
-         FROM (SELECT min(id) AS id FROM told) first_told
-         WHERE drop_id = $1 AND sold_out_from IS DISTINCT FROM LEAST(sold_out_from, first_told.id)
-       )
-       SELECT count(*)::int AS told FROM told`,
+    const { rowCount } = await client.query(
+      "UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp() WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'",
       [dropId, requests],
     )
-    return rows[0]?.told ?? 0
+    return rowCount ?? 0
   }
 }
