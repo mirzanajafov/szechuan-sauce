@@ -97,6 +97,25 @@ export async function insertPendingPayment(pool: pg.Pool, reservationId: string,
   return id
 }
 
+export interface Deadlines {
+  earliest: number
+  latest: number
+}
+
+export async function deadlinesAround<T>(pool: pg.Pool, holdSeconds: number, act: () => Promise<T>): Promise<[T, Deadlines]> {
+  const before = await databaseNow(pool)
+  const result = await act()
+  const after = await databaseNow(pool)
+  return [result, { earliest: before + holdSeconds * 1000, latest: after + holdSeconds * 1000 }]
+}
+
+async function databaseNow(pool: pg.Pool): Promise<number> {
+  const { rows } = await pool.query<{ now: Date }>('SELECT clock_timestamp() AS now')
+  const [row] = rows
+  if (!row) throw new Error('reading the database clock returned no row')
+  return row.now.getTime()
+}
+
 export async function statusCounts(pool: pg.Pool, dropId: number): Promise<Record<string, number>> {
   const { rows } = await pool.query<{ status: string; count: number }>(
     'SELECT status, count(*)::int AS count FROM reservations WHERE drop_id = $1 GROUP BY status',
