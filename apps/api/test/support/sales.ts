@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import type { PurchaseAnswer } from '@szechuan/contracts'
+import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import {
   type Delivery,
   type Exchange,
@@ -12,6 +12,7 @@ import {
   purchaseAnswer,
   Recorder,
   type RequestRecord,
+  requestTimeoutMs,
   retryable,
   retryAt,
   seededRandom,
@@ -42,7 +43,7 @@ export interface Sale {
 
 const retryWindowMs = 30_000
 
-export const saleTimeoutMs = retryWindowMs + lateAnswerLimitMs + 15_000
+export const saleTimeoutMs = retryWindowMs + requestTimeoutMs + lateAnswerLimitMs + 15_000
 
 function endingOf(record: RequestRecord): Ending {
   if (record.delivery !== 'answered') return record.delivery
@@ -72,8 +73,7 @@ export async function runSale(
   const [first] = instances
   if (!first) throw new Error('a sale needs an API instance')
   if (sampled && approach !== 'redis') throw new Error(`only a redis sale can be sampled, not ${approach}`)
-  const drop = aDrop({ approach, stock, ...settings })
-  const dropId = await first.get(DropsRepository).create(drop)
+  const dropId = await first.get(DropsRepository).create(aDrop({ approach, stock, ...settings }))
   const redis = first.get(Redis)
   if (approach === 'redis') {
     if (sampled) {
@@ -92,7 +92,8 @@ export async function runSale(
   const tokens = new SessionTokens(sessionKeys)
   const proxy = new ProxyLayer(await Promise.all(instances.map((app) => app.getUrl())), 256)
   const recorder = new Recorder(proxy)
-  const lastTryAt = now() + (sampled ? drop.holdSeconds * 1000 : retryWindowMs)
+  const retryLimit = sampled ? 0 : maxRetries
+  const lastTryAt = now() + retryWindowMs
   await Promise.all(
     sessions.map(async (session, buyer) => {
       const key = `buyer-${String(buyer)}-key-1`
@@ -107,7 +108,7 @@ export async function runSale(
         const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, now())).answer)
         if (!retryable(answer)) return
         failures += 1
-        if (failures > maxRetries) return
+        if (failures > retryLimit) return
         const at = retryAt(random, failures, answer?.retryAfterMs)
         if (at > lastTryAt) return
         await sleepUntil(at)
