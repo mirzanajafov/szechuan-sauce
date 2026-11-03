@@ -8,11 +8,6 @@ export async function notifyConflict(connection: pg.Pool | pg.ClientBase, dropId
   await connection.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
 }
 
-export async function lockDrop(client: pg.ClientBase, dropId: number): Promise<boolean> {
-  const { rows } = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtextextended('slots ' || $1::bigint, 0)) AS locked", [dropId])
-  return rows[0]?.locked === true
-}
-
 export async function databaseNow(client: pg.ClientBase): Promise<Date> {
   const { rows } = await client.query<{ now: Date }>('SELECT clock_timestamp() AS now')
   const [row] = rows
