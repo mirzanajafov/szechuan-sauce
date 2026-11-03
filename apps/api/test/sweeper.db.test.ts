@@ -11,7 +11,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
+import { availableIn, insertBuyers, insertHold, insertOrderAndDueHold, insertPendingPayment, statusCounts } from './support/fixtures.ts'
 import { freeSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
 
 let db: TestDatabase
@@ -58,8 +58,7 @@ describe('the expiry sweeper', () => {
 
   it('leaves an order alone once its hold time has passed, and gives back only the units of the holds it expires', async () => {
     const dropId = await aSellingDrop(5)
-    await insertOrderPastItsHold(db.pool, dropId, (await aBuyer(db.pool)).accountId)
-    await holdsIn(dropId, 1, -1000)
+    await insertOrderAndDueHold(db.pool, dropId)
 
     await sweeper.sweep()
 

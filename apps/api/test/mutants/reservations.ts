@@ -19,6 +19,7 @@ export class ExpiresWithoutGivingBack extends Releases {
   }
 }
 
+@Injectable()
 export class SweepsByDeadlineAlone extends ReservationsRepository {
   constructor(private readonly database: Database) {
     super(database)
