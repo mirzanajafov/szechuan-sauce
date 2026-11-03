@@ -10,6 +10,7 @@ export const QUEUE_TICK_MS = Symbol('QUEUE_TICK_MS')
 export const QUEUE_IDLE_MS = Symbol('QUEUE_IDLE_MS')
 
 const listingEveryMs = 200
+const heldAheadMs = 1000
 
 interface Deciding {
   woken: boolean
@@ -64,8 +65,8 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
       }
     }
     for (const { id, startsAt } of this.listed) {
-      if (Date.now() < startsAt.getTime() || (!relisted && !this.keepers.holds(id))) continue
-      const failure = await this.keepers.keep(id, (keeper) => this.decide(id, keeper))
+      if (Date.now() < startsAt.getTime() - heldAheadMs || (!relisted && !this.keepers.holds(id))) continue
+      const failure = await this.keepers.keep(id, (keeper) => (Date.now() < startsAt.getTime() ? Promise.resolve() : this.decide(id, keeper)))
       if (failure) failures.push(failure)
     }
     if (failures.length > 0) throw new Error(`could not decide queued purchases: ${failures.join(', ')}`)
@@ -83,7 +84,7 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
       const batch = await this.queue.decideBatch(keeper.client, dropId)
       keeper.lastBatchAt = performance.now()
       keeper.highestSeen = Math.max(keeper.highestSeen, batch.highestRead ?? 0)
-      if (batch.decided === 0) return
+      if (batch.decided === 0 || !batch.more) return
     }
   }
 }

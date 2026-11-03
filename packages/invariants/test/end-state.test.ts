@@ -102,21 +102,36 @@ describe('the end state', () => {
     ])
   })
 
-  it.each<[string, QueuedRequest, string]>([
-    ['is still pending', { id: 3, accountId: 'account-c', status: 'pending', reservationId: null }, 'request 3 is still pending at the end'],
+  it.each<[string, QueuedRequest[], string[]]>([
+    [
+      'is still pending',
+      [
+        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
+        { id: 2, accountId: 'account-b', status: 'reserved', reservationId: 'b' },
+        { id: 3, accountId: 'account-c', status: 'pending', reservationId: null },
+      ],
+      ['request 3 is still pending at the end'],
+    ],
     [
       "is reserved as another account's reservation",
-      { id: 3, accountId: 'account-c', status: 'reserved', reservationId: 'a' },
-      'request 3 is reserved as a, which is not a reservation of account account-c',
+      [
+        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
+        { id: 2, accountId: 'account-b', status: 'reserved', reservationId: 'b' },
+        { id: 3, accountId: 'account-c', status: 'reserved', reservationId: 'a' },
+      ],
+      ['request 3 is reserved as a, which is not a reservation of account account-c'],
     ],
     [
-      'told its account sold out while the account holds a unit',
-      { id: 3, accountId: 'account-b', status: 'sold_out', reservationId: null },
-      'request 3 told account account-b sold out, but it has reservation b',
+      'told its account sold out while the account has a unit',
+      [
+        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
+        { id: 3, accountId: 'account-b', status: 'sold_out', reservationId: null },
+      ],
+      ['reservation b is named by no reserved request', 'request 3 told account account-b sold out, but it has reservation b'],
     ],
-  ])('catches a queue request that %s', (_, request, message) => {
-    const endState = checkEndState(finalState({ drop: aDrop(), requests: [request] }))
+  ])('catches a queue request that %s', (_, requests, messages) => {
+    const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
 
-    expect(endState.violations).toEqual([{ invariant: 'I4', message }])
+    expect(endState.violations).toEqual(messages.map((message) => ({ invariant: 'I4', message })))
   })
 })

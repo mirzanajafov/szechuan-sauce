@@ -235,6 +235,23 @@ describe('the queue consumer', () => {
     expect(keepers.rowCount).toBe(0)
   })
 
+  it('holds a drop shortly before its start, so its first requests find a connection ready, and decides nothing until the start', async () => {
+    const { consumer, drops } = await aWorker()
+    const startsAt = new Date(Date.now() + 500)
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt, opensAt: new Date(startsAt.getTime() - 60_000) }))
+    await insertRequests(db.pool, dropId, 1)
+
+    await consumer.tick()
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
+    const keepers = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
+    expect(keepers.rowCount).toBe(1)
+    await until('the start to pass and the request to be decided', async () => {
+      await consumer.tick()
+      return (await requestStatuses(db.pool, dropId))[0] === 'reserved'
+    })
+  })
+
   it('tells every request still pending sold out once the drop has ended, though units are left', async () => {
     const { consumer, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 5, 1000)

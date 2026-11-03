@@ -6,6 +6,7 @@ const readAhead = 1000
 export interface Batch {
   decided: number
   highestRead: number | undefined
+  more: boolean
 }
 
 @Injectable()
@@ -34,28 +35,33 @@ export class QueueRepository {
   private async decide(client: pg.ClientBase, dropId: number): Promise<Batch> {
     const {
       rows: [stock],
-    } = await client.query<{ available: number; early: boolean; over: boolean; hold_seconds: number }>(
-      `SELECT s.available, clock_timestamp() < d.starts_at AS early, clock_timestamp() >= d.ends_at AS over, d.hold_seconds
+    } = await client.query<{ available: number; live: number; early: boolean; over: boolean; hold_seconds: number }>(
+      `SELECT s.available, clock_timestamp() < d.starts_at AS early, clock_timestamp() >= d.ends_at AS over, d.hold_seconds,
+         (SELECT count(*)::int FROM reservations r WHERE r.drop_id = s.drop_id AND r.status = 'held') AS live
        FROM drop_stock s JOIN drops d ON d.id = s.drop_id
        WHERE s.drop_id = $1
        FOR UPDATE OF s`,
       [dropId],
     )
     if (!stock) throw new Error(`drop ${String(dropId)} has no counter row`)
-    if (stock.early) return { decided: 0, highestRead: undefined }
+    if (stock.early) return { decided: 0, highestRead: undefined, more: false }
     const available = stock.over ? 0 : stock.available
     let pending = await this.pending(client, dropId, available + readAhead)
+    let more = pending.length === available + readAhead
     let waiting = 0
     if (!stock.over && pending.length > available) {
-      waiting = (await this.liveHolds(client, dropId)) + available
+      waiting = stock.live + available
       const last = pending.at(-1)
-      if (waiting > 0 && last !== undefined && pending.length === available + readAhead)
-        pending = [...pending, ...(await this.pending(client, dropId, waiting, last))]
+      if (more && waiting > 0 && last !== undefined) {
+        const further = await this.pending(client, dropId, waiting, last)
+        pending = [...pending, ...further]
+        more = further.length === waiting
+      }
     }
     const reserved = await this.reserve(client, dropId, pending.slice(0, available), stock.hold_seconds)
     const soldOut = await this.sellOut(client, dropId, pending.slice(available + waiting))
     if (reserved > 0) await client.query('UPDATE drop_stock SET available = available - $2, version = version + 1 WHERE drop_id = $1', [dropId, reserved])
-    return { decided: reserved + soldOut, highestRead: pending.at(-1) }
+    return { decided: reserved + soldOut, highestRead: pending.at(-1), more }
   }
 
   private async pending(client: pg.ClientBase, dropId: number, limit: number, after = 0): Promise<number[]> {
@@ -64,11 +70,6 @@ export class QueueRepository {
       [dropId, limit, after],
     )
     return rows.map((row) => Number(row.id))
-  }
-
-  private async liveHolds(client: pg.ClientBase, dropId: number): Promise<number> {
-    const { rows } = await client.query<{ live: number }>("SELECT count(*)::int AS live FROM reservations WHERE drop_id = $1 AND status = 'held'", [dropId])
-    return rows[0]?.live ?? 0
   }
 
   private async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number): Promise<number> {

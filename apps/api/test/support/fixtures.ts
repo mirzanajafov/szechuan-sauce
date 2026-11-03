@@ -67,12 +67,12 @@ export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Pro
   )
 }
 
-export interface QueuedRequest {
+export interface InsertedRequest {
   id: number
   accountId: string
 }
 
-export async function insertRequests(connection: pg.Pool | pg.ClientBase, dropId: number, count: number): Promise<QueuedRequest[]> {
+export async function insertRequests(connection: pg.Pool | pg.ClientBase, dropId: number, count: number): Promise<InsertedRequest[]> {
   const { rows } = await connection.query<{ id: string; account_id: string }>(
     `WITH accounts AS (INSERT INTO accounts (id) SELECT gen_random_uuid() FROM generate_series(1, $2) RETURNING id)
      INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status)
