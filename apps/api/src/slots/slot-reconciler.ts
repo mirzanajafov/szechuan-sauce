@@ -1,12 +1,12 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
-import type pg from 'pg'
 import { longestPurchaseMs } from '../config.ts'
 import { Database } from '../database/database.ts'
+import { type DropKeeper, DropKeepers } from '../drops/drop-keepers.ts'
 import { holdsMayStillCommit } from '../drops/drop-status.ts'
 import { DropsRepository, type KeptDrop } from '../drops/drops.repository.ts'
-import { messageOf, Periodic } from '../periodic.ts'
+import { Periodic } from '../periodic.ts'
 import { DropSlots } from './drop-slots.ts'
-import { databaseNow, heldAmong, heldBetween, lockDrop, readForLoading, releasedBetween, slotChunk, slotConflicts } from './slots.repository.ts'
+import { databaseNow, heldAmong, heldBetween, readForLoading, releasedBetween, slotChunk, slotConflicts } from './slots.repository.ts'
 
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
@@ -14,14 +14,13 @@ export const orphanGraceMs = longestPurchaseMs + 3000
 const releaseMarginMs = 5000
 const releaseSettleMs = 1000
 
-interface Keeper {
-  client: pg.Client
-  owner: boolean
-  lost: boolean
+interface Reconciling {
   compareWanted: boolean
   compareDueAt: Date | undefined
   lastPassAt: Date | undefined
 }
+
+type Keeper = DropKeeper<Reconciling>
 
 function chunks<T>(items: readonly T[]): T[][] {
   return Array.from({ length: Math.ceil(items.length / slotChunk) }, (_, index) => items.slice(index * slotChunk, (index + 1) * slotChunk))
@@ -30,15 +29,23 @@ function chunks<T>(items: readonly T[]): T[][] {
 @Injectable()
 export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly periodic: Periodic
-  private readonly keepers = new Map<number, Keeper>()
+  private readonly keepers: DropKeepers<Reconciling>
 
   constructor(
-    private readonly db: Database,
+    db: Database,
     private readonly drops: DropsRepository,
     private readonly slots: DropSlots,
     @Inject(RECONCILE_TICK_MS) tickMs: number,
   ) {
     this.periodic = new Periodic(SlotReconciler.name, 'reconciling the slots of redis drops', tickMs, () => this.tick())
+    this.keepers = new DropKeepers<Reconciling>(db, {
+      name: 'slots',
+      channel: slotConflicts,
+      fresh: () => ({ compareWanted: true, compareDueAt: undefined, lastPassAt: undefined }),
+      notified: (keeper) => {
+        keeper.compareWanted = true
+      },
+    })
   }
 
   onApplicationBootstrap(): void {
@@ -47,66 +54,18 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
 
   async onApplicationShutdown(): Promise<void> {
     await this.periodic.stop()
-    await Promise.all([...this.keepers.keys()].map((dropId) => this.letGo(dropId)))
+    await this.keepers.letGoAll()
   }
 
   async tick(): Promise<void> {
     const drops = await this.drops.redisDropsToKeep()
-    const listed = new Set(drops.map((drop) => drop.id))
-    for (const dropId of this.keepers.keys()) if (!listed.has(dropId)) await this.letGo(dropId)
+    await this.keepers.keepOnly(new Set(drops.map((drop) => drop.id)))
     const failures: string[] = []
     for (const drop of drops) {
-      try {
-        const keeper = await this.keeperOf(drop.id)
-        if (keeper.owner) await this.pass(drop, keeper)
-      } catch (error) {
-        const keeper = this.keepers.get(drop.id)
-        if (!keeper || keeper.lost) await this.letGo(drop.id)
-        failures.push(`drop ${String(drop.id)} (${messageOf(error)})`)
-      }
+      const failure = await this.keepers.keep(drop.id, (keeper) => this.pass(drop, keeper))
+      if (failure) failures.push(failure)
     }
     if (failures.length > 0) throw new Error(`could not reconcile ${failures.join(', ')}`)
-  }
-
-  private async keeperOf(dropId: number): Promise<Keeper> {
-    let keeper = this.keepers.get(dropId)
-    if (keeper?.lost) {
-      if (keeper.owner) throw new Error('the connection holding its lock ended')
-      await this.letGo(dropId)
-      keeper = undefined
-    }
-    keeper ??= await this.open(dropId)
-    if (!keeper.owner) keeper.owner = await lockDrop(keeper.client, dropId)
-    return keeper
-  }
-
-  private async open(dropId: number): Promise<Keeper> {
-    const client = await this.db.connectAlone(`slots ${String(dropId)}`)
-    const keeper: Keeper = { client, owner: false, lost: false, compareWanted: true, compareDueAt: undefined, lastPassAt: undefined }
-    const lose = () => {
-      keeper.lost = true
-    }
-    client.on('error', lose)
-    client.on('end', lose)
-    client.on('notification', (message) => {
-      if (message.payload === String(dropId)) keeper.compareWanted = true
-    })
-    try {
-      await client.query(`LISTEN ${slotConflicts}`)
-    } catch (error) {
-      await client.end().catch(() => undefined)
-      throw error
-    }
-    this.keepers.set(dropId, keeper)
-    return keeper
-  }
-
-  private async letGo(dropId: number): Promise<void> {
-    const keeper = this.keepers.get(dropId)
-    if (!keeper) return
-    this.keepers.delete(dropId)
-    keeper.lost = true
-    await keeper.client.end().catch(() => undefined)
   }
 
   private async pass(drop: KeptDrop, keeper: Keeper): Promise<void> {
