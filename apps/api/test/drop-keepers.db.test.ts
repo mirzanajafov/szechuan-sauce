@@ -73,7 +73,7 @@ describe('the keepers of drops', () => {
       held = keeper.client
       return Promise.resolve()
     })
-    await passes(standby, 1)
+    expect(await passes(standby, 1)).toEqual({ ran: false, failure: undefined })
     if (!held) throw new Error('the holder ran no pass')
     const client = held
     const ended = new Promise<void>((resolve) => {
@@ -129,16 +129,16 @@ describe('the keepers of drops', () => {
     await passes(keepers, 2)
     const notificationsOf = async (dropId: number) => {
       let count = 0
-      await keepers.keep(dropId, (keeper) => {
+      await keepers.keep(dropId, async (keeper) => {
+        await keeper.client.query('SELECT 1')
         count = keeper.notifications
-        return Promise.resolve()
       })
       return count
     }
 
     await db.pool.query('SELECT pg_notify($1, $2), pg_notify($1, $3)', [channel, '2', '1'])
 
-    await until('the notification for drop 1 to reach its keeper', async () => (await notificationsOf(1)) > 0)
+    await until('both keepers to hear a notification', async () => (await notificationsOf(1)) > 0 && (await notificationsOf(2)) > 0)
     expect([await notificationsOf(1), await notificationsOf(2)]).toEqual([1, 1])
   })
 

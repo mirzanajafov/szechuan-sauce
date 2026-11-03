@@ -328,7 +328,7 @@ async function listeningForConflicts(): Promise<string[]> {
   listener.on('notification', (message) => {
     if (message.channel === slotConflicts && message.payload) payloads.push(message.payload)
   })
-  await listener.query(`LISTEN ${slotConflicts}`)
+  await listener.query(`LISTEN ${listener.escapeIdentifier(slotConflicts)}`)
   return payloads
 }
 
