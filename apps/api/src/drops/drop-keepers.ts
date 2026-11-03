@@ -15,7 +15,7 @@ export interface Keeping<State> {
 
 const lockEnded = 'the connection holding its lock ended'
 
-export function whileHeld<T>(keeper: DropKeeper<object>, work: () => Promise<T>): Promise<T> {
+export async function whileHeld<T>(keeper: DropKeeper<object>, work: () => Promise<T>): Promise<T> {
   if (keeper.lost) throw new Error(lockEnded)
   return work()
 }
@@ -62,11 +62,6 @@ export class DropKeepers<State extends object> {
 
   private async open(dropId: number): Promise<Kept<State>> {
     const client = await this.db.connectAlone(`${this.keeping.lock} ${String(dropId)}`)
-    const opened = this.keepers.get(dropId)
-    if (opened) {
-      await client.end().catch(() => undefined)
-      return opened
-    }
     const keeper: Kept<State> = { ...this.keeping.fresh(), client, owner: false, lost: false }
     const lose = () => {
       keeper.lost = true
@@ -76,13 +71,13 @@ export class DropKeepers<State extends object> {
     client.on('notification', (message) => {
       if (message.payload === String(dropId)) this.keeping.notified(keeper)
     })
-    this.keepers.set(dropId, keeper)
     try {
       await client.query(`LISTEN ${this.keeping.channel}`)
     } catch (error) {
-      await this.letGo(dropId)
+      await client.end().catch(() => undefined)
       throw error
     }
+    this.keepers.set(dropId, keeper)
     return keeper
   }
 

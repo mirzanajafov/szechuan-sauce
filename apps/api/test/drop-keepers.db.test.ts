@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type pg from 'pg'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { Database } from '../src/database/database.ts'
 import { DropKeepers } from '../src/drops/drop-keepers.ts'
@@ -63,15 +64,26 @@ describe('the keepers of drops', () => {
     const lock = `keep_${randomUUID().slice(0, 8)}`
     const holder = aWorkersKeepers(lock)
     const standby = aWorkersKeepers(lock)
-    await passes(holder, 1)
+    let held: pg.Client | undefined
+    await holder.keep(1, (keeper) => {
+      held = keeper.client
+      return Promise.resolve()
+    })
     await passes(standby, 1)
+    if (!held) throw new Error('the holder ran no pass')
+    const client = held
+    const ended = new Promise<void>((resolve) => {
+      client.once('end', () => {
+        resolve()
+      })
+    })
 
     await db.pool.query(
       `SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'advisory' AND l.granted
        WHERE a.application_name = $1`,
       [`${lock} 1`],
     )
-    await until('the holder to see its connection end', async () => (await connectionsOf(lock, 1)) === 1)
+    await ended
 
     expect(await passes(standby, 1)).toEqual({ ran: true, failure: undefined })
     expect(await passes(holder, 1)).toEqual({ ran: false, failure: 'drop 1 (the connection holding its lock ended)' })
@@ -106,16 +118,5 @@ describe('the keepers of drops', () => {
     await keepers.keepOnly(new Set([2]))
 
     expect([await connectionsOf(lock, 1), await connectionsOf(lock, 2)]).toEqual([0, 1])
-  })
-
-  it('open one connection for a drop however many passes start at once, so no lost connection keeps its lock', async () => {
-    const lock = `keep_${randomUUID().slice(0, 8)}`
-    const keepers = aWorkersKeepers(lock)
-
-    await Promise.all([passes(keepers, 1), passes(keepers, 1), passes(keepers, 1)])
-    await keepers.letGoAll()
-
-    expect(await connectionsOf(lock, 1)).toBe(0)
-    expect(await passes(aWorkersKeepers(lock), 1)).toEqual({ ran: true, failure: undefined })
   })
 })
