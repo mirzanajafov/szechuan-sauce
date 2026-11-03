@@ -124,16 +124,15 @@ describe('the expiry sweeper', () => {
   })
 
   it('announces the units a drop got back even when a later batch of its sweep fails', async () => {
-    const dropId = await aSellingDrop(5)
-    await holdsIn(dropId, 1, -1000)
+    const dropId = await aSellingDrop(sweepBatch + 1)
+    await holdsIn(dropId, sweepBatch + 1, -1000)
     const releases = worker.get(Releases)
     const expire = releases.expireDue.bind(releases)
     let batches = 0
     const failing = vi.spyOn(releases, 'expireDue').mockImplementation(async (id, limit) => {
-      if (id !== dropId) return expire(id, limit)
-      batches += 1
-      if (batches === 1) return sweepBatch
-      throw new Error('the second batch failed')
+      batches += id === dropId ? 1 : 0
+      if (id === dropId && batches === 2) throw new Error('the second batch failed')
+      return expire(id, limit)
     })
     const announced = vi.spyOn(worker.get(ReservationsRepository), 'announceUnitsBack')
     onTestFinished(() => {
@@ -143,6 +142,7 @@ describe('the expiry sweeper', () => {
 
     await expect(sweeper.sweep()).rejects.toThrow(`drop ${String(dropId)} (the second batch failed)`)
 
+    expect(await availableIn(db.pool, dropId)).toBe(sweepBatch)
     expect(announced).toHaveBeenCalledWith(dropId)
   })
 

@@ -79,9 +79,9 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
       return
     }
     if (!keeper.woken && highest <= keeper.highestSeen && performance.now() - keeper.lastBatchAt < this.idleMs) return
-    keeper.woken = false
     for (;;) {
       const batch = await this.queue.decideBatch(keeper.client, dropId)
+      keeper.woken = false
       keeper.lastBatchAt = performance.now()
       keeper.highestSeen = Math.max(keeper.highestSeen, batch.highestRead ?? 0)
       if (batch.decided === 0 || !batch.more) return
