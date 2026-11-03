@@ -245,7 +245,7 @@ describe('replaying the stream in commit order', () => {
     ])
     const reservations = [aReservation('a', { status: 'cancelled', releasedAt: at(2) })]
 
-    expect(checkStreamAgainstEnd(replayed, { drop: aDrop(), readAt: at(3), available: 2, reservations, payments: [] })).toEqual([])
+    expect(checkStreamAgainstEnd(replayed, { drop: aDrop(), readAt: at(3), available: 2, reservations, payments: [], requests: [] })).toEqual([])
   })
 
   it('reports an end state the stream does not lead to, as when the stream lost its last commits', () => {
@@ -253,7 +253,9 @@ describe('replaying the stream in commit order', () => {
     const reservations = [aReservation('b'), aReservation('a', { status: 'cancelled', releasedAt: at(2) })]
 
     expect(
-      checkStreamAgainstEnd(replayed, { drop: aDrop(), readAt: at(3), available: 0, reservations, payments: [] }).map((violation) => violation.message),
+      checkStreamAgainstEnd(replayed, { drop: aDrop(), readAt: at(3), available: 0, reservations, payments: [], requests: [] }).map(
+        (violation) => violation.message,
+      ),
     ).toEqual([
       'the change stream and Postgres disagree: available is 1 in the stream and 0 in Postgres',
       'the change stream and Postgres disagree: reservation b is missing in the stream and held in Postgres',

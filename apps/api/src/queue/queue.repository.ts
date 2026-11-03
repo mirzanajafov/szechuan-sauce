@@ -1,0 +1,100 @@
+import { Injectable } from '@nestjs/common'
+import type pg from 'pg'
+
+const readAhead = 1000
+
+export interface Batch {
+  decided: number
+  highestRead: number | undefined
+}
+
+@Injectable()
+export class QueueRepository {
+  async lock(client: pg.ClientBase, dropId: number): Promise<boolean> {
+    const { rows } = await client.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtextextended('queue ' || $1::bigint, 0)) AS locked", [dropId])
+    return rows[0]?.locked === true
+  }
+
+  async highestPending(client: pg.ClientBase, dropId: number): Promise<number | undefined> {
+    const { rows } = await client.query<{ highest: string | null }>(
+      "SELECT max(id) AS highest FROM purchase_requests WHERE drop_id = $1 AND status = 'pending'",
+      [dropId],
+    )
+    const highest = rows[0]?.highest
+    return highest === null || highest === undefined ? undefined : Number(highest)
+  }
+
+  async decideBatch(client: pg.ClientBase, dropId: number): Promise<Batch> {
+    await client.query('BEGIN')
+    try {
+      const batch = await this.decide(client, dropId)
+      await client.query('COMMIT')
+      return batch
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined)
+      throw error
+    }
+  }
+
+  private async decide(client: pg.ClientBase, dropId: number): Promise<Batch> {
+    const {
+      rows: [stock],
+    } = await client.query<{ available: number; over: boolean; hold_seconds: number }>(
+      `SELECT s.available, clock_timestamp() >= d.ends_at AS over, d.hold_seconds
+       FROM drop_stock s JOIN drops d ON d.id = s.drop_id
+       WHERE s.drop_id = $1
+       FOR UPDATE OF s`,
+      [dropId],
+    )
+    if (!stock) throw new Error(`drop ${String(dropId)} has no counter row`)
+    const available = stock.over ? 0 : stock.available
+    let pending = await this.pending(client, dropId, available + readAhead)
+    let live = 0
+    if (!stock.over && pending.length > available) {
+      live = await this.liveHolds(client, dropId)
+      if (live > 0 && pending.length === available + readAhead) pending = await this.pending(client, dropId, available + live + readAhead)
+    }
+    const reserved = await this.reserve(client, dropId, pending.slice(0, available), stock.hold_seconds)
+    const soldOut = await this.sellOut(client, dropId, pending.slice(available + live))
+    if (reserved > 0) await client.query('UPDATE drop_stock SET available = available - $2 WHERE drop_id = $1', [dropId, reserved])
+    return { decided: reserved + soldOut, highestRead: pending.at(-1) }
+  }
+
+  private async pending(client: pg.ClientBase, dropId: number, limit: number): Promise<number[]> {
+    const { rows } = await client.query<{ id: string }>("SELECT id FROM purchase_requests WHERE drop_id = $1 AND status = 'pending' ORDER BY id LIMIT $2", [
+      dropId,
+      limit,
+    ])
+    return rows.map((row) => Number(row.id))
+  }
+
+  private async liveHolds(client: pg.ClientBase, dropId: number): Promise<number> {
+    const { rows } = await client.query<{ live: number }>("SELECT count(*)::int AS live FROM reservations WHERE drop_id = $1 AND status = 'held'", [dropId])
+    return rows[0]?.live ?? 0
+  }
+
+  private async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number): Promise<number> {
+    if (requests.length === 0) return 0
+    const { rowCount } = await client.query(
+      `WITH chosen AS (
+         UPDATE purchase_requests SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = clock_timestamp()
+         WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'
+         RETURNING account_id, idempotency_key, reservation_id
+       )
+       INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
+       SELECT reservation_id, $1, account_id, idempotency_key, 'held', clock_timestamp() + make_interval(secs => $3::int)
+       FROM chosen`,
+      [dropId, requests, holdSeconds],
+    )
+    return rowCount ?? 0
+  }
+
+  private async sellOut(client: pg.ClientBase, dropId: number, requests: readonly number[]): Promise<number> {
+    if (requests.length === 0) return 0
+    const { rowCount } = await client.query(
+      "UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp() WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'",
+      [dropId, requests],
+    )
+    return rowCount ?? 0
+  }
+}

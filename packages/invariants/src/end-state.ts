@@ -1,4 +1,4 @@
-import { type DropFacts, isLive, type PaymentStatus, type Reservation, type Violation } from './model.ts'
+import { type DropFacts, isLive, type PaymentStatus, type PurchaseRequest, type Reservation, type Violation } from './model.ts'
 
 export interface Payment {
   reservationId: string
@@ -11,6 +11,7 @@ export interface FinalState {
   available: number | null
   reservations: readonly Reservation[]
   payments: readonly Payment[]
+  requests: readonly PurchaseRequest[]
   freeSlots?: readonly number[]
 }
 
@@ -50,6 +51,7 @@ export function checkEndState(state: FinalState): EndState {
 
   if (drop.approach === 'redis') violations.push(...checkSlots(drop, liveSlots, state.freeSlots))
   violations.push(...checkPayments(state.reservations, state.payments))
+  violations.push(...checkRequests(state.requests, state.reservations))
   const longestOverdueMs = state.reservations.reduce(
     (longest, reservation) => (reservation.status === 'held' ? Math.max(longest, state.readAt.getTime() - reservation.expiresAt.getTime()) : longest),
     0,
@@ -92,6 +94,28 @@ function checkPayments(reservations: readonly Reservation[], payments: readonly 
   for (const reservation of reservations) {
     if (reservation.status === 'confirmed' && !succeeded.has(reservation.id)) {
       violations.push({ invariant: 'I4', message: `reservation ${reservation.id} is confirmed without a succeeded payment` })
+    }
+  }
+  return violations
+}
+
+function checkRequests(requests: readonly PurchaseRequest[], reservations: readonly Reservation[]): Violation[] {
+  const reservationOf = new Map(reservations.map((reservation) => [reservation.accountId, reservation]))
+  const violations: Violation[] = []
+  for (const request of requests) {
+    const held = reservationOf.get(request.accountId)
+    if (request.status === 'pending') violations.push({ invariant: 'I4', message: `request ${String(request.id)} is still pending at the end` })
+    if (request.status === 'reserved' && held?.id !== request.reservationId) {
+      violations.push({
+        invariant: 'I4',
+        message: `request ${String(request.id)} is reserved as ${request.reservationId ?? 'nothing'}, which is not a reservation of account ${request.accountId}`,
+      })
+    }
+    if (request.status === 'sold_out' && held) {
+      violations.push({
+        invariant: 'I4',
+        message: `request ${String(request.id)} told account ${request.accountId} sold out, but it holds reservation ${held.id}`,
+      })
     }
   }
   return violations

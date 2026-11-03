@@ -78,6 +78,7 @@ interface LifecycleRow {
   now: Date
   has_available: boolean
   has_live_holds: boolean
+  has_pending_requests: boolean
 }
 
 @Injectable()
@@ -124,7 +125,8 @@ export class DropsRepository {
                SELECT 1 FROM reservations r WHERE r.drop_id = s.drop_id AND r.slot = s.slot AND r.status IN ('held', 'confirmed')))
            ELSE (SELECT available > 0 FROM drop_stock WHERE drop_id = d.id)
          END AS has_available,
-         EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
+         EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds,
+         d.approach = 'queue' AND EXISTS (SELECT 1 FROM purchase_requests p WHERE p.drop_id = d.id AND p.status = 'pending') AS has_pending_requests
        FROM drops d CROSS JOIN (SELECT clock_timestamp() AS now) c
        WHERE d.status <> 'settled'
          AND CASE WHEN d.approach = 'redis' THEN EXISTS (SELECT 1 FROM drop_slots WHERE drop_id = d.id) ELSE EXISTS (SELECT 1 FROM drop_stock WHERE drop_id = d.id) END`,
@@ -141,7 +143,17 @@ export class DropsRepository {
       now: row.now,
       hasAvailable: row.has_available,
       hasLiveHolds: row.has_live_holds,
+      hasPendingRequests: row.has_pending_requests,
     }))
+  }
+
+  async queueDropsToDecide(): Promise<number[]> {
+    const { rows } = await this.db.pool.query<{ id: string }>(
+      `SELECT d.id FROM drops d
+       WHERE d.approach = 'queue' AND d.status <> 'settled' AND EXISTS (SELECT 1 FROM drop_stock s WHERE s.drop_id = d.id)
+       ORDER BY d.id`,
+    )
+    return rows.map((row) => Number(row.id))
   }
 
   async redisDropsToKeep(): Promise<KeptDrop[]> {
@@ -170,7 +182,9 @@ export class DropsRepository {
          ended_at = CASE WHEN $3::drop_status = 'ended' THEN clock_timestamp() ELSE ended_at END,
          settled_at = CASE WHEN $3::drop_status = 'settled' THEN clock_timestamp() ELSE settled_at END
        WHERE id = $1 AND status = $2
-         AND ($3::drop_status <> 'settled' OR NOT EXISTS (SELECT 1 FROM reservations WHERE drop_id = $1 AND status = 'held'))`,
+         AND ($3::drop_status <> 'settled' OR (
+           NOT EXISTS (SELECT 1 FROM reservations WHERE drop_id = $1 AND status = 'held')
+           AND NOT EXISTS (SELECT 1 FROM purchase_requests WHERE drop_id = $1 AND status = 'pending')))`,
       [id, from, to],
     )
   }

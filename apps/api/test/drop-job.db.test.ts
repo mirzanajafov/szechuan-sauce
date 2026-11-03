@@ -8,7 +8,7 @@ import { slotKeys } from '../src/slots/drop-slots.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertReservation } from './support/fixtures.ts'
+import { insertRequests, insertReservation } from './support/fixtures.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -57,6 +57,20 @@ describe('the drop job', () => {
     await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
     expect(await statusAfterTick(id)).toBe('settled')
     expect((await drops.find(id))?.endedAt).toBeInstanceOf(Date)
+  })
+
+  it('keeps a queue drop from settling while a request is still pending, and settles it once the last one is decided', async () => {
+    const id = await drops.create(aDrop({ stock: 1, approach: 'queue' }))
+    const [request] = await insertRequests(db.pool, id, 1)
+    if (!request) throw new Error('inserting the request returned none')
+    await db.pool.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [id])
+    expect(await statusAfterTick(id)).toBe('ended')
+    await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
+    expect(await statusAfterTick(id)).toBe('ended')
+
+    await db.pool.query(`UPDATE purchase_requests SET status = 'sold_out', decided_at = now() WHERE id = $1`, [request.id])
+
+    expect(await statusAfterTick(id)).toBe('settled')
   })
 
   it('reads availability for redis from Postgres, not from a counter, flags the end in Redis, and leaves settling to the reconciler', async () => {

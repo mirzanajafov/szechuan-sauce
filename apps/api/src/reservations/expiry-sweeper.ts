@@ -34,7 +34,12 @@ export class ExpirySweeper implements OnApplicationBootstrap, OnApplicationShutd
     for (const dropId of await this.reservations.dropsToSweep()) {
       try {
         let expired = sweepBatch
-        while (expired === sweepBatch) expired = await this.releases.expireDue(dropId, sweepBatch)
+        let given = 0
+        while (expired === sweepBatch) {
+          expired = await this.releases.expireDue(dropId, sweepBatch)
+          given += expired
+        }
+        if (given > 0) await this.reservations.announceUnitsBack(dropId)
       } catch (error) {
         failures.push(`drop ${String(dropId)} (${messageOf(error)})`)
       }

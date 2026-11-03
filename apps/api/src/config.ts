@@ -31,6 +31,8 @@ export interface WorkerConfig {
   dropTickMs: number
   sweepTickMs: number
   reconcileTickMs: number
+  queueTickMs: number
+  queueIdleMs: number
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
@@ -54,6 +56,8 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     dropTickMs: readInteger(env, 'DROP_TICK_MS', 200, 10, 60_000),
     sweepTickMs: readInteger(env, 'SWEEP_TICK_MS', 200, 10, 60_000),
     reconcileTickMs: readInteger(env, 'RECONCILE_TICK_MS', 1000, 10, 60_000),
+    queueTickMs: readInteger(env, 'QUEUE_TICK_MS', 10, 10, 60_000),
+    queueIdleMs: readInteger(env, 'QUEUE_IDLE_MS', 200, 10, 60_000),
   }
 }
 

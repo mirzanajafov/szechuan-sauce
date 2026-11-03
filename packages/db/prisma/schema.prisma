@@ -40,6 +40,12 @@ enum payment_status {
   refunded
 }
 
+enum purchase_request_status {
+  pending
+  reserved
+  sold_out
+}
+
 model drops {
   id             BigInt      @id @default(autoincrement())
   name           String
@@ -83,8 +89,9 @@ model accounts {
   id         String   @id @db.Uuid
   created_at DateTime @default(now()) @db.Timestamptz
 
-  sessions     sessions[]
-  reservations reservations[]
+  sessions          sessions[]
+  reservations      reservations[]
+  purchase_requests purchase_requests[]
 }
 
 model sessions {
@@ -132,4 +139,20 @@ model payments {
   @@unique([reservation_id, idempotency_key], map: "payments_one_per_key")
   @@unique([reservation_id], map: "payments_one_live_per_reservation", where: raw("status = ANY (ARRAY['pending'::payment_status, 'succeeded'::payment_status])"))
   @@index([created_at], map: "payments_pending_by_age", where: raw("status = 'pending'::payment_status"))
+}
+
+model purchase_requests {
+  id              BigInt                  @id @default(autoincrement())
+  drop_id         BigInt
+  account_id      String                  @db.Uuid
+  idempotency_key String
+  status          purchase_request_status
+  reservation_id  String?                 @db.Uuid
+  created_at      DateTime                @default(now()) @db.Timestamptz
+  decided_at      DateTime?               @db.Timestamptz
+
+  account accounts @relation(fields: [account_id], references: [id])
+
+  @@unique([drop_id, account_id], map: "purchase_requests_one_per_account")
+  @@index([drop_id, id], map: "purchase_requests_pending", where: raw("status = 'pending'::purchase_request_status"))
 }

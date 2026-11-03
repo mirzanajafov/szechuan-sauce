@@ -67,6 +67,27 @@ export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Pro
   )
 }
 
+export interface Request {
+  id: number
+  accountId: string
+}
+
+export async function insertRequests(connection: pg.Pool | pg.ClientBase, dropId: number, count: number): Promise<Request[]> {
+  const { rows } = await connection.query<{ id: string; account_id: string }>(
+    `WITH accounts AS (INSERT INTO accounts (id) SELECT gen_random_uuid() FROM generate_series(1, $2) RETURNING id)
+     INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status)
+     SELECT $1, id, 'key-0001', 'pending' FROM accounts
+     RETURNING id, account_id`,
+    [dropId, count],
+  )
+  return rows.map((row) => ({ id: Number(row.id), accountId: row.account_id })).sort((a, b) => a.id - b.id)
+}
+
+export async function requestStatuses(pool: pg.Pool, dropId: number): Promise<string[]> {
+  const { rows } = await pool.query<{ status: string }>('SELECT status FROM purchase_requests WHERE drop_id = $1 ORDER BY id', [dropId])
+  return rows.map((row) => row.status)
+}
+
 export async function insertPendingPayment(pool: pg.Pool, reservationId: string, createdAgoMs = 0): Promise<string> {
   const id = randomUUID()
   await pool.query(
