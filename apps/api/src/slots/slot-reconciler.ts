@@ -1,7 +1,7 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import { longestPurchaseMs } from '../config.ts'
 import { Database } from '../database/database.ts'
-import { type DropKeeper, DropKeepers } from '../drops/drop-keepers.ts'
+import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
 import { holdsMayStillCommit } from '../drops/drop-status.ts'
 import { DropsRepository, type KeptDrop } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
@@ -39,7 +39,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
   ) {
     this.periodic = new Periodic(SlotReconciler.name, 'reconciling the slots of redis drops', tickMs, () => this.tick())
     this.keepers = new DropKeepers<Reconciling>(db, {
-      name: 'slots',
+      lock: 'slots',
       channel: slotConflicts,
       fresh: () => ({ compareWanted: true, compareDueAt: undefined, lastPassAt: undefined }),
       notified: (keeper) => {
@@ -73,7 +73,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     if (!(await this.slots.isLoaded(drop))) {
       await this.load(drop, keeper, startedAt)
     } else {
-      if (drop.status === 'ended') await this.write(keeper, () => this.slots.markEnded(drop.id))
+      if (drop.status === 'ended') await whileHeld(keeper, () => this.slots.markEnded(drop.id))
       await this.settleOrphans(drop, keeper)
       if (keeper.lastPassAt) await this.returnLost(drop, keeper, keeper.lastPassAt, startedAt)
       const settling = drop.status === 'ended' && !drop.hasLiveHolds && !holdsMayStillCommit(drop) && (await this.slots.pendingCount(drop.id)) === 0
@@ -89,15 +89,15 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
 
   private async load(drop: KeptDrop, keeper: Keeper, startedAt: Date): Promise<void> {
     keeper.compareWanted = false
-    await this.write(keeper, () => this.slots.clear(drop.id))
+    await whileHeld(keeper, () => this.slots.clear(drop.id))
     const { ended } = await readForLoading(keeper.client, drop.id, (free, claims) =>
-      this.write(keeper, async () => {
+      whileHeld(keeper, async () => {
         if (free.length > 0) await this.slots.giveBack(drop.id, free)
         if (claims.size > 0) await this.slots.addClaims(drop.id, claims)
       }),
     )
-    if (ended) await this.write(keeper, () => this.slots.markEnded(drop.id))
-    await this.write(keeper, () => this.slots.markLoaded(drop))
+    if (ended) await whileHeld(keeper, () => this.slots.markEnded(drop.id))
+    await whileHeld(keeper, () => this.slots.markLoaded(drop))
     keeper.compareDueAt = new Date(startedAt.getTime() + orphanGraceMs)
   }
 
@@ -105,7 +105,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     const orphans = await this.slots.orphans(drop.id, orphanGraceMs)
     for (const slots of chunks(orphans.slots)) {
       const held = await heldAmong(keeper.client, drop.id, slots)
-      await this.write(keeper, () => this.slots.settleOrphans(drop.id, { threshold: orphans.threshold, slots }, held))
+      await whileHeld(keeper, () => this.slots.settleOrphans(drop.id, { threshold: orphans.threshold, slots }, held))
     }
   }
 
@@ -141,7 +141,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
   }
 
   private async takeOutHeld(drop: KeptDrop, keeper: Keeper, held: readonly number[]): Promise<number> {
-    const taken = await this.write(keeper, () => this.slots.takeOut(drop.id, held))
+    const taken = await whileHeld(keeper, () => this.slots.takeOut(drop.id, held))
     if (taken.length === 0) return 0
     await this.giveBackFree(drop, keeper, taken, await heldAmong(keeper.client, drop.id, taken))
     return taken.length
@@ -149,11 +149,6 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
 
   private async giveBackFree(drop: KeptDrop, keeper: Keeper, missing: readonly number[], held: ReadonlySet<number>): Promise<number> {
     const free = missing.filter((slot) => !held.has(slot))
-    return free.length > 0 ? this.write(keeper, () => this.slots.returnLost(drop.id, free)) : 0
-  }
-
-  private write<T>(keeper: Keeper, work: () => Promise<T>): Promise<T> {
-    if (keeper.lost) throw new Error('the connection holding its lock ended')
-    return work()
+    return free.length > 0 ? whileHeld(keeper, () => this.slots.returnLost(drop.id, free)) : 0
   }
 }
