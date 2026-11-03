@@ -35,9 +35,8 @@ export class QueueRepository {
   private async decide(client: pg.ClientBase, dropId: number): Promise<Batch> {
     const {
       rows: [stock],
-    } = await client.query<{ available: number; live: number; early: boolean; over: boolean; hold_seconds: number }>(
-      `SELECT s.available, clock_timestamp() < d.starts_at AS early, clock_timestamp() >= d.ends_at AS over, d.hold_seconds,
-         (SELECT count(*)::int FROM reservations r WHERE r.drop_id = s.drop_id AND r.status = 'held') AS live
+    } = await client.query<{ available: number; early: boolean; over: boolean; hold_seconds: number }>(
+      `SELECT s.available, clock_timestamp() < d.starts_at AS early, clock_timestamp() >= d.ends_at AS over, d.hold_seconds
        FROM drop_stock s JOIN drops d ON d.id = s.drop_id
        WHERE s.drop_id = $1
        FOR UPDATE OF s`,
@@ -50,7 +49,7 @@ export class QueueRepository {
     let more = pending.length === available + readAhead
     let waiting = 0
     if (!stock.over && pending.length > available) {
-      waiting = stock.live + available
+      waiting = (await this.liveHolds(client, dropId)) + available
       const last = pending.at(-1)
       if (more && waiting > 0 && last !== undefined) {
         const further = await this.pending(client, dropId, waiting, last)
@@ -70,6 +69,11 @@ export class QueueRepository {
       [dropId, limit, after],
     )
     return rows.map((row) => Number(row.id))
+  }
+
+  private async liveHolds(client: pg.ClientBase, dropId: number): Promise<number> {
+    const { rows } = await client.query<{ live: number }>("SELECT count(*)::int AS live FROM reservations WHERE drop_id = $1 AND status = 'held'", [dropId])
+    return rows[0]?.live ?? 0
   }
 
   private async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number): Promise<number> {

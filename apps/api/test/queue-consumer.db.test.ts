@@ -91,6 +91,32 @@ describe('the queue consumer', () => {
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved'])
   })
 
+  it('counts the holds a batch it waited on committed in its window, so a request their units could still reach is not told sold out', async () => {
+    const { queue, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 5)
+    await insertRequests(db.pool, dropId, 7)
+    const other = await aClient()
+    await other.query('BEGIN')
+    await other.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
+    await other.query(
+      `WITH holders AS (INSERT INTO accounts (id) SELECT gen_random_uuid() FROM generate_series(1, 5) RETURNING id)
+       INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
+       SELECT gen_random_uuid(), $1, id, 'key-0001', 'held', clock_timestamp() + interval '1 minute' FROM holders`,
+      [dropId],
+    )
+    await other.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [dropId])
+    const deciding = aClient().then((client) => queue.decideBatch(client, dropId))
+    await until('the batch to wait on the counter row', async () => {
+      const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT s.available%'")
+      return rows.length > 0
+    })
+
+    await other.query('COMMIT')
+    await deciding
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual([...times(5, 'pending'), ...times(2, 'sold_out')])
+  })
+
   it('decides every request exactly once, and the checker finds nothing, with two consumers deciding one drop at once and no lock between them', async () => {
     const { queue, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 50)
