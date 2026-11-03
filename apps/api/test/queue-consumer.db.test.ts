@@ -47,7 +47,7 @@ async function liveHold(dropId: number, expiresInMs = 60_000) {
 }
 
 describe('the queue consumer', () => {
-  it('reserves the first requests up to what is available, keeps waiting those that live holds could still serve, and tells the rest sold out', async () => {
+  it('reserves the first requests up to what is available, keeps waiting as many as there are holds that could come back, its own new ones too, and tells the rest sold out', async () => {
     const { consumer, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 5)
     await liveHold(dropId)
@@ -56,7 +56,7 @@ describe('the queue consumer', () => {
 
     await consumer.tick()
 
-    expect(await requestStatuses(db.pool, dropId)).toEqual([...times(3, 'reserved'), ...times(2, 'pending'), ...times(5, 'sold_out')])
+    expect(await requestStatuses(db.pool, dropId)).toEqual([...times(3, 'reserved'), ...times(5, 'pending'), ...times(2, 'sold_out')])
     const reserved = await db.pool.query(
       `SELECT 1 FROM purchase_requests p JOIN reservations r ON r.id = p.reservation_id AND r.account_id = p.account_id AND r.status = 'held'
        WHERE p.drop_id = $1 AND p.status = 'reserved'`,
@@ -64,6 +64,31 @@ describe('the queue consumer', () => {
     )
     expect(reserved.rowCount).toBe(3)
     expect(await availableIn(db.pool, dropId)).toBe(0)
+  })
+
+  it('keeps waiting the requests that live holds could still serve when they lie past the first read, and reads on only after it', async () => {
+    const { consumer, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 5)
+    await liveHold(dropId)
+    await liveHold(dropId)
+    await insertRequests(db.pool, dropId, 1100)
+
+    await consumer.tick()
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual([...times(3, 'reserved'), ...times(5, 'pending'), ...times(1092, 'sold_out')])
+  })
+
+  it('keeps deciding the drops it holds when listing the drops fails', async () => {
+    const { consumer, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 5)
+    await consumer.tick()
+    await insertRequests(db.pool, dropId, 2)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    vi.spyOn(drops, 'queueDropsToDecide').mockRejectedValueOnce(new Error('the pool is gone'))
+
+    await expect(consumer.tick()).rejects.toThrow('could not decide queued purchases: the listing (the pool is gone)')
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved'])
   })
 
   it('decides every request exactly once, and the checker finds nothing, with two consumers deciding one drop at once and no lock between them', async () => {
@@ -84,6 +109,7 @@ describe('the queue consumer', () => {
     const deciding = Promise.all([decideUntilEmpty(await aClient()), decideUntilEmpty(await aClient())])
 
     for (let wave = 0; wave < 20; wave += 1) await insertRequests(db.pool, dropId, 20)
+    await until('the consumers to reserve every unit', async () => (await availableIn(db.pool, dropId)) === 0)
     await db.pool.query('UPDATE drops SET ends_at = clock_timestamp() WHERE id = $1', [dropId])
     arriving = false
     const [first, second] = await deciding
@@ -117,7 +143,7 @@ describe('the queue consumer', () => {
       return rows[0]?.waiting === true
     })
     await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
-    await expect(interrupted).rejects.toThrow(`could not decide the queue of drop ${String(dropId)}`)
+    await expect(interrupted).rejects.toThrow(`could not decide queued purchases: drop ${String(dropId)}`)
     await blocker.query('ROLLBACK')
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'pending', 'pending'])
 

@@ -32,16 +32,20 @@ export class ExpirySweeper implements OnApplicationBootstrap, OnApplicationShutd
   async sweep(): Promise<void> {
     const failures: string[] = []
     for (const dropId of await this.reservations.dropsToSweep()) {
+      let given = 0
       try {
         let expired = sweepBatch
-        let given = 0
         while (expired === sweepBatch) {
           expired = await this.releases.expireDue(dropId, sweepBatch)
           given += expired
         }
-        if (given > 0) await this.reservations.announceUnitsBack(dropId)
       } catch (error) {
         failures.push(`drop ${String(dropId)} (${messageOf(error)})`)
+      }
+      if (given > 0) {
+        await this.reservations.announceUnitsBack(dropId).catch((error: unknown) => {
+          failures.push(`announcing the units drop ${String(dropId)} got back (${messageOf(error)})`)
+        })
       }
     }
     try {

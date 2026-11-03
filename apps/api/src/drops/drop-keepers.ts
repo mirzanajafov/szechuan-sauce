@@ -50,6 +50,10 @@ export class DropKeepers<State> {
     }
   }
 
+  holds(dropId: number): boolean {
+    return this.keepers.get(dropId)?.owner === true
+  }
+
   async letGoAll(): Promise<void> {
     await Promise.all([...this.keepers.keys()].map((dropId) => this.letGo(dropId)))
   }

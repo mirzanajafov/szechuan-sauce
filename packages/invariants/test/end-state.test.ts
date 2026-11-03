@@ -94,6 +94,14 @@ describe('the end state', () => {
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
 
+  it('catches a reservation in a queue drop that no reserved request names', () => {
+    const requests: QueuedRequest[] = [{ id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' }]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
+      { invariant: 'I4', message: 'reservation b is named by no reserved request' },
+    ])
+  })
+
   it.each<[string, QueuedRequest, string]>([
     ['is still pending', { id: 3, accountId: 'account-c', status: 'pending', reservationId: null }, 'request 3 is still pending at the end'],
     [
@@ -107,7 +115,7 @@ describe('the end state', () => {
       'request 3 told account account-b sold out, but it has reservation b',
     ],
   ])('catches a queue request that %s', (_, request, message) => {
-    const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests: [request] }))
+    const endState = checkEndState(finalState({ drop: aDrop(), requests: [request] }))
 
     expect(endState.violations).toEqual([{ invariant: 'I4', message }])
   })

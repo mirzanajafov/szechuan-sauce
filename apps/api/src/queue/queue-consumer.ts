@@ -2,7 +2,7 @@ import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShut
 import { Database } from '../database/database.ts'
 import { type DropKeeper, DropKeepers } from '../drops/drop-keepers.ts'
 import { DropsRepository, type QueueDrop } from '../drops/drops.repository.ts'
-import { Periodic } from '../periodic.ts'
+import { messageOf, Periodic } from '../periodic.ts'
 import { unitsBack } from '../reservations/reservations.repository.ts'
 import { QueueRepository } from './queue.repository.ts'
 
@@ -52,18 +52,23 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   async tick(): Promise<void> {
-    if (performance.now() - this.listedAt >= listingEveryMs) {
-      this.listed = await this.drops.queueDropsToDecide()
-      this.listedAt = performance.now()
-      await this.keepers.keepOnly(new Set(this.listed.map((drop) => drop.id)))
-    }
     const failures: string[] = []
+    const relisted = performance.now() - this.listedAt >= listingEveryMs
+    if (relisted) {
+      this.listedAt = performance.now()
+      try {
+        this.listed = await this.drops.queueDropsToDecide()
+        await this.keepers.keepOnly(new Set(this.listed.map((drop) => drop.id)))
+      } catch (error) {
+        failures.push(`the listing (${messageOf(error)})`)
+      }
+    }
     for (const { id, startsAt } of this.listed) {
-      if (Date.now() < startsAt.getTime()) continue
+      if (Date.now() < startsAt.getTime() || (!relisted && !this.keepers.holds(id))) continue
       const failure = await this.keepers.keep(id, (keeper) => this.decide(id, keeper))
       if (failure) failures.push(failure)
     }
-    if (failures.length > 0) throw new Error(`could not decide the queue of ${failures.join(', ')}`)
+    if (failures.length > 0) throw new Error(`could not decide queued purchases: ${failures.join(', ')}`)
   }
 
   private async decide(dropId: number, keeper: DropKeeper<Deciding>): Promise<void> {

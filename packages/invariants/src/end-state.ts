@@ -51,7 +51,7 @@ export function checkEndState(state: FinalState): EndState {
 
   if (drop.approach === 'redis') violations.push(...checkSlots(drop, liveSlots, state.freeSlots))
   violations.push(...checkPayments(state.reservations, state.payments))
-  violations.push(...checkRequests(state.requests, state.reservations))
+  violations.push(...checkRequests(drop, state.requests, state.reservations))
   const longestOverdueMs = state.reservations.reduce(
     (longest, reservation) => (reservation.status === 'held' ? Math.max(longest, state.readAt.getTime() - reservation.expiresAt.getTime()) : longest),
     0,
@@ -99,9 +99,15 @@ function checkPayments(reservations: readonly Reservation[], payments: readonly 
   return violations
 }
 
-function checkRequests(requests: readonly QueuedRequest[], reservations: readonly Reservation[]): Violation[] {
+function checkRequests(drop: DropFacts, requests: readonly QueuedRequest[], reservations: readonly Reservation[]): Violation[] {
   const reservationOf = new Map(reservations.map((reservation) => [reservation.accountId, reservation]))
   const violations: Violation[] = []
+  if (drop.approach === 'queue') {
+    const named = new Set(requests.flatMap((request) => (request.status === 'reserved' && request.reservationId !== null ? [request.reservationId] : [])))
+    for (const reservation of reservations) {
+      if (!named.has(reservation.id)) violations.push({ invariant: 'I4', message: `reservation ${reservation.id} is named by no reserved request` })
+    }
+  }
   for (const request of requests) {
     const reservation = reservationOf.get(request.accountId)
     if (request.status === 'pending') violations.push({ invariant: 'I4', message: `request ${String(request.id)} is still pending at the end` })
