@@ -97,23 +97,29 @@ describe('the keepers of drops', () => {
   it('let a holder whose connection dies in the middle of a pass go on its next pass, and take the drop again on the one after', async () => {
     const lock = `keep_${randomUUID().slice(0, 8)}`
     const holder = aWorkersKeepers(lock)
-    let ended: Promise<void> | undefined
+    let held: pg.Client | undefined
+    await holder.keep(1, (keeper) => {
+      held = keeper.client
+      return Promise.resolve()
+    })
+    if (!held) throw new Error('the holder ran no pass')
+    const client = held
+    const ended = new Promise<void>((resolve) => {
+      client.once('end', () => {
+        resolve()
+      })
+    })
 
     const interrupted = holder.keep(1, async (keeper) => {
-      const { client } = keeper
-      ended = new Promise((resolve) => {
-        client.once('end', () => {
-          resolve()
-        })
-      })
-      await client.query('SET statement_timeout = 0')
-      await client.query('SELECT pg_sleep(30)')
+      await keeper.client.query('SET statement_timeout = 0')
+      await keeper.client.query('SELECT pg_sleep(30)')
     })
-    await until('the pass to be running its query', async () => {
-      const { rows } = await db.pool.query<{ running: boolean }>("SELECT state = 'active' AS running FROM pg_stat_activity WHERE application_name = $1", [
-        `${lock} 1`,
-      ])
-      return rows[0]?.running === true
+    await until('the pass to be sleeping in its query', async () => {
+      const { rows } = await db.pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND state = 'active' AND query LIKE 'SELECT pg_sleep%'",
+        [`${lock} 1`],
+      )
+      return rows.length === 1
     })
     await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [`${lock} 1`])
 
@@ -129,10 +135,11 @@ describe('the keepers of drops', () => {
     await passes(keepers, 2)
     const notificationsOf = async (dropId: number) => {
       let count = 0
-      await keepers.keep(dropId, async (keeper) => {
+      const failure = await keepers.keep(dropId, async (keeper) => {
         await keeper.client.query('SELECT 1')
         count = keeper.notifications
       })
+      if (failure) throw new Error(failure)
       return count
     }
 

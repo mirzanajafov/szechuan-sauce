@@ -26,7 +26,7 @@ export async function whileHeld<T>(keeper: Readonly<Pick<Hold, 'lost'>>, work: (
   return work()
 }
 
-export class DropKeepers<State extends object> {
+export class DropKeepers<State> {
   private readonly keepers = new Map<number, Kept<State>>()
 
   constructor(
