@@ -16,14 +16,18 @@ beforeAll(async () => {
 
 const channel = 'keepers_woken'
 
+interface Counted {
+  notifications: number
+}
+
 function aWorkersKeepers(lock: string) {
   const database = new Database(databaseConfig(db.url))
-  const keepers = new DropKeepers<{ woken: boolean }>(database, {
+  const keepers = new DropKeepers<Counted>(database, {
     lock,
     channel,
-    fresh: () => ({ woken: false }),
+    fresh: () => ({ notifications: 0 }),
     notified: (keeper) => {
-      keeper.woken = true
+      keeper.notifications += 1
     },
   })
   onTestFinished(async () => {
@@ -40,7 +44,7 @@ async function connectionsOf(lock: string, dropId: number): Promise<number> {
   return rows[0]?.count ?? 0
 }
 
-async function passes(keepers: DropKeepers<{ woken: boolean }>, dropId: number): Promise<{ ran: boolean; failure: string | undefined }> {
+async function passes(keepers: DropKeepers<Counted>, dropId: number): Promise<{ ran: boolean; failure: string | undefined }> {
   let ran = false
   const failure = await keepers.keep(dropId, () => {
     ran = true
@@ -90,23 +94,43 @@ describe('the keepers of drops', () => {
     expect(await passes(holder, 1)).toEqual({ ran: false, failure: undefined })
   })
 
-  it('wake a keeper only on notifications that name its own drop', async () => {
+  it('let a holder go at once when its connection dies in the middle of a pass, so its next pass takes the drop again', async () => {
+    const lock = `keep_${randomUUID().slice(0, 8)}`
+    const holder = aWorkersKeepers(lock)
+    await passes(holder, 1)
+
+    const interrupted = holder.keep(1, async (keeper) => {
+      await keeper.client.query('SELECT pg_sleep(10)')
+    })
+    await until('the pass to be running its query', async () => {
+      const { rows } = await db.pool.query<{ running: boolean }>("SELECT state = 'active' AS running FROM pg_stat_activity WHERE application_name = $1", [
+        `${lock} 1`,
+      ])
+      return rows[0]?.running === true
+    })
+    await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [`${lock} 1`])
+
+    expect(await interrupted).toBe('drop 1 (terminating connection due to administrator command)')
+    expect(await passes(holder, 1)).toEqual({ ran: true, failure: undefined })
+  })
+
+  it('wake a keeper only on notifications on its channel that name its own drop', async () => {
     const keepers = aWorkersKeepers(`keep_${randomUUID().slice(0, 8)}`)
     await passes(keepers, 1)
     await passes(keepers, 2)
-
-    await db.pool.query('SELECT pg_notify($1, $2)', [channel, '2'])
-
-    const woken = async (dropId: number) => {
-      let seen = false
+    const notificationsOf = async (dropId: number) => {
+      let count = 0
       await keepers.keep(dropId, (keeper) => {
-        seen = keeper.woken
+        count = keeper.notifications
         return Promise.resolve()
       })
-      return seen
+      return count
     }
-    await until('the notification to reach drop 2', () => woken(2))
-    expect(await woken(1)).toBe(false)
+
+    await db.pool.query('SELECT pg_notify($1, $2), pg_notify($3, $4), pg_notify($1, $5)', [channel, '2', 'another_channel', '1', '1'])
+
+    await until('the notification for drop 1 to reach its keeper', async () => (await notificationsOf(1)) > 0)
+    expect([await notificationsOf(1), await notificationsOf(2)]).toEqual([1, 1])
   })
 
   it('let go of the drops no longer listed, and close their connections', async () => {
@@ -117,6 +141,7 @@ describe('the keepers of drops', () => {
 
     await keepers.keepOnly(new Set([2]))
 
-    expect([await connectionsOf(lock, 1), await connectionsOf(lock, 2)]).toEqual([0, 1])
+    await until('the connection of drop 1 to close', async () => (await connectionsOf(lock, 1)) === 0)
+    expect(await connectionsOf(lock, 2)).toBe(1)
   })
 })

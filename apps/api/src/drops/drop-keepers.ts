@@ -2,9 +2,15 @@ import type pg from 'pg'
 import type { Database } from '../database/database.ts'
 import { messageOf } from '../periodic.ts'
 
-export type DropKeeper<State> = State & { readonly client: pg.Client; readonly owner: boolean; readonly lost: boolean }
+interface Hold {
+  readonly client: pg.Client
+  owner: boolean
+  lost: boolean
+}
 
-type Kept<State> = State & { readonly client: pg.Client; owner: boolean; lost: boolean }
+export type DropKeeper<State> = State & Readonly<Hold>
+
+type Kept<State> = State & Hold
 
 export interface Keeping<State> {
   lock: string
@@ -39,7 +45,7 @@ export class DropKeepers<State extends object> {
       return undefined
     } catch (error) {
       const keeper = this.keepers.get(dropId)
-      if (!keeper || keeper.lost) await this.letGo(dropId)
+      if (!keeper || !(await this.alive(keeper))) await this.letGo(dropId)
       return `drop ${String(dropId)} (${messageOf(error)})`
     }
   }
@@ -69,16 +75,24 @@ export class DropKeepers<State extends object> {
     client.on('error', lose)
     client.on('end', lose)
     client.on('notification', (message) => {
-      if (message.payload === String(dropId)) this.keeping.notified(keeper)
+      if (message.channel === this.keeping.channel && message.payload === String(dropId)) this.keeping.notified(keeper)
     })
     try {
-      await client.query(`LISTEN ${this.keeping.channel}`)
+      await client.query(`LISTEN ${client.escapeIdentifier(this.keeping.channel)}`)
     } catch (error) {
       await client.end().catch(() => undefined)
       throw error
     }
     this.keepers.set(dropId, keeper)
     return keeper
+  }
+
+  private async alive(keeper: Kept<State>): Promise<boolean> {
+    if (keeper.lost) return false
+    return keeper.client.query('SELECT 1').then(
+      () => true,
+      () => false,
+    )
   }
 
   private async lock(client: pg.Client, dropId: number): Promise<boolean> {
