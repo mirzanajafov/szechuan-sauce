@@ -94,13 +94,20 @@ describe('the keepers of drops', () => {
     expect(await passes(holder, 1)).toEqual({ ran: false, failure: undefined })
   })
 
-  it('let a holder go at once when its connection dies in the middle of a pass, so its next pass takes the drop again', async () => {
+  it('let a holder whose connection dies in the middle of a pass go on its next pass, and take the drop again on the one after', async () => {
     const lock = `keep_${randomUUID().slice(0, 8)}`
     const holder = aWorkersKeepers(lock)
-    await passes(holder, 1)
+    let ended: Promise<void> | undefined
 
     const interrupted = holder.keep(1, async (keeper) => {
-      await keeper.client.query('SELECT pg_sleep(10)')
+      const { client } = keeper
+      ended = new Promise((resolve) => {
+        client.once('end', () => {
+          resolve()
+        })
+      })
+      await client.query('SET statement_timeout = 0')
+      await client.query('SELECT pg_sleep(30)')
     })
     await until('the pass to be running its query', async () => {
       const { rows } = await db.pool.query<{ running: boolean }>("SELECT state = 'active' AS running FROM pg_stat_activity WHERE application_name = $1", [
@@ -111,10 +118,12 @@ describe('the keepers of drops', () => {
     await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [`${lock} 1`])
 
     expect(await interrupted).toBe('drop 1 (terminating connection due to administrator command)')
+    await ended
+    expect(await passes(holder, 1)).toEqual({ ran: false, failure: 'drop 1 (the connection holding its lock ended)' })
     expect(await passes(holder, 1)).toEqual({ ran: true, failure: undefined })
   })
 
-  it('wake a keeper only on notifications on its channel that name its own drop', async () => {
+  it('wake a keeper only on notifications that name its own drop', async () => {
     const keepers = aWorkersKeepers(`keep_${randomUUID().slice(0, 8)}`)
     await passes(keepers, 1)
     await passes(keepers, 2)
@@ -127,7 +136,7 @@ describe('the keepers of drops', () => {
       return count
     }
 
-    await db.pool.query('SELECT pg_notify($1, $2), pg_notify($3, $4), pg_notify($1, $5)', [channel, '2', 'another_channel', '1', '1'])
+    await db.pool.query('SELECT pg_notify($1, $2), pg_notify($1, $3)', [channel, '2', '1'])
 
     await until('the notification for drop 1 to reach its keeper', async () => (await notificationsOf(1)) > 0)
     expect([await notificationsOf(1), await notificationsOf(2)]).toEqual([1, 1])

@@ -21,7 +21,7 @@ export interface Keeping<State> {
 
 const lockEnded = 'the connection holding its lock ended'
 
-export async function whileHeld<T>(keeper: DropKeeper<object>, work: () => Promise<T>): Promise<T> {
+export async function whileHeld<T>(keeper: Readonly<Pick<Hold, 'lost'>>, work: () => Promise<T>): Promise<T> {
   if (keeper.lost) throw new Error(lockEnded)
   return work()
 }
@@ -45,7 +45,7 @@ export class DropKeepers<State extends object> {
       return undefined
     } catch (error) {
       const keeper = this.keepers.get(dropId)
-      if (!keeper || !(await this.alive(keeper))) await this.letGo(dropId)
+      if (!keeper || keeper.lost) await this.letGo(dropId)
       return `drop ${String(dropId)} (${messageOf(error)})`
     }
   }
@@ -75,7 +75,7 @@ export class DropKeepers<State extends object> {
     client.on('error', lose)
     client.on('end', lose)
     client.on('notification', (message) => {
-      if (message.channel === this.keeping.channel && message.payload === String(dropId)) this.keeping.notified(keeper)
+      if (message.payload === String(dropId)) this.keeping.notified(keeper)
     })
     try {
       await client.query(`LISTEN ${client.escapeIdentifier(this.keeping.channel)}`)
@@ -85,14 +85,6 @@ export class DropKeepers<State extends object> {
     }
     this.keepers.set(dropId, keeper)
     return keeper
-  }
-
-  private async alive(keeper: Kept<State>): Promise<boolean> {
-    if (keeper.lost) return false
-    return keeper.client.query('SELECT 1').then(
-      () => true,
-      () => false,
-    )
   }
 
   private async lock(client: pg.Client, dropId: number): Promise<boolean> {
