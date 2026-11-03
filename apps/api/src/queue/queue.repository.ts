@@ -36,7 +36,7 @@ export class QueueRepository {
     const {
       rows: [stock],
     } = await client.query<{ available: number; sold_out_from: string | null; early: boolean; over: boolean; hold_seconds: number }>(
-      `SELECT s.available, s.sold_out_from, clock_timestamp() < d.starts_at AS early, (clock_timestamp() >= d.ends_at OR d.status IN ('ended', 'settled')) AS over, d.hold_seconds
+      `SELECT s.available, s.sold_out_from, clock_timestamp() < d.starts_at AS early, (clock_timestamp() >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds
        FROM drop_stock s JOIN drops d ON d.id = s.drop_id
        WHERE s.drop_id = $1
        FOR UPDATE OF s`,

@@ -127,6 +127,16 @@ describe('the end state', () => {
       [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved', { decidedAtMicros: at(2).getTime() * 1000 + 500 })],
       ['request 3 was reserved after request 2, which came before it, was told sold out'],
     ],
+    [
+      'is reserved after a request before it was told sold out, though a request lower still was told later',
+      [
+        aRequest(1, 'a', 'reserved'),
+        aRequest(2, 'c', 'sold_out', { decidedAtMicros: at(9).getTime() * 1000 }),
+        aRequest(3, 'd', 'sold_out'),
+        aRequest(4, 'b', 'reserved'),
+      ],
+      ['request 4 was reserved after request 3, which came before it, was told sold out'],
+    ],
   ])('catches a queue request that %s', (_, requests, messages) => {
     const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
 
