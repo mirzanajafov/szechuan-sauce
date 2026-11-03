@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { now } from '../src/clock.ts'
 import type { Random } from '../src/random.ts'
 import { retryable, retryAt } from '../src/retries.ts'
+import { aReservationView } from './builders.ts'
 
 const longest: Random = { next: () => 1, between: (_, max) => max, chance: () => true, lognormal: (median) => median }
 const shortest: Random = { next: () => 0, between: (min) => min, chance: () => false, lognormal: (median) => median }
@@ -31,14 +32,21 @@ describe('retrying a request', () => {
   })
 
   it('is what a buyer does with busy, rate-limited and unreadable answers, and with nothing else', () => {
-    const answers: (PurchaseAnswer | undefined)[] = [
-      undefined,
-      { outcome: 'busy', retryAfterMs: 1000 },
-      { outcome: 'rate_limited', retryAfterMs: 1000 },
+    const reservation = aReservationView()
+    const retried: (PurchaseAnswer | undefined)[] = [undefined, { outcome: 'busy', retryAfterMs: 1000 }, { outcome: 'rate_limited', retryAfterMs: 1000 }]
+    const final: PurchaseAnswer[] = [
+      { outcome: 'held', reservation },
+      { outcome: 'replay', reservation },
+      { outcome: 'already_reserved', reservation },
       { outcome: 'sold_out', final: false },
+      { outcome: 'sold_out', final: true },
+      { outcome: 'ended' },
       { outcome: 'not_started', startsAt: '2026-11-03T00:00:00Z' },
+      { outcome: 'queued', requestId: 'request-1' },
+      { outcome: 'not_admitted' },
     ]
 
-    expect(answers.map(retryable)).toEqual([true, true, true, false, false])
+    expect(retried.filter((answer) => !retryable(answer))).toEqual([])
+    expect(final.filter(retryable)).toEqual([])
   })
 })
