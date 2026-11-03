@@ -24,6 +24,13 @@ export function isForeignKeyViolation(error: unknown, constraint: string): boole
   return violates(error, foreignKeyViolation, constraint)
 }
 
+export async function databaseNow(connection: pg.Pool | pg.ClientBase): Promise<Date> {
+  const { rows } = await connection.query<{ now: Date }>('SELECT clock_timestamp() AS now')
+  const [row] = rows
+  if (!row) throw new Error('reading the database clock returned no row')
+  return row.now
+}
+
 export class Database implements OnApplicationShutdown {
   readonly pool: pg.Pool
   private readonly logger = new Logger(Database.name)

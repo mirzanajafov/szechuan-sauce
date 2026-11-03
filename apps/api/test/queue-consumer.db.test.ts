@@ -71,6 +71,7 @@ describe('the queue consumer', () => {
     const holdSeconds = 20
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, holdSeconds }))
     await insertRequests(db.pool, dropId, 1)
+    await db.pool.query("UPDATE purchase_requests SET created_at = created_at - interval '1 minute' WHERE drop_id = $1", [dropId])
     const client = await aClient()
 
     const [, deadlines] = await deadlinesAround(db.pool, holdSeconds, () => queue.decideBatch(client, dropId))

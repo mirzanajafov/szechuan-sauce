@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
+import { databaseNow } from '../../src/database/database.ts'
 import type { SessionClaims } from '../../src/sessions/session-tokens.ts'
-import { databaseNow } from '../../src/slots/slots.repository.ts'
 
 export interface ReservationFixture {
   dropId: number

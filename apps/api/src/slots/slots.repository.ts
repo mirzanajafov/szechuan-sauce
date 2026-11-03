@@ -8,13 +8,6 @@ export async function notifyConflict(connection: pg.Pool | pg.ClientBase, dropId
   await connection.query('SELECT pg_notify($1, $2)', [slotConflicts, String(dropId)])
 }
 
-export async function databaseNow(connection: pg.Pool | pg.ClientBase): Promise<Date> {
-  const { rows } = await connection.query<{ now: Date }>('SELECT clock_timestamp() AS now')
-  const [row] = rows
-  if (!row) throw new Error('reading the database clock returned no row')
-  return row.now
-}
-
 export async function heldAmong(client: pg.ClientBase, dropId: number, slots: readonly number[]): Promise<Set<number>> {
   const { rows } = await client.query<{ slot: number }>(
     "SELECT slot FROM reservations WHERE drop_id = $1 AND slot = ANY($2::int[]) AND status IN ('held', 'confirmed')",

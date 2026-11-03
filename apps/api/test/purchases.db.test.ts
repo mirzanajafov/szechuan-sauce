@@ -66,6 +66,7 @@ describe.each<Approach>(['naive', 'update', 'for_update', 'optimistic', 'redis']
     expect(holds.rows).toHaveLength(1)
     expect(holds.rows[0]?.expires_at.getTime()).toBeGreaterThanOrEqual(deadlines.earliest)
     expect(holds.rows[0]?.expires_at.getTime()).toBeLessThanOrEqual(deadlines.latest)
+    expect(first.answer).toMatchObject({ reservation: { expiresAt: holds.rows[0]?.expires_at.toISOString() } })
     expect(await unitsLeft(dropId)).toBe(2)
   })
 
