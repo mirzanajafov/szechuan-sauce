@@ -16,6 +16,7 @@ function facts(overrides: Partial<LifecycleFacts>): LifecycleFacts {
     now: at(1),
     hasAvailable: true,
     hasLiveHolds: false,
+    hasPendingRequests: false,
     ...overrides,
   }
 }
@@ -35,6 +36,11 @@ describe('a drop moving along', () => {
     ['waits for purchases still in flight past the end before settling', { status: 'ended', endedAt: at(120), now: at(126) }, 'ended'],
     ['settles a drop that sold out early soon after it ended, not at its hard end', { status: 'ended', endedAt: at(30), now: at(37) }, 'settled'],
     ['leaves settling a redis drop to the reconciler', { status: 'ended', approach: 'redis', now: at(130) }, 'ended'],
+    [
+      'waits for the queue to decide every request before settling',
+      { status: 'ended', approach: 'queue', endedAt: at(120), now: at(130), hasPendingRequests: true },
+      'ended',
+    ],
     ['stays settled', { status: 'settled', now: at(130), hasLiveHolds: true }, 'settled'],
   ])('%s', (_, overrides, expected) => {
     expect(nextStatus(facts(overrides))).toBe(expected)

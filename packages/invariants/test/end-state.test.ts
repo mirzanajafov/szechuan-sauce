@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { checkEndState, type FinalState } from '../src/end-state.ts'
+import type { QueuedRequest } from '../src/model.ts'
 import { aDrop, aReservation, at } from './stream.ts'
 
 function finalState(overrides: Partial<FinalState>): FinalState {
-  return { drop: aDrop(), readAt: at(5), available: 0, reservations: [aReservation('a'), aReservation('b')], payments: [], ...overrides }
+  return { drop: aDrop(), readAt: at(5), available: 0, reservations: [aReservation('a'), aReservation('b')], payments: [], requests: [], ...overrides }
 }
 
 describe('the end state', () => {
@@ -82,5 +83,55 @@ describe('the end state', () => {
       "a payment for reservation a succeeded but the reservation isn't confirmed",
       'reservation a has two succeeded payments',
     ])
+  })
+
+  it('passes a queue whose every request was decided as its reservations say', () => {
+    const requests: QueuedRequest[] = [
+      { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
+      { id: 2, accountId: 'account-c', status: 'sold_out', reservationId: null },
+    ]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
+  })
+
+  it('catches a reservation in a queue drop that no reserved request names', () => {
+    const requests: QueuedRequest[] = [{ id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' }]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
+      { invariant: 'I4', message: 'reservation b is named by no reserved request' },
+    ])
+  })
+
+  it.each<[string, QueuedRequest[], string[]]>([
+    [
+      'is still pending',
+      [
+        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
+        { id: 2, accountId: 'account-b', status: 'reserved', reservationId: 'b' },
+        { id: 3, accountId: 'account-c', status: 'pending', reservationId: null },
+      ],
+      ['request 3 is still pending at the end'],
+    ],
+    [
+      "is reserved as another account's reservation",
+      [
+        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
+        { id: 2, accountId: 'account-b', status: 'reserved', reservationId: 'b' },
+        { id: 3, accountId: 'account-c', status: 'reserved', reservationId: 'a' },
+      ],
+      ['request 3 is reserved as a, which is not a reservation of account account-c'],
+    ],
+    [
+      'told its account sold out while the account has a unit',
+      [
+        { id: 1, accountId: 'account-a', status: 'reserved', reservationId: 'a' },
+        { id: 3, accountId: 'account-b', status: 'sold_out', reservationId: null },
+      ],
+      ['reservation b is named by no reserved request', 'request 3 told account account-b sold out, but it has reservation b'],
+    ],
+  ])('catches a queue request that %s', (_, requests, messages) => {
+    const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
+
+    expect(endState.violations).toEqual(messages.map((message) => ({ invariant: 'I4', message })))
   })
 })

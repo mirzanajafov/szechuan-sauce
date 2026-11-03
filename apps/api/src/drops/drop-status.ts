@@ -15,6 +15,7 @@ export interface LifecycleFacts {
   now: Date
   hasAvailable: boolean
   hasLiveHolds: boolean
+  hasPendingRequests: boolean
 }
 
 export function holdsMayStillCommit(drop: Pick<LifecycleFacts, 'now' | 'endedAt' | 'endsAt'>): boolean {
@@ -26,7 +27,7 @@ export function nextStatus(drop: LifecycleFacts): DropStatus {
     case 'settled':
       return 'settled'
     case 'ended':
-      return drop.hasLiveHolds || drop.approach === 'redis' || holdsMayStillCommit(drop) ? 'ended' : 'settled'
+      return drop.hasLiveHolds || drop.hasPendingRequests || drop.approach === 'redis' || holdsMayStillCommit(drop) ? 'ended' : 'settled'
     default:
       if (drop.now.getTime() < drop.startsAt.getTime()) return drop.room && drop.now.getTime() >= drop.opensAt.getTime() ? 'open' : 'scheduled'
       if (drop.now.getTime() >= drop.endsAt.getTime()) return 'ended'

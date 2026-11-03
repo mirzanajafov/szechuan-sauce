@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { ExpirySweeper, sweepBatch } from '../src/reservations/expiry-sweeper.ts'
+import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
@@ -120,6 +121,29 @@ describe('the expiry sweeper', () => {
 
     await expect(sweeper.sweep()).rejects.toThrow(`could not sweep drop ${String(failing)} (lock timeout)`)
     expect(await statusCounts(db.pool, healthy)).toEqual({ expired: 1 })
+  })
+
+  it('announces the units a drop got back even when a later batch of its sweep fails', async () => {
+    const dropId = await aSellingDrop(sweepBatch + 1)
+    await holdsIn(dropId, sweepBatch + 1, -1000)
+    const releases = worker.get(Releases)
+    const expire = releases.expireDue.bind(releases)
+    let batches = 0
+    const failing = vi.spyOn(releases, 'expireDue').mockImplementation(async (id, limit) => {
+      batches += id === dropId ? 1 : 0
+      if (id === dropId && batches === 2) throw new Error('the second batch failed')
+      return expire(id, limit)
+    })
+    const announced = vi.spyOn(worker.get(ReservationsRepository), 'announceUnitsBack')
+    onTestFinished(() => {
+      failing.mockRestore()
+      announced.mockRestore()
+    })
+
+    await expect(sweeper.sweep()).rejects.toThrow(`drop ${String(dropId)} (the second batch failed)`)
+
+    expect(await availableIn(db.pool, dropId)).toBe(sweepBatch)
+    expect(announced).toHaveBeenCalledWith(dropId)
   })
 
   it('expires the due holds of a drop whatever status the drop job has given it so far', async () => {

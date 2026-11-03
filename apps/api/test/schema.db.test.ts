@@ -63,6 +63,11 @@ describe('the schema', () => {
       { name: 'drops_hold_positive', definition: 'CHECK ((hold_seconds > 0))' },
       { name: 'drops_stock_positive', definition: 'CHECK ((stock > 0))' },
       { name: 'drops_timeline', definition: 'CHECK (((opens_at <= starts_at) AND (starts_at < ends_at)))' },
+      { name: 'purchase_requests_decided_unless_pending', definition: "CHECK (((status = 'pending'::purchase_request_status) = (decided_at IS NULL)))" },
+      {
+        name: 'purchase_requests_reserved_with_reservation',
+        definition: "CHECK (((status = 'reserved'::purchase_request_status) = (reservation_id IS NOT NULL)))",
+      },
       {
         name: 'reservations_confirmed_before_expiry',
         definition:
@@ -184,6 +189,33 @@ describe('the constraints', () => {
     ['a hold of no time', { holdSeconds: 0 }, /drops_hold_positive/],
   ])('refuse a drop with %s', async (_, overrides, constraint) => {
     await expect(drops.create(aDrop(overrides))).rejects.toThrow(constraint)
+  })
+
+  it('refuse a second purchase request for one account in one drop', async () => {
+    const dropId = await drops.create(aDrop({ approach: 'queue' }))
+    const accountId = await insertAccount(db.pool)
+    const request = () =>
+      db.pool.query("INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status) VALUES ($1, $2, 'key-0001', 'pending')", [dropId, accountId])
+    await request()
+
+    await expect(request()).rejects.toThrow(/purchase_requests_one_per_account/)
+  })
+
+  it.each([
+    ['a reserved request without its reservation', "'reserved', NULL, clock_timestamp()", /purchase_requests_reserved_with_reservation/],
+    ['a reservation on a request that is not reserved', "'sold_out', gen_random_uuid(), clock_timestamp()", /purchase_requests_reserved_with_reservation/],
+    ['a decided request without its stamp', "'sold_out', NULL, NULL", /purchase_requests_decided_unless_pending/],
+    ['a stamp on a pending request', "'pending', NULL, clock_timestamp()", /purchase_requests_decided_unless_pending/],
+  ])('refuse %s', async (_, values, constraint) => {
+    const dropId = await drops.create(aDrop({ approach: 'queue' }))
+    const accountId = await insertAccount(db.pool)
+
+    await expect(
+      db.pool.query(
+        `INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status, reservation_id, decided_at) VALUES ($1, $2, 'key-0001', ${values})`,
+        [dropId, accountId],
+      ),
+    ).rejects.toThrow(constraint)
   })
 
   it('refuse a second payment in flight or succeeded for one hold, and allow a retry after a failure', async () => {

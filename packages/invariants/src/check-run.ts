@@ -1,7 +1,7 @@
 import pg from 'pg'
 import { decodeTransactions } from './decoding.ts'
 import { checkEndState, type FinalState, type Payment } from './end-state.ts'
-import type { Approach, DropFacts, PaymentStatus, Reservation, ReservationStatus, Violation } from './model.ts'
+import type { Approach, DropFacts, PaymentStatus, QueuedRequest, QueuedRequestStatus, Reservation, ReservationStatus, Violation } from './model.ts'
 import { checkStreamAgainstEnd, replay } from './replay.ts'
 import { visibleIn } from './snapshot.ts'
 import { checkSlotReturns } from './slot-returns.ts'
@@ -105,6 +105,10 @@ async function readFinalState(client: pg.Client, dropId: number, readAt: Date): 
     confirmed_at: Date | null
     released_at: Date | null
   }>('SELECT id, account_id, idempotency_key, status, slot, expires_at, confirmed_at, released_at FROM reservations WHERE drop_id = $1', [dropId])
+  const requests = await client.query<{ id: string; account_id: string; status: QueuedRequestStatus; reservation_id: string | null }>(
+    'SELECT id, account_id, status, reservation_id FROM purchase_requests WHERE drop_id = $1',
+    [dropId],
+  )
   const payments = await client.query<{ reservation_id: string; status: PaymentStatus }>(
     'SELECT p.reservation_id, p.status FROM payments p JOIN reservations r ON r.id = p.reservation_id WHERE r.drop_id = $1',
     [dropId],
@@ -124,6 +128,12 @@ async function readFinalState(client: pg.Client, dropId: number, readAt: Date): 
       releasedAt: reservation.released_at,
     })),
     payments: payments.rows.map((payment): Payment => ({ reservationId: payment.reservation_id, status: payment.status })),
+    requests: requests.rows.map((request): QueuedRequest => ({
+      id: Number(request.id),
+      accountId: request.account_id,
+      status: request.status,
+      reservationId: request.reservation_id,
+    })),
   }
 }
 

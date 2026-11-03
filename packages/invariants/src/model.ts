@@ -6,6 +6,8 @@ export type ReservationStatus = (typeof reservationStatuses)[number]
 
 export type PaymentStatus = 'pending' | 'succeeded' | 'failed' | 'refunded'
 
+export type QueuedRequestStatus = 'pending' | 'reserved' | 'sold_out'
+
 export type Invariant = 'I1' | 'I2' | 'I3' | 'I4' | 'schedule' | 'stream'
 
 export interface Violation {
@@ -31,6 +33,13 @@ export interface Reservation {
   expiresAt: Date
   confirmedAt: Date | null
   releasedAt: Date | null
+}
+
+export interface QueuedRequest {
+  id: number
+  accountId: string
+  status: QueuedRequestStatus
+  reservationId: string | null
 }
 
 export const longestPurchaseMs = 7000

@@ -35,6 +35,8 @@ export interface Expired {
   slots: number[]
 }
 
+export const unitsBack = 'units_back'
+
 export function isSecondForAccount(error: unknown): boolean {
   return isUniqueViolation(error, 'reservations_one_per_account')
 }
@@ -128,6 +130,10 @@ export class ReservationsRepository {
     )
     const row = rows[0]
     return row && { ...toReservation(row), dropId: Number(row.drop_id), slot: row.slot }
+  }
+
+  async announceUnitsBack(dropId: number): Promise<void> {
+    await this.db.pool.query('SELECT pg_notify($1, $2)', [unitsBack, String(dropId)])
   }
 
   async expireDue(dropId: number, limit: number): Promise<Expired> {

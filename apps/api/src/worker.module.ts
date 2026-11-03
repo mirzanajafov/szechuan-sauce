@@ -3,6 +3,7 @@ import type { WorkerConfig } from './config.ts'
 import { DatabaseModule } from './database/database.module.ts'
 import { DropJobModule } from './drops/drop-job.module.ts'
 import { HealthModule } from './health/health.module.ts'
+import { QueueConsumerModule } from './queue/queue-consumer.module.ts'
 import { RedisModule } from './redis/redis.module.ts'
 import { SweeperModule } from './reservations/sweeper.module.ts'
 import { SlotReconcilerModule } from './slots/slot-reconciler.module.ts'
@@ -19,6 +20,7 @@ export class WorkerModule {
         DropJobModule.register(config.dropTickMs),
         SweeperModule.register(config.sweepTickMs),
         SlotReconcilerModule.register(config.reconcileTickMs),
+        QueueConsumerModule.register(config.queueTickMs, config.queueIdleMs),
       ],
     }
   }
