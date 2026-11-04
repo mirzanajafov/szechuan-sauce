@@ -1,3 +1,4 @@
+import { fields } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { readSummaries } from '../src/output.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
@@ -16,11 +17,19 @@ describe('the series', () => {
     expect(cells.map((plan) => clockReference(past, 'cell', plan, 150)?.from)).toEqual(cells.map(() => 'the same cell in session 1'))
   })
 
-  it('keep turning e1b and e1b-20k one cell further along per session that stood, as their committed sessions did', () => {
-    for (const name of ['e1b', 'e1b-20k']) {
-      const { cells } = planned(name)
-      expect([0, 1, 2].map((stood) => cellOrder(planned(name), stood)[0])).toEqual([cells[0], cells[1], cells[2]])
+  it.each(['e1b', 'e1b-20k'])('keep turning %s one cell further along per session that stood, in the order its committed sessions ran', (name) => {
+    const sessions = readSummaries(name, 'session-')
+      .map((summary) => ({ number: pastSession(summary).session, runs: fields(summary)?.runs }))
+      .sort((a, b) => a.number - b.number)
+    for (const [stood, { runs }] of sessions.entries()) {
+      const ran = (Array.isArray(runs) ? runs : []).slice(1).map((run) => fields(run)?.plan)
+      expect(ran).toEqual(cellOrder(planned(name), stood))
     }
+  })
+
+  it('come back to the first order once every cell has had its turn first', () => {
+    const { cells } = planned('e1b')
+    expect(cellOrder(planned('e1b'), cells.length)).toEqual(cells)
   })
 
   it("put each of e1b-naive's pools once in each third of the evening over three sessions, so the evening's position can't pass for the pool's effect", () => {

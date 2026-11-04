@@ -1,5 +1,4 @@
 import { dropPlan, type Plan, postgresApproaches } from '../runs.ts'
-import { rotated } from './rules.ts'
 
 export interface Series {
   anchor: Plan
@@ -21,5 +20,6 @@ export const series = new Map<string, Series>([
 ])
 
 export function cellOrder({ cells, turn = 1 }: Series, sessionsStood: number): Plan[] {
-  return rotated(cells, sessionsStood * turn)
+  const start = (sessionsStood * turn) % cells.length
+  return [...cells.slice(start), ...cells.slice(0, start)]
 }

@@ -10,7 +10,6 @@ import {
   judgedAnchor,
   pastSession,
   referenceAnchor,
-  rotated,
   type RunRole,
   runsAgain,
   skippedRuns,
@@ -292,16 +291,5 @@ describe('the attempts at a run', () => {
 
   it("stop at a verdict that isn't its approach's, even when the run was noisy, so a retry can't hide a broken approach", () => {
     expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
-  })
-})
-
-describe('the order of the cells', () => {
-  it('starts each session one cell further along, so every cell takes its turn first', () => {
-    expect([1, 2, 3, 4].map((session) => rotated(['a', 'b', 'c'], session - 1))).toEqual([
-      ['a', 'b', 'c'],
-      ['b', 'c', 'a'],
-      ['c', 'a', 'b'],
-      ['a', 'b', 'c'],
-    ])
   })
 })

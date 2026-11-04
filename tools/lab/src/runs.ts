@@ -298,11 +298,10 @@ function databaseConnectionsOf(plan: Plan): number {
 
 const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
 
-export function asExpected(plan: Plan, { violations }: Verdict): boolean {
+export function asExpected(plan: Plan, { violations, maxOversell }: Verdict): boolean {
   if (plan.approach !== 'naive') return violations.length === 0
   const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
-  const oversold = violations.some(({ invariant }) => invariant === 'I1')
-  return racesOnly && (oversold || databaseConnectionsOf(plan) < defaultDatabaseConnections)
+  return racesOnly && (maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
 }
 
 export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }
