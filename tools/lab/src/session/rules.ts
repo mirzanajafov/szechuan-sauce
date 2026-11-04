@@ -160,8 +160,3 @@ export function skippedRuns({
 export function runsAgain(opening: JudgedAnchor, closing: JudgedAnchor | null, runs: readonly JudgedRun[]): boolean {
   return [opening, ...(closing ? [closing] : [])].some((anchor) => anchorReasons(anchor).length > 0) || runs.some((run) => whySentBack(run) !== undefined)
 }
-
-export function rotated<T>(items: readonly T[], by: number): T[] {
-  const start = by % items.length
-  return [...items.slice(start), ...items.slice(0, start)]
-}

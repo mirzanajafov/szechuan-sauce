@@ -20,13 +20,12 @@ import {
   type PastSession,
   pastSession,
   referenceAnchor,
-  rotated,
   type RunRole,
   runsAgain,
   skippedRuns,
   tryAgain,
 } from './rules.ts'
-import { type Series, series } from './series.ts'
+import { cellOrder, type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
 const [name = '', flag] = process.argv.slice(2)
@@ -70,7 +69,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
-      const expected = asExpected(plan.approach, run.verdict)
+      const expected = asExpected(plan, run.verdict)
       const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
@@ -92,7 +91,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const first = held ?? referenceAnchor(past, numbers)
     const opening = judgedAnchor(first, { ...anchor, numbers }, `${anchorSeries}'s first session`)
     const anchorStands = anchorReasons(opening).length === 0
-    const cellPlans = rotated(planned.cells, past.filter(({ stood }) => stood).length)
+    const cellPlans = cellOrder(planned, past.filter(({ stood }) => stood).length)
     const ranCells = anchorStands || rehearsal ? await cellsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
     const cells = ranCells?.ran ?? []
     let closing: typeof anchor | undefined

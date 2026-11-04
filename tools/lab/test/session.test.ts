@@ -10,14 +10,13 @@ import {
   judgedAnchor,
   pastSession,
   referenceAnchor,
-  rotated,
   type RunRole,
   runsAgain,
   skippedRuns,
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
-import { dropPlan, reportedVerdict } from '../src/runs.ts'
+import { asExpected, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
@@ -49,7 +48,7 @@ const noisyClock = ["the clock averaged 170% of base against 150% in this sessio
 const usedAt = (clock: number) => [anAttempt([], true, clock)]
 const standing = (session: number, runs: unknown[]) => aSummary(session, false, now, runs)
 const sentBack = (session: number, runs: unknown[]) => aSummary(session, true, now, runs)
-const referenceFor = (past: unknown[], role: RunRole, plan: ReturnType<typeof dropPlan>) =>
+const referenceFor = (past: unknown[], role: RunRole, plan: DropPlan) =>
   clockReference(
     past.map((summary) => pastSession(summary)),
     role,
@@ -235,6 +234,17 @@ describe('why a run sends its session back', () => {
     )
   })
 
+  it('is nothing for naive below the default pool that sold exactly its stock, and the wrong verdict for naive at the default pool that did, named or not', () => {
+    const soldExactly = (plan: DropPlan) => {
+      const verdict = aVerdict(false)
+      return aRun(plan, [{ ...anAttempt([]), asExpected: asExpected(plan, verdict), verdict: reportedVerdict(verdict) }])
+    }
+    const wrong = "it gave a verdict that isn't its approach's"
+    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 1)))).toBeUndefined()
+    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 20)))).toBe(wrong)
+    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000)))).toBe(wrong)
+  })
+
   it('is the wrong verdict first, since that may be a bug rather than noise', () => {
     expect(whySentBack(aRun(naivePlan, [anAttempt(noisy, false)]))).toBe("it gave a verdict that isn't its approach's")
   })
@@ -281,16 +291,5 @@ describe('the attempts at a run', () => {
 
   it("stop at a verdict that isn't its approach's, even when the run was noisy, so a retry can't hide a broken approach", () => {
     expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
-  })
-})
-
-describe('the order of the cells', () => {
-  it('starts each session one cell further along, so every cell takes its turn first', () => {
-    expect([1, 2, 3, 4].map((session) => rotated(['a', 'b', 'c'], session - 1))).toEqual([
-      ['a', 'b', 'c'],
-      ['b', 'c', 'a'],
-      ['c', 'a', 'b'],
-      ['a', 'b', 'c'],
-    ])
   })
 })

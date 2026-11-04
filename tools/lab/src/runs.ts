@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict } from '@szechuan/invariants'
+import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
@@ -12,6 +12,7 @@ import {
   apiOrigins,
   client,
   containers,
+  defaultDatabaseConnections,
   freeSlotsOf,
   images,
   labSlotSampler,
@@ -48,6 +49,7 @@ export interface DropPlan {
   approach: LabApproach
   burst: number
   stock: number
+  databaseConnections?: number
 }
 
 export interface CapacityPlan {
@@ -127,9 +129,9 @@ function requireHumans(buyers: number): void {
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
 }
 
-export function dropPlan(approach: LabApproach, burst: number, stock: number): DropPlan {
+export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): DropPlan {
   requireHumans(burstBuyers(burst))
-  return { kind: 'drop', approach, burst, stock }
+  return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
 
 export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
@@ -174,7 +176,7 @@ async function generate(
   return { records, failures }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript, databaseConnections: number): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -186,14 +188,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     return rows.map((row) => row.data)
   }
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...measured })
   }
   const redisRun = setup.approach === 'redis'
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
-    await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
+    await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
@@ -263,7 +265,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan))
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
@@ -274,7 +276,7 @@ async function capacityCell(host: Host, lab: Lab, experiment: string, plan: Capa
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
   }
-  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate })
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan))
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
 }
 
@@ -290,8 +292,16 @@ export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Pl
     : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan)) }
 }
 
-export function asExpected(approach: LabApproach, { violations }: Verdict): boolean {
-  return approach === 'naive' ? violations.length > 0 : violations.length === 0
+function databaseConnectionsOf(plan: Plan): number {
+  return plan.kind === 'drop' ? (plan.databaseConnections ?? defaultDatabaseConnections) : defaultDatabaseConnections
+}
+
+const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
+
+export function asExpected(plan: Plan, { violations, maxOversell }: Verdict): boolean {
+  if (plan.approach !== 'naive') return violations.length === 0
+  const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
+  return racesOnly && (maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
 }
 
 export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }
