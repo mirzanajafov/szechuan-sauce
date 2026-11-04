@@ -147,6 +147,7 @@ async function startApps(host: Host, app: keyof typeof apps, count: number, envi
 }
 
 export const defaultDatabaseConnections = 20
+export const settleMs = 30_000
 
 export function startApis(host: Host, count: number, database: string, cpus?: string, databaseConnections = defaultDatabaseConnections): Promise<void> {
   const environment = {

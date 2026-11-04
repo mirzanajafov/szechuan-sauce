@@ -1,6 +1,7 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
-import type { Measured, Plan, ReportedVerdict } from '../runs.ts'
+import type { CapacityMetrics } from '../metrics.ts'
+import { databaseConnectionsOf, type LabApproach, type Measured, type Plan, type ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
 
@@ -159,4 +160,35 @@ export function skippedRuns({
 
 export function runsAgain(opening: JudgedAnchor, closing: JudgedAnchor | null, runs: readonly JudgedRun[]): boolean {
   return [opening, ...(closing ? [closing] : [])].some((anchor) => anchorReasons(anchor).length > 0) || runs.some((run) => whySentBack(run) !== undefined)
+}
+
+interface LineCapacity {
+  approach: LabApproach
+  databaseConnections: number
+  sustained: number | null
+  ceiling: number
+}
+
+type StepCapacity = Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'>
+
+type Measurement = { kind: 'drop' } | { kind: 'capacity'; metrics: StepCapacity }
+
+export function capacities(runs: readonly { plan: Plan; role: RunRole; measured: Measurement }[]): LineCapacity[] {
+  const lines = new Map<string, { approach: LabApproach; databaseConnections: number; steps: StepCapacity[] }>()
+  for (const { plan, role, measured } of runs) {
+    if (role !== 'cell' || measured.kind !== 'capacity') continue
+    const databaseConnections = databaseConnectionsOf(plan)
+    const key = `${plan.approach} ${String(databaseConnections)}`
+    const line = lines.get(key) ?? { approach: plan.approach, databaseConnections, steps: [] }
+    line.steps.push(measured.metrics)
+    lines.set(key, line)
+  }
+  return [...lines.values()]
+    .map(({ steps, ...line }) => {
+      const ladder = steps.toSorted((a, b) => a.offered - b.offered)
+      const firstMissed = ladder.findIndex(({ sustained }) => !sustained)
+      const held = firstMissed === -1 ? ladder : ladder.slice(0, firstMissed)
+      return { ...line, sustained: held.at(-1)?.offered ?? null, ceiling: Math.max(...ladder.map(({ achieved }) => achieved)) }
+    })
+    .toSorted((a, b) => a.approach.localeCompare(b.approach) || a.databaseConnections - b.databaseConnections)
 }

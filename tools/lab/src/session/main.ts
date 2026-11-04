@@ -7,11 +7,12 @@ import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
-import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startRedis } from '../system.ts'
-import { refuseNoise, refuseUnlessSetUp, sampleSeconds, settleMs, watchQuiet } from '../watch.ts'
+import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
+import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import {
   anchorNumbers,
   anchorReasons,
+  capacities,
   type Attempt,
   cellsUntilSentBack,
   clockReference,
@@ -107,7 +108,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const closingReasons = closingAnchor ? anchorReasons(closingAnchor) : []
     if (!rehearsal && closingReasons.length > 0) progress(`the closing anchor sends this session back: ${closingReasons.join('; ')}`)
 
-    const runs = [anchor, ...cells, ...(closing ? [closing] : [])].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
+    const ran = [anchor, ...cells, ...(closing ? [closing] : [])]
+    const runs = ran.map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
+    const runAgain = runsAgain(opening, closingAnchor, runs)
     const summary = {
       series: name,
       session: number,
@@ -117,7 +120,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       ...e0,
       anchor: { ...opening, first, firstOf: anchorSeries },
       closingAnchor,
-      runAgain: runsAgain(opening, closingAnchor, runs),
+      runAgain,
+      ...(planned.anchor.kind === 'capacity' && { capacities: runAgain && !rehearsal ? null : capacities(ran) }),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,

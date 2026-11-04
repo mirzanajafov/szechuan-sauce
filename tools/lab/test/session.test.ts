@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   anchorDrift,
   anchorReasons,
+  capacities,
   type AnchorNumbers,
   type Attempt,
   cellsUntilSentBack,
@@ -16,7 +17,7 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
-import { asExpected, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
+import { asExpected, capacityPlan, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
@@ -291,5 +292,36 @@ describe('the attempts at a run', () => {
 
   it("stop at a verdict that isn't its approach's, even when the run was noisy, so a retry can't hide a broken approach", () => {
     expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
+  })
+})
+
+describe("a series' capacities", () => {
+  const aCell = (rate: number, sustained: boolean, achieved: number, databaseConnections?: number) => ({
+    plan: capacityPlan('update', rate, databaseConnections),
+    role: 'cell' as const,
+    measured: { kind: 'capacity' as const, metrics: { offered: rate, achieved, sustained } },
+  })
+
+  it("give each line the highest step below the first one it didn't sustain and the highest rate it achieved, in the same order every session", () => {
+    const runs = [
+      aCell(400, true, 398, 64),
+      aCell(800, false, 420),
+      aCell(100, true, 100),
+      aCell(400, false, 380),
+      aCell(200, true, 199),
+      aCell(1600, true, 1590),
+      aCell(400, true, 399, 8),
+    ]
+    expect(capacities(runs)).toEqual([
+      { approach: 'update', databaseConnections: 8, sustained: 400, ceiling: 399 },
+      { approach: 'update', databaseConnections: 20, sustained: 200, ceiling: 1590 },
+      { approach: 'update', databaseConnections: 64, sustained: 400, ceiling: 398 },
+    ])
+    expect(capacities(runs.toReversed())).toEqual(capacities(runs))
+  })
+
+  it('leave out the anchors, and give a line that sustained nothing no sustained rate', () => {
+    const anchor = { ...aCell(1600, false, 364), role: 'anchor' as const }
+    expect(capacities([anchor, aCell(1600, false, 364)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 364 }])
   })
 })

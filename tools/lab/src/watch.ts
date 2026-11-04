@@ -8,7 +8,6 @@ import { foreignContainers, labVmSampler } from './system.ts'
 import type { Timed } from './timed.ts'
 
 export const sampleSeconds = 5
-export const settleMs = 30_000
 
 async function setupNoise(): Promise<string[]> {
   const [environment, foreign, distros] = await Promise.all([windowsEnvironment(), foreignContainers(laptop), runningWslDistros()])
