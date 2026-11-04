@@ -36,7 +36,7 @@ describe('the quiet rules during a run', () => {
   })
 
   it('let a run through when everything stayed under the idle readings', () => {
-    expect(noiseDuring(aQuietRun(), 140)).toEqual([])
+    expect(noiseDuring(aQuietRun(), { clock: 140, from: 'the first clean run' })).toEqual([])
   })
 
   it.each([
@@ -46,7 +46,7 @@ describe('the quiet rules during a run', () => {
     [{ othersCoresMax: 3 }, 'the VM outside the lab reached 3.00 cores'],
     [{ othersIoMBpsMax: 3 }, 'the VM outside the lab reached 3.0 MB/s of IO'],
   ])('mark a run contaminated when %o', (breach, reason) => {
-    expect(noiseDuring(aQuietRun(breach), 136)).toEqual([reason])
+    expect(noiseDuring(aQuietRun(breach), { clock: 136, from: 'the first clean run' })).toEqual([reason])
   })
 
   it('name the rule each breach broke, so a planted load can be matched to the rule it has to break', () => {
@@ -58,11 +58,20 @@ describe('the quiet rules during a run', () => {
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 90 }))).toEqual([])
   })
 
-  it("mark a run contaminated when its clock moved more than 10% from the session's first clean run", () => {
-    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 120 }), 136)).toEqual([
-      'the clock averaged 120% of base against 136% in the first clean run it is compared with',
+  it('mark a run contaminated when its clock moved more than 10% from the clock it is compared with, and say which run that was', () => {
+    const reference = { clock: 136, from: 'the same cell in session 1' }
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 120 }), reference)).toEqual([
+      'the clock averaged 120% of base against 136% in the same cell in session 1',
     ])
-    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 125 }), 136)).toEqual([])
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 125 }), reference)).toEqual([])
+  })
+
+  it('let the clock move exactly 10% either way, and no more', () => {
+    const reference = { clock: 150, from: 'the same cell in session 1' }
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 165 }), reference)).toEqual([])
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 135 }), reference)).toEqual([])
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 165.1 }), reference)).toHaveLength(1)
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 134.9 }), reference)).toHaveLength(1)
   })
 })
 

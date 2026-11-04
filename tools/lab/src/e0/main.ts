@@ -6,12 +6,12 @@ import { numberIn } from '../json.ts'
 import { withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, generatorStep } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
-import { quietLimits } from '../quiet.ts'
+import { type ClockReference, quietLimits } from '../quiet.ts'
 import { cleaningUp } from '../settle.ts'
 import { mean } from '../statistics.ts'
 import { apiOrigins, containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startPostgres } from '../system.ts'
 import { type Timed, timed } from '../timed.ts'
-import { refuseNoise, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
+import { refuseNoise, refuseUnlessSetUp, sampleSeconds, settleMs, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
 import { poolPasses } from './rules.ts'
@@ -25,15 +25,15 @@ if (flag !== undefined && !rehearsal) throw new Error(usage)
 
 const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024 }
 
-refuseNoise("the laptop isn't set up for E0", await setupNoise(), rehearsal)
+await refuseUnlessSetUp('e0', "the laptop isn't set up for E0", rehearsal)
 const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map((summary) => numberIn(summary, 'number'))) + 1
 
 const passes = await withLab(seriesSplit, async (lab) => {
   const { clientVcpus, cpusets } = lab.split
   const watch = watchQuiet()
   const steps: unknown[] = []
-  const judged = async <T extends Timed>(step: string, measured: T, clock?: number) => {
-    const { stats, setup, noise } = await watch.judge(measured, clock)
+  const judged = async <T extends Timed>(step: string, measured: T, reference: ClockReference | null = null) => {
+    const { stats, setup, noise } = await watch.judge(measured, reference)
     const result = { ...measured, clock: stats.processorPerformanceMean, noise }
     steps.push({ step, ...result })
     refuseNoise('the laptop changed during E0', setup, rehearsal)
@@ -68,15 +68,15 @@ const passes = await withLab(seriesSplit, async (lab) => {
     await removeApps(laptop)
     progress('pools done')
 
-    const atWalLevel = async (walLevel: WalLevel, clock?: number) => {
+    const atWalLevel = async (walLevel: WalLevel, reference: ClockReference | null = null) => {
       await laptop.docker(['stop', containers.postgres])
       await laptop.docker(['rm', containers.postgres])
       await startPostgres(laptop, cpusets.system, { ...postgresSettings, wal_level: walLevel })
       const measured = await timed(async () => ({ walLevel, ...(await calibratedReferenceCell(laptop, cpusets.clients)) }))
-      return judged(`wal ${walLevel}`, measured, clock)
+      return judged(`wal ${walLevel}`, measured, reference)
     }
     const firstReplica = await atWalLevel('replica')
-    const reference = firstReplica.noise.length === 0 ? firstReplica.clock : undefined
+    const reference = firstReplica.noise.length === 0 ? { clock: firstReplica.clock, from: 'the first reference cell' } : null
     const walRuns = [firstReplica, await atWalLevel('logical', reference), await atWalLevel('logical', reference), await atWalLevel('replica', reference)]
     const atLevel = (walLevel: WalLevel) => {
       const runs = walRuns.filter((run) => run.walLevel === walLevel)
@@ -104,8 +104,8 @@ const passes = await withLab(seriesSplit, async (lab) => {
     return summary.passes
   }, [
     () => watch.stop(),
-    () => {
-      writeRaw('e0', `e0-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { steps, ...watch.readings() })
+    (stoppedBy) => {
+      writeRaw('e0', `e0-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { stoppedBy: stoppedBy ?? null, steps, ...watch.readings() })
       return Promise.resolve()
     },
   ])

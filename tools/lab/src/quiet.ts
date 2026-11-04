@@ -43,30 +43,37 @@ export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSa
   }
 }
 
-export type QuietRule = 'windowsMean' | 'windowsMax' | 'othersMean' | 'othersMax' | 'othersIo' | 'clock'
+export type QuietRule = 'windowsMean' | 'windowsMax' | 'othersMean' | 'othersMax' | 'othersIo'
 
-export function brokenRules(stats: QuietStats, sessionClock = stats.processorPerformanceMean): QuietRule[] {
+export interface ClockReference {
+  clock: number
+  from: string
+}
+
+export function brokenRules(stats: QuietStats): QuietRule[] {
   const rules: [QuietRule, boolean][] = [
     ['windowsMean', stats.outsideVmMeanPercent >= quietLimits.windowsMeanPercent],
     ['windowsMax', stats.outsideVmMaxPercent >= quietLimits.windowsMaxPercent],
     ['othersMean', stats.othersCoresMean >= quietLimits.othersMeanCores],
     ['othersMax', stats.othersCoresMax >= quietLimits.othersMaxCores],
     ['othersIo', stats.othersIoMBpsMax >= quietLimits.othersIoMaxMBps],
-    ['clock', Math.abs(stats.processorPerformanceMean / sessionClock - 1) > quietLimits.clockDrift],
   ]
   return rules.flatMap(([rule, broken]) => (broken ? [rule] : []))
 }
 
-export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPerformanceMean): string[] {
+export function noiseDuring(stats: QuietStats, against: ClockReference | null = null): string[] {
   const reasons: Record<QuietRule, string> = {
     windowsMean: `Windows outside the VM averaged ${stats.outsideVmMeanPercent.toFixed(1)}% of the machine`,
     windowsMax: `Windows outside the VM reached ${stats.outsideVmMaxPercent.toFixed(1)}% of the machine`,
     othersMean: `the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`,
     othersMax: `the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`,
     othersIo: `the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`,
-    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the first clean run it is compared with`,
   }
-  return brokenRules(stats, sessionClock).map((rule) => reasons[rule])
+  const clockMoved = against !== null && Math.abs(stats.processorPerformanceMean - against.clock) > quietLimits.clockDrift * against.clock
+  return [
+    ...brokenRules(stats).map((rule) => reasons[rule]),
+    ...(clockMoved ? [`the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${against.clock.toFixed(0)}% in ${against.from}`] : []),
+  ]
 }
 
 export function powerNoise({ pluggedIn, powerMode }: Pick<WindowsEnvironment, 'pluggedIn' | 'powerMode'>): string[] {
