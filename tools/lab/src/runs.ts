@@ -48,6 +48,7 @@ export interface DropPlan {
   approach: LabApproach
   burst: number
   stock: number
+  databaseConnections?: number
 }
 
 export interface CapacityPlan {
@@ -127,9 +128,9 @@ function requireHumans(buyers: number): void {
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
 }
 
-export function dropPlan(approach: LabApproach, burst: number, stock: number): DropPlan {
+export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): DropPlan {
   requireHumans(burstBuyers(burst))
-  return { kind: 'drop', approach, burst, stock }
+  return { kind: 'drop', approach, burst, stock, ...(databaseConnections === undefined ? {} : { databaseConnections }) }
 }
 
 export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
@@ -174,7 +175,7 @@ async function generate(
   return { records, failures }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript, databaseConnections?: number): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -186,14 +187,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     return rows.map((row) => row.data)
   }
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...measured })
   }
   const redisRun = setup.approach === 'redis'
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
-    await allSucceeded([startApis(host, apiInstances, database, cpusets.system), startWorkers(host, workers, database, cpusets.system)])
+    await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
@@ -263,7 +264,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst })
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, plan.databaseConnections)
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
