@@ -18,7 +18,6 @@ export interface Attempt {
   asExpected: boolean
   verdict: ReportedVerdict
   quiet: QuietStats
-  clockReference: ClockReference | null
 }
 
 export interface JudgedRun {
@@ -32,9 +31,7 @@ export function tryAgain(attempts: readonly Attempt[], retries: number): boolean
   return last !== undefined && last.problems.length > 0 && last.asExpected && attempts.length <= retries
 }
 
-const runRoles = ['anchor', 'cell', 'closing anchor'] as const
-
-export type RunRole = (typeof runRoles)[number]
+export type RunRole = 'anchor' | 'cell' | 'closing anchor'
 
 export interface PastSession {
   session: number
@@ -43,12 +40,8 @@ export interface PastSession {
   clocks: Map<string, number>
 }
 
-function isRunRole(value: unknown): value is RunRole {
-  return runRoles.some((role) => role === value)
-}
-
-function runKey(role: RunRole, plan: unknown): string {
-  return `${role} ${JSON.stringify(Object.entries(fields(plan) ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`
+function planKey(plan: unknown): string {
+  return JSON.stringify(Object.entries(fields(plan) ?? {}).sort(([a], [b]) => a.localeCompare(b)))
 }
 
 function anchorOf(summary: unknown): AnchorNumbers | undefined {
@@ -63,13 +56,13 @@ function clockOf(attempt: unknown): number | undefined {
   return typeof clock === 'number' ? clock : undefined
 }
 
-function clocksOf(runs: unknown): Map<string, number> {
+function cellClocks(runs: unknown): Map<string, number> {
   const clocks = new Map<string, number>()
   for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
-    const { plan, role, used, asExpected, attempts } = fields(run) ?? {}
-    const key = runKey(isRunRole(role) ? role : index === 0 ? 'anchor' : 'cell', plan)
+    const { plan, role, attempts } = fields(run) ?? {}
+    const cell = role === undefined ? index > 0 : role === 'cell'
     const clock = clockOf(Array.isArray(attempts) ? attempts.at(-1) : undefined)
-    if (used === true && asExpected === true && clock !== undefined && !clocks.has(key)) clocks.set(key, clock)
+    if (cell && clock !== undefined) clocks.set(planKey(plan), clock)
   }
   return clocks
 }
@@ -79,7 +72,7 @@ export function pastSession(summary: unknown): PastSession {
   const anchor = anchorOf(summary)
   if (typeof session !== 'number' || typeof runAgain !== 'boolean' || !anchor)
     throw new Error('a session summary lacks its session number, its runAgain flag or its anchor numbers')
-  return { session, stood: !runAgain, anchor, clocks: clocksOf(runs) }
+  return { session, stood: !runAgain, anchor, clocks: cellClocks(runs) }
 }
 
 function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
@@ -105,13 +98,12 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
-  if (sessionClock === undefined) return null
-  const tonight = { clock: sessionClock, from: "this session's first clean run" }
-  if (role === 'closing anchor') return tonight
-  const key = runKey(role, plan)
+  const tonight = sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
+  if (role !== 'cell') return tonight
+  const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
-  return earliest && clock !== undefined ? { clock, from: `the same ${role} in session ${String(earliest.session)}` } : tonight
+  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : tonight
 }
 
 export function whySentBack(run: JudgedRun): string | undefined {
@@ -140,14 +132,13 @@ export function judgedClosingAnchor(
   opening: AnchorNumbers,
   closing: (JudgedRun & { numbers: AnchorNumbers }) | undefined,
   rehearsal: boolean,
-): { closingAnchor: ClosingAnchor | null; drift: string[]; sentBack: string | undefined } {
-  if (!closing) return { closingAnchor: null, drift: [], sentBack: undefined }
+): { closingAnchor: ClosingAnchor | null; sentBack: string | undefined } {
+  if (!closing) return { closingAnchor: null, sentBack: undefined }
   const why = whySentBack(closing)
   const drift = why === undefined ? anchorDrift(opening, closing.numbers, 'the opening anchor') : []
   const reasons = why === undefined ? drift : [why]
   return {
     closingAnchor: why === undefined ? { numbers: closing.numbers, drift } : { why },
-    drift,
     sentBack: !rehearsal && reasons.length > 0 ? `the closing anchor sends this session back: ${reasons.join('; ')}` : undefined,
   }
 }
@@ -157,12 +148,23 @@ export interface PlannedRun {
   plan: Plan
 }
 
-export function skippedRuns(cellPlans: readonly Plan[], cellsRan: number, anchor: Plan, closingRan: boolean): PlannedRun[] {
+export function skippedRuns({
+  cellPlans,
+  cellsRan,
+  anchor,
+  closingRan,
+}: {
+  cellPlans: readonly Plan[]
+  cellsRan: number
+  anchor: Plan
+  closingRan: boolean
+}): PlannedRun[] {
   const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: 'cell', plan }))
   return closingRan ? cells : [...cells, { role: 'closing anchor', plan: anchor }]
 }
 
-export function runsAgain(openingDrift: readonly string[], closingDrift: readonly string[], runs: readonly JudgedRun[]): boolean {
+export function runsAgain(openingDrift: readonly string[], closingAnchor: ClosingAnchor | null, runs: readonly JudgedRun[]): boolean {
+  const closingDrift = closingAnchor !== null && 'drift' in closingAnchor ? closingAnchor.drift : []
   return openingDrift.length > 0 || closingDrift.length > 0 || runs.some((run) => whySentBack(run) !== undefined)
 }
 

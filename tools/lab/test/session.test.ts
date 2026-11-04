@@ -37,7 +37,6 @@ function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt 
     asExpected,
     verdict: reportedVerdict(aVerdict(!asExpected)),
     quiet: aQuietRun({ processorPerformanceMean: clock }),
-    clockReference: null,
   }
 }
 
@@ -47,6 +46,8 @@ const aRun = (plan: object, attempts: Attempt[], role?: string) => {
 }
 const noisyClock = ["the clock averaged 170% of base against 150% in this session's first clean run"]
 const usedAt = (clock: number) => [anAttempt([], true, clock)]
+const standing = (session: number, runs: unknown[]) => aSummary(session, false, now, runs)
+const sentBack = (session: number, runs: unknown[]) => aSummary(session, true, now, runs)
 const referenceFor = (past: unknown[], role: RunRole, plan: ReturnType<typeof dropPlan>) =>
   clockReference(
     past.map((summary) => pastSession(summary)),
@@ -123,61 +124,60 @@ describe('a past session read back from its summary', () => {
 })
 
 describe("the clock a run's clock is compared with", () => {
-  it("is the same run's clock in the series' first session that stood, so a cell that runs hotter than the anchor on its own load is held to itself", () => {
+  it("is the same cell's clock in the series' first session that stood, so a cell that runs hotter than the anchor on its own load is held to itself", () => {
     const past = [
-      aSummary(3, false, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(180), 'cell')]),
-      aSummary(1, true, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(120), 'cell')]),
-      aSummary(2, false, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]),
+      standing(3, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(180), 'cell')]),
+      sentBack(1, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(120), 'cell')]),
+      standing(2, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]),
     ]
     expect(referenceFor(past, 'cell', naivePlan)).toEqual({ clock: 164, from: 'the same cell in session 2' })
   })
 
-  it("takes the clock of a run's last attempt, and only of a run that was used and gave its verdict", () => {
-    const update = dropPlan('update', 20_000, 1000)
-    const runs = [
-      aRun(anchorPlan, usedAt(150), 'anchor'),
-      aRun(naivePlan, [anAttempt(noisyClock, true, 170), anAttempt([], true, 160)], 'cell'),
-      aRun(update, [anAttempt([], false, 140)], 'cell'),
-    ]
-    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', naivePlan)?.clock).toBe(160)
-    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', update)).toEqual({ clock: 149, from: "this session's first clean run" })
+  it("takes the clock of a cell's last attempt", () => {
+    const runs = [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, [anAttempt(noisyClock, true, 170), anAttempt([], true, 160)], 'cell')]
+    expect(referenceFor([standing(1, runs)], 'cell', naivePlan)?.clock).toBe(160)
   })
 
-  it('keeps an anchor and a cell with the same plan apart', () => {
+  it("keeps a cell with the anchor's plan apart from the anchor", () => {
     const runs = [aRun(anchorPlan, usedAt(157), 'anchor'), aRun(anchorPlan, usedAt(151), 'cell')]
-    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', anchorPlan)?.clock).toBe(151)
-  })
-
-  it("is always this session's first clean run for the closing anchor, whose clock, like its numbers, is judged within the evening", () => {
-    const runs = [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(anchorPlan, usedAt(155), 'closing anchor')]
-    expect(referenceFor([aSummary(1, false, now, runs)], 'closing anchor', anchorPlan)).toEqual({ clock: 149, from: "this session's first clean run" })
+    expect(referenceFor([standing(1, runs)], 'cell', anchorPlan)?.clock).toBe(151)
   })
 
   it('reads a summary from before runs had roles as its anchor first and its cells after it', () => {
     const runs = [aRun(anchorPlan, usedAt(157)), aRun(anchorPlan, usedAt(151))]
-    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', anchorPlan)?.clock).toBe(151)
+    expect(referenceFor([standing(1, runs)], 'cell', anchorPlan)?.clock).toBe(151)
   })
 
-  it("is this session's first clean run in a new series' first session, or while no session that stood has such a run", () => {
+  it("is always this session's first clean run for the closing anchor, whose clock, like its numbers, is judged within the evening", () => {
+    const runs = [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(anchorPlan, usedAt(155), 'closing anchor')]
+    expect(referenceFor([standing(1, runs)], 'closing anchor', anchorPlan)).toEqual({ clock: 149, from: "this session's first clean run" })
+  })
+
+  it("is this session's first clean run in a new series' first session, or while no session that stood has such a cell", () => {
     const fallback = { clock: 149, from: "this session's first clean run" }
     expect(referenceFor([], 'cell', naivePlan)).toEqual(fallback)
-    expect(referenceFor([], 'closing anchor', anchorPlan)).toEqual(fallback)
-    expect(referenceFor([aSummary(1, true, now, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toEqual(fallback)
-    expect(referenceFor([aSummary(1, false, now, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toEqual(fallback)
+    expect(referenceFor([sentBack(1, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toEqual(fallback)
+    expect(referenceFor([standing(1, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toEqual(fallback)
   })
 
-  it('is the earliest session that stood with such a run, so a cell added to a series later gets a reference once it has one', () => {
+  it('is the earliest session that stood with such a cell, so a cell added to a series later gets a reference once it has one', () => {
     const update = dropPlan('update', 20_000, 1000)
     const past = [
-      aSummary(1, false, now, [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]),
-      aSummary(2, false, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(update, usedAt(152), 'cell')]),
+      standing(1, [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]),
+      standing(2, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(update, usedAt(152), 'cell')]),
     ]
     expect(referenceFor(past, 'cell', update)).toEqual({ clock: 152, from: 'the same cell in session 2' })
     expect(referenceFor(past, 'cell', naivePlan)).toEqual({ clock: 164, from: 'the same cell in session 1' })
   })
 
-  it("is none for a session's first clean run, so the anchor is judged against itself and never against another evening", () => {
-    expect(clockReference([pastSession(aSummary(1, false, now, [aRun(anchorPlan, usedAt(163), 'anchor')]))], 'anchor', anchorPlan, undefined)).toBeNull()
+  it('holds a cell to its past clock even before this session has a clean run, as in a rehearsal whose anchor was noisy', () => {
+    const past = [pastSession(standing(1, [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]))]
+    expect(clockReference(past, 'cell', naivePlan, undefined)).toEqual({ clock: 164, from: 'the same cell in session 1' })
+  })
+
+  it("is none for the anchor, the session's first run, which is judged against itself and never against another evening", () => {
+    const past = [pastSession(standing(1, [aRun(anchorPlan, usedAt(163), 'anchor')]))]
+    expect(clockReference(past, 'anchor', anchorPlan, undefined)).toBeNull()
   })
 })
 
@@ -187,7 +187,6 @@ describe('whether a session has to be run again', () => {
     const drift = ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"]
     expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, closing, false)).toEqual({
       closingAnchor: { numbers: { timeToSellOutMs: 3400 }, drift },
-      drift,
       sentBack: `the closing anchor sends this session back: ${drift.join('; ')}`,
     })
     expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, { ...closing, numbers: { timeToSellOutMs: 3200 } }, false).sentBack).toBeUndefined()
@@ -198,10 +197,9 @@ describe('whether a session has to be run again', () => {
     const why = `it stayed unusable after its retries: ${noisy.join('; ')}`
     expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, unusable, false)).toEqual({
       closingAnchor: { why },
-      drift: [],
       sentBack: `the closing anchor sends this session back: ${why}`,
     })
-    expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, unusable, true)).toEqual({ closingAnchor: { why }, drift: [], sentBack: undefined })
+    expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, unusable, true)).toEqual({ closingAnchor: { why }, sentBack: undefined })
     const wrong = { ...aRun(anchorPlan, [anAttempt([], false)]), numbers: { timeToSellOutMs: 3000 } }
     expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, wrong, false).closingAnchor).toEqual({ why: "it gave a verdict that isn't its approach's" })
   })
@@ -209,26 +207,29 @@ describe('whether a session has to be run again', () => {
   it('sends nothing back in a rehearsal, and has no closing anchor when none ran', () => {
     const closing = { ...aRun(anchorPlan, usedAt(150)), numbers: { timeToSellOutMs: 3400 } }
     expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, closing, true).sentBack).toBeUndefined()
-    expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, undefined, false)).toEqual({ closingAnchor: null, drift: [], sentBack: undefined })
+    expect(judgedClosingAnchor({ timeToSellOutMs: 3000 }, undefined, false)).toEqual({ closingAnchor: null, sentBack: undefined })
   })
 
   it('lists the cells after the one that sent it back, and the closing anchor when it did not run', () => {
     const update = dropPlan('update', 20_000, 1000)
-    expect(skippedRuns([naivePlan, update, anchorPlan], 1, anchorPlan, false)).toEqual([
+    expect(skippedRuns({ cellPlans: [naivePlan, update, anchorPlan], cellsRan: 1, anchor: anchorPlan, closingRan: false })).toEqual([
       { role: 'cell', plan: update },
       { role: 'cell', plan: anchorPlan },
       { role: 'closing anchor', plan: anchorPlan },
     ])
-    expect(skippedRuns([naivePlan, update], 2, anchorPlan, true)).toEqual([])
+    expect(skippedRuns({ cellPlans: [naivePlan, update], cellsRan: 2, anchor: anchorPlan, closingRan: true })).toEqual([])
   })
 
   it('stands only when the opening anchor held, the closing anchor held, and every run was used and gave its verdict', () => {
     const run = aRun(naivePlan, usedAt(150))
-    expect(runsAgain([], [], [run, run])).toBe(false)
-    expect(runsAgain(["the anchor's timeToSellOutMs moved 12.0% from e1b's first session"], [], [run])).toBe(true)
-    expect(runsAgain([], ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"], [run, run])).toBe(true)
-    expect(runsAgain([], [], [run, aRun(naivePlan, [anAttempt(noisy)])])).toBe(true)
-    expect(runsAgain([], [], [run, aRun(naivePlan, [anAttempt([], false)])])).toBe(true)
+    const held = { numbers: { timeToSellOutMs: 3000 }, drift: [] }
+    expect(runsAgain([], held, [run, run])).toBe(false)
+    expect(runsAgain(["the anchor's timeToSellOutMs moved 12.0% from e1b's first session"], null, [run])).toBe(true)
+    expect(runsAgain([], { numbers: { timeToSellOutMs: 3400 }, drift: ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"] }, [run, run])).toBe(
+      true,
+    )
+    expect(runsAgain([], held, [run, aRun(naivePlan, [anAttempt(noisy)])])).toBe(true)
+    expect(runsAgain([], held, [run, aRun(naivePlan, [anAttempt([], false)])])).toBe(true)
   })
 })
 

@@ -4,7 +4,7 @@ import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
-import { noiseDuring, quietLimits } from '../quiet.ts'
+import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startRedis } from '../system.ts'
@@ -42,7 +42,7 @@ const retries = rehearsal ? 0 : 3
 async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[]): Promise<boolean> {
   const { cpusets } = lab.split
   const watch = watchQuiet()
-  const tried: (Attempt & { plan: Plan; role: RunRole })[] = []
+  const tried: (Attempt & { plan: Plan; role: RunRole; clockReference: ClockReference | null })[] = []
   let sessionClock: number | undefined
   let sentBack: string | undefined
 
@@ -72,14 +72,14 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
       const expected = asExpected(plan.approach, run.verdict)
-      const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet, clockReference: reference }
+      const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet }
       attempts.push(judged)
-      tried.push({ plan, role, ...judged })
+      tried.push({ plan, role, clockReference: reference, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)
       if (found.length === 0 && expected) sessionClock ??= quiet.processorPerformanceMean
       const reasons = [...found, ...(expected ? [] : ["the verdict isn't what this approach gives"])]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
-      if (!tryAgain(attempts, retries)) return { plan, role, attempts, used: found.length === 0, asExpected: expected, measured }
+      if (!tryAgain(attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, asExpected: expected, measured }
       await sleep(settleMs)
     }
   }
@@ -91,8 +91,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const anchor = await attempt(planned.anchor, 'anchor')
     const numbers = anchorNumbers(anchor.measured)
     const first = held ?? referenceAnchor(past, numbers)
-    const drift = anchorDrift(first, numbers, `${anchorSeries}'s first session`)
     const anchorWhy = whySentBack(anchor)
+    const drift = anchorWhy === undefined ? anchorDrift(first, numbers, `${anchorSeries}'s first session`) : []
     const anchorStands = drift.length === 0 && anchorWhy === undefined
     const cellPlans = rotated(planned.cells, past.filter(({ stood }) => stood).length)
     const ranCells = anchorStands || rehearsal ? await cellsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
@@ -105,7 +105,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       if (sentBack === undefined) closing = await attempt(planned.anchor, 'closing anchor')
     }
     if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
-    const skipped = skippedRuns(cellPlans, cells.length, planned.anchor, closing !== undefined)
+    const skipped = skippedRuns({ cellPlans, cellsRan: cells.length, anchor: planned.anchor, closingRan: closing !== undefined })
     const closingJudged = judgedClosingAnchor(numbers, closing && { ...closing, numbers: anchorNumbers(closing.measured) }, rehearsal)
     if (closingJudged.sentBack !== undefined) {
       sentBack = closingJudged.sentBack
@@ -122,7 +122,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       ...e0,
       anchor: { numbers, first, firstOf: anchorSeries, drift },
       closingAnchor: closingJudged.closingAnchor,
-      runAgain: runsAgain(drift, closingJudged.drift, runs),
+      runAgain: runsAgain(drift, closingJudged.closingAnchor, runs),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,

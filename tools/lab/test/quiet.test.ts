@@ -65,6 +65,14 @@ describe('the quiet rules during a run', () => {
     ])
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 125 }), reference)).toEqual([])
   })
+
+  it('let the clock move exactly 10% either way, and no more', () => {
+    const reference = { clock: 150, from: 'the same cell in session 1' }
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 165 }), reference)).toEqual([])
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 135 }), reference)).toEqual([])
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 165.1 }), reference)).toHaveLength(1)
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 134.9 }), reference)).toHaveLength(1)
+  })
 })
 
 describe('the quiet rules before a session and after each run', () => {

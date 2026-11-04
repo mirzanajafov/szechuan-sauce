@@ -69,7 +69,7 @@ export function noiseDuring(stats: QuietStats, against: ClockReference | null = 
     othersMax: `the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`,
     othersIo: `the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`,
   }
-  const clockMoved = against !== null && Math.abs(stats.processorPerformanceMean / against.clock - 1) > quietLimits.clockDrift
+  const clockMoved = against !== null && Math.abs(stats.processorPerformanceMean - against.clock) > quietLimits.clockDrift * against.clock
   return [
     ...brokenRules(stats).map((rule) => reasons[rule]),
     ...(clockMoved ? [`the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${against.clock.toFixed(0)}% in ${against.from}`] : []),
