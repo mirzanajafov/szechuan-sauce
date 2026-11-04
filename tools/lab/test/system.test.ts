@@ -102,7 +102,7 @@ describe('the lab system', () => {
 
   it("gives the APIs the database connections a plan asks for, and leaves the API's own default otherwise", async () => {
     const host = recordingHost()
-    await startApis(host, 1, defaultDatabase, undefined, 4)
+    await startApis(host, 1, defaultDatabase, seriesSplit.cpusets.system, 4)
     await startApis(host, 1, defaultDatabase)
     const poolSizes = host.started.map((args) => args.filter((arg) => arg.startsWith('DATABASE_POOL_SIZE=')))
     expect(poolSizes).toEqual([['DATABASE_POOL_SIZE=4'], []])
