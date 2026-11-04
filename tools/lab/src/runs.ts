@@ -45,13 +45,6 @@ interface LoadScript {
   size: number
 }
 
-interface RunSettings {
-  setup: DropSettings
-  generator: LoadScript
-  databaseConnections: number
-  settleBeforeLoadMs: number
-}
-
 export interface DropPlan {
   kind: 'drop'
   approach: LabApproach
@@ -148,16 +141,30 @@ export function capacityPlan(approach: LabApproach, rate: number, databaseConnec
   return { kind: 'capacity', approach, rate, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
 
-async function clusterCounters(admin: string): Promise<unknown> {
+interface ClusterCounters {
+  wal: unknown
+  checkpointer: unknown
+  slru: unknown
+}
+
+async function clusterCounters(admin: string): Promise<ClusterCounters | undefined> {
   const {
     rows: [counters],
   } = await withClient(admin, (db) =>
-    db.query<{ wal: unknown; checkpointer: unknown; slru: unknown }>(
+    db.query<ClusterCounters>(
       'SELECT (SELECT row_to_json(w) FROM pg_stat_wal w) AS wal, (SELECT row_to_json(c) FROM pg_stat_checkpointer c) AS checkpointer, (SELECT json_agg(s) FROM pg_stat_slru s) AS slru',
     ),
   )
   return counters
 }
+
+async function settleAfterCheckpoint(admin: string) {
+  const before = await clusterCounters(admin)
+  await sleep(settleMs)
+  return { before, after: await clusterCounters(admin) }
+}
+
+const unread = (reason: unknown) => `could not be read: ${String(reason)}`
 
 function recorded(samples: readonly SlotSample[]) {
   return samples.map(({ at, free, pending }) => ({ at, free: [...free], pending: [...pending] }))
@@ -196,7 +203,7 @@ async function generate(
   return { records, failures }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, { setup, generator, databaseConnections, settleBeforeLoadMs }: RunSettings): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript, databaseConnections: number): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -211,8 +218,11 @@ async function run(host: Host, lab: Lab, experiment: string, { setup, generator,
     writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...measured })
   }
   const redisRun = setup.approach === 'redis'
+  const capacityRun = generator.script === 'capacity.ts'
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
+    await withClient(url, (db) => db.query('CHECKPOINT'))
+    const settle = capacityRun ? await settleAfterCheckpoint(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
@@ -229,13 +239,11 @@ async function run(host: Host, lab: Lab, experiment: string, { setup, generator,
       const stop = await stopSampler()
       return { freeSlots, samples: sampler && recorded(sampler.samples), sampler: stop, firstRejected: sampler?.firstRejected() }
     }
-    await withClient(url, (db) => db.query('CHECKPOINT'))
-    await sleep(settleBeforeLoadMs)
-    const before = await clusterCounters(lab.admin)
+    const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
-    const counters = { before, after: await clusterCounters(lab.admin) }
+    const counters = capacityRun ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin).catch(unread) } } : undefined
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters })
     try {
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
@@ -267,7 +275,6 @@ async function run(host: Host, lab: Lab, experiment: string, { setup, generator,
       keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
     } catch (error) {
-      const unread = (reason: unknown) => `could not be read: ${String(reason)}`
       await stopSampler()
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
@@ -289,12 +296,7 @@ async function run(host: Host, lab: Lab, experiment: string, { setup, generator,
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, {
-    setup,
-    generator: { script: 'drop.ts', size: plan.burst },
-    databaseConnections: databaseConnectionsOf(plan),
-    settleBeforeLoadMs: 0,
-  })
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan))
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
@@ -305,12 +307,7 @@ async function capacityCell(host: Host, lab: Lab, experiment: string, plan: Capa
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
   }
-  const done = await run(host, lab, experiment, {
-    setup,
-    generator: { script: 'capacity.ts', size: plan.rate },
-    databaseConnections: databaseConnectionsOf(plan),
-    settleBeforeLoadMs: settleMs,
-  })
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan))
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
 }
 

@@ -169,17 +169,25 @@ export interface LineCapacity {
   ceiling: number
 }
 
-type CapacityRun = { kind: 'drop' } | { kind: 'capacity'; metrics: Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'> }
+type StepCapacity = Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'>
 
-export function capacities(runs: readonly { plan: Plan; role: RunRole; used: boolean; measured: CapacityRun }[]): LineCapacity[] {
-  const lines = new Map<string, LineCapacity>()
-  for (const { plan, role, used, measured } of runs) {
-    if (role !== 'cell' || !used || measured.kind !== 'capacity') continue
-    const line = { approach: plan.approach, databaseConnections: databaseConnectionsOf(plan) }
-    const key = JSON.stringify(line)
-    const known = lines.get(key) ?? { ...line, sustained: null, ceiling: 0 }
-    const sustained = measured.metrics.sustained ? Math.max(known.sustained ?? 0, measured.metrics.offered) : known.sustained
-    lines.set(key, { ...known, sustained, ceiling: Math.max(known.ceiling, measured.metrics.achieved) })
+type CapacityRun = { kind: 'drop' } | { kind: 'capacity'; metrics: StepCapacity }
+
+export function capacities(runs: readonly (JudgedRun & { plan: Plan; role: RunRole; measured: CapacityRun })[]): LineCapacity[] {
+  const lines = new Map<string, { approach: LabApproach; databaseConnections: number; steps: StepCapacity[] }>()
+  for (const run of runs) {
+    const { plan, role, measured } = run
+    if (role !== 'cell' || whySentBack(run) !== undefined || measured.kind !== 'capacity') continue
+    const databaseConnections = databaseConnectionsOf(plan)
+    const key = `${plan.approach} ${String(databaseConnections)}`
+    const line = lines.get(key) ?? { approach: plan.approach, databaseConnections, steps: [] }
+    line.steps.push(measured.metrics)
+    lines.set(key, line)
   }
-  return [...lines.values()]
+  return [...lines.values()].map(({ steps, ...line }) => {
+    const ladder = steps.toSorted((a, b) => a.offered - b.offered)
+    const firstMissed = ladder.findIndex(({ sustained }) => !sustained)
+    const held = firstMissed === -1 ? ladder : ladder.slice(0, firstMissed)
+    return { ...line, sustained: held.at(-1)?.offered ?? null, ceiling: Math.max(...ladder.map(({ achieved }) => achieved)) }
+  })
 }

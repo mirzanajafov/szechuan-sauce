@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { readSummaries } from '../src/output.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
 import { capacityPlan, databaseConnectionsOf, type Plan } from '../src/runs.ts'
-import { cellOrder, cellsOf, type Series, series } from '../src/session/series.ts'
+import { cellOrder, type Series, series } from '../src/session/series.ts'
 
 function planned(name: string): Series {
   const found = series.get(name)
@@ -14,7 +14,7 @@ function planned(name: string): Series {
 describe('the series', () => {
   it.each(['e1b', 'e1b-20k'])("give every cell of %s its clock from the series' committed first session", (name) => {
     const past = readSummaries(name, 'session-').map(pastSession)
-    const cells = cellsOf(planned(name))
+    const cells = planned(name).blocks.flat()
     expect(cells.map((plan) => clockReference(past, 'cell', plan, 150)?.from)).toEqual(cells.map(() => 'the same cell in session 1'))
   })
 
@@ -32,7 +32,7 @@ describe('the series', () => {
   })
 
   it('come back to the first order once every cell has had its turn first', () => {
-    const cells = cellsOf(planned('e1b'))
+    const cells = planned('e1b').blocks.flat()
     expect(cellOrder(planned('e1b'), cells.length)).toEqual(cells)
   })
 
@@ -50,7 +50,7 @@ describe('the series', () => {
     const naive = planned('e1b-naive')
     expect(naive.anchorFrom).toBeUndefined()
     expect(naive.anchor).toEqual(planned('e1b').anchor)
-    expect(cellsOf(naive)).toEqual(
+    expect(naive.blocks.flat()).toEqual(
       [20, 1, 4].flatMap((databaseConnections) =>
         [2500, 5000, 10_000].map((burst) => ({ kind: 'drop', approach: 'naive', burst, stock: 1000, databaseConnections })),
       ),
@@ -70,8 +70,8 @@ describe('the series', () => {
     })
 
     it('runs every line at every step from 100 to 3,200, with no early stop', () => {
-      expect(cellsOf(e1a)).toHaveLength(30)
-      expect(new Set(cellsOf(e1a).map((plan) => `${lineOf(plan)} ${String(rateOf(plan))}`)).size).toBe(30)
+      expect(e1a.blocks.flat()).toHaveLength(30)
+      expect(new Set(e1a.blocks.flat().map((plan) => `${lineOf(plan)} ${String(rateOf(plan))}`)).size).toBe(30)
     })
 
     it('runs the five lines of a step back to back, so a comparison at one rate is minutes apart', () => {

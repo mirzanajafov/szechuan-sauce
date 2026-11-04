@@ -300,20 +300,32 @@ describe("a series' capacities", () => {
     plan: capacityPlan('update', rate, databaseConnections),
     role: 'cell' as const,
     used: true,
+    asExpected: true,
+    attempts: [],
     measured: { kind: 'capacity' as const, metrics: { offered: rate, achieved, sustained } },
   })
 
-  it("give each line the highest rate it sustained and the highest rate it achieved, from the session's cells", () => {
-    const runs = [aCell(100, true, 100), aCell(200, true, 199), aCell(400, false, 380), aCell(800, false, 420), aCell(400, true, 398, 64)]
+  it("give each line the highest step below the first one it didn't sustain and the highest rate it achieved, from the session's cells", () => {
+    const runs = [
+      aCell(800, false, 420),
+      aCell(100, true, 100),
+      aCell(400, false, 380),
+      aCell(200, true, 199),
+      aCell(1600, true, 1590),
+      aCell(400, true, 398, 64),
+    ]
     expect(capacities(runs)).toEqual([
-      { approach: 'update', databaseConnections: 20, sustained: 200, ceiling: 420 },
+      { approach: 'update', databaseConnections: 20, sustained: 200, ceiling: 1590 },
       { approach: 'update', databaseConnections: 64, sustained: 400, ceiling: 398 },
     ])
   })
 
-  it('leave out the anchors and runs that were not used, and give a line that sustained nothing no sustained rate', () => {
+  it('leave out the anchors and the cells that would send a session back, and give a line that sustained nothing no sustained rate', () => {
     const anchor = { ...aCell(1600, false, 364), role: 'anchor' as const }
     const unused = { ...aCell(100, true, 100), used: false }
-    expect(capacities([anchor, unused, aCell(1600, false, 364)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 364 }])
+    const broken = { ...aCell(200, true, 200), asExpected: false }
+    expect(capacities([anchor, unused, broken, aCell(1600, false, 364)])).toEqual([
+      { approach: 'update', databaseConnections: 20, sustained: null, ceiling: 364 },
+    ])
   })
 })

@@ -38,7 +38,3 @@ function turned<T>(items: readonly T[], by: number): T[] {
 export function cellOrder({ blocks, blockTurn = 1, innerTurn = 0 }: Series, sessionsStood: number): Plan[] {
   return turned(blocks, sessionsStood * blockTurn).flatMap((block) => turned(block, sessionsStood * innerTurn))
 }
-
-export function cellsOf({ blocks }: Series): Plan[] {
-  return blocks.flat()
-}
