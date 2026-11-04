@@ -1,9 +1,11 @@
 import { dropPlan, type Plan, postgresApproaches } from '../runs.ts'
+import { rotated } from './rules.ts'
 
 export interface Series {
   anchor: Plan
   anchorFrom?: string
   cells: Plan[]
+  turn?: number
 }
 
 const stock = 1000
@@ -15,5 +17,9 @@ const e1b: Series = { anchor: dropPlan('update', 10_000, stock), cells: cellsAt(
 export const series = new Map<string, Series>([
   ['e1b', e1b],
   ['e1b-20k', { anchor: e1b.anchor, anchorFrom: 'e1b', cells: cellsAt([20_000]) }],
-  ['e1b-naive', { anchor: e1b.anchor, cells: [20, 1, 4].flatMap(naiveWith) }],
+  ['e1b-naive', { anchor: e1b.anchor, cells: [20, 1, 4].flatMap(naiveWith), turn: e1bBursts.length }],
 ])
+
+export function cellOrder({ cells, turn = 1 }: Series, sessionsStood: number): Plan[] {
+  return rotated(cells, sessionsStood * turn)
+}
