@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import pg from 'pg'
 import { inject } from 'vitest'
-import { createDatabase, databaseUrl, dropDatabase, testAdminUrl, uniqueDatabaseName } from '@szechuan/db'
+import { createDatabase, databaseUrl, dropDatabase, testAdminUrl, testDatabaseName } from '@szechuan/db'
 import { forgetDrops } from './slots.ts'
 
 export interface TestDatabase {
@@ -11,7 +11,7 @@ export interface TestDatabase {
 }
 
 export async function createTestDatabase(): Promise<TestDatabase> {
-  const name = uniqueDatabaseName('szechuan_test')
+  const name = testDatabaseName('szechuan_test')
   await createDatabase(testAdminUrl, name, inject('templateDatabase'))
   const url = databaseUrl(testAdminUrl, name)
   const pool = new pg.Pool({ connectionString: url, max: 4 })

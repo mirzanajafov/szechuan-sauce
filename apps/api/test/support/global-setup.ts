@@ -1,5 +1,5 @@
 import type { TestProject } from 'vitest/node'
-import { ensureMigratedDatabase, testAdminUrl, testTemplate } from '@szechuan/db'
+import { dropLeftoverTestDatabases, ensureMigratedDatabase, pointsAtLocalhost, testAdminUrl, testTemplate } from '@szechuan/db'
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -8,6 +8,10 @@ declare module 'vitest' {
 }
 
 export default async function setup(project: TestProject): Promise<void> {
+  if (pointsAtLocalhost(testAdminUrl)) {
+    const dropped = await dropLeftoverTestDatabases(testAdminUrl, new Date())
+    if (dropped.length > 0) console.info(`dropped leftover test databases: ${dropped.join(', ')}`)
+  }
   const template = testTemplate()
   await ensureMigratedDatabase(testAdminUrl, template)
   project.provide('templateDatabase', template)

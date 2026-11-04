@@ -10,6 +10,14 @@ const dbDir = join(dirname(fileURLToPath(import.meta.url)), '..')
 const migrations = join(dbDir, 'prisma', 'migrations')
 const prismaCli = join(dirname(createRequire(import.meta.url).resolve('prisma/package.json')), 'build', 'index.js')
 const duplicateDatabase = '42P04'
+const objectInUse = '55006'
+const noSuchDatabase = '3D000'
+const testDatabaseKinds = ['szechuan_test', 'szechuan_shadow'] as const
+const stampedTestDatabase = new RegExp(String.raw`^(?:${testDatabaseKinds.join('|')})_(\d{10})_[0-9a-f]{32}$`)
+const leftoverAfterMs = 60 * 60_000
+const localHosts = new Set(['localhost', '127.0.0.1'])
+
+type TestDatabaseKind = (typeof testDatabaseKinds)[number]
 
 export const testAdminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? 'postgresql://szechuan:szechuan@127.0.0.1:5451/postgres'
 
@@ -40,6 +48,10 @@ export function uniqueDatabaseName(prefix: string): string {
   return `${prefix}_${randomUUID().replaceAll('-', '')}`
 }
 
+export function testDatabaseName(kind: TestDatabaseKind, now = new Date()): string {
+  return uniqueDatabaseName(`${kind}_${String(Math.floor(now.getTime() / 1000))}`)
+}
+
 export function databaseUrl(adminUrl: string, name: string): string {
   const url = new URL(adminUrl)
   url.pathname = `/${name}`
@@ -67,6 +79,30 @@ export async function createDatabase(adminUrl: string, name: string, template?: 
 
 export async function dropDatabase(adminUrl: string, name: string): Promise<void> {
   await withClient(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(name)} WITH (FORCE)`))
+}
+
+export function pointsAtLocalhost(adminUrl: string): boolean {
+  return localHosts.has(new URL(adminUrl).hostname)
+}
+
+export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Promise<string[]> {
+  return withClient(adminUrl, async (admin) => {
+    const { rows } = await admin.query<{ datname: string }>(
+      "SELECT datname FROM pg_database d WHERE NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname AND a.backend_type = 'client backend')",
+    )
+    const dropped: string[] = []
+    for (const { datname } of rows) {
+      const createdSecond = stampedTestDatabase.exec(datname)?.[1]
+      if (createdSecond === undefined || Number(createdSecond) * 1000 >= now.getTime() - leftoverAfterMs) continue
+      try {
+        await admin.query(`DROP DATABASE ${pg.escapeIdentifier(datname)}`)
+        dropped.push(datname)
+      } catch (error) {
+        if (!(error instanceof pg.DatabaseError && (error.code === objectInUse || error.code === noSuchDatabase))) throw error
+      }
+    }
+    return dropped
+  })
 }
 
 export async function ensureMigratedDatabase(adminUrl: string, name: string, fill?: (url: string) => Promise<void>): Promise<boolean> {
