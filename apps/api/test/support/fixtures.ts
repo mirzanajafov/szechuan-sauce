@@ -84,6 +84,10 @@ export async function insertRequests(connection: pg.Pool | pg.ClientBase, dropId
   return rows.map((row) => ({ id: Number(row.id), accountId: row.account_id })).sort((a, b) => a.id - b.id)
 }
 
+export async function lapseHolds(pool: pg.Pool, dropId: number): Promise<void> {
+  await pool.query("UPDATE reservations SET expires_at = clock_timestamp() - interval '1 second' WHERE drop_id = $1 AND status = 'held'", [dropId])
+}
+
 export async function requestStatuses(pool: pg.Pool, dropId: number): Promise<string[]> {
   const { rows } = await pool.query<{ status: string }>('SELECT status FROM purchase_requests WHERE drop_id = $1 ORDER BY id', [dropId])
   return rows.map((row) => row.status)

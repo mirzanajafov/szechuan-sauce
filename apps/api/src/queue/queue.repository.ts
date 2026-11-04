@@ -46,7 +46,10 @@ export class QueueRepository {
     if (stock.early) return { decided: 0, highestRead: undefined, more: false }
     const available = stock.over ? 0 : stock.available
     const line = stock.sold_out_from === null ? Infinity : Number(stock.sold_out_from)
-    const belowLine = (ids: readonly number[]) => ids.filter((id) => id < line).length
+    const belowLine = (ids: readonly number[]) => {
+      const first = ids.findIndex((id) => id >= line)
+      return first === -1 ? ids.length : first
+    }
     let pending = await this.pending(client, dropId, available + readAhead)
     let more = pending.length === available + readAhead
     let waiting = 0
@@ -60,8 +63,9 @@ export class QueueRepository {
       }
     }
     const open = belowLine(pending)
+    const toReserve = pending.slice(0, Math.min(available, open))
     const toSellOut = pending.slice(Math.min(available + waiting, open))
-    const reserved = await this.reserve(client, dropId, pending.slice(0, Math.min(available, open)), stock.hold_seconds)
+    const reserved = await this.reserve(client, dropId, toReserve, stock.hold_seconds)
     const soldOut = await this.sellOut(client, dropId, toSellOut)
     const [lowestSoldOut] = toSellOut
     if (reserved > 0 || (lowestSoldOut !== undefined && lowestSoldOut < line)) {

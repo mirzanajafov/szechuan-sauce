@@ -4,11 +4,13 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { QueueRepository } from '../src/queue/queue.repository.ts'
+import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { slotKeys } from '../src/slots/drop-slots.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertRequests, insertReservation } from './support/fixtures.ts'
+import { insertRequests, insertReservation, lapseHolds, requestStatuses } from './support/fixtures.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -31,11 +33,6 @@ beforeAll(async () => {
 async function statusAfterTick(id: number): Promise<string | undefined> {
   await job.tick()
   return (await drops.find(id))?.status
-}
-
-async function tellSoldOut(dropId: number, requestId: number): Promise<void> {
-  await db.pool.query(`UPDATE purchase_requests SET status = 'sold_out', decided_at = now() WHERE id = $1`, [requestId])
-  await db.pool.query('UPDATE drop_stock SET sold_out_from = LEAST(sold_out_from, $2) WHERE drop_id = $1', [dropId, requestId])
 }
 
 describe('the drop job', () => {
@@ -80,13 +77,23 @@ describe('the drop job', () => {
 
   it('keeps a queue drop with units left selling while a request below its line is pending, and ends it once none is', async () => {
     const id = await drops.create(aDrop({ stock: 1, approach: 'queue' }))
-    const [earlier, later] = await insertRequests(db.pool, id, 2)
-    if (!earlier || !later) throw new Error('inserting the requests returned none')
-    await tellSoldOut(id, later.id)
+    await insertRequests(db.pool, id, 3)
+    const client = await db.pool.connect()
+    onTestFinished(() => {
+      client.release()
+    })
+    const decideThenLapse = async () => {
+      await worker.get(QueueRepository).decideBatch(client, id)
+      await lapseHolds(db.pool, id)
+      await worker.get(ExpirySweeper).sweep()
+    }
+    await decideThenLapse()
+    expect(await requestStatuses(db.pool, id)).toEqual(['reserved', 'pending', 'sold_out'])
     expect(await statusAfterTick(id)).toBe('selling')
 
-    await tellSoldOut(id, earlier.id)
+    await decideThenLapse()
 
+    expect(await requestStatuses(db.pool, id)).toEqual(['reserved', 'reserved', 'sold_out'])
     expect(await statusAfterTick(id)).toBe('ended')
   })
 

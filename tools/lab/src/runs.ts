@@ -81,12 +81,9 @@ const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
 
 export async function clearRuns(admin: string): Promise<void> {
-  const { rows: runs } = await withClient(admin, async (db) => {
-    await db.query("SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_type = 'logical' AND starts_with(database, $1)", [
-      `${runPrefix}_`,
-    ])
-    return db.query<{ datname: string }>('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [`${runPrefix}_`])
-  })
+  const { rows: runs } = await withClient(admin, (db) =>
+    db.query<{ datname: string }>('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [`${runPrefix}_`]),
+  )
   for (const run of runs) await dropDatabase(admin, run.datname)
 }
 

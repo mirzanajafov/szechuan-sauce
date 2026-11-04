@@ -12,7 +12,7 @@ import { ReservationsRepository } from '../src/reservations/reservations.reposit
 import { startWorker } from './support/apps.ts'
 import { aDrop, never } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, deadlinesAround, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
+import { aBuyer, availableIn, deadlinesAround, insertHold, insertPendingPayment, insertRequests, lapseHolds, requestStatuses } from './support/fixtures.ts'
 import { until } from './support/until.ts'
 
 let db: TestDatabase
@@ -49,10 +49,6 @@ async function liveHold(dropId: number, expiresInMs = 60_000) {
 async function keeperConnections(dropId: number): Promise<number | null> {
   const { rowCount } = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
   return rowCount
-}
-
-async function lapseHolds(dropId: number) {
-  await db.pool.query("UPDATE reservations SET expires_at = clock_timestamp() - interval '1 second' WHERE drop_id = $1 AND status = 'held'", [dropId])
 }
 
 describe('the queue consumer', () => {
@@ -234,18 +230,18 @@ describe('the queue consumer', () => {
     expect(batches.mock.calls.filter(([, id]) => id === dropId)).toEqual([])
   })
 
-  it('tells a request that arrives after one was told sold out sold out as well, though a unit comes back to the waiting request and then again', async () => {
+  it('tells a request that arrives after an earlier one was told sold out that it is sold out too, though a unit comes back to the waiting request and then again', async () => {
     const { queue, drops, worker } = await aWorker()
     const dropId = await aQueueDrop(drops, 1)
     await insertRequests(db.pool, dropId, 3)
     const client = await aClient()
     await queue.decideBatch(client, dropId)
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
-    await lapseHolds(dropId)
+    await lapseHolds(db.pool, dropId)
     await worker.get(ExpirySweeper).sweep()
     await queue.decideBatch(client, dropId)
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'sold_out'])
-    await lapseHolds(dropId)
+    await lapseHolds(db.pool, dropId)
     await worker.get(ExpirySweeper).sweep()
 
     await insertRequests(db.pool, dropId, 1)
@@ -266,7 +262,7 @@ describe('the queue consumer', () => {
     await queue.decideBatch(client, dropId)
     await late.query('COMMIT')
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'reserved', 'pending', 'sold_out'])
-    await lapseHolds(dropId)
+    await lapseHolds(db.pool, dropId)
     await worker.get(ExpirySweeper).sweep()
 
     await queue.decideBatch(client, dropId)
@@ -361,7 +357,7 @@ describe('the queue consumer', () => {
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
   })
 
-  it("decides a request only once the database's clock has passed the drop's start", async () => {
+  it("never stamps a request's decision before the drop's start", async () => {
     const { consumer, drops } = await aWorker()
     const startsAt = new Date(Date.now() + 300)
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt, opensAt: new Date(startsAt.getTime() - 60_000) }))
