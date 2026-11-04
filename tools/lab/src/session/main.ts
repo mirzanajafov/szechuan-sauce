@@ -7,8 +7,8 @@ import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
-import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startRedis } from '../system.ts'
-import { refuseNoise, refuseUnlessSetUp, sampleSeconds, settleMs, watchQuiet } from '../watch.ts'
+import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
+import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import {
   anchorNumbers,
   anchorReasons,
@@ -110,6 +110,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
     const ran = [anchor, ...cells, ...(closing ? [closing] : [])]
     const runs = ran.map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
+    const runAgain = runsAgain(opening, closingAnchor, runs)
     const summary = {
       series: name,
       session: number,
@@ -119,8 +120,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       ...e0,
       anchor: { ...opening, first, firstOf: anchorSeries },
       closingAnchor,
-      runAgain: runsAgain(opening, closingAnchor, runs),
-      capacities: capacities(ran),
+      runAgain,
+      capacities: runAgain ? null : capacities(ran),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,

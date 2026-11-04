@@ -19,6 +19,7 @@ import {
   removeApps,
   runRedisSettings,
   sessionKey,
+  settleMs,
   startApis,
   startRedis,
   startWorkers,
@@ -27,7 +28,6 @@ import {
 } from './system.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
-import { settleMs } from './watch.ts'
 
 export const postgresApproaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
 export const approaches = [...postgresApproaches, 'redis'] as const satisfies readonly Approach[]
@@ -147,24 +147,21 @@ interface ClusterCounters {
   slru: unknown
 }
 
-async function clusterCounters(admin: string): Promise<ClusterCounters | undefined> {
-  const {
-    rows: [counters],
-  } = await withClient(admin, (db) =>
+const unread = (reason: unknown) => `could not be read: ${String(reason)}`
+
+function clusterCounters(admin: string): Promise<ClusterCounters | undefined | string> {
+  return withClient(admin, (db) =>
     db.query<ClusterCounters>(
       'SELECT (SELECT row_to_json(w) FROM pg_stat_wal w) AS wal, (SELECT row_to_json(c) FROM pg_stat_checkpointer c) AS checkpointer, (SELECT json_agg(s) FROM pg_stat_slru s) AS slru',
     ),
-  )
-  return counters
+  ).then(({ rows: [counters] }) => counters, unread)
 }
 
-async function settleAfterCheckpoint(admin: string) {
+async function settleWithCounters(admin: string) {
   const before = await clusterCounters(admin)
   await sleep(settleMs)
   return { before, after: await clusterCounters(admin) }
 }
-
-const unread = (reason: unknown) => `could not be read: ${String(reason)}`
 
 function recorded(samples: readonly SlotSample[]) {
   return samples.map(({ at, free, pending }) => ({ at, free: [...free], pending: [...pending] }))
@@ -222,7 +219,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
-    const settle = capacityRun ? await settleAfterCheckpoint(lab.admin) : undefined
+    const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
     const drop = await createDrop(url, setup)
@@ -243,7 +240,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const loadStartedAt = Date.now()
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
-    const counters = capacityRun ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin).catch(unread) } } : undefined
+    const counters = capacityRun ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin) } } : undefined
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters })
     try {
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)

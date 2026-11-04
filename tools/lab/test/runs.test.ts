@@ -23,6 +23,7 @@ describe('a saturated capacity cell', () => {
     expect(problems({ stopped: [], verdict: aVerdict(false) }, saturated)).toEqual([])
     expect(asExpected(capacityPlan('update', 3200), aVerdict(false))).toBe(true)
     expect(problems({ stopped: [], verdict: aVerdict(false) }, { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
+    expect(problems({ stopped: [], verdict: aVerdict(false) }, { ...saturated, requests: { ...saturated.requests, rejected: 1 } })).toHaveLength(1)
     expect(problems({ stopped: ['szechuan-lab-api-1 exited'], verdict: aVerdict(false) }, saturated)).toHaveLength(1)
   })
 })

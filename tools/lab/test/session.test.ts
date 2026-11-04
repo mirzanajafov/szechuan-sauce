@@ -299,33 +299,29 @@ describe("a series' capacities", () => {
   const aCell = (rate: number, sustained: boolean, achieved: number, databaseConnections?: number) => ({
     plan: capacityPlan('update', rate, databaseConnections),
     role: 'cell' as const,
-    used: true,
-    asExpected: true,
-    attempts: [],
     measured: { kind: 'capacity' as const, metrics: { offered: rate, achieved, sustained } },
   })
 
-  it("give each line the highest step below the first one it didn't sustain and the highest rate it achieved, from the session's cells", () => {
+  it("give each line the highest step below the first one it didn't sustain and the highest rate it achieved, in the same order every session", () => {
     const runs = [
+      aCell(400, true, 398, 64),
       aCell(800, false, 420),
       aCell(100, true, 100),
       aCell(400, false, 380),
       aCell(200, true, 199),
       aCell(1600, true, 1590),
-      aCell(400, true, 398, 64),
+      aCell(400, true, 399, 8),
     ]
     expect(capacities(runs)).toEqual([
+      { approach: 'update', databaseConnections: 8, sustained: 400, ceiling: 399 },
       { approach: 'update', databaseConnections: 20, sustained: 200, ceiling: 1590 },
       { approach: 'update', databaseConnections: 64, sustained: 400, ceiling: 398 },
     ])
+    expect(capacities(runs.toReversed())).toEqual(capacities(runs))
   })
 
-  it('leave out the anchors and the cells that would send a session back, and give a line that sustained nothing no sustained rate', () => {
+  it('leave out the anchors, and give a line that sustained nothing no sustained rate', () => {
     const anchor = { ...aCell(1600, false, 364), role: 'anchor' as const }
-    const unused = { ...aCell(100, true, 100), used: false }
-    const broken = { ...aCell(200, true, 200), asExpected: false }
-    expect(capacities([anchor, unused, broken, aCell(1600, false, 364)])).toEqual([
-      { approach: 'update', databaseConnections: 20, sustained: null, ceiling: 364 },
-    ])
+    expect(capacities([anchor, aCell(1600, false, 364)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 364 }])
   })
 })
