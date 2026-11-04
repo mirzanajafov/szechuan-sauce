@@ -133,8 +133,10 @@ describe("the clock a run's clock is compared with", () => {
     expect(clockReference(past, 'cell', anchorPlan, 150)).toEqual({ clock: 151, from: 'the same cell in session 1' })
   })
 
-  it("is this session's first clean run while no session stood, or when the first one that stood has no such run", () => {
+  it("is this session's first clean run in a new series' first session, while no session stood, or when the first one that stood has no such run", () => {
     const fallback = { clock: 149, from: "this session's first clean run" }
+    expect(clockReference([], 'cell', naivePlan, 149)).toEqual(fallback)
+    expect(clockReference([], 'closing anchor', anchorPlan, 149)).toEqual(fallback)
     expect(clockReference([aPastSession(1, false, 1000, clockOf('cell', naivePlan, 120))], 'cell', naivePlan, 149)).toEqual(fallback)
     expect(clockReference([aPastSession(1, true, 1000, clockOf('cell', anchorPlan, 150))], 'cell', naivePlan, 149)).toEqual(fallback)
   })
