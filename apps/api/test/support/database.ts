@@ -1,9 +1,8 @@
 import { randomInt } from 'node:crypto'
 import pg from 'pg'
 import { inject } from 'vitest'
-import { createDatabase, databaseUrl, dropDatabase, testAdminUrl } from '@szechuan/db'
+import { createDatabase, databaseUrl, dropDatabase, testAdminUrl, testDatabaseName } from '@szechuan/db'
 import { forgetDrops } from './slots.ts'
-import { testDatabaseName } from './test-databases.ts'
 
 export interface TestDatabase {
   url: string

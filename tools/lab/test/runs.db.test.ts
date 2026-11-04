@@ -1,4 +1,4 @@
-import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testTemplate, uniqueDatabaseName, withClient } from '@szechuan/db'
+import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, testTemplate, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { clearRuns, createDrop } from '../src/runs.ts'
@@ -6,7 +6,7 @@ import { clearRuns, createDrop } from '../src/runs.ts'
 describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
     const run = uniqueDatabaseName('szechuan_run')
-    const other = uniqueDatabaseName('szechuan_test')
+    const other = testDatabaseName('szechuan_test')
     onTestFinished(async () => {
       await clearRuns(admin)
       await withClient(admin, (db) => db.query('SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = $1', [other]))
@@ -33,7 +33,7 @@ describe('clearing a finished run', () => {
 
 describe("creating a run's drop", () => {
   it('gives a redis drop its slots 1 to N and no counter, and a counter drop its counter and no slots', async () => {
-    const name = uniqueDatabaseName('szechuan_test')
+    const name = testDatabaseName('szechuan_test')
     await createDatabase(admin, name, testTemplate())
     onTestFinished(() => dropDatabase(admin, name))
     const url = databaseUrl(admin, name)

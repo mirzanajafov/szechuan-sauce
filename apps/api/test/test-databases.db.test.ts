@@ -1,8 +1,16 @@
-import { createDatabase, databaseUrl, dropDatabase, testAdminUrl, uniqueDatabaseName, withClient } from '@szechuan/db'
+import {
+  createDatabase,
+  databaseUrl,
+  dropDatabase,
+  dropLeftoverTestDatabases,
+  testAdminUrl,
+  testDatabaseName,
+  uniqueDatabaseName,
+  withClient,
+} from '@szechuan/db'
 import { createChangeSlot } from '@szechuan/invariants'
 import pg from 'pg'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { dropLeftoverTestDatabases, testDatabaseName } from './support/test-databases.ts'
 
 const twoHoursMs = 2 * 60 * 60_000
 
@@ -28,11 +36,12 @@ async function present(names: string[]): Promise<{ databases: string[]; slots: s
 }
 
 describe('dropping leftover test databases', () => {
-  it('drops a stamped test database over an hour old that nobody uses, with its change slot, and leaves every other database and slot alone', async () => {
+  it('drops stamped test and shadow databases over an hour old that nobody uses, with their change slots, and leaves every other database and slot alone', async () => {
     const now = new Date()
     const twoHoursAgo = new Date(now.getTime() - twoHoursMs)
     const leftover = await aDatabase(testDatabaseName('szechuan_test', twoHoursAgo))
     await aChangeSlot(leftover)
+    const shadowLeftover = await aDatabase(testDatabaseName('szechuan_shadow', twoHoursAgo))
     const live = await aDatabase(testDatabaseName('szechuan_shadow', now))
     const busy = await aDatabase(testDatabaseName('szechuan_test', twoHoursAgo))
     await aChangeSlot(busy)
@@ -44,8 +53,8 @@ describe('dropping leftover test databases', () => {
 
     const dropped = await dropLeftoverTestDatabases(testAdminUrl, now)
 
-    const ours = [leftover, live, busy, unstamped]
-    expect(dropped.filter((name) => ours.includes(name))).toEqual([leftover])
+    const ours = [leftover, shadowLeftover, live, busy, unstamped]
+    expect(dropped.filter((name) => ours.includes(name)).sort()).toEqual([leftover, shadowLeftover].sort())
     expect(await present(ours)).toEqual({ databases: [busy, live, unstamped].sort(), slots: [busy, unstamped].sort() })
   })
 })

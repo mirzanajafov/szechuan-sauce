@@ -1,6 +1,5 @@
 import type { TestProject } from 'vitest/node'
-import { ensureMigratedDatabase, testAdminUrl, testTemplate } from '@szechuan/db'
-import { dropLeftoversOnThisMachine } from './test-databases.ts'
+import { dropLeftoversOnThisMachine, ensureMigratedDatabase, testAdminUrl, testTemplate } from '@szechuan/db'
 
 declare module 'vitest' {
   export interface ProvidedContext {

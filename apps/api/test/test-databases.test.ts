@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dropLeftoversOnThisMachine, testDatabaseName } from './support/test-databases.ts'
+import { dropLeftoversOnThisMachine, testDatabaseName } from '@szechuan/db'
 
 describe('test database names', () => {
   it('carry the second they were made in, so a later run can tell a leftover from a live one', () => {

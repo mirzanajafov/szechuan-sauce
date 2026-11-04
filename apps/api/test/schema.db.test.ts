@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { createDatabase, databaseUrl, dropDatabase, migrationsDiff, testAdminUrl } from '@szechuan/db'
+import { createDatabase, databaseUrl, dropDatabase, migrationsDiff, testAdminUrl, testDatabaseName } from '@szechuan/db'
 import { Database } from '../src/database/database.ts'
 import type { Approach, DropStatus } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertAccount, insertReservation } from './support/fixtures.ts'
-import { testDatabaseName } from './support/test-databases.ts'
 
 let db: TestDatabase
 let database: Database
