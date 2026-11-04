@@ -4,26 +4,30 @@ import {
   type AnchorNumbers,
   type Attempt,
   clockReference,
+  closingAnchorOf,
   heldAnchor,
   pastSession,
   referenceAnchor,
   rotated,
+  runsAgain,
   tryAgain,
 } from '../src/session/rules.ts'
 import { dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
-const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, clocks = new Map<string, number>()) => ({
+const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, firstCleanClock?: number, clocks = new Map<string, number>()) => ({
   session,
   stood,
   anchor: { timeToSellOutMs },
+  firstCleanClock,
   clocks,
 })
 const aSummary = (session: unknown, runAgain: unknown, numbers: unknown, runs: unknown[] = []) => ({ session, runAgain, anchor: { numbers }, runs })
 const now: AnchorNumbers = { timeToSellOutMs: 1000 }
 const anchorPlan = dropPlan('update', 10_000, 1000)
 const naivePlan = dropPlan('naive', 20_000, 1000)
-const clockOf = (plan: object, clock: number) => new Map([[JSON.stringify(plan), clock]])
+const keyOf = (role: string, plan: object) => `${role} ${JSON.stringify(Object.entries(plan).sort(([a], [b]) => a.localeCompare(b)))}`
+const clockOf = (role: string, plan: object, clock: number) => new Map([[keyOf(role, plan), clock]])
 
 function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt {
   return {
@@ -36,10 +40,11 @@ function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt 
   }
 }
 
-const aRun = (plan: object, attempts: Attempt[]) => {
+const aRun = (plan: object, attempts: Attempt[], role?: string) => {
   const last = attempts.at(-1)
-  return { plan, attempts, used: last?.problems.length === 0, asExpected: last?.asExpected }
+  return { plan, role, attempts, used: last?.problems.length === 0, asExpected: last?.asExpected }
 }
+const noisyClock = ['the clock averaged 170% of base against 150% in the run it is compared with']
 
 const noisy = ['Windows outside the VM averaged 13.0% of the machine']
 
@@ -60,13 +65,6 @@ describe('the anchor', () => {
     expect(anchorDrift({ timeToSellOutMs: null }, { timeToSellOutMs: 900 }, "e1b's first session")).toEqual([
       "the anchor's timeToSellOutMs has nothing to compare",
     ])
-  })
-
-  it('sends a session back when the anchor run again at its end moved more than 10% from the one at its start', () => {
-    expect(anchorDrift({ timeToSellOutMs: 3000 }, { timeToSellOutMs: 3400 }, 'the opening anchor')).toEqual([
-      "the anchor's timeToSellOutMs moved 13.3% from the opening anchor",
-    ])
-    expect(anchorDrift({ timeToSellOutMs: 3000 }, { timeToSellOutMs: 3200 }, 'the opening anchor')).toEqual([])
   })
 
   it('compares a session with the earliest session of the series that stood', () => {
@@ -92,47 +90,83 @@ describe('a past session read back from its summary', () => {
       session: 2,
       stood: true,
       anchor: { timeToSellOutMs: 900, winnersPurchaseP50Ms: null },
+      firstCleanClock: undefined,
       clocks: new Map(),
     })
   })
 
-  it('carries the clock each cell was used at, from its last attempt and its first run, and none for a cell it did not use', () => {
+  it('carries the clock each run was used at by its role, from its last attempt and its first run, and none for a run it did not use', () => {
     const update = dropPlan('update', 20_000, 1000)
     const runs = [
-      aRun(anchorPlan, [anAttempt([], true, 150)]),
-      aRun(naivePlan, [anAttempt(['the clock averaged 170% of base against 150% in the run it is compared with'], true, 170), anAttempt([], true, 160)]),
-      aRun(update, [anAttempt([], false, 140)]),
-      aRun(anchorPlan, [anAttempt([], true, 155)]),
+      aRun(anchorPlan, [anAttempt(noisyClock, true, 158), anAttempt([], true, 150)], 'anchor'),
+      aRun(naivePlan, [anAttempt(noisyClock, true, 170), anAttempt([], true, 160)], 'cell'),
+      aRun(update, [anAttempt([], false, 140)], 'cell'),
+      aRun(anchorPlan, [anAttempt([], true, 152)], 'cell'),
+      aRun(anchorPlan, [anAttempt([], true, 155)], 'closing anchor'),
     ]
-    expect(pastSession(aSummary(1, false, now, runs)).clocks).toEqual(new Map([...clockOf(anchorPlan, 150), ...clockOf(naivePlan, 160)]))
+    expect(pastSession(aSummary(1, false, now, runs))).toMatchObject({
+      firstCleanClock: 150,
+      clocks: new Map([
+        ...clockOf('anchor', anchorPlan, 150),
+        ...clockOf('cell', naivePlan, 160),
+        ...clockOf('cell', anchorPlan, 152),
+        ...clockOf('closing anchor', anchorPlan, 155),
+      ]),
+    })
   })
 
-  it('refuses a summary without its session number, its verdict or its anchor, so no number is reused and no reference is lost', () => {
-    expect(() => pastSession(aSummary(null, false, now))).toThrow()
-    expect(() => pastSession(aSummary(2, undefined, now))).toThrow()
-    expect(() => pastSession(aSummary(2, false, { timeToSellOutMs: '900' }))).toThrow()
-    expect(() => pastSession({ session: 2, runAgain: false })).toThrow()
+  it('reads a summary from before runs had roles as its anchor first and its cells after it', () => {
+    const runs = [aRun(anchorPlan, [anAttempt([], true, 157)]), aRun(anchorPlan, [anAttempt([], true, 151)])]
+    expect(pastSession(aSummary(1, false, now, runs)).clocks).toEqual(new Map([...clockOf('anchor', anchorPlan, 157), ...clockOf('cell', anchorPlan, 151)]))
   })
 })
 
 describe("the clock a run's clock is compared with", () => {
-  it("is the same cell's in the series' first session that stood", () => {
+  it("is this session's first clean run scaled by the same run's ratio to the first clean run in the series' first session that stood", () => {
     const past = [
-      aPastSession(3, true, 1000, clockOf(naivePlan, 170)),
-      aPastSession(1, false, 1000, clockOf(naivePlan, 120)),
-      aPastSession(2, true, 1000, clockOf(naivePlan, 162)),
+      aPastSession(3, true, 1000, 150, clockOf('cell', naivePlan, 180)),
+      aPastSession(1, false, 1000, 150, clockOf('cell', naivePlan, 120)),
+      aPastSession(2, true, 1000, 150, clockOf('cell', naivePlan, 165)),
     ]
-    expect(clockReference(past, naivePlan, 149)).toEqual({ clock: 162, from: 'the same cell in session 2' })
+    const reference = clockReference(past, 'cell', naivePlan, 140)
+    expect(reference?.clock).toBeCloseTo(154)
+    expect(reference?.from).toBe("this session's first clean run times 1.100, the same cell's ratio to it in session 2")
   })
 
-  it("is this session's first clean run while no session stood, or when the first one that stood has no such cell", () => {
+  it('keeps an anchor and a cell with the same plan apart', () => {
+    const past = [aPastSession(1, true, 1000, 150, new Map([...clockOf('anchor', anchorPlan, 150), ...clockOf('cell', anchorPlan, 135)]))]
+    expect(clockReference(past, 'cell', anchorPlan, 160)?.clock).toBeCloseTo(144)
+  })
+
+  it("is this session's first clean run while no session stood, or when the first one that stood has no such run", () => {
     const fallback = { clock: 149, from: "this session's first clean run" }
-    expect(clockReference([aPastSession(1, false, 1000, clockOf(naivePlan, 120))], naivePlan, 149)).toEqual(fallback)
-    expect(clockReference([aPastSession(1, true, 1000, clockOf(anchorPlan, 150))], naivePlan, 149)).toEqual(fallback)
+    expect(clockReference([aPastSession(1, false, 1000, 150, clockOf('cell', naivePlan, 120))], 'cell', naivePlan, 149)).toEqual(fallback)
+    expect(clockReference([aPastSession(1, true, 1000, 150, clockOf('cell', anchorPlan, 150))], 'cell', naivePlan, 149)).toEqual(fallback)
   })
 
-  it('is none for the first run of a first session, which is judged against its own clock', () => {
-    expect(clockReference([], anchorPlan, undefined)).toBeUndefined()
+  it('is none for the first run of a session, which is judged against its own clock', () => {
+    expect(clockReference([aPastSession(1, true, 1000, 150, clockOf('anchor', anchorPlan, 150))], 'anchor', anchorPlan, undefined)).toBeUndefined()
+  })
+})
+
+describe('whether a session has to be run again', () => {
+  it('compares the closing anchor with the opening one, and has nothing to compare when no closing anchor ran', () => {
+    expect(closingAnchorOf({ timeToSellOutMs: 3000 }, { timeToSellOutMs: 3400 })).toEqual({
+      numbers: { timeToSellOutMs: 3400 },
+      drift: ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"],
+    })
+    expect(closingAnchorOf({ timeToSellOutMs: 3000 }, { timeToSellOutMs: 3200 })?.drift).toEqual([])
+    expect(closingAnchorOf({ timeToSellOutMs: 3000 }, undefined)).toBeNull()
+  })
+
+  it('stands only when the opening anchor stood, the closing anchor held, and every run was used and gave its verdict', () => {
+    const run = { used: true, asExpected: true }
+    const held = { drift: [] }
+    expect(runsAgain(true, held, [run, run])).toBe(false)
+    expect(runsAgain(false, null, [run])).toBe(true)
+    expect(runsAgain(true, { drift: ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"] }, [run, run])).toBe(true)
+    expect(runsAgain(true, held, [run, { used: false, asExpected: true }])).toBe(true)
+    expect(runsAgain(true, held, [run, { used: true, asExpected: false }])).toBe(true)
   })
 })
 

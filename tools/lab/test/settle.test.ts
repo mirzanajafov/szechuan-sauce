@@ -15,6 +15,19 @@ describe('cleaning up after a run', () => {
     expect(cleaned).toEqual(['containers'])
   })
 
+  it('tells every cleanup what stopped the run, and nothing when it finished', async () => {
+    const told: (string | undefined)[] = []
+    const tell = (stoppedBy: string | undefined) => {
+      told.push(stoppedBy)
+      return Promise.resolve()
+    }
+
+    await expect(cleaningUp(() => Promise.reject(new Error("the laptop isn't quiet")), [tell, tell])).rejects.toThrow("the laptop isn't quiet")
+    await cleaningUp(() => Promise.resolve(7), [tell])
+
+    expect(told).toEqual(["Error: the laptop isn't quiet", "Error: the laptop isn't quiet", undefined])
+  })
+
   it('returns what the run returned when it and every cleanup succeed', async () => {
     await expect(cleaningUp(() => Promise.resolve(7), [() => Promise.resolve()])).resolves.toBe(7)
   })

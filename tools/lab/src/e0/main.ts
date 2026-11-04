@@ -11,7 +11,7 @@ import { cleaningUp } from '../settle.ts'
 import { mean } from '../statistics.ts'
 import { apiOrigins, containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startPostgres } from '../system.ts'
 import { type Timed, timed } from '../timed.ts'
-import { refuseNoise, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
+import { refuseNoise, refuseUnlessSetUp, sampleSeconds, settleMs, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
 import { poolPasses } from './rules.ts'
@@ -25,7 +25,7 @@ if (flag !== undefined && !rehearsal) throw new Error(usage)
 
 const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024 }
 
-refuseNoise("the laptop isn't set up for E0", await setupNoise(), rehearsal)
+await refuseUnlessSetUp('e0', "the laptop isn't set up for E0", rehearsal)
 const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map((summary) => numberIn(summary, 'number'))) + 1
 
 const passes = await withLab(seriesSplit, async (lab) => {
@@ -104,8 +104,8 @@ const passes = await withLab(seriesSplit, async (lab) => {
     return summary.passes
   }, [
     () => watch.stop(),
-    () => {
-      writeRaw('e0', `e0-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { steps, ...watch.readings() })
+    (stoppedBy) => {
+      writeRaw('e0', `e0-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { stoppedBy, steps, ...watch.readings() })
       return Promise.resolve()
     },
   ])

@@ -7,7 +7,7 @@ export async function allSucceeded(steps: readonly Promise<unknown>[]): Promise<
   if (failures.length > 0) throw combined(failures)
 }
 
-export async function cleaningUp<T>(body: () => Promise<T>, cleanups: readonly (() => Promise<unknown>)[]): Promise<T> {
+export async function cleaningUp<T>(body: () => Promise<T>, cleanups: readonly ((stoppedBy: string | undefined) => Promise<unknown>)[]): Promise<T> {
   const failures: unknown[] = []
   let outcome: { value: T } | undefined
   try {
@@ -15,9 +15,10 @@ export async function cleaningUp<T>(body: () => Promise<T>, cleanups: readonly (
   } catch (error) {
     failures.push(error)
   }
+  const stoppedBy = outcome ? undefined : String(failures[0])
   for (const cleanup of cleanups) {
     try {
-      await cleanup()
+      await cleanup(stoppedBy)
     } catch (error) {
       failures.push(error)
     }

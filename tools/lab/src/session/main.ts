@@ -8,17 +8,20 @@ import { noiseDuring, quietLimits } from '../quiet.ts'
 import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startRedis } from '../system.ts'
-import { refusal, sampleSeconds, settleMs, setupNoise, watchQuiet } from '../watch.ts'
+import { refuseNoise, refuseUnlessSetUp, sampleSeconds, settleMs, watchQuiet } from '../watch.ts'
 import {
   anchorDrift,
   anchorNumbers,
   type Attempt,
   clockReference,
+  closingAnchorOf,
   heldAnchor,
   type PastSession,
   pastSession,
   referenceAnchor,
   rotated,
+  type RunRole,
+  runsAgain,
   tryAgain,
 } from './rules.ts'
 import { type Series, series } from './series.ts'
@@ -36,13 +39,8 @@ const retries = rehearsal ? 0 : 3
 async function session(lab: Lab, planned: Series, number: number | null, past: readonly PastSession[]): Promise<boolean> {
   const { cpusets } = lab.split
   const watch = watchQuiet()
-  const tried: (Attempt & { plan: Plan })[] = []
+  const tried: (Attempt & { plan: Plan; role: RunRole })[] = []
   let sessionClock: number | undefined
-  let refused: string | undefined
-  const refuse = (what: string, noise: readonly string[]) => {
-    refused = refusal(what, noise, rehearsal)
-    if (refused !== undefined) throw new Error(refused)
-  }
 
   const measureE0 = async () => {
     await startRedis(laptop, cpusets.system)
@@ -50,34 +48,34 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
     const before = await watch.noiseBefore()
-    refuse("the laptop isn't quiet", before)
+    refuseNoise("the laptop isn't quiet", before, rehearsal)
     const floors = await measureFloors(laptop, cpusets.clients)
     const reference = await calibratedReferenceCell(laptop, cpusets.clients)
     const quiet = watch.quietIn({ startedAt: floors.fsync.startedAt, endedAt: reference.endedAt })
     const noise = noiseDuring(quiet)
-    refuse("the floors weren't measured quietly", noise)
+    refuseNoise("the floors weren't measured quietly", noise, rehearsal)
     await removeApps(laptop)
     await laptop.docker(['rm', '-f', containers.redis])
     return { before, floors, reference, floorsQuiet: { stats: quiet, noise } }
   }
 
-  const attempt = async (plan: Plan) => {
+  const attempt = async (plan: Plan, role: RunRole) => {
     const attempts: Attempt[] = []
     for (;;) {
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
-      const reference = clockReference(past, plan, sessionClock)
+      const reference = clockReference(past, role, plan, sessionClock)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference?.clock)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
       const expected = asExpected(plan.approach, run.verdict)
       const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet, clockReference: reference ?? null }
       attempts.push(judged)
-      tried.push({ plan, ...judged })
-      refuse('the laptop changed during the session', setup)
+      tried.push({ plan, role, ...judged })
+      refuseNoise('the laptop changed during the session', setup, rehearsal)
       if (found.length === 0 && expected) sessionClock ??= quiet.processorPerformanceMean
       const reasons = [...found, ...(expected ? [] : ["the verdict isn't what this approach gives"])]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
-      if (!tryAgain(attempts, retries)) return { plan, attempts, used: found.length === 0, asExpected: expected, measured }
+      if (!tryAgain(attempts, retries)) return { plan, role, attempts, used: found.length === 0, asExpected: expected, measured }
       await sleep(settleMs)
     }
   }
@@ -86,7 +84,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const e0 = await measureE0()
     progress('floors measured')
 
-    const anchor = await attempt(planned.anchor)
+    const anchor = await attempt(planned.anchor, 'anchor')
     const numbers = anchorNumbers(anchor.measured)
     const first = held ?? referenceAnchor(past, numbers)
     const drift = anchorDrift(first, numbers, `${anchorSeries}'s first session`)
@@ -94,13 +92,12 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const cells: (typeof anchor)[] = []
     let closing: typeof anchor | undefined
     if (anchorStands || rehearsal) {
-      for (const plan of rotated(planned.cells, past.filter(({ stood }) => stood).length)) cells.push(await attempt(plan))
-      closing = await attempt(planned.anchor)
+      for (const plan of rotated(planned.cells, past.filter(({ stood }) => stood).length)) cells.push(await attempt(plan, 'cell'))
+      closing = await attempt(planned.anchor, 'closing anchor')
     } else {
       progress(`the anchor sends this session back, so its cells don't run${drift.length > 0 ? `: ${drift.join('; ')}` : ''}`)
     }
-    const closingNumbers = closing && anchorNumbers(closing.measured)
-    const closingAnchor = closingNumbers ? { numbers: closingNumbers, drift: anchorDrift(numbers, closingNumbers, 'the opening anchor') } : null
+    const closingAnchor = closingAnchorOf(numbers, closing && anchorNumbers(closing.measured))
 
     const runs = [anchor, ...cells, ...(closing ? [closing] : [])].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
     const summary = {
@@ -112,7 +109,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       ...e0,
       anchor: { numbers, first, firstOf: anchorSeries, drift },
       closingAnchor,
-      runAgain: !anchorStands || (closingAnchor?.drift.length ?? 0) > 0 || runs.some((run) => !run.used || !run.asExpected),
+      runAgain: runsAgain(anchorStands, closingAnchor, runs),
       runs,
     }
     if (number === null) writeRaw(name, `session-rehearsal-${String(Date.now())}`, summary)
@@ -120,18 +117,14 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     return summary.runAgain
   }, [
     () => watch.stop(),
-    () => {
-      writeRaw(name, `session-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { refused, tried, ...watch.readings() })
+    (stoppedBy) => {
+      writeRaw(name, `session-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { stoppedBy, tried, ...watch.readings() })
       return Promise.resolve()
     },
   ])
 }
 
-const notSetUp = refusal("the laptop isn't set up for a session", await setupNoise(), rehearsal)
-if (notSetUp !== undefined) {
-  writeRaw(name, `session-refused-${String(Date.now())}`, { refused: notSetUp })
-  throw new Error(notSetUp)
-}
+await refuseUnlessSetUp(name, "the laptop isn't set up for a session", rehearsal)
 
 await withLab(seriesSplit, async (lab) => {
   const past = readSummaries(name, 'session-').map(pastSession)

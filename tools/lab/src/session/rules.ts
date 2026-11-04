@@ -31,14 +31,25 @@ export function tryAgain(attempts: readonly Attempt[], retries: number): boolean
   return last !== undefined && last.problems.length > 0 && last.asExpected && attempts.length <= retries
 }
 
+export type RunRole = 'anchor' | 'cell' | 'closing anchor'
+
 export interface PastSession {
   session: number
   stood: boolean
   anchor: AnchorNumbers
+  firstCleanClock: number | undefined
   clocks: Map<string, number>
 }
 
-const cellKey = (plan: unknown) => JSON.stringify(plan)
+const runRoles: readonly unknown[] = ['anchor', 'cell', 'closing anchor'] satisfies RunRole[]
+
+function isRunRole(value: unknown): value is RunRole {
+  return runRoles.includes(value)
+}
+
+function cellKey(role: RunRole, plan: unknown): string {
+  return `${role} ${JSON.stringify(Object.entries(fields(plan) ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`
+}
 
 function anchorOf(summary: unknown): AnchorNumbers | undefined {
   const numbers = fields(fields(summary)?.anchor)?.numbers
@@ -47,14 +58,28 @@ function anchorOf(summary: unknown): AnchorNumbers | undefined {
   return Object.fromEntries(entries.map(([name, value]) => [name, typeof value === 'number' ? value : null]))
 }
 
-function cellClocks(runs: unknown): Map<string, number> {
+function clockOf(attempt: unknown): number | undefined {
+  const clock = fields(fields(attempt)?.quiet)?.processorPerformanceMean
+  return typeof clock === 'number' ? clock : undefined
+}
+
+function isClean(attempt: unknown): boolean {
+  const { problems, asExpected } = fields(attempt) ?? {}
+  return asExpected === true && Array.isArray(problems) && problems.length === 0
+}
+
+function clocksOf(runs: unknown): Pick<PastSession, 'firstCleanClock' | 'clocks'> {
   const clocks = new Map<string, number>()
-  for (const run of Array.isArray(runs) ? runs : []) {
-    const { plan, used, asExpected, attempts } = fields(run) ?? {}
-    const clock = Array.isArray(attempts) ? fields(fields(attempts.at(-1))?.quiet)?.processorPerformanceMean : undefined
-    if (used === true && asExpected === true && typeof clock === 'number' && !clocks.has(cellKey(plan))) clocks.set(cellKey(plan), clock)
+  let firstCleanClock: number | undefined
+  for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
+    const { plan, role, used, asExpected, attempts } = fields(run) ?? {}
+    const tries: unknown[] = Array.isArray(attempts) ? attempts : []
+    firstCleanClock ??= clockOf(tries.find(isClean))
+    const key = cellKey(isRunRole(role) ? role : index === 0 ? 'anchor' : 'cell', plan)
+    const clock = clockOf(tries.at(-1))
+    if (used === true && asExpected === true && clock !== undefined && !clocks.has(key)) clocks.set(key, clock)
   }
-  return clocks
+  return { firstCleanClock, clocks }
 }
 
 export function pastSession(summary: unknown): PastSession {
@@ -62,7 +87,7 @@ export function pastSession(summary: unknown): PastSession {
   const anchor = anchorOf(summary)
   if (typeof session !== 'number' || typeof runAgain !== 'boolean' || !anchor)
     throw new Error('a session summary lacks its session number, its runAgain flag or its anchor numbers')
-  return { session, stood: !runAgain, anchor, clocks: cellClocks(runs) }
+  return { session, stood: !runAgain, anchor, ...clocksOf(runs) }
 }
 
 function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
@@ -88,11 +113,24 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
   })
 }
 
-export function clockReference(past: readonly PastSession[], plan: Plan, sessionClock: number | undefined): ClockReference | undefined {
+export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | undefined {
+  if (sessionClock === undefined) return undefined
   const first = firstThatStood(past)
-  const clock = first?.clocks.get(cellKey(plan))
-  if (first && clock !== undefined) return { clock, from: `the same cell in session ${String(first.session)}` }
-  return sessionClock === undefined ? undefined : { clock: sessionClock, from: "this session's first clean run" }
+  const cellClock = first?.clocks.get(cellKey(role, plan))
+  if (first?.firstCleanClock === undefined || cellClock === undefined) return { clock: sessionClock, from: "this session's first clean run" }
+  const ratio = cellClock / first.firstCleanClock
+  return {
+    clock: sessionClock * ratio,
+    from: `this session's first clean run times ${ratio.toFixed(3)}, the same ${role}'s ratio to it in session ${String(first.session)}`,
+  }
+}
+
+export function closingAnchorOf(opening: AnchorNumbers, closing: AnchorNumbers | undefined): { numbers: AnchorNumbers; drift: string[] } | null {
+  return closing ? { numbers: closing, drift: anchorDrift(opening, closing, 'the opening anchor') } : null
+}
+
+export function runsAgain(anchorStands: boolean, closingAnchor: { drift: string[] } | null, runs: readonly { used: boolean; asExpected: boolean }[]): boolean {
+  return !anchorStands || (closingAnchor?.drift.length ?? 0) > 0 || runs.some((run) => !run.used || !run.asExpected)
 }
 
 export function rotated<T>(items: readonly T[], by: number): T[] {
