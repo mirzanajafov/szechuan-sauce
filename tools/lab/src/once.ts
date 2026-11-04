@@ -35,7 +35,7 @@ function report(lab: Lab, outcome: Outcome): void {
       2,
     ),
   )
-  process.exitCode = invalid.length === 0 && asExpected(plan.approach, run.verdict) ? 0 : 1
+  process.exitCode = invalid.length === 0 && asExpected(plan, run.verdict) ? 0 : 1
 }
 
 await withLab(split, async (lab) => {

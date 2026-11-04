@@ -291,8 +291,9 @@ export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Pl
     : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan)) }
 }
 
-export function asExpected(approach: LabApproach, { violations }: Verdict): boolean {
-  return approach === 'naive' ? violations.length > 0 : violations.length === 0
+export function asExpected(plan: Plan, { violations }: Verdict): boolean {
+  if (plan.approach !== 'naive') return violations.length === 0
+  return (plan.kind === 'drop' && plan.databaseConnections !== undefined) || violations.length > 0
 }
 
 export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }

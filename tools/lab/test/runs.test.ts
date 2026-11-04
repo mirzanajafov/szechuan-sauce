@@ -10,14 +10,20 @@ describe('a drop plan', () => {
 })
 
 describe("a run's verdict", () => {
-  it('is as expected when naive breaks the invariants, since a harness that sees no oversell there proves nothing', () => {
-    expect(asExpected('naive', aVerdict(true))).toBe(true)
-    expect(asExpected('naive', aVerdict(false))).toBe(false)
+  it("is as expected when naive at the API's default pool breaks the invariants, since a harness that sees no oversell there proves nothing", () => {
+    expect(asExpected(dropPlan('naive', 2500, 1000), aVerdict(true))).toBe(true)
+    expect(asExpected(dropPlan('naive', 2500, 1000), aVerdict(false))).toBe(false)
   })
 
-  it('is as expected when every other approach passes the check', () => {
-    expect(asExpected('update', aVerdict(false))).toBe(true)
-    expect(asExpected('optimistic', aVerdict(true))).toBe(false)
+  it('takes any verdict from naive with fewer database connections, since whether it oversells there is the result', () => {
+    expect(asExpected(dropPlan('naive', 2500, 1000, 1), aVerdict(false))).toBe(true)
+    expect(asExpected(dropPlan('naive', 2500, 1000, 1), aVerdict(true))).toBe(true)
+  })
+
+  it('is as expected when every other approach passes the check, whatever its database connections', () => {
+    expect(asExpected(dropPlan('update', 2500, 1000), aVerdict(false))).toBe(true)
+    expect(asExpected(dropPlan('optimistic', 2500, 1000), aVerdict(true))).toBe(false)
+    expect(asExpected(dropPlan('update', 2500, 1000, 4), aVerdict(true))).toBe(false)
   })
 })
 

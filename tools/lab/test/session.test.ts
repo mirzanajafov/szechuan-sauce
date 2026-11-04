@@ -17,7 +17,7 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
-import { dropPlan, reportedVerdict } from '../src/runs.ts'
+import { asExpected, dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
@@ -233,6 +233,12 @@ describe('why a run sends its session back', () => {
     expect(whySentBack(aRun(naivePlan, [anAttempt(noisy), anAttempt(['the generator lagged 25.2 ms at p99'])]))).toBe(
       'it stayed unusable after its retries: the generator lagged 25.2 ms at p99',
     )
+  })
+
+  it('is nothing for naive with fewer database connections that sold exactly its stock, and the wrong verdict for naive at the default pool that did', () => {
+    const soldExactly = (plan: ReturnType<typeof dropPlan>) => aRun(plan, [anAttempt([], asExpected(plan, aVerdict(false)))])
+    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 1)))).toBeUndefined()
+    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000)))).toBe("it gave a verdict that isn't its approach's")
   })
 
   it('is the wrong verdict first, since that may be a bug rather than noise', () => {
