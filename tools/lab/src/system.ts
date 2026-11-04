@@ -146,12 +146,14 @@ async function startApps(host: Host, app: keyof typeof apps, count: number, envi
   await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
 }
 
-export function startApis(host: Host, count: number, database: string, cpus?: string, databaseConnections?: number): Promise<void> {
+export const defaultDatabaseConnections = 20
+
+export function startApis(host: Host, count: number, database: string, cpus?: string, databaseConnections = defaultDatabaseConnections): Promise<void> {
   const environment = {
     DATABASE_URL: databaseUrl(networkAdminUrl, database),
     REDIS_URL: networkRedisUrl,
     SESSION_KEYS: sessionKey,
-    ...(databaseConnections === undefined ? {} : { DATABASE_POOL_SIZE: String(databaseConnections) }),
+    DATABASE_POOL_SIZE: String(databaseConnections),
   }
   return startApps(host, 'api', count, environment, cpus)
 }

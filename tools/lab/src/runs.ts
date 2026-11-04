@@ -12,6 +12,7 @@ import {
   apiOrigins,
   client,
   containers,
+  defaultDatabaseConnections,
   freeSlotsOf,
   images,
   labSlotSampler,
@@ -175,7 +176,7 @@ async function generate(
   return { records, failures }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript, databaseConnections?: number): Promise<Run> {
+async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript, databaseConnections: number): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -264,7 +265,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, plan.databaseConnections)
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan))
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
@@ -275,7 +276,7 @@ async function capacityCell(host: Host, lab: Lab, experiment: string, plan: Capa
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
   }
-  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate })
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan))
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
 }
 
@@ -291,9 +292,13 @@ export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Pl
     : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan)) }
 }
 
+export function databaseConnectionsOf(plan: Plan): number {
+  return plan.kind === 'drop' ? (plan.databaseConnections ?? defaultDatabaseConnections) : defaultDatabaseConnections
+}
+
 export function asExpected(plan: Plan, { violations }: Verdict): boolean {
   if (plan.approach !== 'naive') return violations.length === 0
-  return (plan.kind === 'drop' && plan.databaseConnections !== undefined) || violations.length > 0
+  return databaseConnectionsOf(plan) < defaultDatabaseConnections || violations.length > 0
 }
 
 export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }

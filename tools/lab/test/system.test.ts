@@ -100,12 +100,12 @@ describe('the lab system', () => {
     expect(host.started.map(logDriver)).not.toContain('none')
   })
 
-  it("gives the APIs the database connections a plan asks for, and leaves the API's own default otherwise", async () => {
+  it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {
     const host = recordingHost()
     await startApis(host, 1, defaultDatabase, seriesSplit.cpusets.system, 4)
     await startApis(host, 1, defaultDatabase)
     const poolSizes = host.started.map((args) => args.filter((arg) => arg.startsWith('DATABASE_POOL_SIZE=')))
-    expect(poolSizes).toEqual([['DATABASE_POOL_SIZE=4'], []])
+    expect(poolSizes).toEqual([['DATABASE_POOL_SIZE=4'], ['DATABASE_POOL_SIZE=20']])
   })
 
   it('gives the generator the top vCPUs and the system the rest, four for the series and eight on request', () => {

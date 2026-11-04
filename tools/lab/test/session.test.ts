@@ -235,10 +235,15 @@ describe('why a run sends its session back', () => {
     )
   })
 
-  it('is nothing for naive with fewer database connections that sold exactly its stock, and the wrong verdict for naive at the default pool that did', () => {
-    const soldExactly = (plan: ReturnType<typeof dropPlan>) => aRun(plan, [anAttempt([], asExpected(plan, aVerdict(false)))])
+  it('is nothing for naive below the default pool that sold exactly its stock, and the wrong verdict for naive at the default pool that did, named or not', () => {
+    const soldExactly = (plan: ReturnType<typeof dropPlan>) => {
+      const verdict = aVerdict(false)
+      return aRun(plan, [{ ...anAttempt([]), asExpected: asExpected(plan, verdict), verdict: reportedVerdict(verdict) }])
+    }
+    const wrong = "it gave a verdict that isn't its approach's"
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 1)))).toBeUndefined()
-    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000)))).toBe("it gave a verdict that isn't its approach's")
+    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 20)))).toBe(wrong)
+    expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000)))).toBe(wrong)
   })
 
   it('is the wrong verdict first, since that may be a bug rather than noise', () => {

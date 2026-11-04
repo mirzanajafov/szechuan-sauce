@@ -15,9 +15,14 @@ describe("a run's verdict", () => {
     expect(asExpected(dropPlan('naive', 2500, 1000), aVerdict(false))).toBe(false)
   })
 
-  it('takes any verdict from naive with fewer database connections, since whether it oversells there is the result', () => {
+  it('takes any verdict from naive below the default pool, since whether it oversells there is the result', () => {
     expect(asExpected(dropPlan('naive', 2500, 1000, 1), aVerdict(false))).toBe(true)
-    expect(asExpected(dropPlan('naive', 2500, 1000, 1), aVerdict(true))).toBe(true)
+    expect(asExpected(dropPlan('naive', 2500, 1000, 4), aVerdict(true))).toBe(true)
+  })
+
+  it("still wants naive at the default pool to oversell when its plan names it, so e1b-naive's 20 is the session's own control", () => {
+    expect(asExpected(dropPlan('naive', 2500, 1000, 20), aVerdict(false))).toBe(false)
+    expect(asExpected(dropPlan('naive', 2500, 1000, 20), aVerdict(true))).toBe(true)
   })
 
   it('is as expected when every other approach passes the check, whatever its database connections', () => {
