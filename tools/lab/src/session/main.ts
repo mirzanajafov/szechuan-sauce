@@ -64,9 +64,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
   const attempt = async (plan: Plan, role: RunRole) => {
     const attempts: Attempt[] = []
+    const reference = clockReference(past, role, plan, sessionClock)
     for (;;) {
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
-      const reference = clockReference(past, role, plan, sessionClock)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
