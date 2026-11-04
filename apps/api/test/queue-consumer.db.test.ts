@@ -8,11 +8,12 @@ import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueConsumer } from '../src/queue/queue-consumer.ts'
 import { QueueRepository } from '../src/queue/queue.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
+import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop, never } from './support/builders.ts'
 import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, deadlinesAround, insertHold, insertPendingPayment, insertRequests, lapseHolds, requestStatuses } from './support/fixtures.ts'
+import { aBuyer, availableIn, deadlinesAround, expireHolds, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
 import { until } from './support/until.ts'
 
 let db: TestDatabase
@@ -230,12 +231,10 @@ describe('the queue consumer', () => {
     const client = await aClient(db)
     await queue.decideBatch(client, dropId)
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
-    await lapseHolds(db.pool, dropId)
-    await worker.get(ExpirySweeper).sweep()
+    await expireHolds(db.pool, worker.get(Releases), dropId)
     await queue.decideBatch(client, dropId)
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'sold_out'])
-    await lapseHolds(db.pool, dropId)
-    await worker.get(ExpirySweeper).sweep()
+    await expireHolds(db.pool, worker.get(Releases), dropId)
 
     await insertRequests(db.pool, dropId, 1)
     await queue.decideBatch(client, dropId)
@@ -255,8 +254,7 @@ describe('the queue consumer', () => {
     await queue.decideBatch(client, dropId)
     await late.query('COMMIT')
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'reserved', 'pending', 'sold_out'])
-    await lapseHolds(db.pool, dropId)
-    await worker.get(ExpirySweeper).sweep()
+    await expireHolds(db.pool, worker.get(Releases), dropId)
 
     await queue.decideBatch(client, dropId)
 
