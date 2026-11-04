@@ -4,14 +4,14 @@ import type { Verdict, Violation } from '@szechuan/invariants'
 import { aVerdict } from './builders.ts'
 
 describe('a drop plan', () => {
-  it("names its database connections only when it asks for some, so a plan at the API's default keeps the shape of the committed ones", () => {
+  it("names its database connections only when it asks for some, so a plan at the lab's default pool keeps the shape of the committed ones", () => {
     expect(dropPlan('naive', 2500, 1000)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000 })
     expect(dropPlan('naive', 2500, 1000, 4)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000, databaseConnections: 4 })
   })
 })
 
 describe("a run's verdict", () => {
-  it("is as expected when naive at the API's default pool breaks the invariants, since a harness that sees no oversell there proves nothing", () => {
+  it("is as expected when naive at the lab's default pool of 20 oversells, since a harness that sees no oversell there proves nothing", () => {
     expect(asExpected(dropPlan('naive', 2500, 1000), aVerdict(true))).toBe(true)
     expect(asExpected(dropPlan('naive', 2500, 1000), aVerdict(false))).toBe(false)
   })

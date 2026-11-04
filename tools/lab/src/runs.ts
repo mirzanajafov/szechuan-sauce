@@ -292,7 +292,7 @@ export async function runPlan(host: Host, lab: Lab, experiment: string, plan: Pl
     : { kind: 'capacity', ...(await capacityCell(host, lab, experiment, plan)) }
 }
 
-export function databaseConnectionsOf(plan: Plan): number {
+function databaseConnectionsOf(plan: Plan): number {
   return plan.kind === 'drop' ? (plan.databaseConnections ?? defaultDatabaseConnections) : defaultDatabaseConnections
 }
 
