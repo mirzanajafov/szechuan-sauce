@@ -100,23 +100,18 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
   return Object.entries(now).flatMap(([name, value]) => {
     const was = reference[name]
     if (value === null || was === null || was === undefined) return [`the anchor's ${name} has nothing to compare`]
-    const moved = value / was - 1
-    return Math.abs(moved) <= anchorLimit ? [] : [`the anchor's ${name} moved ${(moved * 100).toFixed(1)}% from ${from}`]
+    return Math.abs(value - was) <= anchorLimit * was ? [] : [`the anchor's ${name} moved ${((value / was - 1) * 100).toFixed(1)}% from ${from}`]
   })
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
   if (sessionClock === undefined) return null
+  const tonight = { clock: sessionClock, from: "this session's first clean run" }
+  if (role === 'closing anchor') return tonight
   const key = runKey(role, plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
-  return earliest && clock !== undefined
-    ? { clock, from: `the same ${role} in session ${String(earliest.session)}` }
-    : { clock: sessionClock, from: "this session's first clean run" }
-}
-
-export function closingAnchorOf(opening: AnchorNumbers, closing: AnchorNumbers | undefined): { numbers: AnchorNumbers; drift: string[] } | null {
-  return closing ? { numbers: closing, drift: anchorDrift(opening, closing, 'the opening anchor') } : null
+  return earliest && clock !== undefined ? { clock, from: `the same ${role} in session ${String(earliest.session)}` } : tonight
 }
 
 export function whySentBack(run: JudgedRun): string | undefined {
@@ -139,8 +134,36 @@ export async function cellsUntilSentBack<T extends JudgedRun>(
   return { ran, sentBack: undefined }
 }
 
-export function runsAgain(openingDrift: readonly string[], closingAnchor: { drift: string[] } | null, runs: readonly JudgedRun[]): boolean {
-  return openingDrift.length > 0 || (closingAnchor?.drift.length ?? 0) > 0 || runs.some((run) => whySentBack(run) !== undefined)
+export type ClosingAnchor = { numbers: AnchorNumbers; drift: string[] } | { why: string }
+
+export function judgedClosingAnchor(
+  opening: AnchorNumbers,
+  closing: (JudgedRun & { numbers: AnchorNumbers }) | undefined,
+  rehearsal: boolean,
+): { closingAnchor: ClosingAnchor | null; drift: string[]; sentBack: string | undefined } {
+  if (!closing) return { closingAnchor: null, drift: [], sentBack: undefined }
+  const why = whySentBack(closing)
+  const drift = why === undefined ? anchorDrift(opening, closing.numbers, 'the opening anchor') : []
+  const reasons = why === undefined ? drift : [why]
+  return {
+    closingAnchor: why === undefined ? { numbers: closing.numbers, drift } : { why },
+    drift,
+    sentBack: !rehearsal && reasons.length > 0 ? `the closing anchor sends this session back: ${reasons.join('; ')}` : undefined,
+  }
+}
+
+export interface PlannedRun {
+  role: RunRole
+  plan: Plan
+}
+
+export function skippedRuns(cellPlans: readonly Plan[], cellsRan: number, anchor: Plan, closingRan: boolean): PlannedRun[] {
+  const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: 'cell', plan }))
+  return closingRan ? cells : [...cells, { role: 'closing anchor', plan: anchor }]
+}
+
+export function runsAgain(openingDrift: readonly string[], closingDrift: readonly string[], runs: readonly JudgedRun[]): boolean {
+  return openingDrift.length > 0 || closingDrift.length > 0 || runs.some((run) => whySentBack(run) !== undefined)
 }
 
 export function rotated<T>(items: readonly T[], by: number): T[] {

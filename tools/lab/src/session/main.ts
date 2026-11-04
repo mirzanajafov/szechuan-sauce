@@ -15,14 +15,15 @@ import {
   type Attempt,
   cellsUntilSentBack,
   clockReference,
-  closingAnchorOf,
   heldAnchor,
+  judgedClosingAnchor,
   type PastSession,
   pastSession,
   referenceAnchor,
   rotated,
   type RunRole,
   runsAgain,
+  skippedRuns,
   tryAgain,
   whySentBack,
 } from './rules.ts'
@@ -91,26 +92,23 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const numbers = anchorNumbers(anchor.measured)
     const first = held ?? referenceAnchor(past, numbers)
     const drift = anchorDrift(first, numbers, `${anchorSeries}'s first session`)
-    const anchorStands = drift.length === 0 && whySentBack(anchor) === undefined
+    const anchorWhy = whySentBack(anchor)
+    const anchorStands = drift.length === 0 && anchorWhy === undefined
     const cellPlans = rotated(planned.cells, past.filter(({ stood }) => stood).length)
     const ranCells = anchorStands || rehearsal ? await cellsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
     const cells = ranCells?.ran ?? []
     let closing: typeof anchor | undefined
     if (ranCells === null) {
-      const why = whySentBack(anchor)
-      sentBack = `the anchor sends this session back: ${[...drift, ...(why === undefined ? [] : [why])].join('; ')}`
+      sentBack = `the anchor sends this session back: ${[...drift, ...(anchorWhy === undefined ? [] : [anchorWhy])].join('; ')}`
     } else {
       sentBack = ranCells.sentBack
       if (sentBack === undefined) closing = await attempt(planned.anchor, 'closing anchor')
     }
     if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
-    const skip = (role: RunRole, plan: Plan) => ({ role, plan })
-    const skipped = [...cellPlans.slice(cells.length).map((plan) => skip('cell', plan)), ...(closing ? [] : [skip('closing anchor', planned.anchor)])]
-    const closingWhy = closing && !rehearsal ? whySentBack(closing) : undefined
-    const closingAnchor = closingAnchorOf(numbers, closing && closingWhy === undefined ? anchorNumbers(closing.measured) : undefined)
-    const closingReasons = [...(closingWhy === undefined ? [] : [closingWhy]), ...(closingAnchor?.drift ?? [])]
-    if (!rehearsal && closingReasons.length > 0) {
-      sentBack = `the closing anchor sends this session back: ${closingReasons.join('; ')}`
+    const skipped = skippedRuns(cellPlans, cells.length, planned.anchor, closing !== undefined)
+    const closingJudged = judgedClosingAnchor(numbers, closing && { ...closing, numbers: anchorNumbers(closing.measured) }, rehearsal)
+    if (closingJudged.sentBack !== undefined) {
+      sentBack = closingJudged.sentBack
       progress(sentBack)
     }
 
@@ -123,8 +121,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
       anchor: { numbers, first, firstOf: anchorSeries, drift },
-      closingAnchor,
-      runAgain: runsAgain(drift, closingAnchor, runs),
+      closingAnchor: closingJudged.closingAnchor,
+      runAgain: runsAgain(drift, closingJudged.drift, runs),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,
