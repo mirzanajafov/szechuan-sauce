@@ -10,7 +10,7 @@ import type { Timed } from './timed.ts'
 export const sampleSeconds = 5
 export const settleMs = 30_000
 
-export async function setupNoise(): Promise<string[]> {
+async function setupNoise(): Promise<string[]> {
   const [environment, foreign, distros] = await Promise.all([windowsEnvironment(), foreignContainers(laptop), runningWslDistros()])
   return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((container) => `container ${container} is running`), ...distroNoise(distros)]
 }

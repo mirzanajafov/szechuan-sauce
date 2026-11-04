@@ -41,7 +41,7 @@ function isRunRole(value: unknown): value is RunRole {
   return runRoles.some((role) => role === value)
 }
 
-function cellKey(role: RunRole, plan: unknown): string {
+function runKey(role: RunRole, plan: unknown): string {
   return `${role} ${JSON.stringify(Object.entries(fields(plan) ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`
 }
 
@@ -61,7 +61,7 @@ function clocksOf(runs: unknown): Map<string, number> {
   const clocks = new Map<string, number>()
   for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
     const { plan, role, used, asExpected, attempts } = fields(run) ?? {}
-    const key = cellKey(isRunRole(role) ? role : index === 0 ? 'anchor' : 'cell', plan)
+    const key = runKey(isRunRole(role) ? role : index === 0 ? 'anchor' : 'cell', plan)
     const clock = clockOf(Array.isArray(attempts) ? attempts.at(-1) : undefined)
     if (used === true && asExpected === true && clock !== undefined && !clocks.has(key)) clocks.set(key, clock)
   }
@@ -101,7 +101,7 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
   if (sessionClock === undefined) return null
-  const key = cellKey(role, plan)
+  const key = runKey(role, plan)
   const earliest = past
     .filter(({ stood, clocks }) => stood && clocks.has(key))
     .sort((a, b) => a.session - b.session)
@@ -136,8 +136,12 @@ export async function cellsUntilSentBack<T extends { used: boolean; asExpected: 
   return { ran, sentBack: undefined }
 }
 
-export function runsAgain(anchorStands: boolean, closingAnchor: { drift: string[] } | null, runs: readonly { used: boolean; asExpected: boolean }[]): boolean {
-  return !anchorStands || (closingAnchor?.drift.length ?? 0) > 0 || runs.some((run) => !run.used || !run.asExpected)
+export function runsAgain(
+  openingDrift: readonly string[],
+  closingAnchor: { drift: string[] } | null,
+  runs: readonly { used: boolean; asExpected: boolean; attempts: readonly Attempt[] }[],
+): boolean {
+  return openingDrift.length > 0 || (closingAnchor?.drift.length ?? 0) > 0 || runs.some((run) => whySentBack(run) !== undefined)
 }
 
 export function rotated<T>(items: readonly T[], by: number): T[] {

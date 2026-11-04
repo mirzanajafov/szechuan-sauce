@@ -105,7 +105,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
   }, [
     () => watch.stop(),
     (stoppedBy) => {
-      writeRaw('e0', `e0-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { stoppedBy, steps, ...watch.readings() })
+      writeRaw('e0', `e0-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { stoppedBy: stoppedBy ?? null, steps, ...watch.readings() })
       return Promise.resolve()
     },
   ])

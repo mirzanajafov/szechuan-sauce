@@ -173,14 +173,14 @@ describe('whether a session has to be run again', () => {
     expect(closingAnchorOf({ timeToSellOutMs: 3000 }, undefined)).toBeNull()
   })
 
-  it('stands only when the opening anchor stood, the closing anchor held, and every run was used and gave its verdict', () => {
-    const run = { used: true, asExpected: true }
+  it('stands only when the opening anchor held, the closing anchor held, and every run was used and gave its verdict', () => {
+    const run = aRun(naivePlan, usedAt(150))
     const held = { drift: [] }
-    expect(runsAgain(true, held, [run, run])).toBe(false)
-    expect(runsAgain(false, null, [run])).toBe(true)
-    expect(runsAgain(true, { drift: ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"] }, [run, run])).toBe(true)
-    expect(runsAgain(true, held, [run, { used: false, asExpected: true }])).toBe(true)
-    expect(runsAgain(true, held, [run, { used: true, asExpected: false }])).toBe(true)
+    expect(runsAgain([], held, [run, run])).toBe(false)
+    expect(runsAgain(["the anchor's timeToSellOutMs moved 12.0% from e1b's first session"], null, [run])).toBe(true)
+    expect(runsAgain([], { drift: ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"] }, [run, run])).toBe(true)
+    expect(runsAgain([], held, [run, aRun(naivePlan, [anAttempt(noisy)])])).toBe(true)
+    expect(runsAgain([], held, [run, aRun(naivePlan, [anAttempt([], false)])])).toBe(true)
   })
 })
 

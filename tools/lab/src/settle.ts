@@ -8,6 +8,7 @@ export async function allSucceeded(steps: readonly Promise<unknown>[]): Promise<
 }
 
 function described(error: unknown): string {
+  if (error instanceof AggregateError) return error.errors.map(described).join('\n')
   return error instanceof Error && error.cause !== undefined ? `${String(error)}, because ${described(error.cause)}` : String(error)
 }
 

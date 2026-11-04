@@ -91,7 +91,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const numbers = anchorNumbers(anchor.measured)
     const first = held ?? referenceAnchor(past, numbers)
     const drift = anchorDrift(first, numbers, `${anchorSeries}'s first session`)
-    const anchorStands = drift.length === 0 && anchor.used && anchor.asExpected
+    const anchorStands = drift.length === 0 && whySentBack(anchor) === undefined
     const cellPlans = rotated(planned.cells, past.filter(({ stood }) => stood).length)
     const ranCells = anchorStands || rehearsal ? await cellsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
     const cells = ranCells?.ran ?? []
@@ -104,11 +104,14 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       if (sentBack === undefined) closing = await attempt(planned.anchor, 'closing anchor')
     }
     if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
-    const skipped = [
-      ...cellPlans.slice(cells.length).map((plan) => ({ role: 'cell', plan })),
-      ...(closing ? [] : [{ role: 'closing anchor', plan: planned.anchor }]),
-    ]
-    const closingAnchor = closingAnchorOf(numbers, closing && anchorNumbers(closing.measured))
+    const skip = (role: RunRole, plan: Plan) => ({ role, plan })
+    const skipped = [...cellPlans.slice(cells.length).map((plan) => skip('cell', plan)), ...(closing ? [] : [skip('closing anchor', planned.anchor)])]
+    const closingWhy = closing && whySentBack(closing)
+    if (closingWhy !== undefined) {
+      sentBack = `the closing anchor sends this session back: ${closingWhy}`
+      progress(sentBack)
+    }
+    const closingAnchor = closingAnchorOf(numbers, closing && closingWhy === undefined ? anchorNumbers(closing.measured) : undefined)
     if (closingAnchor && closingAnchor.drift.length > 0) progress(`the closing anchor sends this session back: ${closingAnchor.drift.join('; ')}`)
 
     const runs = [anchor, ...cells, ...(closing ? [closing] : [])].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
@@ -121,7 +124,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       ...e0,
       anchor: { numbers, first, firstOf: anchorSeries, drift },
       closingAnchor,
-      runAgain: runsAgain(anchorStands, closingAnchor, runs),
+      runAgain: runsAgain(drift, closingAnchor, runs),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,
@@ -133,7 +136,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     () => watch.stop(),
     (stoppedBy) => {
       writeRaw(name, `session-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, {
-        stoppedBy: stoppedBy ?? sentBack ?? null,
+        stoppedBy: [sentBack, stoppedBy].filter((reason) => reason !== undefined).join(', then ') || null,
         tried,
         ...watch.readings(),
       })
