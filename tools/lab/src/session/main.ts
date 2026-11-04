@@ -23,6 +23,7 @@ import {
   type RunRole,
   runsAgain,
   tryAgain,
+  whySentBack,
 } from './rules.ts'
 import { type Series, series } from './series.ts'
 
@@ -41,6 +42,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
   const watch = watchQuiet()
   const tried: (Attempt & { plan: Plan; role: RunRole })[] = []
   let sessionClock: number | undefined
+  let sentBack: string | undefined
 
   const measureE0 = async () => {
     await startRedis(laptop, cpusets.system)
@@ -89,19 +91,28 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const first = held ?? referenceAnchor(past, numbers)
     const drift = anchorDrift(first, numbers, `${anchorSeries}'s first session`)
     const anchorStands = drift.length === 0 && anchor.used && anchor.asExpected
+    const cellPlans = rotated(planned.cells, past.filter(({ stood }) => stood).length)
     const cells: (typeof anchor)[] = []
     let closing: typeof anchor | undefined
     if (anchorStands || rehearsal) {
-      for (const plan of rotated(planned.cells, past.filter(({ stood }) => stood).length)) {
+      for (const plan of cellPlans) {
         const cell = await attempt(plan, 'cell')
         cells.push(cell)
-        if (!rehearsal && (!cell.used || !cell.asExpected)) break
+        const why = rehearsal ? undefined : whySentBack(cell)
+        if (why === undefined) continue
+        sentBack = `${JSON.stringify(plan)} sends this session back: ${why}`
+        break
       }
-      if (rehearsal || cells.every((cell) => cell.used && cell.asExpected)) closing = await attempt(planned.anchor, 'closing anchor')
-      else progress(`${JSON.stringify(cells.at(-1)?.plan)} sends this session back, so the rest of it doesn't run`)
+      if (sentBack === undefined) closing = await attempt(planned.anchor, 'closing anchor')
     } else {
-      progress(`the anchor sends this session back, so its cells don't run${drift.length > 0 ? `: ${drift.join('; ')}` : ''}`)
+      const why = whySentBack(anchor)
+      sentBack = `the anchor sends this session back: ${[...drift, ...(why === undefined ? [] : [why])].join('; ')}`
     }
+    if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
+    const skipped = [
+      ...cellPlans.slice(cells.length).map((plan) => ({ role: 'cell', plan })),
+      ...(closing ? [] : [{ role: 'closing anchor', plan: planned.anchor }]),
+    ]
     const closingAnchor = closingAnchorOf(numbers, closing && anchorNumbers(closing.measured))
     if (closingAnchor && closingAnchor.drift.length > 0) progress(`the closing anchor sends this session back: ${closingAnchor.drift.join('; ')}`)
 
@@ -116,7 +127,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       anchor: { numbers, first, firstOf: anchorSeries, drift },
       closingAnchor,
       runAgain: runsAgain(anchorStands, closingAnchor, runs),
+      stoppedBy: sentBack ?? null,
       runs,
+      skipped,
     }
     if (number === null) writeRaw(name, `session-rehearsal-${String(Date.now())}`, summary)
     else writeSummary(name, `session-${String(number)}`, summary)
@@ -124,7 +137,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
   }, [
     () => watch.stop(),
     (stoppedBy) => {
-      writeRaw(name, `session-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { stoppedBy, tried, ...watch.readings() })
+      writeRaw(name, `session-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, { stoppedBy: stoppedBy ?? sentBack, tried, ...watch.readings() })
       return Promise.resolve()
     },
   ])

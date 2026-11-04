@@ -11,6 +11,7 @@ import {
   rotated,
   runsAgain,
   tryAgain,
+  whySentBack,
 } from '../src/session/rules.ts'
 import { dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
@@ -52,6 +53,10 @@ const referenceFor = (past: unknown[], role: 'anchor' | 'cell' | 'closing anchor
   )
 
 const noisy = ['Windows outside the VM averaged 13.0% of the machine']
+const aRunOutcome = (attempts: Attempt[]) => {
+  const last = attempts.at(-1)
+  return { attempts, used: last?.problems.length === 0, asExpected: last?.asExpected === true }
+}
 
 describe('the anchor', () => {
   it('lets a session stand while each deciding number is within 10% of the first session', () => {
@@ -170,6 +175,22 @@ describe('whether a session has to be run again', () => {
     expect(runsAgain(true, { drift: ["the anchor's timeToSellOutMs moved 13.3% from the opening anchor"] }, [run, run])).toBe(true)
     expect(runsAgain(true, held, [run, { used: false, asExpected: true }])).toBe(true)
     expect(runsAgain(true, held, [run, { used: true, asExpected: false }])).toBe(true)
+  })
+})
+
+describe('why a run sends its session back', () => {
+  it('is nothing for a run that was used and gave its verdict', () => {
+    expect(whySentBack(aRunOutcome([anAttempt(noisy), anAttempt([])]))).toBeUndefined()
+  })
+
+  it("is the last attempt's problems for a run that stayed unusable after its retries", () => {
+    expect(whySentBack(aRunOutcome([anAttempt(noisy), anAttempt(['the generator lagged 25.2 ms at p99'])]))).toBe(
+      'it stayed unusable after its retries: the generator lagged 25.2 ms at p99',
+    )
+  })
+
+  it('is the wrong verdict first, since that may be a bug rather than noise', () => {
+    expect(whySentBack(aRunOutcome([anAttempt(noisy, false)]))).toBe("it gave a verdict that isn't its approach's")
   })
 })
 

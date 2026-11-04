@@ -112,6 +112,11 @@ export function closingAnchorOf(opening: AnchorNumbers, closing: AnchorNumbers |
   return closing ? { numbers: closing, drift: anchorDrift(opening, closing, 'the opening anchor') } : null
 }
 
+export function whySentBack(run: { used: boolean; asExpected: boolean; attempts: readonly Attempt[] }): string | undefined {
+  if (!run.asExpected) return "it gave a verdict that isn't its approach's"
+  return run.used ? undefined : `it stayed unusable after its retries: ${run.attempts.at(-1)?.problems.join('; ') ?? ''}`
+}
+
 export function runsAgain(anchorStands: boolean, closingAnchor: { drift: string[] } | null, runs: readonly { used: boolean; asExpected: boolean }[]): boolean {
   return !anchorStands || (closingAnchor?.drift.length ?? 0) > 0 || runs.some((run) => !run.used || !run.asExpected)
 }
