@@ -47,14 +47,15 @@ describe('dropping leftover test databases', () => {
     const busy = await aDatabase(testDatabaseName('szechuan_test', twoHoursAgo))
     await aChangeSlot(busy)
     const unstamped = await aDatabase(uniqueDatabaseName('szechuan_test'))
+    const otherKind = await aDatabase(uniqueDatabaseName(`szechuan_other_${String(Math.floor(twoHoursAgo.getTime() / 1000))}`))
     const connection = new pg.Client(databaseUrl(testAdminUrl, busy))
     await connection.connect()
     onTestFinished(() => connection.end())
 
     const dropped = await dropLeftoverTestDatabases(testAdminUrl, now)
 
-    const ours = [leftover, shadowLeftover, live, busy, unstamped]
+    const ours = [leftover, shadowLeftover, live, busy, unstamped, otherKind]
     expect(dropped.filter((name) => ours.includes(name)).sort()).toEqual([leftover, shadowLeftover].sort())
-    expect(await present(ours)).toEqual({ databases: [busy, live, unstamped].sort(), slots: [busy, live].sort() })
+    expect(await present(ours)).toEqual({ databases: [busy, live, unstamped, otherKind].sort(), slots: [busy, live].sort() })
   })
 })

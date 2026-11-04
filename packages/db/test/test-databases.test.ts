@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dropLeftoversOnThisMachine, testDatabaseName } from '../src/databases.ts'
+import { pointsAtLocalhost, testDatabaseName } from '../src/databases.ts'
 
 describe('test database names', () => {
   it('carry the second they were made in, so a later run can tell a leftover from a live one', () => {
@@ -7,11 +7,9 @@ describe('test database names', () => {
   })
 })
 
-describe('dropping leftover test databases', () => {
-  it('leaves every database alone on a server that is not this machine, without connecting to it', async () => {
-    expect(await dropLeftoversOnThisMachine('postgresql://szechuan:szechuan@db.invalid:5451/postgres', new Date())).toEqual({
-      kind: 'skipped',
-      host: 'db.invalid',
-    })
+describe('where the global setup drops leftover test databases', () => {
+  it('is only a server at localhost or 127.0.0.1, so not one named db.invalid or the Postgres container of a CI run', () => {
+    const hosts = ['localhost', '127.0.0.1', 'db.invalid', 'szechuan-ci-1793779942-879654-postgres']
+    expect(hosts.map((host) => pointsAtLocalhost(`postgresql://szechuan:szechuan@${host}:5451/postgres`))).toEqual([true, true, false, false])
   })
 })

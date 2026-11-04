@@ -19,8 +19,6 @@ const localHosts = new Set(['localhost', '127.0.0.1'])
 
 type TestDatabaseKind = (typeof testDatabaseKinds)[number]
 
-type LeftoverCleanup = { kind: 'skipped'; host: string } | { kind: 'cleaned'; dropped: string[] }
-
 export const testAdminUrl = process.env.TEST_DATABASE_ADMIN_URL ?? 'postgresql://szechuan:szechuan@127.0.0.1:5451/postgres'
 
 function runPrisma(args: string[], env: Record<string, string>): string {
@@ -83,10 +81,8 @@ export async function dropDatabase(adminUrl: string, name: string): Promise<void
   await withClient(adminUrl, (admin) => admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(name)} WITH (FORCE)`))
 }
 
-export async function dropLeftoversOnThisMachine(adminUrl: string, now: Date): Promise<LeftoverCleanup> {
-  const { hostname } = new URL(adminUrl)
-  if (!localHosts.has(hostname)) return { kind: 'skipped', host: hostname }
-  return { kind: 'cleaned', dropped: await dropLeftoverTestDatabases(adminUrl, now) }
+export function pointsAtLocalhost(adminUrl: string): boolean {
+  return localHosts.has(new URL(adminUrl).hostname)
 }
 
 export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Promise<string[]> {
