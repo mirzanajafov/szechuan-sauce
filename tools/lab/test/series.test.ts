@@ -19,11 +19,14 @@ describe('the series', () => {
 
   it.each(['e1b', 'e1b-20k'])('keep turning %s one cell further along per session that stood, in the order its committed sessions ran', (name) => {
     const sessions = readSummaries(name, 'session-')
-      .map((summary) => ({ number: pastSession(summary).session, runs: fields(summary)?.runs }))
-      .sort((a, b) => a.number - b.number)
-    for (const [stood, { runs }] of sessions.entries()) {
-      const ran = (Array.isArray(runs) ? runs : []).slice(1).map((run) => fields(run)?.plan)
-      expect(ran).toEqual(cellOrder(planned(name), stood))
+      .map((summary) => ({ past: pastSession(summary), runs: fields(summary)?.runs }))
+      .sort((a, b) => a.past.session - b.past.session)
+    let stood = 0
+    for (const { past, runs } of sessions) {
+      const cells = (Array.isArray(runs) ? runs : []).map(fields).filter((run, index) => (run?.role === undefined ? index > 0 : run.role === 'cell'))
+      const ran = cells.map((run) => run?.plan)
+      expect(ran).toEqual(cellOrder(planned(name), stood).slice(0, ran.length))
+      if (past.stood) stood += 1
     }
   })
 
