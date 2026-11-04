@@ -42,11 +42,10 @@ describe('dropping leftover test databases', () => {
     await connection.connect()
     onTestFinished(() => connection.end())
 
-    const cleanup = await dropLeftoverTestDatabases(testAdminUrl, now)
+    const dropped = await dropLeftoverTestDatabases(testAdminUrl, now)
 
-    if (cleanup.kind === 'skipped') throw new Error(`the cleanup skipped ${cleanup.host}`)
     const ours = [leftover, live, busy, unstamped]
-    expect(cleanup.dropped.filter((name) => ours.includes(name))).toEqual([leftover])
+    expect(dropped.filter((name) => ours.includes(name))).toEqual([leftover])
     expect(await present(ours)).toEqual({ databases: [busy, live, unstamped].sort(), slots: [busy, unstamped].sort() })
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dropLeftoverTestDatabases, testDatabaseName } from './support/test-databases.ts'
+import { dropLeftoversOnThisMachine, testDatabaseName } from './support/test-databases.ts'
 
 describe('test database names', () => {
   it('carry the second they were made in, so a later run can tell a leftover from a live one', () => {
@@ -9,7 +9,7 @@ describe('test database names', () => {
 
 describe('dropping leftover test databases', () => {
   it('leaves every database alone on a server that is not this machine, without connecting to it', async () => {
-    expect(await dropLeftoverTestDatabases('postgresql://szechuan:szechuan@db.invalid:5451/postgres', new Date())).toEqual({
+    expect(await dropLeftoversOnThisMachine('postgresql://szechuan:szechuan@db.invalid:5451/postgres', new Date())).toEqual({
       kind: 'skipped',
       host: 'db.invalid',
     })

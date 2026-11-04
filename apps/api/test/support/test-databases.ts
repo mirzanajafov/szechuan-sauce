@@ -15,9 +15,13 @@ export function testDatabaseName(kind: TestDatabaseKind, now = new Date()): stri
   return `${kind}_${String(Math.floor(now.getTime() / 1000))}_${randomUUID().replaceAll('-', '')}`
 }
 
-export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Promise<LeftoverCleanup> {
+export async function dropLeftoversOnThisMachine(adminUrl: string, now: Date): Promise<LeftoverCleanup> {
   const { hostname } = new URL(adminUrl)
   if (!localHosts.has(hostname)) return { kind: 'skipped', host: hostname }
+  return { kind: 'cleaned', dropped: await dropLeftoverTestDatabases(adminUrl, now) }
+}
+
+export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Promise<string[]> {
   return withClient(adminUrl, async (admin) => {
     const { rows } = await admin.query<{ datname: string }>(
       'SELECT datname FROM pg_database d WHERE NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)',
@@ -33,6 +37,6 @@ export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Pr
         if (!(error instanceof pg.DatabaseError && error.code === objectInUse)) throw error
       }
     }
-    return { kind: 'cleaned', dropped }
+    return dropped
   })
 }
