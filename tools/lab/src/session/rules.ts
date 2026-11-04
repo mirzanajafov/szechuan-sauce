@@ -162,7 +162,7 @@ export function runsAgain(opening: JudgedAnchor, closing: JudgedAnchor | null, r
   return [opening, ...(closing ? [closing] : [])].some((anchor) => anchorReasons(anchor).length > 0) || runs.some((run) => whySentBack(run) !== undefined)
 }
 
-export interface LineCapacity {
+interface LineCapacity {
   approach: LabApproach
   databaseConnections: number
   sustained: number | null

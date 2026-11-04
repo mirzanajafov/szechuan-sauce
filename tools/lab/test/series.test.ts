@@ -87,6 +87,12 @@ describe('the series', () => {
       }
     })
 
+    it('comes back to the first order of steps after three sessions, with the lines turned by three', () => {
+      const fourth = cellOrder(e1a, 3)
+      expect(fourth.map(rateOf)).toEqual(cellOrder(e1a, 0).map(rateOf))
+      expect(fourth.slice(0, 5).map(lineOf)).toEqual(['update 8', 'update 64', 'update 20', 'for_update 20', 'optimistic 20'])
+    })
+
     it('turns the lines inside every step, so no line has the same place in its step in all three sessions', () => {
       for (const rate of rates) {
         const places = orders.map((order) => order.filter((plan) => rateOf(plan) === rate).map(lineOf))

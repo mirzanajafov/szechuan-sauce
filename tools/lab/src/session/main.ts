@@ -121,7 +121,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       anchor: { ...opening, first, firstOf: anchorSeries },
       closingAnchor,
       runAgain,
-      capacities: runAgain ? null : capacities(ran),
+      ...(planned.anchor.kind === 'capacity' && { capacities: runAgain && !rehearsal ? null : capacities(ran) }),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,
