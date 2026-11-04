@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type pg from 'pg'
 import { databaseNow } from '../../src/database/database.ts'
-import { sweepBatch } from '../../src/reservations/expiry-sweeper.ts'
 import type { Releases } from '../../src/reservations/releases.ts'
 import type { SessionClaims } from '../../src/sessions/session-tokens.ts'
 
@@ -87,8 +86,10 @@ export async function insertRequests(connection: pg.Pool | pg.ClientBase, dropId
 }
 
 export async function expireHolds(pool: pg.Pool, releases: Releases, dropId: number): Promise<void> {
-  await pool.query("UPDATE reservations SET expires_at = clock_timestamp() - interval '1 second' WHERE drop_id = $1 AND status = 'held'", [dropId])
-  await releases.expireDue(dropId, sweepBatch)
+  const { rowCount } = await pool.query("UPDATE reservations SET expires_at = clock_timestamp() - interval '1 second' WHERE drop_id = $1 AND status = 'held'", [
+    dropId,
+  ])
+  await releases.expireDue(dropId, rowCount ?? 0)
 }
 
 export async function requestStatuses(pool: pg.Pool, dropId: number): Promise<string[]> {
