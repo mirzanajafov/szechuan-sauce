@@ -15,11 +15,10 @@ import {
 import { dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
-const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, firstCleanClock?: number, clocks = new Map<string, number>()) => ({
+const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, clocks = new Map<string, number>()) => ({
   session,
   stood,
   anchor: { timeToSellOutMs },
-  firstCleanClock,
   clocks,
 })
 const aSummary = (session: unknown, runAgain: unknown, numbers: unknown, runs: unknown[] = []) => ({ session, runAgain, anchor: { numbers }, runs })
@@ -90,7 +89,6 @@ describe('a past session read back from its summary', () => {
       session: 2,
       stood: true,
       anchor: { timeToSellOutMs: 900, winnersPurchaseP50Ms: null },
-      firstCleanClock: undefined,
       clocks: new Map(),
     })
   })
@@ -104,15 +102,14 @@ describe('a past session read back from its summary', () => {
       aRun(anchorPlan, [anAttempt([], true, 152)], 'cell'),
       aRun(anchorPlan, [anAttempt([], true, 155)], 'closing anchor'),
     ]
-    expect(pastSession(aSummary(1, false, now, runs))).toMatchObject({
-      firstCleanClock: 150,
-      clocks: new Map([
+    expect(pastSession(aSummary(1, false, now, runs)).clocks).toEqual(
+      new Map([
         ...clockOf('anchor', anchorPlan, 150),
         ...clockOf('cell', naivePlan, 160),
         ...clockOf('cell', anchorPlan, 152),
         ...clockOf('closing anchor', anchorPlan, 155),
       ]),
-    })
+    )
   })
 
   it('reads a summary from before runs had roles as its anchor first and its cells after it', () => {
@@ -122,30 +119,28 @@ describe('a past session read back from its summary', () => {
 })
 
 describe("the clock a run's clock is compared with", () => {
-  it("is this session's first clean run scaled by the same run's ratio to the first clean run in the series' first session that stood", () => {
+  it("is the same run's clock in the series' first session that stood, so a cell that runs hotter than the anchor on its own load is held to itself", () => {
     const past = [
-      aPastSession(3, true, 1000, 150, clockOf('cell', naivePlan, 180)),
-      aPastSession(1, false, 1000, 150, clockOf('cell', naivePlan, 120)),
-      aPastSession(2, true, 1000, 150, clockOf('cell', naivePlan, 165)),
+      aPastSession(3, true, 1000, clockOf('cell', naivePlan, 180)),
+      aPastSession(1, false, 1000, clockOf('cell', naivePlan, 120)),
+      aPastSession(2, true, 1000, clockOf('cell', naivePlan, 164)),
     ]
-    const reference = clockReference(past, 'cell', naivePlan, 140)
-    expect(reference?.clock).toBeCloseTo(154)
-    expect(reference?.from).toBe("this session's first clean run times 1.100, the same cell's ratio to it in session 2")
+    expect(clockReference(past, 'cell', naivePlan, 149)).toEqual({ clock: 164, from: 'the same cell in session 2' })
   })
 
   it('keeps an anchor and a cell with the same plan apart', () => {
-    const past = [aPastSession(1, true, 1000, 150, new Map([...clockOf('anchor', anchorPlan, 150), ...clockOf('cell', anchorPlan, 135)]))]
-    expect(clockReference(past, 'cell', anchorPlan, 160)?.clock).toBeCloseTo(144)
+    const past = [aPastSession(1, true, 1000, new Map([...clockOf('anchor', anchorPlan, 157), ...clockOf('cell', anchorPlan, 151)]))]
+    expect(clockReference(past, 'cell', anchorPlan, 150)).toEqual({ clock: 151, from: 'the same cell in session 1' })
   })
 
   it("is this session's first clean run while no session stood, or when the first one that stood has no such run", () => {
     const fallback = { clock: 149, from: "this session's first clean run" }
-    expect(clockReference([aPastSession(1, false, 1000, 150, clockOf('cell', naivePlan, 120))], 'cell', naivePlan, 149)).toEqual(fallback)
-    expect(clockReference([aPastSession(1, true, 1000, 150, clockOf('cell', anchorPlan, 150))], 'cell', naivePlan, 149)).toEqual(fallback)
+    expect(clockReference([aPastSession(1, false, 1000, clockOf('cell', naivePlan, 120))], 'cell', naivePlan, 149)).toEqual(fallback)
+    expect(clockReference([aPastSession(1, true, 1000, clockOf('cell', anchorPlan, 150))], 'cell', naivePlan, 149)).toEqual(fallback)
   })
 
-  it('is none for the first run of a session, which is judged against its own clock', () => {
-    expect(clockReference([aPastSession(1, true, 1000, 150, clockOf('anchor', anchorPlan, 150))], 'anchor', anchorPlan, undefined)).toBeUndefined()
+  it("is none for a session's first clean run, so the anchor is judged against itself and never against another evening", () => {
+    expect(clockReference([aPastSession(1, true, 1000, clockOf('anchor', anchorPlan, 163))], 'anchor', anchorPlan, undefined)).toBeUndefined()
   })
 })
 
