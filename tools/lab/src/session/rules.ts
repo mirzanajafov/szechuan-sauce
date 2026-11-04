@@ -1,6 +1,6 @@
 import { fields } from '@szechuan/loadgen'
 import type { QuietStats } from '../quiet.ts'
-import type { Measured, ReportedVerdict } from '../runs.ts'
+import type { Measured, Plan, ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
 
@@ -12,12 +12,18 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
     : { achieved: measured.metrics.achieved }
 }
 
+export interface ClockReference {
+  clock: number
+  from: string
+}
+
 export interface Attempt {
   database: string
   problems: string[]
   asExpected: boolean
   verdict: ReportedVerdict
   quiet: QuietStats
+  clockReference: ClockReference | null
 }
 
 export function tryAgain(attempts: readonly Attempt[], retries: number): boolean {
@@ -29,7 +35,10 @@ export interface PastSession {
   session: number
   stood: boolean
   anchor: AnchorNumbers
+  clocks: Map<string, number>
 }
+
+const cellKey = (plan: unknown) => JSON.stringify(plan)
 
 function anchorOf(summary: unknown): AnchorNumbers | undefined {
   const numbers = fields(fields(summary)?.anchor)?.numbers
@@ -38,12 +47,22 @@ function anchorOf(summary: unknown): AnchorNumbers | undefined {
   return Object.fromEntries(entries.map(([name, value]) => [name, typeof value === 'number' ? value : null]))
 }
 
+function cellClocks(runs: unknown): Map<string, number> {
+  const clocks = new Map<string, number>()
+  for (const run of Array.isArray(runs) ? runs : []) {
+    const { plan, used, asExpected, attempts } = fields(run) ?? {}
+    const clock = Array.isArray(attempts) ? fields(fields(attempts.at(-1))?.quiet)?.processorPerformanceMean : undefined
+    if (used === true && asExpected === true && typeof clock === 'number' && !clocks.has(cellKey(plan))) clocks.set(cellKey(plan), clock)
+  }
+  return clocks
+}
+
 export function pastSession(summary: unknown): PastSession {
-  const { session, runAgain } = fields(summary) ?? {}
+  const { session, runAgain, runs } = fields(summary) ?? {}
   const anchor = anchorOf(summary)
   if (typeof session !== 'number' || typeof runAgain !== 'boolean' || !anchor)
     throw new Error('a session summary lacks its session number, its runAgain flag or its anchor numbers')
-  return { session, stood: !runAgain, anchor }
+  return { session, stood: !runAgain, anchor, clocks: cellClocks(runs) }
 }
 
 function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
@@ -60,13 +79,20 @@ export function heldAnchor(series: string, past: readonly PastSession[]): Anchor
   return first.anchor
 }
 
-export function anchorDrift(first: AnchorNumbers, now: AnchorNumbers, series: string): string[] {
+export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: string): string[] {
   return Object.entries(now).flatMap(([name, value]) => {
-    const was = first[name]
+    const was = reference[name]
     if (value === null || was === null || was === undefined) return [`the anchor's ${name} has nothing to compare`]
     const moved = value / was - 1
-    return Math.abs(moved) <= anchorLimit ? [] : [`the anchor's ${name} moved ${(moved * 100).toFixed(1)}% from ${series}'s first session`]
+    return Math.abs(moved) <= anchorLimit ? [] : [`the anchor's ${name} moved ${(moved * 100).toFixed(1)}% from ${from}`]
   })
+}
+
+export function clockReference(past: readonly PastSession[], plan: Plan, sessionClock: number | undefined): ClockReference | undefined {
+  const first = firstThatStood(past)
+  const clock = first?.clocks.get(cellKey(plan))
+  if (first && clock !== undefined) return { clock, from: `the same cell in session ${String(first.session)}` }
+  return sessionClock === undefined ? undefined : { clock: sessionClock, from: "this session's first clean run" }
 }
 
 export function rotated<T>(items: readonly T[], by: number): T[] {

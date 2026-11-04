@@ -60,7 +60,7 @@ describe('the quiet rules during a run', () => {
 
   it("mark a run contaminated when its clock moved more than 10% from the session's first clean run", () => {
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 120 }), 136)).toEqual([
-      'the clock averaged 120% of base against 136% in the first clean run it is compared with',
+      'the clock averaged 120% of base against 136% in the run it is compared with',
     ])
     expect(noiseDuring(aQuietRun({ processorPerformanceMean: 125 }), 136)).toEqual([])
   })

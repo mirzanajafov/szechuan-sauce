@@ -14,8 +14,13 @@ export async function setupNoise(): Promise<string[]> {
   return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((container) => `container ${container} is running`), ...distroNoise(distros)]
 }
 
+export function refusal(what: string, noise: readonly string[], rehearsal: boolean): string | undefined {
+  return noise.length > 0 && !rehearsal ? `${what}: ${noise.join('; ')}` : undefined
+}
+
 export function refuseNoise(what: string, noise: readonly string[], rehearsal: boolean): void {
-  if (noise.length > 0 && !rehearsal) throw new Error(`${what}: ${noise.join('; ')}`)
+  const refused = refusal(what, noise, rehearsal)
+  if (refused !== undefined) throw new Error(refused)
 }
 
 export type QuietWatch = ReturnType<typeof watchQuiet>

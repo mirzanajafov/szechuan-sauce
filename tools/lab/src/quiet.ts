@@ -64,7 +64,7 @@ export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPer
     othersMean: `the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`,
     othersMax: `the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`,
     othersIo: `the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`,
-    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the first clean run it is compared with`,
+    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the run it is compared with`,
   }
   return brokenRules(stats, sessionClock).map((rule) => reasons[rule])
 }
