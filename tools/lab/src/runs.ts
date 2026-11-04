@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict } from '@szechuan/invariants'
+import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
@@ -131,7 +131,7 @@ function requireHumans(buyers: number): void {
 
 export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): DropPlan {
   requireHumans(burstBuyers(burst))
-  return { kind: 'drop', approach, burst, stock, ...(databaseConnections === undefined ? {} : { databaseConnections }) }
+  return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
 
 export function capacityPlan(approach: LabApproach, rate: number): CapacityPlan {
@@ -296,9 +296,13 @@ export function databaseConnectionsOf(plan: Plan): number {
   return plan.kind === 'drop' ? (plan.databaseConnections ?? defaultDatabaseConnections) : defaultDatabaseConnections
 }
 
+const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
+
 export function asExpected(plan: Plan, { violations }: Verdict): boolean {
   if (plan.approach !== 'naive') return violations.length === 0
-  return databaseConnectionsOf(plan) < defaultDatabaseConnections || violations.length > 0
+  const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
+  const oversold = violations.some(({ invariant }) => invariant === 'I1')
+  return racesOnly && (oversold || databaseConnectionsOf(plan) < defaultDatabaseConnections)
 }
 
 export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }

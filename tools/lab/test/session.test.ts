@@ -17,7 +17,7 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
-import { asExpected, dropPlan, reportedVerdict } from '../src/runs.ts'
+import { asExpected, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
@@ -49,7 +49,7 @@ const noisyClock = ["the clock averaged 170% of base against 150% in this sessio
 const usedAt = (clock: number) => [anAttempt([], true, clock)]
 const standing = (session: number, runs: unknown[]) => aSummary(session, false, now, runs)
 const sentBack = (session: number, runs: unknown[]) => aSummary(session, true, now, runs)
-const referenceFor = (past: unknown[], role: RunRole, plan: ReturnType<typeof dropPlan>) =>
+const referenceFor = (past: unknown[], role: RunRole, plan: DropPlan) =>
   clockReference(
     past.map((summary) => pastSession(summary)),
     role,
@@ -236,7 +236,7 @@ describe('why a run sends its session back', () => {
   })
 
   it('is nothing for naive below the default pool that sold exactly its stock, and the wrong verdict for naive at the default pool that did, named or not', () => {
-    const soldExactly = (plan: ReturnType<typeof dropPlan>) => {
+    const soldExactly = (plan: DropPlan) => {
       const verdict = aVerdict(false)
       return aRun(plan, [{ ...anAttempt([]), asExpected: asExpected(plan, verdict), verdict: reportedVerdict(verdict) }])
     }

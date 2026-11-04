@@ -16,12 +16,12 @@ describe('the series', () => {
     expect(cells.map((plan) => clockReference(past, 'cell', plan, 150)?.from)).toEqual(cells.map(() => 'the same cell in session 1'))
   })
 
-  it("hold e1b-naive's anchor to e1b, and run naive at 1, 4 and 20 database connections at e1b's bursts on one API", () => {
+  it("judge e1b-naive's anchor against its own sessions, on today's API, and run naive at 20, the control, before 1 and 4", () => {
     const naive = planned('e1b-naive')
-    expect(naive.anchorFrom).toBe('e1b')
+    expect(naive.anchorFrom).toBeUndefined()
     expect(naive.anchor).toEqual(planned('e1b').anchor)
     expect(naive.cells).toEqual(
-      [1, 4, 20].flatMap((databaseConnections) =>
+      [20, 1, 4].flatMap((databaseConnections) =>
         [2500, 5000, 10_000].map((burst) => ({ kind: 'drop', approach: 'naive', burst, stock: 1000, databaseConnections })),
       ),
     )

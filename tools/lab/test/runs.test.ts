@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asExpected, dropPlan, problems } from '../src/runs.ts'
+import type { Verdict, Violation } from '@szechuan/invariants'
 import { aVerdict } from './builders.ts'
 
 describe('a drop plan', () => {
@@ -23,6 +24,19 @@ describe("a run's verdict", () => {
   it("still wants naive at the default pool to oversell when its plan names it, so e1b-naive's 20 is the session's own control", () => {
     expect(asExpected(dropPlan('naive', 2500, 1000, 20), aVerdict(false))).toBe(false)
     expect(asExpected(dropPlan('naive', 2500, 1000, 20), aVerdict(true))).toBe(true)
+  })
+
+  it("lets naive break only what its race breaks, oversell and the counter's lost updates, so any other violation is a bug at any pool", () => {
+    const breaking = (...invariants: Violation['invariant'][]): Verdict => ({
+      ...aVerdict(false),
+      violations: invariants.map((invariant) => ({ invariant, message: `${invariant} broke` })),
+    })
+    expect(asExpected(dropPlan('naive', 2500, 1000), breaking('I1', 'I2'))).toBe(true)
+    expect(asExpected(dropPlan('naive', 2500, 1000), breaking('I2'))).toBe(false)
+    expect(asExpected(dropPlan('naive', 2500, 1000), breaking('I1', 'I4'))).toBe(false)
+    expect(asExpected(dropPlan('naive', 2500, 1000, 1), breaking('I2'))).toBe(true)
+    expect(asExpected(dropPlan('naive', 2500, 1000, 1), breaking('I3'))).toBe(false)
+    expect(asExpected(dropPlan('naive', 2500, 1000, 4), breaking('I1', 'stream'))).toBe(false)
   })
 
   it('is as expected when every other approach passes the check, whatever its database connections', () => {
