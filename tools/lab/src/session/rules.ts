@@ -101,10 +101,14 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
   if (sessionClock === undefined) return null
-  const first = firstThatStood(past)
-  const clock = first?.clocks.get(cellKey(role, plan))
-  return first && clock !== undefined
-    ? { clock, from: `the same ${role} in session ${String(first.session)}` }
+  const key = cellKey(role, plan)
+  const earliest = past
+    .filter(({ stood, clocks }) => stood && clocks.has(key))
+    .sort((a, b) => a.session - b.session)
+    .at(0)
+  const clock = earliest?.clocks.get(key)
+  return earliest && clock !== undefined
+    ? { clock, from: `the same ${role} in session ${String(earliest.session)}` }
     : { clock: sessionClock, from: "this session's first clean run" }
 }
 
@@ -115,6 +119,21 @@ export function closingAnchorOf(opening: AnchorNumbers, closing: AnchorNumbers |
 export function whySentBack(run: { used: boolean; asExpected: boolean; attempts: readonly Attempt[] }): string | undefined {
   if (!run.asExpected) return "it gave a verdict that isn't its approach's"
   return run.used ? undefined : `it stayed unusable after its retries: ${run.attempts.at(-1)?.problems.join('; ') ?? ''}`
+}
+
+export async function cellsUntilSentBack<T extends { used: boolean; asExpected: boolean; attempts: readonly Attempt[] }>(
+  plans: readonly Plan[],
+  run: (plan: Plan) => Promise<T>,
+  rehearsal: boolean,
+): Promise<{ ran: T[]; sentBack: string | undefined }> {
+  const ran: T[] = []
+  for (const plan of plans) {
+    const cell = await run(plan)
+    ran.push(cell)
+    const why = rehearsal ? undefined : whySentBack(cell)
+    if (why !== undefined) return { ran, sentBack: `${JSON.stringify(plan)} sends this session back: ${why}` }
+  }
+  return { ran, sentBack: undefined }
 }
 
 export function runsAgain(anchorStands: boolean, closingAnchor: { drift: string[] } | null, runs: readonly { used: boolean; asExpected: boolean }[]): boolean {

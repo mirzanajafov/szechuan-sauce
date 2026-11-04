@@ -50,19 +50,20 @@ export interface ClockReference {
   from: string
 }
 
-export function brokenRules(stats: QuietStats, sessionClock = stats.processorPerformanceMean): QuietRule[] {
+export function brokenRules(stats: QuietStats, referenceClock = stats.processorPerformanceMean): QuietRule[] {
   const rules: [QuietRule, boolean][] = [
     ['windowsMean', stats.outsideVmMeanPercent >= quietLimits.windowsMeanPercent],
     ['windowsMax', stats.outsideVmMaxPercent >= quietLimits.windowsMaxPercent],
     ['othersMean', stats.othersCoresMean >= quietLimits.othersMeanCores],
     ['othersMax', stats.othersCoresMax >= quietLimits.othersMaxCores],
     ['othersIo', stats.othersIoMBpsMax >= quietLimits.othersIoMaxMBps],
-    ['clock', Math.abs(stats.processorPerformanceMean / sessionClock - 1) > quietLimits.clockDrift],
+    ['clock', Math.abs(stats.processorPerformanceMean / referenceClock - 1) > quietLimits.clockDrift],
   ]
   return rules.flatMap(([rule, broken]) => (broken ? [rule] : []))
 }
 
-export function noiseDuring(stats: QuietStats, reference: ClockReference = { clock: stats.processorPerformanceMean, from: 'itself' }): string[] {
+export function noiseDuring(stats: QuietStats, against: ClockReference | null = null): string[] {
+  const reference = against ?? { clock: stats.processorPerformanceMean, from: 'itself' }
   const reasons: Record<QuietRule, string> = {
     windowsMean: `Windows outside the VM averaged ${stats.outsideVmMeanPercent.toFixed(1)}% of the machine`,
     windowsMax: `Windows outside the VM reached ${stats.outsideVmMaxPercent.toFixed(1)}% of the machine`,

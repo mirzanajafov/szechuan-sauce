@@ -32,7 +32,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
   const { clientVcpus, cpusets } = lab.split
   const watch = watchQuiet()
   const steps: unknown[] = []
-  const judged = async <T extends Timed>(step: string, measured: T, reference?: ClockReference) => {
+  const judged = async <T extends Timed>(step: string, measured: T, reference: ClockReference | null = null) => {
     const { stats, setup, noise } = await watch.judge(measured, reference)
     const result = { ...measured, clock: stats.processorPerformanceMean, noise }
     steps.push({ step, ...result })
@@ -68,7 +68,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     await removeApps(laptop)
     progress('pools done')
 
-    const atWalLevel = async (walLevel: WalLevel, reference?: ClockReference) => {
+    const atWalLevel = async (walLevel: WalLevel, reference: ClockReference | null = null) => {
       await laptop.docker(['stop', containers.postgres])
       await laptop.docker(['rm', containers.postgres])
       await startPostgres(laptop, cpusets.system, { ...postgresSettings, wal_level: walLevel })
@@ -76,7 +76,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       return judged(`wal ${walLevel}`, measured, reference)
     }
     const firstReplica = await atWalLevel('replica')
-    const reference = firstReplica.noise.length === 0 ? { clock: firstReplica.clock, from: 'the first reference cell' } : undefined
+    const reference = firstReplica.noise.length === 0 ? { clock: firstReplica.clock, from: 'the first reference cell' } : null
     const walRuns = [firstReplica, await atWalLevel('logical', reference), await atWalLevel('logical', reference), await atWalLevel('replica', reference)]
     const atLevel = (walLevel: WalLevel) => {
       const runs = walRuns.filter((run) => run.walLevel === walLevel)

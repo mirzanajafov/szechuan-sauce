@@ -28,6 +28,19 @@ describe('cleaning up after a run', () => {
     expect(told).toEqual(["Error: the laptop isn't quiet", "Error: the laptop isn't quiet", undefined])
   })
 
+  it('tells them the cause of what stopped the run too, since the lab wraps its failures', async () => {
+    const told: (string | undefined)[] = []
+    const tell = (stoppedBy: string | undefined) => {
+      told.push(stoppedBy)
+      return Promise.resolve()
+    }
+    const failure = new Error('the vm sampler failed', { cause: new Error('cat: /sys/fs/cgroup/docker/cpu.stat: No such file or directory') })
+
+    await expect(cleaningUp(() => Promise.reject(failure), [tell])).rejects.toThrow('the vm sampler failed')
+
+    expect(told).toEqual(['Error: the vm sampler failed, because Error: cat: /sys/fs/cgroup/docker/cpu.stat: No such file or directory'])
+  })
+
   it('returns what the run returned when it and every cleanup succeed', async () => {
     await expect(cleaningUp(() => Promise.resolve(7), [() => Promise.resolve()])).resolves.toBe(7)
   })

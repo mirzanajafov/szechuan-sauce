@@ -10,6 +10,7 @@ import {
   referenceAnchor,
   rotated,
   runsAgain,
+  cellsUntilSentBack,
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
@@ -40,7 +41,7 @@ function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt 
 
 const aRun = (plan: object, attempts: Attempt[], role?: string) => {
   const last = attempts.at(-1)
-  return { plan, role, attempts, used: last?.problems.length === 0, asExpected: last?.asExpected }
+  return { plan, role, attempts, used: last?.problems.length === 0, asExpected: last?.asExpected === true }
 }
 const noisyClock = ["the clock averaged 170% of base against 150% in this session's first clean run"]
 const usedAt = (clock: number) => [anAttempt([], true, clock)]
@@ -53,10 +54,6 @@ const referenceFor = (past: unknown[], role: 'anchor' | 'cell' | 'closing anchor
   )
 
 const noisy = ['Windows outside the VM averaged 13.0% of the machine']
-const aRunOutcome = (attempts: Attempt[]) => {
-  const last = attempts.at(-1)
-  return { attempts, used: last?.problems.length === 0, asExpected: last?.asExpected === true }
-}
 
 describe('the anchor', () => {
   it('lets a session stand while each deciding number is within 10% of the first session', () => {
@@ -144,12 +141,21 @@ describe("the clock a run's clock is compared with", () => {
     expect(referenceFor([aSummary(1, false, now, runs)], 'cell', anchorPlan)?.clock).toBe(151)
   })
 
-  it("is this session's first clean run in a new series' first session, while no session stood, or when the first one that stood has no such run", () => {
+  it("is this session's first clean run in a new series' first session, or while no session that stood has such a run", () => {
     const fallback = { clock: 149, from: "this session's first clean run" }
     expect(referenceFor([], 'cell', naivePlan)).toEqual(fallback)
     expect(referenceFor([], 'closing anchor', anchorPlan)).toEqual(fallback)
     expect(referenceFor([aSummary(1, true, now, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toEqual(fallback)
     expect(referenceFor([aSummary(1, false, now, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toEqual(fallback)
+  })
+
+  it('is the earliest session that stood with such a run, so a closing anchor or a cell added later gets a reference once it has one', () => {
+    const past = [
+      aSummary(1, false, now, [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]),
+      aSummary(2, false, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(anchorPlan, usedAt(152), 'closing anchor')]),
+    ]
+    expect(referenceFor(past, 'closing anchor', anchorPlan)).toEqual({ clock: 152, from: 'the same closing anchor in session 2' })
+    expect(referenceFor(past, 'cell', naivePlan)).toEqual({ clock: 164, from: 'the same cell in session 1' })
   })
 
   it("is none for a session's first clean run, so the anchor is judged against itself and never against another evening", () => {
@@ -180,17 +186,46 @@ describe('whether a session has to be run again', () => {
 
 describe('why a run sends its session back', () => {
   it('is nothing for a run that was used and gave its verdict', () => {
-    expect(whySentBack(aRunOutcome([anAttempt(noisy), anAttempt([])]))).toBeUndefined()
+    expect(whySentBack(aRun(naivePlan, [anAttempt(noisy), anAttempt([])]))).toBeUndefined()
   })
 
   it("is the last attempt's problems for a run that stayed unusable after its retries", () => {
-    expect(whySentBack(aRunOutcome([anAttempt(noisy), anAttempt(['the generator lagged 25.2 ms at p99'])]))).toBe(
+    expect(whySentBack(aRun(naivePlan, [anAttempt(noisy), anAttempt(['the generator lagged 25.2 ms at p99'])]))).toBe(
       'it stayed unusable after its retries: the generator lagged 25.2 ms at p99',
     )
   })
 
   it('is the wrong verdict first, since that may be a bug rather than noise', () => {
-    expect(whySentBack(aRunOutcome([anAttempt(noisy, false)]))).toBe("it gave a verdict that isn't its approach's")
+    expect(whySentBack(aRun(naivePlan, [anAttempt(noisy, false)]))).toBe("it gave a verdict that isn't its approach's")
+  })
+})
+
+describe('the cells of a session', () => {
+  const update = dropPlan('update', 20_000, 1000)
+  const outcomes = new Map([
+    [JSON.stringify(naivePlan), aRun(naivePlan, usedAt(160))],
+    [JSON.stringify(update), aRun(update, [anAttempt(noisy), anAttempt(noisy), anAttempt(noisy), anAttempt(noisy)])],
+    [JSON.stringify(anchorPlan), aRun(anchorPlan, usedAt(150))],
+  ])
+  const runInOrder = (ran: string[]) => (plan: object) => {
+    ran.push(JSON.stringify(plan))
+    const outcome = outcomes.get(JSON.stringify(plan))
+    return outcome ? Promise.resolve(outcome) : Promise.reject(new Error('no such plan'))
+  }
+
+  it('stop at the first cell that sends the session back, and run none after it', async () => {
+    const ran: string[] = []
+    const { ran: cells, sentBack } = await cellsUntilSentBack([naivePlan, update, anchorPlan], runInOrder(ran), false)
+    expect(cells).toHaveLength(2)
+    expect(ran).toEqual([JSON.stringify(naivePlan), JSON.stringify(update)])
+    expect(sentBack).toBe(`${JSON.stringify(update)} sends this session back: it stayed unusable after its retries: ${noisy.join('; ')}`)
+  })
+
+  it('all run in a rehearsal, which nothing sends back', async () => {
+    const ran: string[] = []
+    const { ran: cells, sentBack } = await cellsUntilSentBack([naivePlan, update, anchorPlan], runInOrder(ran), true)
+    expect(cells).toHaveLength(3)
+    expect(sentBack).toBeUndefined()
   })
 })
 

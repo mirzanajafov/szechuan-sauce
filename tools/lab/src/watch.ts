@@ -43,7 +43,7 @@ export function watchQuiet() {
   }
   return {
     quietIn,
-    judge: async (window: Timed, reference?: ClockReference) => {
+    judge: async (window: Timed, reference: ClockReference | null) => {
       const stats = quietIn(window)
       const setup = await setupNoise()
       return { stats, setup, noise: [...noiseDuring(stats, reference), ...setup] }
