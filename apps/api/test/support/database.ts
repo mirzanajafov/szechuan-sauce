@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto'
 import pg from 'pg'
-import { inject } from 'vitest'
+import { inject, onTestFinished } from 'vitest'
 import { createDatabase, databaseUrl, dropDatabase, testAdminUrl, testDatabaseName } from '@szechuan/db'
 import { forgetDrops } from './slots.ts'
 
@@ -26,4 +26,11 @@ export async function createTestDatabase(): Promise<TestDatabase> {
       await forgetDrops(rows.map((row) => Number(row.id)))
     },
   }
+}
+
+export async function aClient(db: TestDatabase): Promise<pg.Client> {
+  const client = new pg.Client(db.url)
+  await client.connect()
+  onTestFinished(() => client.end())
+  return client
 }

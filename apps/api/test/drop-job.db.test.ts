@@ -5,11 +5,12 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueRepository } from '../src/queue/queue.repository.ts'
-import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
+import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
+import { Releases } from '../src/reservations/releases.ts'
 import { slotKeys } from '../src/slots/drop-slots.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
-import { createTestDatabase, type TestDatabase } from './support/database.ts'
+import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertRequests, insertReservation, lapseHolds, requestStatuses } from './support/fixtures.ts'
 
 let db: TestDatabase
@@ -75,25 +76,23 @@ describe('the drop job', () => {
     expect(await statusAfterTick(id)).toBe('settled')
   })
 
-  it('keeps a queue drop with units left selling while a request below its line is pending, and ends it once none is', async () => {
+  it('keeps a queue drop with units left selling while a request below its line is pending, and ends it once none is, though one past the line is', async () => {
     const id = await drops.create(aDrop({ stock: 1, approach: 'queue' }))
     await insertRequests(db.pool, id, 3)
-    const client = await db.pool.connect()
-    onTestFinished(() => {
-      client.release()
-    })
+    const client = await aClient(db)
     const decideThenLapse = async () => {
       await worker.get(QueueRepository).decideBatch(client, id)
       await lapseHolds(db.pool, id)
-      await worker.get(ExpirySweeper).sweep()
+      await worker.get(Releases).expireDue(id, sweepBatch)
     }
     await decideThenLapse()
     expect(await requestStatuses(db.pool, id)).toEqual(['reserved', 'pending', 'sold_out'])
     expect(await statusAfterTick(id)).toBe('selling')
 
     await decideThenLapse()
+    await insertRequests(db.pool, id, 1)
 
-    expect(await requestStatuses(db.pool, id)).toEqual(['reserved', 'reserved', 'sold_out'])
+    expect(await requestStatuses(db.pool, id)).toEqual(['reserved', 'reserved', 'sold_out', 'pending'])
     expect(await statusAfterTick(id)).toBe('ended')
   })
 
