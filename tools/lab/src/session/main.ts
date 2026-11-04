@@ -10,13 +10,13 @@ import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, settleMs, watchQuiet } from '../watch.ts'
 import {
-  anchorDrift,
   anchorNumbers,
+  anchorReasons,
   type Attempt,
   cellsUntilSentBack,
   clockReference,
   heldAnchor,
-  judgedClosingAnchor,
+  judgedAnchor,
   type PastSession,
   pastSession,
   referenceAnchor,
@@ -25,7 +25,6 @@ import {
   runsAgain,
   skippedRuns,
   tryAgain,
-  whySentBack,
 } from './rules.ts'
 import { type Series, series } from './series.ts'
 
@@ -91,26 +90,23 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const anchor = await attempt(planned.anchor, 'anchor')
     const numbers = anchorNumbers(anchor.measured)
     const first = held ?? referenceAnchor(past, numbers)
-    const anchorWhy = whySentBack(anchor)
-    const drift = anchorWhy === undefined ? anchorDrift(first, numbers, `${anchorSeries}'s first session`) : []
-    const anchorStands = drift.length === 0 && anchorWhy === undefined
+    const opening = judgedAnchor(first, { ...anchor, numbers }, `${anchorSeries}'s first session`)
+    const anchorStands = anchorReasons(opening).length === 0
     const cellPlans = rotated(planned.cells, past.filter(({ stood }) => stood).length)
     const ranCells = anchorStands || rehearsal ? await cellsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
     const cells = ranCells?.ran ?? []
     let closing: typeof anchor | undefined
     if (ranCells === null) {
-      sentBack = `the anchor sends this session back: ${[...drift, ...(anchorWhy === undefined ? [] : [anchorWhy])].join('; ')}`
+      sentBack = `the anchor sends this session back: ${anchorReasons(opening).join('; ')}`
     } else {
       sentBack = ranCells.sentBack
       if (sentBack === undefined) closing = await attempt(planned.anchor, 'closing anchor')
     }
     if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
     const skipped = skippedRuns({ cellPlans, cellsRan: cells.length, anchor: planned.anchor, closingRan: closing !== undefined })
-    const closingJudged = judgedClosingAnchor(numbers, closing && { ...closing, numbers: anchorNumbers(closing.measured) }, rehearsal)
-    if (closingJudged.sentBack !== undefined) {
-      sentBack = closingJudged.sentBack
-      progress(sentBack)
-    }
+    const closingAnchor = closing ? judgedAnchor(numbers, { ...closing, numbers: anchorNumbers(closing.measured) }, 'the opening anchor') : null
+    const closingReasons = closingAnchor ? anchorReasons(closingAnchor) : []
+    if (!rehearsal && closingReasons.length > 0) progress(`the closing anchor sends this session back: ${closingReasons.join('; ')}`)
 
     const runs = [anchor, ...cells, ...(closing ? [closing] : [])].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
     const summary = {
@@ -120,9 +116,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
-      anchor: { numbers, first, firstOf: anchorSeries, drift },
-      closingAnchor: closingJudged.closingAnchor,
-      runAgain: runsAgain(drift, closingJudged.closingAnchor, runs),
+      anchor: { ...opening, first, firstOf: anchorSeries },
+      closingAnchor,
+      runAgain: runsAgain(opening, closingAnchor, runs),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,

@@ -126,21 +126,15 @@ export async function cellsUntilSentBack<T extends JudgedRun>(
   return { ran, sentBack: undefined }
 }
 
-export type ClosingAnchor = { numbers: AnchorNumbers; drift: string[] } | { why: string }
+export type JudgedAnchor = { numbers: AnchorNumbers; drift: string[] } | { numbers: AnchorNumbers; why: string }
 
-export function judgedClosingAnchor(
-  opening: AnchorNumbers,
-  closing: (JudgedRun & { numbers: AnchorNumbers }) | undefined,
-  rehearsal: boolean,
-): { closingAnchor: ClosingAnchor | null; sentBack: string | undefined } {
-  if (!closing) return { closingAnchor: null, sentBack: undefined }
-  const why = whySentBack(closing)
-  const drift = why === undefined ? anchorDrift(opening, closing.numbers, 'the opening anchor') : []
-  const reasons = why === undefined ? drift : [why]
-  return {
-    closingAnchor: why === undefined ? { numbers: closing.numbers, drift } : { why },
-    sentBack: !rehearsal && reasons.length > 0 ? `the closing anchor sends this session back: ${reasons.join('; ')}` : undefined,
-  }
+export function judgedAnchor(reference: AnchorNumbers, run: JudgedRun & { numbers: AnchorNumbers }, from: string): JudgedAnchor {
+  const why = whySentBack(run)
+  return why === undefined ? { numbers: run.numbers, drift: anchorDrift(reference, run.numbers, from) } : { numbers: run.numbers, why }
+}
+
+export function anchorReasons(anchor: JudgedAnchor): string[] {
+  return 'why' in anchor ? [anchor.why] : anchor.drift
 }
 
 export interface PlannedRun {
@@ -163,9 +157,8 @@ export function skippedRuns({
   return closingRan ? cells : [...cells, { role: 'closing anchor', plan: anchor }]
 }
 
-export function runsAgain(openingDrift: readonly string[], closingAnchor: ClosingAnchor | null, runs: readonly JudgedRun[]): boolean {
-  const closingDrift = closingAnchor !== null && 'drift' in closingAnchor ? closingAnchor.drift : []
-  return openingDrift.length > 0 || closingDrift.length > 0 || runs.some((run) => whySentBack(run) !== undefined)
+export function runsAgain(opening: JudgedAnchor, closing: JudgedAnchor | null, runs: readonly JudgedRun[]): boolean {
+  return [opening, ...(closing ? [closing] : [])].some((anchor) => anchorReasons(anchor).length > 0) || runs.some((run) => whySentBack(run) !== undefined)
 }
 
 export function rotated<T>(items: readonly T[], by: number): T[] {
