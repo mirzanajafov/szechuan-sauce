@@ -91,7 +91,7 @@ export async function dropLeftoversOnThisMachine(adminUrl: string, now: Date): P
 export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Promise<string[]> {
   return withClient(adminUrl, async (admin) => {
     const { rows } = await admin.query<{ datname: string }>(
-      'SELECT datname FROM pg_database d WHERE NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)',
+      "SELECT datname FROM pg_database d WHERE NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname AND a.backend_type = 'client backend')",
     )
     const dropped: string[] = []
     for (const { datname } of rows) {

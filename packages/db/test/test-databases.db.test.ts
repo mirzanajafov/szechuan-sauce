@@ -1,3 +1,5 @@
+import pg from 'pg'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import {
   createDatabase,
   databaseUrl,
@@ -7,12 +9,10 @@ import {
   testDatabaseName,
   uniqueDatabaseName,
   withClient,
-} from '@szechuan/db'
-import { createChangeSlot } from '@szechuan/invariants'
-import pg from 'pg'
-import { describe, expect, it, onTestFinished } from 'vitest'
+} from '../src/databases.ts'
 
 const twoHoursMs = 2 * 60 * 60_000
+const fiftyNineMinutesMs = 59 * 60_000
 
 async function aDatabase(name: string): Promise<string> {
   await createDatabase(testAdminUrl, name)
@@ -21,7 +21,7 @@ async function aDatabase(name: string): Promise<string> {
 }
 
 async function aChangeSlot(database: string): Promise<void> {
-  await createChangeSlot(databaseUrl(testAdminUrl, database), database)
+  await withClient(databaseUrl(testAdminUrl, database), (client) => client.query("SELECT pg_create_logical_replication_slot($1, 'test_decoding')", [database]))
 }
 
 async function present(names: string[]): Promise<{ databases: string[]; slots: string[] }> {
@@ -36,13 +36,13 @@ async function present(names: string[]): Promise<{ databases: string[]; slots: s
 }
 
 describe('dropping leftover test databases', () => {
-  it('drops stamped test and shadow databases over an hour old that nobody uses, with their change slots, and leaves every other database and slot alone', async () => {
+  it('drops stamped test and shadow databases over an hour old that no client uses, with their change slots, and leaves every other database and slot alone', async () => {
     const now = new Date()
     const twoHoursAgo = new Date(now.getTime() - twoHoursMs)
     const leftover = await aDatabase(testDatabaseName('szechuan_test', twoHoursAgo))
     await aChangeSlot(leftover)
     const shadowLeftover = await aDatabase(testDatabaseName('szechuan_shadow', twoHoursAgo))
-    const live = await aDatabase(testDatabaseName('szechuan_shadow', now))
+    const live = await aDatabase(testDatabaseName('szechuan_shadow', new Date(now.getTime() - fiftyNineMinutesMs)))
     await aChangeSlot(live)
     const busy = await aDatabase(testDatabaseName('szechuan_test', twoHoursAgo))
     await aChangeSlot(busy)

@@ -4,5 +4,5 @@
     "noEmit": true,
     "erasableSyntaxOnly": true
   },
-  "include": ["src", "prisma.config.ts"]
+  "include": ["src", "test", "prisma.config.ts"]
 }
