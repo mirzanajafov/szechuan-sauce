@@ -3,6 +3,7 @@ import {
   anchorDrift,
   type AnchorNumbers,
   type Attempt,
+  cellsUntilSentBack,
   clockReference,
   closingAnchorOf,
   heldAnchor,
@@ -10,7 +11,6 @@ import {
   referenceAnchor,
   rotated,
   runsAgain,
-  cellsUntilSentBack,
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'

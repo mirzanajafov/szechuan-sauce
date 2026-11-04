@@ -13,6 +13,7 @@ import {
   anchorDrift,
   anchorNumbers,
   type Attempt,
+  cellsUntilSentBack,
   clockReference,
   closingAnchorOf,
   heldAnchor,
@@ -22,7 +23,6 @@ import {
   rotated,
   type RunRole,
   runsAgain,
-  cellsUntilSentBack,
   tryAgain,
   whySentBack,
 } from './rules.ts'
