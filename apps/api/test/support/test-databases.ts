@@ -27,9 +27,6 @@ export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Pr
       const createdSecond = stamped.exec(datname)?.[1]
       if (createdSecond === undefined || Number(createdSecond) * 1000 >= now.getTime() - leftoverAfterMs) continue
       try {
-        await admin.query("SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE database = $1 AND slot_type = 'logical' AND NOT active", [
-          datname,
-        ])
         await admin.query(`DROP DATABASE ${pg.escapeIdentifier(datname)}`)
         dropped.push(datname)
       } catch (error) {

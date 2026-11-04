@@ -14,11 +14,6 @@ async function aDatabase(name: string): Promise<string> {
 
 async function aChangeSlot(database: string): Promise<void> {
   await createChangeSlot(databaseUrl(testAdminUrl, database), database)
-  onTestFinished(async () => {
-    await withClient(testAdminUrl, (admin) =>
-      admin.query('SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = $1', [database]),
-    )
-  })
 }
 
 async function present(names: string[]): Promise<{ databases: string[]; slots: string[] }> {
