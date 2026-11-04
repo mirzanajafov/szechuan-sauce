@@ -11,6 +11,7 @@ const migrations = join(dbDir, 'prisma', 'migrations')
 const prismaCli = join(dirname(createRequire(import.meta.url).resolve('prisma/package.json')), 'build', 'index.js')
 const duplicateDatabase = '42P04'
 const objectInUse = '55006'
+const noSuchDatabase = '3D000'
 const testDatabaseKinds = ['szechuan_test', 'szechuan_shadow'] as const
 const stampedTestDatabase = new RegExp(String.raw`^(?:${testDatabaseKinds.join('|')})_(\d{10})_[0-9a-f]{32}$`)
 const leftoverAfterMs = 60 * 60_000
@@ -98,10 +99,10 @@ export async function dropLeftoverTestDatabases(adminUrl: string, now: Date): Pr
       const createdSecond = stampedTestDatabase.exec(datname)?.[1]
       if (createdSecond === undefined || Number(createdSecond) * 1000 >= now.getTime() - leftoverAfterMs) continue
       try {
-        await admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(datname)}`)
+        await admin.query(`DROP DATABASE ${pg.escapeIdentifier(datname)}`)
         dropped.push(datname)
       } catch (error) {
-        if (!(error instanceof pg.DatabaseError && error.code === objectInUse)) throw error
+        if (!(error instanceof pg.DatabaseError && (error.code === objectInUse || error.code === noSuchDatabase))) throw error
       }
     }
     return dropped
