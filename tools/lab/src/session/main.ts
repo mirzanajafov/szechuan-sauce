@@ -64,11 +64,11 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     for (;;) {
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
       const reference = clockReference(past, role, plan, sessionClock)
-      const { stats: quiet, setup, noise } = await watch.judge(run.load, reference?.clock)
+      const { stats: quiet, setup, noise } = await watch.judge(run.load, reference ?? undefined)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
       const expected = asExpected(plan.approach, run.verdict)
-      const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet, clockReference: reference ?? null }
+      const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet, clockReference: reference }
       attempts.push(judged)
       tried.push({ plan, role, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)
@@ -92,12 +92,18 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const cells: (typeof anchor)[] = []
     let closing: typeof anchor | undefined
     if (anchorStands || rehearsal) {
-      for (const plan of rotated(planned.cells, past.filter(({ stood }) => stood).length)) cells.push(await attempt(plan, 'cell'))
-      closing = await attempt(planned.anchor, 'closing anchor')
+      for (const plan of rotated(planned.cells, past.filter(({ stood }) => stood).length)) {
+        const cell = await attempt(plan, 'cell')
+        cells.push(cell)
+        if (!rehearsal && (!cell.used || !cell.asExpected)) break
+      }
+      if (rehearsal || cells.every((cell) => cell.used && cell.asExpected)) closing = await attempt(planned.anchor, 'closing anchor')
+      else progress(`${JSON.stringify(cells.at(-1)?.plan)} sends this session back, so the rest of it doesn't run`)
     } else {
       progress(`the anchor sends this session back, so its cells don't run${drift.length > 0 ? `: ${drift.join('; ')}` : ''}`)
     }
     const closingAnchor = closingAnchorOf(numbers, closing && anchorNumbers(closing.measured))
+    if (closingAnchor && closingAnchor.drift.length > 0) progress(`the closing anchor sends this session back: ${closingAnchor.drift.join('; ')}`)
 
     const runs = [anchor, ...cells, ...(closing ? [closing] : [])].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
     const summary = {

@@ -15,18 +15,16 @@ import {
 import { dropPlan, reportedVerdict } from '../src/runs.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
-const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, clocks = new Map<string, number>()) => ({
+const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
   session,
   stood,
   anchor: { timeToSellOutMs },
-  clocks,
+  clocks: new Map<string, number>(),
 })
 const aSummary = (session: unknown, runAgain: unknown, numbers: unknown, runs: unknown[] = []) => ({ session, runAgain, anchor: { numbers }, runs })
 const now: AnchorNumbers = { timeToSellOutMs: 1000 }
 const anchorPlan = dropPlan('update', 10_000, 1000)
 const naivePlan = dropPlan('naive', 20_000, 1000)
-const keyOf = (role: string, plan: object) => `${role} ${JSON.stringify(Object.entries(plan).sort(([a], [b]) => a.localeCompare(b)))}`
-const clockOf = (role: string, plan: object, clock: number) => new Map([[keyOf(role, plan), clock]])
 
 function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt {
   return {
@@ -43,7 +41,15 @@ const aRun = (plan: object, attempts: Attempt[], role?: string) => {
   const last = attempts.at(-1)
   return { plan, role, attempts, used: last?.problems.length === 0, asExpected: last?.asExpected }
 }
-const noisyClock = ['the clock averaged 170% of base against 150% in the run it is compared with']
+const noisyClock = ["the clock averaged 170% of base against 150% in this session's first clean run"]
+const usedAt = (clock: number) => [anAttempt([], true, clock)]
+const referenceFor = (past: unknown[], role: 'anchor' | 'cell' | 'closing anchor', plan: ReturnType<typeof dropPlan>) =>
+  clockReference(
+    past.map((summary) => pastSession(summary)),
+    role,
+    plan,
+    149,
+  )
 
 const noisy = ['Windows outside the VM averaged 13.0% of the machine']
 
@@ -93,56 +99,56 @@ describe('a past session read back from its summary', () => {
     })
   })
 
-  it('carries the clock each run was used at by its role, from its last attempt and its first run, and none for a run it did not use', () => {
-    const update = dropPlan('update', 20_000, 1000)
-    const runs = [
-      aRun(anchorPlan, [anAttempt(noisyClock, true, 158), anAttempt([], true, 150)], 'anchor'),
-      aRun(naivePlan, [anAttempt(noisyClock, true, 170), anAttempt([], true, 160)], 'cell'),
-      aRun(update, [anAttempt([], false, 140)], 'cell'),
-      aRun(anchorPlan, [anAttempt([], true, 152)], 'cell'),
-      aRun(anchorPlan, [anAttempt([], true, 155)], 'closing anchor'),
-    ]
-    expect(pastSession(aSummary(1, false, now, runs)).clocks).toEqual(
-      new Map([
-        ...clockOf('anchor', anchorPlan, 150),
-        ...clockOf('cell', naivePlan, 160),
-        ...clockOf('cell', anchorPlan, 152),
-        ...clockOf('closing anchor', anchorPlan, 155),
-      ]),
-    )
-  })
-
-  it('reads a summary from before runs had roles as its anchor first and its cells after it', () => {
-    const runs = [aRun(anchorPlan, [anAttempt([], true, 157)]), aRun(anchorPlan, [anAttempt([], true, 151)])]
-    expect(pastSession(aSummary(1, false, now, runs)).clocks).toEqual(new Map([...clockOf('anchor', anchorPlan, 157), ...clockOf('cell', anchorPlan, 151)]))
+  it('refuses a summary without its session number, its verdict or its anchor, so no number is reused and no reference is lost', () => {
+    expect(() => pastSession(aSummary(null, false, now))).toThrow()
+    expect(() => pastSession(aSummary(2, undefined, now))).toThrow()
+    expect(() => pastSession(aSummary(2, false, { timeToSellOutMs: '900' }))).toThrow()
+    expect(() => pastSession({ session: 2, runAgain: false })).toThrow()
   })
 })
 
 describe("the clock a run's clock is compared with", () => {
   it("is the same run's clock in the series' first session that stood, so a cell that runs hotter than the anchor on its own load is held to itself", () => {
     const past = [
-      aPastSession(3, true, 1000, clockOf('cell', naivePlan, 180)),
-      aPastSession(1, false, 1000, clockOf('cell', naivePlan, 120)),
-      aPastSession(2, true, 1000, clockOf('cell', naivePlan, 164)),
+      aSummary(3, false, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(180), 'cell')]),
+      aSummary(1, true, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(120), 'cell')]),
+      aSummary(2, false, now, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]),
     ]
-    expect(clockReference(past, 'cell', naivePlan, 149)).toEqual({ clock: 164, from: 'the same cell in session 2' })
+    expect(referenceFor(past, 'cell', naivePlan)).toEqual({ clock: 164, from: 'the same cell in session 2' })
   })
 
-  it('keeps an anchor and a cell with the same plan apart', () => {
-    const past = [aPastSession(1, true, 1000, new Map([...clockOf('anchor', anchorPlan, 157), ...clockOf('cell', anchorPlan, 151)]))]
-    expect(clockReference(past, 'cell', anchorPlan, 150)).toEqual({ clock: 151, from: 'the same cell in session 1' })
+  it("takes the clock of a run's last attempt, and only of a run that was used and gave its verdict", () => {
+    const update = dropPlan('update', 20_000, 1000)
+    const runs = [
+      aRun(anchorPlan, usedAt(150), 'anchor'),
+      aRun(naivePlan, [anAttempt(noisyClock, true, 170), anAttempt([], true, 160)], 'cell'),
+      aRun(update, [anAttempt([], false, 140)], 'cell'),
+    ]
+    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', naivePlan)?.clock).toBe(160)
+    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', update)).toEqual({ clock: 149, from: "this session's first clean run" })
+  })
+
+  it('keeps an anchor, a cell and a closing anchor with the same plan apart', () => {
+    const runs = [aRun(anchorPlan, usedAt(157), 'anchor'), aRun(anchorPlan, usedAt(151), 'cell'), aRun(anchorPlan, usedAt(155), 'closing anchor')]
+    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', anchorPlan)?.clock).toBe(151)
+    expect(referenceFor([aSummary(1, false, now, runs)], 'closing anchor', anchorPlan)?.clock).toBe(155)
+  })
+
+  it('reads a summary from before runs had roles as its anchor first and its cells after it', () => {
+    const runs = [aRun(anchorPlan, usedAt(157)), aRun(anchorPlan, usedAt(151))]
+    expect(referenceFor([aSummary(1, false, now, runs)], 'cell', anchorPlan)?.clock).toBe(151)
   })
 
   it("is this session's first clean run in a new series' first session, while no session stood, or when the first one that stood has no such run", () => {
     const fallback = { clock: 149, from: "this session's first clean run" }
-    expect(clockReference([], 'cell', naivePlan, 149)).toEqual(fallback)
-    expect(clockReference([], 'closing anchor', anchorPlan, 149)).toEqual(fallback)
-    expect(clockReference([aPastSession(1, false, 1000, clockOf('cell', naivePlan, 120))], 'cell', naivePlan, 149)).toEqual(fallback)
-    expect(clockReference([aPastSession(1, true, 1000, clockOf('cell', anchorPlan, 150))], 'cell', naivePlan, 149)).toEqual(fallback)
+    expect(referenceFor([], 'cell', naivePlan)).toEqual(fallback)
+    expect(referenceFor([], 'closing anchor', anchorPlan)).toEqual(fallback)
+    expect(referenceFor([aSummary(1, true, now, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toEqual(fallback)
+    expect(referenceFor([aSummary(1, false, now, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toEqual(fallback)
   })
 
   it("is none for a session's first clean run, so the anchor is judged against itself and never against another evening", () => {
-    expect(clockReference([aPastSession(1, true, 1000, clockOf('anchor', anchorPlan, 163))], 'anchor', anchorPlan, undefined)).toBeUndefined()
+    expect(clockReference([pastSession(aSummary(1, false, now, [aRun(anchorPlan, usedAt(163), 'anchor')]))], 'anchor', anchorPlan, undefined)).toBeNull()
   })
 })
 

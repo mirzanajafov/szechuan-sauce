@@ -45,6 +45,11 @@ export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSa
 
 export type QuietRule = 'windowsMean' | 'windowsMax' | 'othersMean' | 'othersMax' | 'othersIo' | 'clock'
 
+export interface ClockReference {
+  clock: number
+  from: string
+}
+
 export function brokenRules(stats: QuietStats, sessionClock = stats.processorPerformanceMean): QuietRule[] {
   const rules: [QuietRule, boolean][] = [
     ['windowsMean', stats.outsideVmMeanPercent >= quietLimits.windowsMeanPercent],
@@ -57,16 +62,16 @@ export function brokenRules(stats: QuietStats, sessionClock = stats.processorPer
   return rules.flatMap(([rule, broken]) => (broken ? [rule] : []))
 }
 
-export function noiseDuring(stats: QuietStats, sessionClock = stats.processorPerformanceMean): string[] {
+export function noiseDuring(stats: QuietStats, reference: ClockReference = { clock: stats.processorPerformanceMean, from: 'itself' }): string[] {
   const reasons: Record<QuietRule, string> = {
     windowsMean: `Windows outside the VM averaged ${stats.outsideVmMeanPercent.toFixed(1)}% of the machine`,
     windowsMax: `Windows outside the VM reached ${stats.outsideVmMaxPercent.toFixed(1)}% of the machine`,
     othersMean: `the VM outside the lab averaged ${stats.othersCoresMean.toFixed(2)} cores`,
     othersMax: `the VM outside the lab reached ${stats.othersCoresMax.toFixed(2)} cores`,
     othersIo: `the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`,
-    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${sessionClock.toFixed(0)}% in the run it is compared with`,
+    clock: `the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${reference.clock.toFixed(0)}% in ${reference.from}`,
   }
-  return brokenRules(stats, sessionClock).map((rule) => reasons[rule])
+  return brokenRules(stats, reference.clock).map((rule) => reasons[rule])
 }
 
 export function powerNoise({ pluggedIn, powerMode }: Pick<WindowsEnvironment, 'pluggedIn' | 'powerMode'>): string[] {

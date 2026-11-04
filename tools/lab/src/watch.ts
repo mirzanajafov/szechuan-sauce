@@ -1,7 +1,7 @@
 import { runningWslDistros, windowsEnvironment, windowsProcesses } from './environment.ts'
 import { laptop } from './host.ts'
 import { writeRaw } from './output.ts'
-import { distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from './quiet.ts'
+import { type ClockReference, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from './quiet.ts'
 import { startVmSampler, startWindowsSampler, vmSamples } from './samplers.ts'
 import { allSucceeded } from './settle.ts'
 import { foreignContainers, labVmSampler } from './system.ts'
@@ -15,14 +15,20 @@ export async function setupNoise(): Promise<string[]> {
   return [...powerNoise(environment), ...turboNoise(environment), ...foreign.map((container) => `container ${container} is running`), ...distroNoise(distros)]
 }
 
+function refusal(what: string, noise: readonly string[], rehearsal: boolean): string | undefined {
+  return noise.length > 0 && !rehearsal ? `${what}: ${noise.join('; ')}` : undefined
+}
+
 export function refuseNoise(what: string, noise: readonly string[], rehearsal: boolean): void {
-  if (noise.length > 0 && !rehearsal) throw new Error(`${what}: ${noise.join('; ')}`)
+  const refused = refusal(what, noise, rehearsal)
+  if (refused !== undefined) throw new Error(refused)
 }
 
 export async function refuseUnlessSetUp(experiment: string, what: string, rehearsal: boolean): Promise<void> {
-  const noise = await setupNoise()
-  if (noise.length > 0 && !rehearsal) writeRaw(experiment, `refused-${String(Date.now())}`, { refused: what, noise })
-  refuseNoise(what, noise, rehearsal)
+  const refused = refusal(what, await setupNoise(), rehearsal)
+  if (refused === undefined) return
+  writeRaw(experiment, `refused-${String(Date.now())}`, { refused })
+  throw new Error(refused)
 }
 
 export type QuietWatch = ReturnType<typeof watchQuiet>
@@ -37,10 +43,10 @@ export function watchQuiet() {
   }
   return {
     quietIn,
-    judge: async (window: Timed, clock?: number) => {
+    judge: async (window: Timed, reference?: ClockReference) => {
       const stats = quietIn(window)
       const setup = await setupNoise()
-      return { stats, setup, noise: [...noiseDuring(stats, clock), ...setup] }
+      return { stats, setup, noise: [...noiseDuring(stats, reference), ...setup] }
     },
     noiseBefore: async () => {
       const pressure = vmSamples(vm.samples).at(-1)

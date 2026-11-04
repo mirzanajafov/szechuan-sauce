@@ -1,5 +1,5 @@
 import { fields } from '@szechuan/loadgen'
-import type { QuietStats } from '../quiet.ts'
+import type { ClockReference, QuietStats } from '../quiet.ts'
 import type { Measured, Plan, ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
@@ -10,11 +10,6 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
   return measured.kind === 'drop'
     ? { timeToSellOutMs: measured.metrics.timeToSellOutMs, winnersPurchaseP50Ms: measured.metrics.purchase.winners.p50 }
     : { achieved: measured.metrics.achieved }
-}
-
-export interface ClockReference {
-  clock: number
-  from: string
 }
 
 export interface Attempt {
@@ -31,7 +26,9 @@ export function tryAgain(attempts: readonly Attempt[], retries: number): boolean
   return last !== undefined && last.problems.length > 0 && last.asExpected && attempts.length <= retries
 }
 
-export type RunRole = 'anchor' | 'cell' | 'closing anchor'
+const runRoles = ['anchor', 'cell', 'closing anchor'] as const
+
+export type RunRole = (typeof runRoles)[number]
 
 export interface PastSession {
   session: number
@@ -40,10 +37,8 @@ export interface PastSession {
   clocks: Map<string, number>
 }
 
-const runRoles: readonly unknown[] = ['anchor', 'cell', 'closing anchor'] satisfies RunRole[]
-
 function isRunRole(value: unknown): value is RunRole {
-  return runRoles.includes(value)
+  return runRoles.some((role) => role === value)
 }
 
 function cellKey(role: RunRole, plan: unknown): string {
@@ -104,8 +99,8 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
   })
 }
 
-export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | undefined {
-  if (sessionClock === undefined) return undefined
+export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
+  if (sessionClock === undefined) return null
   const first = firstThatStood(past)
   const clock = first?.clocks.get(cellKey(role, plan))
   return first && clock !== undefined
