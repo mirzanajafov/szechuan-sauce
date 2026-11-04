@@ -1,6 +1,7 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
-import type { Measured, Plan, ReportedVerdict } from '../runs.ts'
+import type { CapacityMetrics } from '../metrics.ts'
+import { databaseConnectionsOf, type LabApproach, type Measured, type Plan, type ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
 
@@ -159,4 +160,26 @@ export function skippedRuns({
 
 export function runsAgain(opening: JudgedAnchor, closing: JudgedAnchor | null, runs: readonly JudgedRun[]): boolean {
   return [opening, ...(closing ? [closing] : [])].some((anchor) => anchorReasons(anchor).length > 0) || runs.some((run) => whySentBack(run) !== undefined)
+}
+
+export interface LineCapacity {
+  approach: LabApproach
+  databaseConnections: number
+  sustained: number | null
+  ceiling: number
+}
+
+type CapacityRun = { kind: 'drop' } | { kind: 'capacity'; metrics: Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'> }
+
+export function capacities(runs: readonly { plan: Plan; role: RunRole; used: boolean; measured: CapacityRun }[]): LineCapacity[] {
+  const lines = new Map<string, LineCapacity>()
+  for (const { plan, role, used, measured } of runs) {
+    if (role !== 'cell' || !used || measured.kind !== 'capacity') continue
+    const line = { approach: plan.approach, databaseConnections: databaseConnectionsOf(plan) }
+    const key = JSON.stringify(line)
+    const known = lines.get(key) ?? { ...line, sustained: null, ceiling: 0 }
+    const sustained = measured.metrics.sustained ? Math.max(known.sustained ?? 0, measured.metrics.offered) : known.sustained
+    lines.set(key, { ...known, sustained, ceiling: Math.max(known.ceiling, measured.metrics.achieved) })
+  }
+  return [...lines.values()]
 }

@@ -12,6 +12,7 @@ import { refuseNoise, refuseUnlessSetUp, sampleSeconds, settleMs, watchQuiet } f
 import {
   anchorNumbers,
   anchorReasons,
+  capacities,
   type Attempt,
   cellsUntilSentBack,
   clockReference,
@@ -107,7 +108,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const closingReasons = closingAnchor ? anchorReasons(closingAnchor) : []
     if (!rehearsal && closingReasons.length > 0) progress(`the closing anchor sends this session back: ${closingReasons.join('; ')}`)
 
-    const runs = [anchor, ...cells, ...(closing ? [closing] : [])].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
+    const ran = [anchor, ...cells, ...(closing ? [closing] : [])]
+    const runs = ran.map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
     const summary = {
       series: name,
       session: number,
@@ -118,6 +120,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       anchor: { ...opening, first, firstOf: anchorSeries },
       closingAnchor,
       runAgain: runsAgain(opening, closingAnchor, runs),
+      capacities: capacities(ran),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,

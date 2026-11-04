@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { asExpected, dropPlan, problems } from '../src/runs.ts'
+import { asExpected, capacityPlan, dropPlan, problems } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
 import { aVerdict } from './builders.ts'
 
@@ -7,6 +7,23 @@ describe('a drop plan', () => {
   it("names its database connections only when it asks for some, so a plan at the lab's default pool keeps the shape of the committed ones", () => {
     expect(dropPlan('naive', 2500, 1000)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000 })
     expect(dropPlan('naive', 2500, 1000, 4)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000, databaseConnections: 4 })
+  })
+})
+
+describe('a capacity plan', () => {
+  it('names its database connections only when it asks for some, as a drop plan does', () => {
+    expect(capacityPlan('update', 800)).toEqual({ kind: 'capacity', approach: 'update', rate: 800 })
+    expect(capacityPlan('update', 800, 64)).toEqual({ kind: 'capacity', approach: 'update', rate: 800, databaseConnections: 64 })
+  })
+})
+
+describe('a saturated capacity cell', () => {
+  it('is used, since timeouts and errors past the plateau are its result, and only the generator, the API refusing requests or a stopped container make it unusable', () => {
+    const saturated = { scheduleLagP99Ms: 13.2, requests: { count: 207_000, errorShare: 0.979, busyShare: 0, rejected: 0 } }
+    expect(problems({ stopped: [], verdict: aVerdict(false) }, saturated)).toEqual([])
+    expect(asExpected(capacityPlan('update', 3200), aVerdict(false))).toBe(true)
+    expect(problems({ stopped: [], verdict: aVerdict(false) }, { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
+    expect(problems({ stopped: ['szechuan-lab-api-1 exited'], verdict: aVerdict(false) }, saturated)).toHaveLength(1)
   })
 })
 
