@@ -40,6 +40,7 @@ describe('dropping leftover test databases', () => {
     await aChangeSlot(leftover)
     const live = await aDatabase(testDatabaseName('szechuan_shadow', now))
     const busy = await aDatabase(testDatabaseName('szechuan_test', twoHoursAgo))
+    await aChangeSlot(busy)
     const unstamped = await aDatabase(uniqueDatabaseName('szechuan_test'))
     await aChangeSlot(unstamped)
     const connection = new pg.Client(databaseUrl(testAdminUrl, busy))
@@ -51,6 +52,6 @@ describe('dropping leftover test databases', () => {
     if (cleanup.kind === 'skipped') throw new Error(`the cleanup skipped ${cleanup.host}`)
     const ours = [leftover, live, busy, unstamped]
     expect(cleanup.dropped.filter((name) => ours.includes(name))).toEqual([leftover])
-    expect(await present(ours)).toEqual({ databases: [busy, live, unstamped].sort(), slots: [unstamped] })
+    expect(await present(ours)).toEqual({ databases: [busy, live, unstamped].sort(), slots: [busy, unstamped].sort() })
   })
 })
