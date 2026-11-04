@@ -21,6 +21,12 @@ export interface Attempt {
   clockReference: ClockReference | null
 }
 
+export interface JudgedRun {
+  used: boolean
+  asExpected: boolean
+  attempts: readonly Attempt[]
+}
+
 export function tryAgain(attempts: readonly Attempt[], retries: number): boolean {
   const last = attempts.at(-1)
   return last !== undefined && last.problems.length > 0 && last.asExpected && attempts.length <= retries
@@ -102,10 +108,7 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
   if (sessionClock === undefined) return null
   const key = runKey(role, plan)
-  const earliest = past
-    .filter(({ stood, clocks }) => stood && clocks.has(key))
-    .sort((a, b) => a.session - b.session)
-    .at(0)
+  const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
   return earliest && clock !== undefined
     ? { clock, from: `the same ${role} in session ${String(earliest.session)}` }
@@ -116,12 +119,12 @@ export function closingAnchorOf(opening: AnchorNumbers, closing: AnchorNumbers |
   return closing ? { numbers: closing, drift: anchorDrift(opening, closing, 'the opening anchor') } : null
 }
 
-export function whySentBack(run: { used: boolean; asExpected: boolean; attempts: readonly Attempt[] }): string | undefined {
+export function whySentBack(run: JudgedRun): string | undefined {
   if (!run.asExpected) return "it gave a verdict that isn't its approach's"
   return run.used ? undefined : `it stayed unusable after its retries: ${run.attempts.at(-1)?.problems.join('; ') ?? ''}`
 }
 
-export async function cellsUntilSentBack<T extends { used: boolean; asExpected: boolean; attempts: readonly Attempt[] }>(
+export async function cellsUntilSentBack<T extends JudgedRun>(
   plans: readonly Plan[],
   run: (plan: Plan) => Promise<T>,
   rehearsal: boolean,
@@ -136,11 +139,7 @@ export async function cellsUntilSentBack<T extends { used: boolean; asExpected: 
   return { ran, sentBack: undefined }
 }
 
-export function runsAgain(
-  openingDrift: readonly string[],
-  closingAnchor: { drift: string[] } | null,
-  runs: readonly { used: boolean; asExpected: boolean; attempts: readonly Attempt[] }[],
-): boolean {
+export function runsAgain(openingDrift: readonly string[], closingAnchor: { drift: string[] } | null, runs: readonly JudgedRun[]): boolean {
   return openingDrift.length > 0 || (closingAnchor?.drift.length ?? 0) > 0 || runs.some((run) => whySentBack(run) !== undefined)
 }
 

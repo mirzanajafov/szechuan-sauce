@@ -106,13 +106,13 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
     const skip = (role: RunRole, plan: Plan) => ({ role, plan })
     const skipped = [...cellPlans.slice(cells.length).map((plan) => skip('cell', plan)), ...(closing ? [] : [skip('closing anchor', planned.anchor)])]
-    const closingWhy = closing && whySentBack(closing)
-    if (closingWhy !== undefined) {
-      sentBack = `the closing anchor sends this session back: ${closingWhy}`
+    const closingWhy = closing && !rehearsal ? whySentBack(closing) : undefined
+    const closingAnchor = closingAnchorOf(numbers, closing && closingWhy === undefined ? anchorNumbers(closing.measured) : undefined)
+    const closingReasons = [...(closingWhy === undefined ? [] : [closingWhy]), ...(closingAnchor?.drift ?? [])]
+    if (!rehearsal && closingReasons.length > 0) {
+      sentBack = `the closing anchor sends this session back: ${closingReasons.join('; ')}`
       progress(sentBack)
     }
-    const closingAnchor = closingAnchorOf(numbers, closing && closingWhy === undefined ? anchorNumbers(closing.measured) : undefined)
-    if (closingAnchor && closingAnchor.drift.length > 0) progress(`the closing anchor sends this session back: ${closingAnchor.drift.join('; ')}`)
 
     const runs = [anchor, ...cells, ...(closing ? [closing] : [])].map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
     const summary = {

@@ -25,9 +25,10 @@ export function refuseNoise(what: string, noise: readonly string[], rehearsal: b
 }
 
 export async function refuseUnlessSetUp(experiment: string, what: string, rehearsal: boolean): Promise<void> {
-  const refused = refusal(what, await setupNoise(), rehearsal)
+  const noise = await setupNoise()
+  const refused = refusal(what, noise, rehearsal)
   if (refused === undefined) return
-  writeRaw(experiment, `refused-${String(Date.now())}`, { refused })
+  writeRaw(experiment, `refused-${String(Date.now())}`, { refused: what, noise })
   throw new Error(refused)
 }
 
