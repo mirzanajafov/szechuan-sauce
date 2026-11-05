@@ -185,8 +185,8 @@ export class DropsRepository {
     }))
   }
 
-  async advance(id: number, from: DropStatus, to: DropStatus, connection: pg.Pool | pg.ClientBase = this.db.pool): Promise<void> {
-    await connection.query(
+  async advance(id: number, from: DropStatus, to: DropStatus, connection: pg.Pool | pg.ClientBase = this.db.pool): Promise<boolean> {
+    const { rowCount } = await connection.query(
       `UPDATE drops d SET status = $3::drop_status,
          ended_at = CASE WHEN $3::drop_status = 'ended' THEN clock_timestamp() ELSE ended_at END,
          settled_at = CASE WHEN $3::drop_status = 'settled' THEN clock_timestamp() ELSE settled_at END
@@ -197,6 +197,7 @@ export class DropsRepository {
            AND NOT EXISTS (SELECT 1 FROM purchase_requests WHERE drop_id = $1 AND status = 'pending')))`,
       [id, from, to],
     )
+    return rowCount === 1
   }
 }
 

@@ -37,13 +37,17 @@ export class RequestDecisions implements OnApplicationShutdown {
     private readonly requests: PurchaseRequestsRepository,
   ) {}
 
+  async ready(): Promise<void> {
+    await this.listening().catch((error: unknown) => {
+      this.logger.warn(`the queue's decision listener could not be opened, so waiting requests read their decisions when their waits end: ${messageOf(error)}`)
+    })
+  }
+
   async decided(request: QueuedRequest, waitMs: number): Promise<QueuedRequest> {
-    if (request.decision.status !== 'pending') return request
-    await this.listening()
+    if (request.decision.status !== 'pending' || waitMs <= 0) return request
+    await this.ready()
     const { decision, release } = this.register(request)
     try {
-      const current = await this.current(request)
-      if (current.decision.status !== 'pending') return current
       return (await within(decision, waitMs)) ?? (await this.current(request))
     } finally {
       release()
@@ -51,9 +55,10 @@ export class RequestDecisions implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown(): Promise<void> {
-    const client = this.client
-    this.client = undefined
+    const opening = this.listener
     this.listener = undefined
+    const client = await opening?.catch(() => undefined)
+    this.client = undefined
     await client?.end()
   }
 

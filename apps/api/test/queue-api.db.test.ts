@@ -87,6 +87,14 @@ describe('a purchase of a queue drop', () => {
     expect(await polling).toMatchObject({ status: 201, answer: { outcome: 'held' } })
   })
 
+  it('is answered sold out, final, once the drop has ended early, and leaves no request that nothing would decide', async () => {
+    const dropId = await aQueueDrop()
+    await db.pool.query("UPDATE drops SET status = 'ended', ended_at = clock_timestamp() WHERE id = $1", [dropId])
+
+    expect(await purchase(api, dropId, await aBuyer(db.pool))).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
+    expect(await requestStatuses(db.pool, dropId)).toEqual([])
+  })
+
   it('answers a second purchase while its request waits with queued and the same request id, whichever key it carries', async () => {
     const dropId = await aQueueDrop()
     const buyer = await aBuyer(db.pool)

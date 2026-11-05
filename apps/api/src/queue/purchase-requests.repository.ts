@@ -42,9 +42,10 @@ function decisionOf(row: RequestRow): Decision {
 export class PurchaseRequestsRepository {
   constructor(private readonly db: Database) {}
 
-  async enqueue(dropId: number, accountId: string, idempotencyKey: string): Promise<{ request: QueuedRequest; created: boolean }> {
+  async enqueue(dropId: number, accountId: string, idempotencyKey: string): Promise<{ request: QueuedRequest; created: boolean } | undefined> {
     const { rows } = await this.db.pool.query<{ id: string }>(
-      `INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status) VALUES ($1, $2, $3, 'pending')
+      `INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status)
+       SELECT $1, $2, $3, 'pending' FROM drops WHERE id = $1 AND ended_at IS NULL
        ON CONFLICT (drop_id, account_id) DO NOTHING
        RETURNING id`,
       [dropId, accountId, idempotencyKey],
@@ -52,8 +53,7 @@ export class PurchaseRequestsRepository {
     const inserted = rows[0]
     if (inserted) return { request: { id: Number(inserted.id), dropId, decision: { status: 'pending' } }, created: true }
     const existing = await this.findForAccount(dropId, accountId)
-    if (!existing) throw new Error(`account ${accountId}'s request for drop ${String(dropId)} conflicted with one that can't be found`)
-    return { request: existing, created: false }
+    return existing && { request: existing, created: false }
   }
 
   async find(id: number, accountId: string): Promise<QueuedRequest | undefined> {

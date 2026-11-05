@@ -46,11 +46,11 @@ describe('the drop job', () => {
     await tellSoldOut(line.id)
     await db.pool.query('UPDATE drop_stock SET sold_out_from = $2 WHERE drop_id = $1', [id, line.id])
 
-    await drops.advance(id, 'selling', 'ended')
+    expect(await drops.advance(id, 'selling', 'ended')).toBe(false)
     expect((await drops.find(id))?.status).toBe('selling')
 
     await tellSoldOut(below.id)
-    await drops.advance(id, 'selling', 'ended')
+    expect(await drops.advance(id, 'selling', 'ended')).toBe(true)
     expect((await drops.find(id))?.status).toBe('ended')
   })
 
