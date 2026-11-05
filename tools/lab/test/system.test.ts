@@ -16,7 +16,9 @@ import {
   seriesSplit,
   startApis,
   startPostgres,
-  startedSince,
+  dockerTime,
+  stoppedOf,
+  systemStates,
   startRedis,
   startWorkers,
 } from '../src/system.ts'
@@ -105,12 +107,27 @@ describe('the lab system', () => {
     expect(host.started.map(logDriver)).not.toContain('none')
   })
 
-  it("lists the system containers that started after a moment, by Docker's own start times", async () => {
-    const host = inspectingHost('/szechuan-lab-postgres 2026-11-05T13:00:00.5Z\n/szechuan-lab-worker-1 2026-11-05T13:07:16.25Z\n')
+  it("reads Docker's times to the fraction of a millisecond, and refuses anything else", () => {
+    const second = Date.UTC(2026, 10, 5, 13, 7, 15)
 
-    expect(await startedSince(host, Date.UTC(2026, 10, 5, 13, 7, 0))).toEqual([
-      { name: 'szechuan-lab-worker-1', startedAt: Date.UTC(2026, 10, 5, 13, 7, 16, 250) },
+    expect(dockerTime('2026-11-05T13:07:15.959123456Z') - second).toBeCloseTo(959.123456, 3)
+    expect(dockerTime('2026-11-05T13:07:15Z')).toBe(second)
+    expect(() => dockerTime('yesterday')).toThrow('Docker gave yesterday as a time')
+  })
+
+  it('reads whether each system container runs, was killed for its memory and when it started, with one inspect', async () => {
+    const host = inspectingHost(
+      '/szechuan-lab-postgres true false 2026-11-05T13:00:00.5Z\n/szechuan-lab-worker-1 false true 2026-11-05T13:07:16.25Z\n/szechuan-lab-api-2 false false 2026-11-05T13:07:17Z\n',
+    )
+
+    const states = await systemStates(host)
+
+    expect(states).toEqual([
+      { name: 'szechuan-lab-postgres', running: true, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 0, 0, 500) },
+      { name: 'szechuan-lab-worker-1', running: false, oomKilled: true, startedAt: Date.UTC(2026, 10, 5, 13, 7, 16, 250) },
+      { name: 'szechuan-lab-api-2', running: false, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 7, 17) },
     ])
+    expect(stoppedOf(states)).toEqual(['szechuan-lab-worker-1 was killed for its memory', 'szechuan-lab-api-2 stopped'])
   })
 
   it("names each system container's host after the container, so a keeper's connection says which worker holds a drop", async () => {

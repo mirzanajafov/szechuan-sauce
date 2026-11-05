@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
-import { dockerTime } from './engine.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { allSucceeded } from './settle.ts'
@@ -182,37 +181,37 @@ export async function removeApps(host: Host): Promise<void> {
   if (running.length > 0) await host.docker(['rm', '-f', ...running])
 }
 
-export async function stoppedContainers(host: Host): Promise<string[]> {
-  const ids = await labelled(host, ['ps', '-a'], systemLabel)
-  if (ids.length === 0) return []
-  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}}', ...ids])
-  return states
-    .split('\n')
-    .filter(Boolean)
-    .flatMap((state) => {
-      const [name = '', running, oomKilled] = state.split(' ')
-      if (oomKilled === 'true') return [`${name.slice(1)} was killed for its memory`]
-      return running === 'true' ? [] : [`${name.slice(1)} stopped`]
-    })
+export function dockerTime(value: string): number {
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$/.exec(value)
+  if (!match?.[1]) throw new Error(`Docker gave ${value} as a time`)
+  return Date.parse(`${match[1]}Z`) + Number(match[2] ?? 0) * 1000
 }
 
-export interface ContainerStart {
+export interface ContainerState {
   name: string
+  running: boolean
+  oomKilled: boolean
   startedAt: number
 }
 
-export async function startedSince(host: Host, since: number): Promise<ContainerStart[]> {
+export async function systemStates(host: Host): Promise<ContainerState[]> {
   const ids = await labelled(host, ['ps', '-a'], systemLabel)
   if (ids.length === 0) return []
-  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.StartedAt}}', ...ids])
+  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}} {{.State.StartedAt}}', ...ids])
   return states
     .split('\n')
     .filter(Boolean)
-    .flatMap((state) => {
-      const [name = '', startedAt = ''] = state.split(' ')
-      const start = { name: name.slice(1), startedAt: dockerTime(startedAt) }
-      return start.startedAt > since ? [start] : []
+    .map((state) => {
+      const [name = '', running, oomKilled, startedAt = ''] = state.split(' ')
+      return { name: name.slice(1), running: running === 'true', oomKilled: oomKilled === 'true', startedAt: dockerTime(startedAt) }
     })
+}
+
+export function stoppedOf(states: readonly ContainerState[]): string[] {
+  return states.flatMap(({ name, running, oomKilled }) => {
+    if (oomKilled) return [`${name} was killed for its memory`]
+    return running ? [] : [`${name} stopped`]
+  })
 }
 
 export async function removeSystem(host: Host): Promise<void> {

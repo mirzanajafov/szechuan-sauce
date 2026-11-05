@@ -32,13 +32,13 @@ function aRecordingEngine(failsToRead?: string, onKill: (name: string) => Promis
   }
 }
 
-const longAgo = () => Date.now() - 60_000
+const aDropLongStarted = (database = 'szechuan_none') => ({ database, id: 7, startsAt: Date.now() - 60_000 })
 
 describe('injecting a fault', () => {
   it("kills worker 1 and then worker 2 under a counter approach, starts each again, and logs Docker's times for them", async () => {
     const engine = aRecordingEngine()
 
-    const log = await inject(engine, admin, 'szechuan_none', 'worker-killed', 'update', longAgo())
+    const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
 
     expect(engine.calls).toEqual([
       'kill szechuan-lab-worker-1',
@@ -64,7 +64,7 @@ describe('injecting a fault', () => {
   it('starts a killed container again when reading what Docker did fails, and logs the failure rather than throwing', async () => {
     const engine = aRecordingEngine('szechuan-lab-api-1')
 
-    const log = await inject(engine, admin, 'szechuan_none', 'api-killed', 'update', longAgo())
+    const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
 
     expect(engine.calls).toEqual(['kill szechuan-lab-api-1', 'times szechuan-lab-api-1', 'start szechuan-lab-api-1'])
     expect(log).toMatchObject({ downtimes: [], failure: 'Error: Docker did not answer for szechuan-lab-api-1' })
@@ -81,28 +81,43 @@ describe('injecting a fault', () => {
         holder.on('error', () => undefined)
         const engine = aRecordingEngine(undefined, killing)
 
-        const log = await inject(engine, admin, database.name, 'worker-killed', 'queue', longAgo())
+        const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
 
         expect(engine.calls.slice(0, 3)).toEqual(['kill szechuan-lab-worker-2', 'times szechuan-lab-worker-2', 'start szechuan-lab-worker-2'])
         expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
-        expect(log.failure).toContain('no worker held the lock of the drop')
+        expect(log.failure).toContain('no worker held the lock of drop 7 when its kill was due')
       }),
     )
   })
 })
 
 describe("finding the worker that holds a run's drop", () => {
-  it('names the host and the backend of the connection holding the advisory lock, not a standby named like it, and nothing when no one holds it', async () => {
+  it("names the host and the backend of the connection holding the drop's lock, not a standby named like it, and nothing when no one holds it", async () => {
     const database = await aDatabase()
 
     await withClient(admin, (db) =>
       withClient(database.as('slots 7 szechuan-lab-worker-1'), () =>
         withClient(database.as('slots 7 szechuan-lab-worker-2'), async (holder) => {
-          expect(await lockHolder(db, database.name)).toBeUndefined()
+          expect(await lockHolder(db, database.name, 7)).toBeUndefined()
           await holder.query('SELECT pg_advisory_lock(1)')
           const { rows } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
 
-          expect(await lockHolder(db, database.name)).toEqual({ pid: rows[0]?.pid, host: 'szechuan-lab-worker-2', statementRunning: false })
+          expect(await lockHolder(db, database.name, 7)).toEqual({ pid: rows[0]?.pid, host: 'szechuan-lab-worker-2', statementRunning: false })
+        }),
+      ),
+    )
+  })
+
+  it("leaves out advisory locks that aren't this drop's keeper's, such as another drop's or an unnamed connection's", async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('slots 8 szechuan-lab-worker-1'), (otherDrop) =>
+        withClient(databaseUrl(admin, database.name), async (unnamed) => {
+          await otherDrop.query('SELECT pg_advisory_lock(1)')
+          await unnamed.query('SELECT pg_advisory_lock(2)')
+
+          expect(await lockHolder(db, database.name, 7)).toBeUndefined()
         }),
       ),
     )
@@ -115,22 +130,22 @@ describe("finding the worker that holds a run's drop", () => {
       withClient(database.as('queue 7 szechuan-lab-worker-1'), async (holder) => {
         const sleeping = holder.query('SELECT pg_advisory_lock(1), pg_sleep(2)')
 
-        await expect.poll(() => lockHolder(db, database.name), { timeout: 1500 }).toMatchObject({ statementRunning: true })
+        await expect.poll(() => lockHolder(db, database.name, 7), { timeout: 1500 }).toMatchObject({ statementRunning: true })
         await sleeping
       }),
     )
   })
 
-  it('refuses to pick one of two holders, since a run has one drop and one keeper', async () => {
+  it('refuses to pick one of two holders of a drop, since a drop has one keeper', async () => {
     const database = await aDatabase()
 
     await withClient(admin, (db) =>
       withClient(database.as('slots 7 szechuan-lab-worker-1'), (first) =>
-        withClient(database.as('slots 8 szechuan-lab-worker-2'), async (second) => {
+        withClient(database.as('queue 7 szechuan-lab-worker-2'), async (second) => {
           await first.query('SELECT pg_advisory_lock(1)')
           await second.query('SELECT pg_advisory_lock(2)')
 
-          await expect(lockHolder(db, database.name)).rejects.toThrow('2 connections hold advisory locks')
+          await expect(lockHolder(db, database.name, 7)).rejects.toThrow('2 connections hold the lock of drop 7')
         }),
       ),
     )

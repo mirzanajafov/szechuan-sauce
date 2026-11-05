@@ -42,14 +42,14 @@ describe("a fault run's log", () => {
 
   it('explains the starts during a run that the injector made, and no other', () => {
     const log = aFaultLog({ downtimes: [aDowntime({ container: 'szechuan-lab-worker-1', startedAt: 6040 })] })
-    const starts = [
-      { name: 'szechuan-lab-worker-1', startedAt: 6040 },
-      { name: 'szechuan-lab-api-2', startedAt: 3000 },
-    ]
+    const running = (name: string, startedAt: number) => ({ name, running: true, oomKilled: false, startedAt })
+    const states = [running('szechuan-lab-postgres', 10), running('szechuan-lab-worker-1', 6040), running('szechuan-lab-api-2', 3000)]
 
-    expect(unexplainedStarts(starts, log)).toEqual(['szechuan-lab-api-2 started at 1970-01-01T00:00:03.000Z, during the run and not by the fault injector'])
-    expect(unexplainedStarts([{ name: 'szechuan-lab-worker-1', startedAt: 7000 }], log)).toHaveLength(1)
-    expect(unexplainedStarts([{ name: 'szechuan-lab-worker-1', startedAt: 6040 }], undefined)).toHaveLength(1)
+    expect(unexplainedStarts(states, 100, log)).toEqual([
+      'szechuan-lab-api-2 started at 1970-01-01T00:00:03.000Z, during the run and not by the fault injector',
+    ])
+    expect(unexplainedStarts([running('szechuan-lab-worker-1', 7000)], 100, log)).toHaveLength(1)
+    expect(unexplainedStarts([running('szechuan-lab-worker-1', 6040)], 100, undefined)).toHaveLength(1)
   })
 
   it('makes the run unusable when the injector failed, and says why', () => {

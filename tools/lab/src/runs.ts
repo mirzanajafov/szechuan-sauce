@@ -24,9 +24,9 @@ import {
   settleMs,
   startApis,
   startRedis,
-  startedSince,
   startWorkers,
-  stoppedContainers,
+  stoppedOf,
+  systemStates,
   untilRedisHas,
 } from './system.ts'
 import { labTemplate } from './template.ts'
@@ -258,12 +258,15 @@ async function run(
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
     const backendsAtWindowEnd = capacityRun ? clientBackendsAt(lab.admin, database, drop.startsAt + capacityMs) : undefined
-    const injecting = injector === undefined ? undefined : inject(injector.engine, lab.admin, database, injector.fault, setup.approach, drop.startsAt)
+    const injecting = injector === undefined ? undefined : inject(injector.engine, lab.admin, { database, ...drop }, injector.fault, setup.approach)
     const outputs = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     const faultLog = await injecting
     const { records, failures } = recordsOf(outputs)
-    const restarted = async () => unexplainedStarts(await startedSince(host, drop.startsAt - leadSeconds * 1000), faultLog)
+    const containerProblems = async () => {
+      const states = await systemStates(host)
+      return { stopped: stoppedOf(states), restarted: unexplainedStarts(states, drop.startsAt - leadSeconds * 1000, faultLog) }
+    }
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
@@ -293,8 +296,7 @@ async function run(
         records,
         verdict,
         changes: await changes(),
-        stopped: await stoppedContainers(host),
-        restarted: await restarted(),
+        ...(await containerProblems()),
         ...(faultLog && { faultLog }),
       }
       keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
@@ -302,8 +304,7 @@ async function run(
     } catch (error) {
       await stopSampler()
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
-      const stopped = await stoppedContainers(host).catch(unread)
-      const restarts = await restarted().catch(unread)
+      const { stopped, restarted } = await containerProblems().catch((reason: unknown) => ({ stopped: unread(reason), restarted: unread(reason) }))
       keep({
         dropId: drop.id,
         load,
@@ -311,7 +312,7 @@ async function run(
         records,
         changes: await changes().catch(unread),
         stopped,
-        restarted: restarts,
+        restarted,
         counters,
         faultLog,
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),

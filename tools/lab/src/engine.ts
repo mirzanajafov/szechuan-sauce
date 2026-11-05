@@ -1,6 +1,7 @@
 import { request } from 'node:http'
 import { laptop } from './host.ts'
 import { stringIn } from './json.ts'
+import { dockerTime } from './system.ts'
 
 const callTimeoutMs = 10_000
 
@@ -21,13 +22,9 @@ export function pipeOf(endpoint: string): string {
   return path.replaceAll('/', '\\')
 }
 
-export function dockerTime(value: string): number {
-  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$/.exec(value)
-  if (!match?.[1]) throw new Error(`Docker gave ${value} as a time`)
-  return Date.parse(`${match[1]}Z`) + Number(match[2] ?? 0) * 1000
-}
+const notModified = 304
 
-function call(pipe: string, method: 'GET' | 'POST', path: string): Promise<string> {
+function call(pipe: string, method: 'GET' | 'POST', path: string, alsoFine: readonly number[] = []): Promise<string> {
   return new Promise((resolve, reject) => {
     const sent = request({ socketPath: pipe, method, path, timeout: callTimeoutMs }, (response) => {
       let body = ''
@@ -35,7 +32,7 @@ function call(pipe: string, method: 'GET' | 'POST', path: string): Promise<strin
       response.on('data', (chunk: string) => (body += chunk))
       response.on('end', () => {
         const status = response.statusCode ?? 0
-        if (status >= 200 && status < 300) resolve(body)
+        if ((status >= 200 && status < 300) || alsoFine.includes(status)) resolve(body)
         else reject(new Error(`Docker answered ${method} ${path} with ${String(status)}: ${body.trim()}`))
       })
     })
@@ -56,7 +53,7 @@ export async function localEngine(): Promise<Engine> {
       await call(pipe, 'POST', `${container(name, 'wait')}?condition=not-running`)
     },
     start: async (name) => {
-      await call(pipe, 'POST', container(name, 'start'))
+      await call(pipe, 'POST', container(name, 'start'), [notModified])
     },
     times: async (name) => {
       const inspected: unknown = JSON.parse(await call(pipe, 'GET', container(name, 'json')))
