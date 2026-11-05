@@ -20,6 +20,8 @@ export type PurchaseAnswer =
   | { outcome: 'rate_limited'; retryAfterMs: number }
   | { outcome: 'busy'; retryAfterMs: number }
 
+export type PollAnswer = Extract<PurchaseAnswer, { outcome: 'held' | 'sold_out' | 'queued' }>
+
 export type PayAnswer =
   | { outcome: 'confirmed'; reservation: ReservationView }
   | { outcome: 'payment_failed' }

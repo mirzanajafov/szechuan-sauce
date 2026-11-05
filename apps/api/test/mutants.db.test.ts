@@ -8,16 +8,29 @@ import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { UpdateGate } from '../src/purchases/update.gate.ts'
+import { QueueRepository } from '../src/queue/queue.repository.ts'
 import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import type { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
+import { diedBetween, IgnoresTheLine, MarksBeforeItReserves } from './mutants/queue.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
-import { startInstances, type Swap } from './support/apps.ts'
+import { startInstances, startWorker, type Swap } from './support/apps.ts'
 import { aDrop, databaseConfig, sessionKeys } from './support/builders.ts'
-import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, insertBuyers, insertHold, insertOrderPastItsHold, insertPendingPayment, insertReservation } from './support/fixtures.ts'
+import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
+import {
+  aBuyer,
+  availableIn,
+  expireHolds,
+  insertBuyers,
+  insertHold,
+  insertOrderPastItsHold,
+  insertPendingPayment,
+  insertRequests,
+  insertReservation,
+  requestStatuses,
+} from './support/fixtures.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'
@@ -37,6 +50,16 @@ async function instancesWith(database: TestDatabase, swap: Swap, count = 2): Pro
     await Promise.all(instances.map((app) => app.close()))
   })
   return instances
+}
+
+async function queueWith(Mutant: new () => QueueRepository, stock: number) {
+  const worker = await startWorker(db, { swap: [QueueRepository, Mutant] })
+  onTestFinished(() => worker.close())
+  const dropId = await worker.get(DropsRepository).create(aDrop({ approach: 'queue', stock }))
+  const changeSlot = `mutant_${randomUUID().replaceAll('-', '')}`
+  await createChangeSlot(db.url, changeSlot)
+  onTestFinished(() => dropChangeSlot(db.url, changeSlot))
+  return { worker, dropId, queue: worker.get(QueueRepository), client: await aClient(db), check: () => checkRun({ databaseUrl: db.url, changeSlot, dropId }) }
 }
 
 function reservationsWith(Reservations: new (database: Database) => ReservationsRepository) {
@@ -150,6 +173,37 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     expect(verdict.violations).toContainEqual({
       invariant: 'I4',
       message: `reservation ${firstHold} went from expired to expired and was written again after it had ended`,
+    })
+  })
+
+  it('M6: a consumer that commits its requests as reserved before it writes their reservations, and dies in between, leaves the checker I2 and I4', async () => {
+    const { dropId, queue, client, check } = await queueWith(MarksBeforeItReserves, 5)
+    await insertRequests(db.pool, dropId, 3)
+
+    await expect(queue.decideBatch(client, dropId)).rejects.toThrow(diedBetween)
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'reserved'])
+    expect(new Set((await check()).violations.map((violation) => violation.invariant))).toEqual(new Set(['I2', 'I4']))
+  })
+
+  it('M11: a consumer that ignores the line reserves a request that came after an earlier one was told sold out, and the checker reports I4', async () => {
+    const { worker, dropId, queue, client, check } = await queueWith(IgnoresTheLine, 1)
+    const [, , toldSoldOut] = await insertRequests(db.pool, dropId, 3)
+    const decideThenLapse = async () => {
+      await queue.decideBatch(client, dropId)
+      await expireHolds(db.pool, worker.get(Releases), dropId)
+    }
+    await decideThenLapse()
+    await decideThenLapse()
+    const [later] = await insertRequests(db.pool, dropId, 1)
+    if (!toldSoldOut || !later) throw new Error('inserting the requests returned none')
+
+    await queue.decideBatch(client, dropId)
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'sold_out', 'reserved'])
+    expect((await check()).violations).toContainEqual({
+      invariant: 'I4',
+      message: `request ${String(later.id)} was reserved after request ${String(toldSoldOut.id)}, which came before it, was told sold out`,
     })
   })
 

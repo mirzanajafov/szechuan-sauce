@@ -3,6 +3,17 @@ import type pg from 'pg'
 import { Database } from '../database/database.ts'
 import type { Approach, DropStatus, LifecycleFacts } from './drop-status.ts'
 
+const sellable = `CASE WHEN d.approach = 'redis'
+  THEN EXISTS (
+    SELECT 1 FROM drop_slots s
+    WHERE s.drop_id = d.id AND NOT EXISTS (
+      SELECT 1 FROM reservations r WHERE r.drop_id = s.drop_id AND r.slot = s.slot AND r.status IN ('held', 'confirmed')))
+  ELSE (
+    SELECT s.available > 0 AND (s.sold_out_from IS NULL OR EXISTS (
+      SELECT 1 FROM purchase_requests p WHERE p.drop_id = s.drop_id AND p.status = 'pending' AND p.id < s.sold_out_from))
+    FROM drop_stock s WHERE s.drop_id = d.id)
+END`
+
 export interface DropConfig {
   name: string
   stock: number
@@ -122,17 +133,7 @@ export class DropsRepository {
   async lifecycleFacts(): Promise<LifecycleDrop[]> {
     const { rows } = await this.db.pool.query<LifecycleRow>(
       `SELECT d.id, d.status, d.approach, d.room, d.opens_at, d.starts_at, d.ends_at, d.ended_at, c.now,
-         CASE WHEN d.status = 'ended' OR c.now < d.starts_at THEN false
-           WHEN d.approach = 'redis'
-           THEN EXISTS (
-             SELECT 1 FROM drop_slots s
-             WHERE s.drop_id = d.id AND NOT EXISTS (
-               SELECT 1 FROM reservations r WHERE r.drop_id = s.drop_id AND r.slot = s.slot AND r.status IN ('held', 'confirmed')))
-           ELSE (
-             SELECT s.available > 0 AND (s.sold_out_from IS NULL OR EXISTS (
-               SELECT 1 FROM purchase_requests p WHERE p.drop_id = s.drop_id AND p.status = 'pending' AND p.id < s.sold_out_from))
-             FROM drop_stock s WHERE s.drop_id = d.id)
-         END AS has_available,
+         CASE WHEN d.status = 'ended' OR c.now < d.starts_at THEN false ELSE ${sellable} END AS has_available,
          EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds,
          d.approach = 'queue' AND EXISTS (SELECT 1 FROM purchase_requests p WHERE p.drop_id = d.id AND p.status = 'pending') AS has_pending_requests
        FROM drops d CROSS JOIN (SELECT clock_timestamp() AS now) c
@@ -184,17 +185,19 @@ export class DropsRepository {
     }))
   }
 
-  async advance(id: number, from: DropStatus, to: DropStatus, connection: pg.Pool | pg.ClientBase = this.db.pool): Promise<void> {
-    await connection.query(
-      `UPDATE drops SET status = $3::drop_status,
+  async advance(id: number, from: DropStatus, to: DropStatus, connection: pg.Pool | pg.ClientBase = this.db.pool): Promise<boolean> {
+    const { rowCount } = await connection.query(
+      `UPDATE drops d SET status = $3::drop_status,
          ended_at = CASE WHEN $3::drop_status = 'ended' THEN clock_timestamp() ELSE ended_at END,
          settled_at = CASE WHEN $3::drop_status = 'settled' THEN clock_timestamp() ELSE settled_at END
-       WHERE id = $1 AND status = $2
+       WHERE d.id = $1 AND d.status = $2
+         AND ($3::drop_status <> 'ended' OR clock_timestamp() >= d.ends_at OR NOT ${sellable})
          AND ($3::drop_status <> 'settled' OR (
            NOT EXISTS (SELECT 1 FROM reservations WHERE drop_id = $1 AND status = 'held')
            AND NOT EXISTS (SELECT 1 FROM purchase_requests WHERE drop_id = $1 AND status = 'pending')))`,
       [id, from, to],
     )
+    return rowCount === 1
   }
 }
 

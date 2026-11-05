@@ -31,13 +31,11 @@ export class DropJob implements OnApplicationBootstrap, OnApplicationShutdown {
     for (const drop of await this.drops.lifecycleFacts()) {
       const status = nextStatus(drop)
       if (status === drop.status) continue
-      try {
-        await this.drops.advance(drop.id, drop.status, status)
-      } catch (error) {
+      const moved = await this.drops.advance(drop.id, drop.status, status).catch((error: unknown) => {
         failures.push(`move drop ${String(drop.id)} from ${drop.status} to ${status} (${messageOf(error)})`)
-        continue
-      }
-      if (status === 'ended' && drop.approach === 'redis') {
+        return false
+      })
+      if (moved && status === 'ended' && drop.approach === 'redis') {
         await this.slots.markEnded(drop.id).catch((error: unknown) => {
           failures.push(`flag the end of drop ${String(drop.id)} in Redis (${messageOf(error)})`)
         })
