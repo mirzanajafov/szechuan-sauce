@@ -60,7 +60,7 @@ describe("reading a run's connections", () => {
     await createDatabase(admin, name)
     onTestFinished(() => dropDatabase(admin, name))
     const url = databaseUrl(admin, name)
-    const [clock] = (await withClient(admin, (db) => db.query<{ soon: Date }>("SELECT clock_timestamp() + interval '1 second' AS soon"))).rows
+    const [clock] = (await withClient(admin, (db) => db.query<{ soon: Date }>("SELECT clock_timestamp() + interval '2 seconds' AS soon"))).rows
     if (!clock) throw new Error('reading the database clock returned no row')
 
     const counting = clientBackendsAt(admin, name, clock.soon.getTime())
@@ -70,7 +70,7 @@ describe("reading a run's connections", () => {
   })
 
   it('keeps a read whose connection failed as could not be read, so it never fails the run', async () => {
-    const failingAdmin = databaseUrl(admin, testDatabaseName('szechuan_test'))
+    const failingAdmin = databaseUrl(admin, uniqueDatabaseName('szechuan_missing'))
 
     expect(await clientBackendsAt(failingAdmin, uniqueDatabaseName('szechuan_run'), 0)).toMatch(/^could not be read: /)
   })
