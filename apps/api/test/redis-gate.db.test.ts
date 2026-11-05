@@ -249,9 +249,10 @@ describe('buying under redis', () => {
     await withoutRedis.init()
     onTestFinished(() => withoutRedis.close())
     const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
 
     const started = Date.now()
-    expect(await purchase(withoutRedis, dropId, await aBuyer(db.pool))).toMatchObject({
+    expect(await purchase(withoutRedis, dropId, buyer)).toMatchObject({
       status: 503,
       answer: { outcome: 'busy', retryAfterMs: 1000 },
       retryAfter: '1',
