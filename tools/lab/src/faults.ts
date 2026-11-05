@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Client, withClient } from '@szechuan/db'
 import { now, sleepUntil } from '@szechuan/loadgen'
-import type { Engine } from './engine.ts'
+import { callTimeoutMs, type Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
 import { type ContainerState, containers } from './system.ts'
@@ -12,7 +12,6 @@ export type Fault = (typeof faults)[number]
 const landingLimitMs = 100
 const restartAfterMs = 5000
 const takeoverPollMs = 100
-const pollStopsBeforeStartMs = 250
 const clockReads = 20
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 
@@ -126,13 +125,15 @@ async function takenOverBefore({ db, drop, clock }: Injection, killedPid: number
   }
 }
 
-async function killWatched(injection: Injection, downtime: Downtime): Promise<void> {
-  const { engine } = injection
-  const { container: name, keeper } = downtime
-  await engine.kill(name)
-  const { finishedAt: killedAt } = await engine.times(name)
-  downtime.killedAt = killedAt
-  if (keeper) keeper.takenOverAfterMs = await takenOverBefore(injection, keeper.pid, killedAt, downtime.startScheduledAt - pollStopsBeforeStartMs)
+async function killAndRead({ engine }: Injection, downtime: Downtime): Promise<number> {
+  await engine.kill(downtime.container)
+  const { finishedAt } = await engine.times(downtime.container)
+  downtime.killedAt = finishedAt
+  return finishedAt
+}
+
+async function watchTakeover(injection: Injection, keeper: Keeper, killedAt: number, deadline: number): Promise<void> {
+  keeper.takenOverAfterMs = await takenOverBefore(injection, keeper.pid, killedAt, deadline)
 }
 
 async function startOnTime({ engine, clock }: Injection, downtime: Downtime): Promise<void> {
@@ -147,9 +148,13 @@ async function injectKill(injection: Injection, { afterStartMs, victim }: Planne
   const { name, keeper } = await victimOf(injection, victim)
   const downtime: Downtime = { container: name, killScheduledAt, killedAt: null, startScheduledAt: killScheduledAt + restartAfterMs, startedAt: null, keeper }
   downtimes.push(downtime)
-  const watching = killWatched(injection, downtime)
-  const starting = watching.catch(() => undefined).then(() => startOnTime(injection, downtime))
-  await allSucceeded([watching, starting])
+  const killing = killAndRead(injection, downtime)
+  const watching = killing.then(
+    (killedAt) => keeper && watchTakeover(injection, keeper, killedAt, downtime.startScheduledAt),
+    () => undefined,
+  )
+  const starting = killing.catch(() => undefined).then(() => startOnTime(injection, downtime))
+  await allSucceeded([killing, watching, starting])
 }
 
 export async function inject(engine: Engine, admin: string, drop: RunDrop, fault: Fault, approach: LabApproach): Promise<FaultLog> {
@@ -186,7 +191,8 @@ export function faultProblems({ downtimes, failure }: FaultLog): string[] {
 }
 
 function startedByInjector(downtimes: readonly Downtime[], { name, startedAt }: ContainerState): boolean {
-  return downtimes.some((downtime) => downtime.container === name && (downtime.startedAt === null || downtime.startedAt === startedAt))
+  const byTheCall = ({ startScheduledAt }: Downtime) => startedAt >= startScheduledAt && startedAt <= startScheduledAt + callTimeoutMs
+  return downtimes.some((downtime) => downtime.container === name && (downtime.startedAt === null ? byTheCall(downtime) : downtime.startedAt === startedAt))
 }
 
 export function unexplainedStarts(states: readonly ContainerState[], since: number, log: FaultLog | undefined): string[] {

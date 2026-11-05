@@ -3,7 +3,7 @@ import { laptop } from './host.ts'
 import { stringIn } from './json.ts'
 import { dockerTime } from './system.ts'
 
-const callTimeoutMs = 10_000
+export const callTimeoutMs = 10_000
 
 export interface ContainerTimes {
   startedAt: number
@@ -22,17 +22,16 @@ export function pipeOf(endpoint: string): string {
   return path.replaceAll('/', '\\')
 }
 
-const notModified = 304
-
-function call(pipe: string, method: 'GET' | 'POST', path: string, alsoFine: readonly number[] = []): Promise<string> {
+function call(pipe: string, method: 'GET' | 'POST', path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const sent = request({ socketPath: pipe, method, path, timeout: callTimeoutMs }, (response) => {
       let body = ''
       response.setEncoding('utf8')
+      response.on('error', reject)
       response.on('data', (chunk: string) => (body += chunk))
       response.on('end', () => {
         const status = response.statusCode ?? 0
-        if ((status >= 200 && status < 300) || alsoFine.includes(status)) resolve(body)
+        if (status >= 200 && status < 300) resolve(body)
         else reject(new Error(`Docker answered ${method} ${path} with ${String(status)}: ${body.trim()}`))
       })
     })
@@ -53,7 +52,7 @@ export async function localEngine(): Promise<Engine> {
       await call(pipe, 'POST', `${container(name, 'wait')}?condition=not-running`)
     },
     start: async (name) => {
-      await call(pipe, 'POST', container(name, 'start'), [notModified])
+      await call(pipe, 'POST', container(name, 'start'))
     },
     times: async (name) => {
       const inspected: unknown = JSON.parse(await call(pipe, 'GET', container(name, 'json')))
