@@ -5,7 +5,17 @@ export { fields } from './json.ts'
 export { bots, humans, labBuyer, labTokens } from './lab-buyers.ts'
 export { type Answered, connectionsPerInstance, connectionsPerShard, type Delivery, type Exchange, longestAnswerWaitMs, ProxyLayer } from './proxy.ts'
 export { seededRandom } from './random.ts'
-export { latencyFromSchedule, type LatencySummary, parseRecords, queueWait, Recorder, type RequestRecord, requestTimeoutMs, summarize } from './records.ts'
+export {
+  heardBody,
+  latencyFromSchedule,
+  type LatencySummary,
+  parseRecords,
+  queueWait,
+  Recorder,
+  type RequestRecord,
+  requestTimeoutMs,
+  summarize,
+} from './records.ts'
 export { maxRetries, retryable, retryAt } from './retries.ts'
 export { burstBuyers, capacityWindow, constantCount } from './schedule.ts'
 export { toldFrom } from './told.ts'

@@ -75,6 +75,10 @@ export function summarize(values: readonly number[]): LatencySummary {
   return { count: sorted.length, p50: at(0.5), p99: at(0.99), p999: at(0.999), max: sorted.at(-1) ?? 0 }
 }
 
+export function heardBody(record: RequestRecord): unknown {
+  return record.delivery === 'answered' ? record.answer : record.late?.answer
+}
+
 export function latencyFromSchedule(record: RequestRecord): number {
   return record.endedAt - record.scheduledAt
 }

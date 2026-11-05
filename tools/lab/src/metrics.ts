@@ -1,6 +1,7 @@
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
 import {
   capacityWindow,
+  heardBody,
   isHold,
   type LatencySummary,
   latencyFromSchedule,
@@ -64,10 +65,6 @@ const sustainedShare = 0.95
 
 function answerOf(record: RequestRecord) {
   return record.delivery === 'answered' ? purchaseAnswer(record.answer) : undefined
-}
-
-function heardBody(record: RequestRecord): unknown {
-  return record.delivery === 'answered' ? record.answer : record.late?.answer
 }
 
 function heardAnswerOf(record: RequestRecord) {
