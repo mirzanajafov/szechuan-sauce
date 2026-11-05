@@ -8,11 +8,12 @@ import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueConsumer } from '../src/queue/queue-consumer.ts'
 import { QueueRepository } from '../src/queue/queue.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
+import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop, never } from './support/builders.ts'
-import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, availableIn, deadlinesAround, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
+import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
+import { aBuyer, availableIn, deadlinesAround, expireHolds, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
 import { until } from './support/until.ts'
 
 let db: TestDatabase
@@ -29,13 +30,6 @@ async function aWorker(settings: Partial<WorkerConfig> = {}) {
   return { consumer: worker.get(QueueConsumer), queue: worker.get(QueueRepository), drops: worker.get(DropsRepository), worker }
 }
 
-async function aClient(): Promise<pg.Client> {
-  const client = new pg.Client(db.url)
-  await client.connect()
-  onTestFinished(() => client.end())
-  return client
-}
-
 async function aQueueDrop(drops: DropsRepository, stock: number): Promise<number> {
   return drops.create(aDrop({ approach: 'queue', stock }))
 }
@@ -49,10 +43,6 @@ async function liveHold(dropId: number, expiresInMs = 60_000) {
 async function keeperConnections(dropId: number): Promise<number | null> {
   const { rowCount } = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
   return rowCount
-}
-
-async function lapseHolds(dropId: number) {
-  await db.pool.query("UPDATE reservations SET expires_at = clock_timestamp() - interval '1 second' WHERE drop_id = $1 AND status = 'held'", [dropId])
 }
 
 describe('the queue consumer', () => {
@@ -81,7 +71,7 @@ describe('the queue consumer', () => {
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, holdSeconds }))
     await insertRequests(db.pool, dropId, 1)
     await db.pool.query("UPDATE purchase_requests SET created_at = created_at - interval '1 minute' WHERE drop_id = $1", [dropId])
-    const client = await aClient()
+    const client = await aClient(db)
 
     const [, deadlines] = await deadlinesAround(db.pool, holdSeconds, () => queue.decideBatch(client, dropId))
 
@@ -130,7 +120,7 @@ describe('the queue consumer', () => {
     const { queue, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 5)
     await insertRequests(db.pool, dropId, 7)
-    const other = await aClient()
+    const other = await aClient(db)
     await other.query('BEGIN')
     await other.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
     await other.query(
@@ -140,7 +130,7 @@ describe('the queue consumer', () => {
       [dropId],
     )
     await other.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [dropId])
-    const deciding = aClient().then((client) => queue.decideBatch(client, dropId))
+    const deciding = aClient(db).then((client) => queue.decideBatch(client, dropId))
     await until('the batch to wait on the counter row', async () => {
       const { rows } = await db.pool.query(
         "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT s.available%'",
@@ -169,7 +159,7 @@ describe('the queue consumer', () => {
         if (!arriving && batch.decided === 0 && (await queue.highestPending(client, dropId)) === undefined) return decided
       }
     }
-    const deciding = Promise.all([decideUntilEmpty(await aClient()), decideUntilEmpty(await aClient())])
+    const deciding = Promise.all([decideUntilEmpty(await aClient(db)), decideUntilEmpty(await aClient(db))])
 
     for (let wave = 0; wave < 20; wave += 1) await insertRequests(db.pool, dropId, 20)
     await until('the consumers to reserve every unit', async () => (await availableIn(db.pool, dropId)) === 0)
@@ -193,7 +183,7 @@ describe('the queue consumer', () => {
     const standby = await aWorker()
     const dropId = await aQueueDrop(holder.drops, 5)
     await insertRequests(db.pool, dropId, 3)
-    const blocker = await aClient()
+    const blocker = await aClient(db)
     await blocker.query('BEGIN')
     await blocker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
 
@@ -234,19 +224,17 @@ describe('the queue consumer', () => {
     expect(batches.mock.calls.filter(([, id]) => id === dropId)).toEqual([])
   })
 
-  it('tells a request that arrives after one was told sold out sold out as well, though a unit comes back to the waiting request and then again', async () => {
+  it('tells a request that arrives after an earlier one was told sold out that it is sold out too, though a unit comes back to the waiting request and then again', async () => {
     const { queue, drops, worker } = await aWorker()
     const dropId = await aQueueDrop(drops, 1)
     await insertRequests(db.pool, dropId, 3)
-    const client = await aClient()
+    const client = await aClient(db)
     await queue.decideBatch(client, dropId)
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
-    await lapseHolds(dropId)
-    await worker.get(ExpirySweeper).sweep()
+    await expireHolds(db.pool, worker.get(Releases), dropId)
     await queue.decideBatch(client, dropId)
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'sold_out'])
-    await lapseHolds(dropId)
-    await worker.get(ExpirySweeper).sweep()
+    await expireHolds(db.pool, worker.get(Releases), dropId)
 
     await insertRequests(db.pool, dropId, 1)
     await queue.decideBatch(client, dropId)
@@ -258,16 +246,15 @@ describe('the queue consumer', () => {
   it('still reserves a request below the first one told sold out that committed after it, when a unit comes back', async () => {
     const { queue, drops, worker } = await aWorker()
     const dropId = await aQueueDrop(drops, 1)
-    const late = await aClient()
+    const late = await aClient(db)
     await late.query('BEGIN')
     await insertRequests(late, dropId, 1)
     await insertRequests(db.pool, dropId, 3)
-    const client = await aClient()
+    const client = await aClient(db)
     await queue.decideBatch(client, dropId)
     await late.query('COMMIT')
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'reserved', 'pending', 'sold_out'])
-    await lapseHolds(dropId)
-    await worker.get(ExpirySweeper).sweep()
+    await expireHolds(db.pool, worker.get(Releases), dropId)
 
     await queue.decideBatch(client, dropId)
 
@@ -277,7 +264,7 @@ describe('the queue consumer', () => {
   it('decides a request with a lower id that committed after a higher one through its timer, with nothing arriving after it', async () => {
     const { consumer, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 5)
-    const late = await aClient()
+    const late = await aClient(db)
     await late.query('BEGIN')
     const [lower] = await insertRequests(late, dropId, 1)
     const [higher] = await insertRequests(db.pool, dropId, 1)
@@ -357,11 +344,11 @@ describe('the queue consumer', () => {
 
     expect(await keeperConnections(dropId)).toBe(1)
     expect(await keeperConnections(laterId)).toBe(0)
-    expect(await queue.decideBatch(await aClient(), dropId)).toMatchObject({ decided: 0 })
+    expect(await queue.decideBatch(await aClient(db), dropId)).toMatchObject({ decided: 0 })
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
   })
 
-  it("decides a request only once the database's clock has passed the drop's start", async () => {
+  it("never stamps a request's decision before the drop's start", async () => {
     const { consumer, drops } = await aWorker()
     const startsAt = new Date(Date.now() + 300)
     const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, startsAt, opensAt: new Date(startsAt.getTime() - 60_000) }))

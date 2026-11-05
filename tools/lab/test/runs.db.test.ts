@@ -9,7 +9,6 @@ describe('clearing a finished run', () => {
     const other = testDatabaseName('szechuan_test')
     onTestFinished(async () => {
       await clearRuns(admin)
-      await withClient(admin, (db) => db.query('SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = $1', [other]))
       await dropDatabase(admin, other)
     })
     for (const name of [run, other]) {
