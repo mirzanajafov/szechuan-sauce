@@ -260,6 +260,14 @@ describe('buying under redis', () => {
     expect(await slotsHeldIn(db, dropId)).toEqual([])
   })
 
+  it('answers 500, not busy, when Redis replies with an error, so a broken script does not look like load', async () => {
+    const dropId = await aRedisDrop(1)
+    await redis.set(slotKeys(dropId).free, 'not a set')
+
+    expect((await purchase(app, dropId, await aBuyer(db.pool))).status).toBe(500)
+    expect(await slotsHeldIn(db, dropId)).toEqual([])
+  })
+
   it('gives up before an insert that could commit after the deadline, and gives back the slot and the claim', async () => {
     const dropId = await aRedisDrop(1)
     const drop = await app.get(DropsRepository).find(dropId)
