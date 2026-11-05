@@ -15,6 +15,7 @@ import {
   capacities,
   type Attempt,
   cellsUntilSentBack,
+  attemptClockReference,
   clockReference,
   heldAnchor,
   judgedAnchor,
@@ -64,8 +65,10 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
   const attempt = async (plan: Plan, role: RunRole) => {
     const attempts: Attempt[] = []
-    const reference = clockReference(past, role, plan, sessionClock)
+    const fixed = clockReference(past, role, plan, sessionClock)
+    const quietClocks: number[] = []
     for (;;) {
+      const reference = attemptClockReference(fixed, quietClocks)
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
@@ -76,6 +79,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       tried.push({ plan, role, clockReference: reference, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)
       if (found.length === 0 && expected) sessionClock ??= quiet.processorPerformanceMean
+      if (noise.length === 0) quietClocks.push(quiet.processorPerformanceMean)
       const reasons = [...found, ...(expected ? [] : ["the verdict isn't what this approach gives"])]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
       if (!tryAgain(attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, asExpected: expected, measured }

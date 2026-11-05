@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   anchorDrift,
   anchorReasons,
+  attemptClockReference,
   capacities,
   type AnchorNumbers,
   type Attempt,
@@ -18,6 +19,7 @@ import {
   whySentBack,
 } from '../src/session/rules.ts'
 import { asExpected, capacityPlan, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
+import { noiseDuring } from '../src/quiet.ts'
 import { aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
@@ -154,11 +156,31 @@ describe("the clock a run's clock is compared with", () => {
     expect(referenceFor([standing(1, runs)], 'closing anchor', anchorPlan)).toEqual({ clock: 149, from: "this session's first clean run" })
   })
 
-  it("is this session's first clean run in a new series' first session, or while no session that stood has such a cell", () => {
-    const fallback = { clock: 149, from: "this session's first clean run" }
-    expect(referenceFor([], 'cell', naivePlan)).toEqual(fallback)
-    expect(referenceFor([sentBack(1, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toEqual(fallback)
-    expect(referenceFor([standing(1, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toEqual(fallback)
+  it("is no other run for a cell in a new series' first session, or while no session that stood has such a cell, since the session's first clean run is its anchor, the heaviest cell", () => {
+    expect(referenceFor([], 'cell', naivePlan)).toBeNull()
+    expect(referenceFor([sentBack(1, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toBeNull()
+    expect(referenceFor([standing(1, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toBeNull()
+  })
+
+  it("lets a light cell in a series' first session stand at its own clock, 130% of base next to an anchor at 158%", () => {
+    const reference = attemptClockReference(clockReference([], 'cell', naivePlan, 158), [])
+
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 130 }), reference)).toEqual([])
+  })
+
+  it("holds a retry with no other reference to the run's own first quiet attempt, so drift within a cell still counts", () => {
+    const reference = attemptClockReference(null, [130, 150])
+
+    expect(reference).toEqual({ clock: 130, from: "this run's first quiet attempt" })
+    expect(noiseDuring(aQuietRun({ processorPerformanceMean: 145.6 }), reference)).toEqual([
+      "the clock averaged 146% of base against 130% in this run's first quiet attempt",
+    ])
+  })
+
+  it("keeps a reference from another run over the run's own attempts", () => {
+    const fromSessionOne = { clock: 164, from: 'the same cell in session 1' }
+
+    expect(attemptClockReference(fromSessionOne, [130])).toBe(fromSessionOne)
   })
 
   it('is the earliest session that stood with such a cell, so a cell added to a series later gets a reference once it has one', () => {

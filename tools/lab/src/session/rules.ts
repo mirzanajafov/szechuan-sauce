@@ -104,7 +104,12 @@ export function clockReference(past: readonly PastSession[], role: RunRole, plan
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
-  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : tonight
+  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : null
+}
+
+export function attemptClockReference(fixed: ClockReference | null, quietClocks: readonly number[]): ClockReference | null {
+  const [first] = quietClocks
+  return fixed ?? (first === undefined ? null : { clock: first, from: "this run's first quiet attempt" })
 }
 
 export function whySentBack(run: JudgedRun): string | undefined {
