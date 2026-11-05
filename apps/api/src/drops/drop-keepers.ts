@@ -21,9 +21,10 @@ export interface Keeping<State> {
 }
 
 const lockEnded = 'the connection holding its lock ended'
+const host = hostname()
 
 export function keeperName(lock: string, dropId: number): string {
-  return `${lock} ${String(dropId)} ${hostname()}`
+  return `${lock} ${String(dropId)} ${host}`
 }
 
 export async function whileHeld<T>(keeper: Readonly<Pick<Hold, 'lost'>>, work: () => Promise<T>): Promise<T> {

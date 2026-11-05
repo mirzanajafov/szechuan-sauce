@@ -88,8 +88,8 @@ describe('the keepers of drops', () => {
 
     const { rows } = await db.pool.query<{ name: string }>(
       `SELECT a.application_name AS name FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'advisory' AND l.granted
-       WHERE a.application_name LIKE $1`,
-      [`${lock} %`],
+       WHERE starts_with(a.application_name, $1)`,
+      [`${lock} `],
     )
     expect(rows).toEqual([{ name: `${lock} 1 ${hostname()}` }])
   })
