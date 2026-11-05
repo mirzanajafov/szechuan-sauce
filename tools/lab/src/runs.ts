@@ -286,7 +286,7 @@ async function run(
           redis: {
             freeSlots,
             sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null,
-            faults: (faultLog?.downtimes.length ?? 0) > 0,
+            faults: faultLog?.downtimes.some((downtime) => downtime.killedAt !== null) ?? false,
           },
         }),
       })

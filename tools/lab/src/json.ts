@@ -11,7 +11,9 @@ export function numberIn(value: unknown, ...path: string[]): number {
 }
 
 export function keysIn(value: unknown, ...path: string[]): string[] {
-  return Object.keys(fields(valueAt(value, path)) ?? {})
+  const found = fields(valueAt(value, path))
+  if (!found) throw new Error(`no object at ${path.join('.')}`)
+  return Object.keys(found)
 }
 
 export function stringIn(value: unknown, ...path: string[]): string {

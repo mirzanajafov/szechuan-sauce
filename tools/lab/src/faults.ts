@@ -62,16 +62,14 @@ export function killsOf(fault: Fault, approach: LabApproach): PlannedKill[] {
 
 export async function lockHolder(db: Client, database: string, dropId: number): Promise<Holder | undefined> {
   const { rows } = await db.query<{ pid: number; host: string; running: boolean }>(
-    `SELECT DISTINCT a.pid, split_part(a.application_name, ' ', 3) AS host, a.state = 'active' AS running
+    `SELECT DISTINCT a.pid, split_part(a.application_name, ' ', 3) AS host, coalesce(a.state = 'active', false) AS running
      FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
      WHERE l.locktype = 'advisory' AND l.granted AND a.datname = $1 AND split_part(a.application_name, ' ', 2) = $2`,
     [database, String(dropId)],
   )
   if (rows.length > 1) throw new Error(`${String(rows.length)} connections hold the lock of drop ${String(dropId)} in ${database}, and a drop has one keeper`)
   const [row] = rows
-  if (!row) return undefined
-  if (!row.host) throw new Error(`the keeper of drop ${String(dropId)} in ${database} names no host`)
-  return { pid: row.pid, host: row.host, statementRunning: row.running }
+  return row && { pid: row.pid, host: row.host, statementRunning: row.running }
 }
 
 interface VmClock {
@@ -127,13 +125,13 @@ async function takenOverBefore({ db, drop, clock }: Injection, killedPid: number
 }
 
 async function statementRunningOf(db: Client, pid: number): Promise<boolean | undefined> {
-  const { rows } = await db.query<{ running: boolean }>("SELECT state = 'active' AS running FROM pg_stat_activity WHERE pid = $1", [pid])
+  const { rows } = await db.query<{ running: boolean }>("SELECT coalesce(state = 'active', false) AS running FROM pg_stat_activity WHERE pid = $1", [pid])
   return rows[0]?.running
 }
 
 async function killAndRead({ engine, db }: Injection, downtime: Downtime): Promise<number> {
   const { container: name, keeper } = downtime
-  const [running] = await Promise.all([keeper ? statementRunningOf(db, keeper.pid) : undefined, engine.kill(name)])
+  const [running] = await Promise.all([keeper ? statementRunningOf(db, keeper.pid).catch(() => undefined) : undefined, engine.kill(name)])
   if (keeper && running !== undefined) keeper.statementRunning = running
   const { finishedAt } = await engine.inspect(name)
   downtime.killedAt = finishedAt
