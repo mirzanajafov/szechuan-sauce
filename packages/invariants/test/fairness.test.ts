@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type Contender, earlierLoserShare, pairInversionRate } from '../src/fairness.ts'
 
-function bruteForceInversionRate(contenders: readonly Contender[]): number {
+function bruteForceInversionRate(contenders: readonly Contender[]): number | null {
   let inverted = 0
   let compared = 0
   for (const winner of contenders.filter((contender) => contender.won)) {
@@ -11,13 +11,13 @@ function bruteForceInversionRate(contenders: readonly Contender[]): number {
       if (loser.at < winner.at) inverted += 1
     }
   }
-  return compared === 0 ? 0 : inverted / compared
+  return compared === 0 ? null : inverted / compared
 }
 
-function bruteForceEarlierLoserShare(contenders: readonly Contender[]): number {
+function bruteForceEarlierLoserShare(contenders: readonly Contender[]): number | null {
   const winners = contenders.filter((contender) => contender.won)
   const losers = contenders.filter((contender) => !contender.won)
-  if (winners.length === 0) return 0
+  if (winners.length === 0 || losers.length === 0) return null
   return winners.filter((winner) => losers.some((loser) => loser.at < winner.at)).length / winners.length
 }
 
@@ -50,13 +50,27 @@ describe('fairness', () => {
     ).toBe(0)
   })
 
+  it('has nothing to say without both a winner and a loser, and no inversion rate when every pair is tied', () => {
+    const tied = [
+      { at: 0, won: true },
+      { at: 0, won: false },
+    ]
+
+    expect(pairInversionRate([{ at: 0, won: true }])).toBeNull()
+    expect(earlierLoserShare([{ at: 0, won: true }])).toBeNull()
+    expect(pairInversionRate([{ at: 0, won: false }])).toBeNull()
+    expect(earlierLoserShare([{ at: 0, won: false }])).toBeNull()
+    expect(pairInversionRate(tied)).toBeNull()
+    expect(earlierLoserShare(tied)).toBe(0)
+  })
+
   it('agrees with the brute-force definitions on random contenders', () => {
     const random = seeded(42)
     for (let round = 0; round < 200; round += 1) {
       const contenders = Array.from({ length: 1 + Math.floor(random() * 40) }, () => ({ at: Math.floor(random() * 10), won: random() < 0.4 }))
 
-      expect(pairInversionRate(contenders)).toBeCloseTo(bruteForceInversionRate(contenders), 12)
-      expect(earlierLoserShare(contenders)).toBeCloseTo(bruteForceEarlierLoserShare(contenders), 12)
+      expect(pairInversionRate(contenders)).toBe(bruteForceInversionRate(contenders))
+      expect(earlierLoserShare(contenders)).toBe(bruteForceEarlierLoserShare(contenders))
     }
   })
 })

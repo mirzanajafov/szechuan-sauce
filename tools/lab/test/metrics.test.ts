@@ -1,7 +1,7 @@
 import { capacityWindow } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
-import { aHold, aRecord, notStarted, soldOut } from './builders.ts'
+import { aHold, aPayment, aRecord, notStarted, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
   it('counts a buyer with a hold as a winner, one told sold out as a loser even before it was final, and one who never heard either as neither', () => {
@@ -42,17 +42,46 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 0, 20_000)).toMatchObject({ winners: 1, losers: 1, gaveUp: 0 })
   })
 
-  it('counts a buyer turned away with busy answers until they gave up as losing to a later winner', () => {
+  it('counts a winner as bought once a payment for their hold was confirmed, also when the confirmation came after they stopped waiting', () => {
+    const records = [
+      aRecord({ buyer: 1 }),
+      aPayment(1, 'confirmed'),
+      aPayment(1, 'confirmed'),
+      aRecord({ buyer: 2 }),
+      aPayment(2, 'payment_failed'),
+      aRecord({ buyer: 3 }),
+      aPayment(3, 'confirmed', { delivery: 'timed_out', status: null, answer: null, late: { status: 200, answer: aPayment(3, 'confirmed').answer } }),
+      aRecord({ buyer: 4 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000)).toMatchObject({ winners: 4, bought: 2 })
+  })
+
+  it('counts a buyer turned away with busy answers until they gave up as losing to a later winner by arrival, and has no first-request fairness without them', () => {
     const busy = { status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }
     const records = [aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, ...busy }), aRecord({ buyer: 2, scheduledAt: 100, sentAt: 100 })]
 
-    expect(dropMetrics(records, 0, 0, 1000)).toMatchObject({ gaveUp: 1, fairness: { arrival: { earlierLoserShare: 1, pairInversionRate: 1 } } })
+    expect(dropMetrics(records, 0, 0, 1000)).toMatchObject({
+      gaveUp: 1,
+      fairness: { arrival: { earlierLoserShare: 1, pairInversionRate: 1 }, firstRequest: { earlierLoserShare: null, pairInversionRate: null } },
+    })
   })
 
-  it('ties everyone who arrived before the start at the start, so the order among them is no inversion', () => {
+  it('compares only the pairs at different times, so a buyer who gave up before the start loses every pair to winners after it while the share counts half the winners', () => {
+    const busy = { status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 } }
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: -100, sentAt: -100, ...busy }),
+      aRecord({ buyer: 2, scheduledAt: -50, sentAt: -50 }),
+      aRecord({ buyer: 3, scheduledAt: 100, sentAt: 100 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).fairness.arrival).toEqual({ earlierLoserShare: 0.5, pairInversionRate: 1 })
+  })
+
+  it('ties everyone who arrived before the start at the start, so the order among them is no inversion and leaves no pair to compare', () => {
     const records = [aRecord({ buyer: 1, scheduledAt: -300, sentAt: -300 }), soldOut(2, true, { scheduledAt: -100, sentAt: -100 })]
 
-    expect(dropMetrics(records, 0, 0, 1000).fairness.arrival).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+    expect(dropMetrics(records, 0, 0, 1000).fairness.arrival).toEqual({ earlierLoserShare: 0, pairInversionRate: null })
   })
 
   it('orders buyers by when the system first heard from them after the start, apart from when they arrived', () => {
@@ -67,13 +96,13 @@ describe('a drop run', () => {
     })
   })
 
-  it('times the winning and the losing purchases apart from the scheduled send, and the wait in the proxy queue on its own', () => {
+  it('times the purchases answered held and those told sold out apart from the scheduled send, and the wait in the proxy queue on its own', () => {
     const records = [aRecord({ buyer: 1, scheduledAt: 0, leftQueueAt: 40, endedAt: 50 }), soldOut(2, true, { scheduledAt: 0, leftQueueAt: 5, endedAt: 7 })]
 
     expect(dropMetrics(records, 0, 0, 1000).purchase).toEqual({
       all: { count: 2, p50: 7, p99: 50, p999: 50, max: 50 },
-      winners: { count: 1, p50: 50, p99: 50, p999: 50, max: 50 },
-      losers: { count: 1, p50: 7, p99: 7, p999: 7, max: 7 },
+      held: { count: 1, p50: 50, p99: 50, p999: 50, max: 50 },
+      soldOut: { count: 1, p50: 7, p99: 7, p999: 7, max: 7 },
       queue: { count: 2, p50: 5, p99: 40, p999: 40, max: 40 },
     })
   })

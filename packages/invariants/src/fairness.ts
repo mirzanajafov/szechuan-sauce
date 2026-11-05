@@ -3,14 +3,14 @@ export interface Contender {
   won: boolean
 }
 
-export function earlierLoserShare(contenders: readonly Contender[]): number {
+export function earlierLoserShare(contenders: readonly Contender[]): number | null {
   const winners = contenders.filter((contender) => contender.won)
-  if (winners.length === 0) return 0
+  if (winners.length === 0 || winners.length === contenders.length) return null
   const firstLoser = contenders.reduce((first, contender) => (contender.won ? first : Math.min(first, contender.at)), Infinity)
   return winners.filter((winner) => winner.at > firstLoser).length / winners.length
 }
 
-export function pairInversionRate(contenders: readonly Contender[]): number {
+export function pairInversionRate(contenders: readonly Contender[]): number | null {
   const losers = contenders
     .filter((contender) => !contender.won)
     .map((loser) => loser.at)
@@ -24,7 +24,7 @@ export function pairInversionRate(contenders: readonly Contender[]): number {
     inverted += earlier
     compared += losers.length - tied
   }
-  return compared === 0 ? 0 : inverted / compared
+  return compared === 0 ? null : inverted / compared
 }
 
 function firstIndexWhere(sorted: readonly number[], reached: (value: number) => boolean): number {

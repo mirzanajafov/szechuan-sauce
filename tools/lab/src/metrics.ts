@@ -1,9 +1,19 @@
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
-import { capacityWindow, isHold, type LatencySummary, latencyFromSchedule, purchaseAnswer, queueWait, type RequestRecord, summarize } from '@szechuan/loadgen'
+import {
+  capacityWindow,
+  isHold,
+  type LatencySummary,
+  latencyFromSchedule,
+  payAnswer,
+  purchaseAnswer,
+  queueWait,
+  type RequestRecord,
+  summarize,
+} from '@szechuan/loadgen'
 
 export interface Fairness {
-  earlierLoserShare: number
-  pairInversionRate: number
+  earlierLoserShare: number | null
+  pairInversionRate: number | null
 }
 
 export interface Requests {
@@ -16,12 +26,13 @@ export interface Requests {
 export interface DropMetrics {
   humans: number
   winners: number
+  bought: number
   losers: number
   gaveUp: number
   purchasesPerHuman: number
   timeToSellOutMs: number | null
   timeToEndMs: number
-  purchase: { all: LatencySummary; winners: LatencySummary; losers: LatencySummary; queue: LatencySummary }
+  purchase: { all: LatencySummary; held: LatencySummary; soldOut: LatencySummary; queue: LatencySummary }
   pay: LatencySummary
   requests: Requests
   scheduleLagP99Ms: number
@@ -68,6 +79,10 @@ function gotHold(record: RequestRecord): boolean {
 function toldNo(record: RequestRecord): boolean {
   const outcome = heardAnswerOf(record)?.outcome
   return outcome === 'sold_out' || outcome === 'ended'
+}
+
+function paid(record: RequestRecord): boolean {
+  return payAnswer(record.delivery === 'answered' ? record.answer : record.late?.answer)?.outcome === 'confirmed'
 }
 
 function busy(record: RequestRecord): boolean {
@@ -125,10 +140,12 @@ function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] 
 
 export function dropMetrics(records: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {
   const purchases = records.filter((record) => record.type === 'purchase')
+  const pays = records.filter((record) => record.type === 'pay')
   const everyone = buyers(purchases, startsAt)
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,
+    bought: new Set(pays.filter(paid).map((record) => record.buyer)).size,
     losers: everyone.filter((buyer) => buyer.fate === 'lost').length,
     gaveUp: everyone.filter((buyer) => buyer.fate === 'gave_up').length,
     purchasesPerHuman: everyone.length === 0 ? 0 : purchases.length / everyone.length,
@@ -136,11 +153,11 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     timeToEndMs: endedAt - startsAt,
     purchase: {
       all: latencies(purchases),
-      winners: latencies(purchases.filter(heldNow)),
-      losers: latencies(purchases.filter((record) => record.delivery === 'answered' && toldNo(record))),
+      held: latencies(purchases.filter(heldNow)),
+      soldOut: latencies(purchases.filter((record) => record.delivery === 'answered' && toldNo(record))),
       queue: queueWaits(purchases),
     },
-    pay: latencies(records.filter((record) => record.type === 'pay')),
+    pay: latencies(pays),
     requests: requests(records),
     scheduleLagP99Ms: scheduleLagP99Ms(purchases),
     fairness: {

@@ -1,4 +1,4 @@
-export { isHold, purchaseAnswer } from './answers.ts'
+export { isHold, payAnswer, purchaseAnswer } from './answers.ts'
 export { positive } from './arguments.ts'
 export { now, sleepUntil } from './clock.ts'
 export { fields } from './json.ts'

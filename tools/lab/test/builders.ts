@@ -34,6 +34,13 @@ export function aRecord(overrides: Partial<RequestRecord> = {}): RequestRecord {
   }
 }
 
+export function aPayment(buyer: number, outcome: 'confirmed' | 'payment_failed', overrides: Partial<RequestRecord> = {}): RequestRecord {
+  const { reservation } = aHold(buyer)
+  const answer =
+    outcome === 'confirmed' ? { outcome, reservation: { ...reservation, status: 'confirmed', confirmedAt: '2026-10-30T12:00:05.000Z' } } : { outcome }
+  return aRecord({ buyer, type: 'pay', key: `buyer-${String(buyer)}-key-2`, status: outcome === 'confirmed' ? 200 : 402, answer, ...overrides })
+}
+
 export function notStarted(buyer: number, overrides: Partial<RequestRecord> = {}): RequestRecord {
   return aRecord({ buyer, status: 409, answer: { outcome: 'not_started', startsAt: '2026-10-30T12:00:00.000Z' }, ...overrides })
 }
