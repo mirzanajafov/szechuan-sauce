@@ -7,7 +7,7 @@ import { requestsDecided } from './queue.repository.ts'
 
 const listenerRetryMs = 1000
 
-type Decided = (request: QueuedRequest) => void
+type Decided = (request: QueuedRequest | undefined) => void
 
 interface Waiting {
   requests: Map<number, Set<Decided>>
@@ -16,7 +16,7 @@ interface Waiting {
 }
 
 interface Registration {
-  decision: Promise<QueuedRequest>
+  decision: Promise<QueuedRequest | undefined>
   answer: () => QueuedRequest | undefined
   release: () => void
 }
@@ -42,12 +42,6 @@ export class RequestDecisions implements OnApplicationShutdown {
   private retryAt = 0
   private heard = 0
   private closed = false
-  private shutDown: () => void = () => undefined
-  private readonly shuttingDown = new Promise<undefined>((resolve) => {
-    this.shutDown = () => {
-      resolve(undefined)
-    }
-  })
 
   constructor(
     private readonly db: Database,
@@ -64,7 +58,7 @@ export class RequestDecisions implements OnApplicationShutdown {
     const { decision, answer, release } = this.register(request)
     try {
       if (this.heard !== heardBeforeRead) void this.wake(request.dropId)
-      const decided = await within(Promise.race([decision, this.shuttingDown]), waitMs)
+      const decided = await within(decision, waitMs)
       if (decided) return decided
       if (this.closed) return request
       await this.wake(request.dropId)
@@ -76,7 +70,9 @@ export class RequestDecisions implements OnApplicationShutdown {
 
   async onApplicationShutdown(): Promise<void> {
     this.closed = true
-    this.shutDown()
+    for (const waiting of this.waiting.values()) {
+      for (const listeners of waiting.requests.values()) for (const settle of listeners) settle(undefined)
+    }
     const opening = this.listener
     this.listener = undefined
     const client = await opening?.catch(() => undefined)
@@ -91,7 +87,7 @@ export class RequestDecisions implements OnApplicationShutdown {
     waiting.requests.set(request.id, listeners)
     let answered: QueuedRequest | undefined
     let resolve: Decided = () => undefined
-    const decision = new Promise<QueuedRequest>((settle) => {
+    const decision = new Promise<QueuedRequest | undefined>((settle) => {
       resolve = settle
     })
     const decided: Decided = (made) => {
@@ -171,6 +167,7 @@ export class RequestDecisions implements OnApplicationShutdown {
       throw error
     }
     this.client = client
+    this.heard += 1
     for (const dropId of this.waiting.keys()) void this.wake(dropId)
     return client
   }
