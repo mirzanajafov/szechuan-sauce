@@ -1,5 +1,5 @@
 import { request } from 'node:http'
-import { laptop } from './host.ts'
+import type { Host } from './host.ts'
 import { stringIn } from './json.ts'
 import { dockerTime } from './system.ts'
 
@@ -43,8 +43,9 @@ function call(pipe: string, method: 'GET' | 'POST', path: string): Promise<strin
   })
 }
 
-export async function localEngine(): Promise<Engine> {
-  const pipe = pipeOf((await laptop.docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])).trim())
+export async function localEngine(host: Host): Promise<Engine> {
+  if (!host.local) throw new Error("a fault run needs this machine's Docker, which the injector reaches through its named pipe")
+  const pipe = pipeOf((await host.docker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])).trim())
   const container = (name: string, action: string) => `/containers/${encodeURIComponent(name)}/${action}`
   return {
     kill: async (name) => {

@@ -218,7 +218,6 @@ async function run(
   databaseConnections: number,
   fault?: Fault,
 ): Promise<Run> {
-  if (fault !== undefined && !host.local) throw new Error("a fault run needs this machine's Docker, which the injector reaches through its named pipe")
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -236,7 +235,7 @@ async function run(
   const capacityRun = generator.script === 'capacity.ts'
   return cleaningUp(async () => {
     await createDatabase(lab.admin, database, template)
-    const injector = fault === undefined ? undefined : { fault, engine: await localEngine() }
+    const injector = fault === undefined ? undefined : { fault, engine: await localEngine(host) }
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)

@@ -132,10 +132,6 @@ async function killAndRead({ engine }: Injection, downtime: Downtime): Promise<n
   return finishedAt
 }
 
-async function watchTakeover(injection: Injection, keeper: Keeper, killedAt: number, deadline: number): Promise<void> {
-  keeper.takenOverAfterMs = await takenOverBefore(injection, keeper.pid, killedAt, deadline)
-}
-
 async function startOnTime({ engine, clock }: Injection, downtime: Downtime): Promise<void> {
   await clock.until(downtime.startScheduledAt)
   await engine.start(downtime.container)
@@ -150,7 +146,9 @@ async function injectKill(injection: Injection, { afterStartMs, victim }: Planne
   downtimes.push(downtime)
   const killing = killAndRead(injection, downtime)
   const watching = killing.then(
-    (killedAt) => keeper && watchTakeover(injection, keeper, killedAt, downtime.startScheduledAt),
+    async (killedAt) => {
+      if (keeper) keeper.takenOverAfterMs = await takenOverBefore(injection, keeper.pid, killedAt, downtime.startScheduledAt)
+    },
     () => undefined,
   )
   const starting = killing.catch(() => undefined).then(() => startOnTime(injection, downtime))
@@ -191,7 +189,7 @@ export function faultProblems({ downtimes, failure }: FaultLog): string[] {
 }
 
 function startedByInjector(downtimes: readonly Downtime[], { name, startedAt }: ContainerState): boolean {
-  const byTheCall = ({ startScheduledAt }: Downtime) => startedAt >= startScheduledAt && startedAt <= startScheduledAt + callTimeoutMs
+  const byTheCall = ({ startScheduledAt }: Downtime) => startedAt >= startScheduledAt - landingLimitMs && startedAt <= startScheduledAt + callTimeoutMs
   return downtimes.some((downtime) => downtime.container === name && (downtime.startedAt === null ? byTheCall(downtime) : downtime.startedAt === startedAt))
 }
 

@@ -57,6 +57,7 @@ describe("a fault run's log", () => {
     const workerStartedAt = (startedAt: number) => [{ name: 'szechuan-lab-worker-1', running: true, oomKilled: false, startedAt }]
 
     expect(unexplainedStarts(workerStartedAt(6100), 100, log)).toEqual([])
+    expect(unexplainedStarts(workerStartedAt(5950), 100, log)).toEqual([])
     expect(unexplainedStarts(workerStartedAt(30_000), 100, log)).toHaveLength(1)
     expect(faultProblems(log)).toEqual(['the fault injector failed: Error: Docker did not answer'])
   })

@@ -1,5 +1,6 @@
 import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { now } from '@szechuan/loadgen'
 import type { Engine } from '../src/engine.ts'
 import { inject, lockHolder } from '../src/faults.ts'
 
@@ -10,23 +11,31 @@ async function aDatabase(): Promise<{ name: string; as: (applicationName: string
   return { name, as: (applicationName) => `${databaseUrl(admin, name)}?application_name=${encodeURIComponent(applicationName)}` }
 }
 
-function aRecordingEngine(failsToRead?: string, onKill: (name: string) => Promise<unknown> = () => Promise.resolve()): Engine & { calls: string[] } {
+interface RecordingEngineOptions {
+  failsToRead?: string
+  refusesToStart?: string
+  onKill?: (name: string) => Promise<unknown>
+  timeOf?: () => number
+}
+
+function aRecordingEngine({ failsToRead, refusesToStart, onKill, timeOf }: RecordingEngineOptions = {}): Engine & { calls: string[] } {
   const calls: string[] = []
-  let at = 0
+  let counted = 0
+  const reported = timeOf ?? (() => (counted += 1000))
   return {
     calls,
     kill: async (name) => {
       calls.push(`kill ${name}`)
-      await onKill(name)
+      await onKill?.(name)
     },
     start: (name) => {
       calls.push(`start ${name}`)
-      return Promise.resolve()
+      return name === refusesToStart ? Promise.reject(new Error(`Docker refused to start ${name}`)) : Promise.resolve()
     },
     times: (name) => {
       calls.push(`times ${name}`)
       if (name === failsToRead && !calls.includes(`start ${name}`)) return Promise.reject(new Error(`Docker did not answer for ${name}`))
-      at += 1000
+      const at = reported()
       return Promise.resolve({ startedAt: at, finishedAt: at })
     },
   }
@@ -62,7 +71,7 @@ describe('injecting a fault', () => {
   })
 
   it("starts a killed container again on time when reading the kill's time fails, keeps the kill and the start in the log, and logs the failure rather than throwing", async () => {
-    const engine = aRecordingEngine('szechuan-lab-api-1')
+    const engine = aRecordingEngine({ failsToRead: 'szechuan-lab-api-1' })
 
     const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
 
@@ -82,7 +91,7 @@ describe('injecting a fault', () => {
         const killing = (name: string) =>
           db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = $1', [`queue 7 ${name}`])
         holder.on('error', () => undefined)
-        const engine = aRecordingEngine(undefined, killing)
+        const engine = aRecordingEngine({ onKill: killing })
 
         const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
 
@@ -95,6 +104,33 @@ describe('injecting a fault', () => {
         expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
         expect(log.failure).toContain('no worker held the lock of drop 7 when its kill was due')
       }),
+    )
+  })
+})
+
+describe('measuring a takeover', () => {
+  it('records how long the lock took to pass to the standby after its holder was killed', async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('queue 7 szechuan-lab-worker-2'), (holder) =>
+        withClient(database.as('queue 7 szechuan-lab-worker-1'), async (standby) => {
+          await holder.query('SELECT pg_advisory_lock(1)')
+          holder.on('error', () => undefined)
+          const waiting = standby.query('SELECT pg_advisory_lock(1)')
+          const killing = (name: string) =>
+            db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = $1', [`queue 7 ${name}`])
+          const engine = aRecordingEngine({ onKill: killing, timeOf: now, refusesToStart: 'szechuan-lab-worker-2' })
+
+          const log = await inject(engine, admin, { database: database.name, id: 7, startsAt: now() - 2000 }, 'worker-killed', 'queue')
+          await waiting
+
+          const takenOverAfterMs = log.downtimes[0]?.keeper?.takenOverAfterMs
+          expect(takenOverAfterMs).not.toBeNull()
+          expect(takenOverAfterMs).toBeLessThan(4000)
+          expect(log.failure).toContain('Docker refused to start szechuan-lab-worker-2')
+        }),
+      ),
     )
   })
 })
