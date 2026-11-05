@@ -154,8 +154,8 @@ describe("the clock a run's clock is compared with", () => {
     expect(referenceFor([standing(1, runs)], 'closing anchor', anchorPlan)).toEqual({ clock: 149, from: "this session's first clean run" })
   })
 
-  it("is none for a cell in a new series' first session, or while no session that stood has such a cell, so a light cell at 130% isn't held to an anchor at 158%, the heaviest cell", () => {
-    expect(clockReference([], 'cell', naivePlan, 158)).toBeNull()
+  it("is none for a cell in a new series' first session, or while no session that stood has such a cell, so a light cell isn't held to the anchor, the heaviest cell", () => {
+    expect(referenceFor([], 'cell', naivePlan)).toBeNull()
     expect(referenceFor([sentBack(1, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toBeNull()
     expect(referenceFor([standing(1, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toBeNull()
   })
