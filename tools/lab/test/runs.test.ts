@@ -79,12 +79,12 @@ describe('a run that cannot be used', () => {
   })
 
   it('is one whose injected fault landed off its schedule', () => {
-    const faults = aFaultLog({ downtimes: [aDowntime({ killedAt: 1250 })] })
+    const faultLog = aFaultLog({ downtimes: [aDowntime({ killedAt: 1250 })] })
 
-    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false), faults }, fine)).toEqual([
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false), faultLog }, fine)).toEqual([
       'the kill of szechuan-lab-worker-1 landed 250 ms late, more than 100 ms off its schedule',
     ])
-    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false), faults: aFaultLog() }, fine)).toEqual([])
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false), faultLog: aFaultLog() }, fine)).toEqual([])
   })
 
   it('is one in which a system container started during the run without the fault injector, as a restart policy or a crash would make it', () => {

@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Client, withClient } from '@szechuan/db'
-import { type Engine, localEngine } from './engine.ts'
+import type { Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
 import { type ContainerStart, containers } from './system.ts'
 
@@ -92,14 +92,21 @@ async function vmClock(db: Client): Promise<VmClock> {
   return { offsetMs, now, until: (at) => sleep(Math.max(0, at - now())) }
 }
 
-async function victimOf(db: Client, database: string, victim: Victim): Promise<{ name: string; holder: Holder | undefined }> {
+interface Injection {
+  db: Client
+  engine: Engine
+  database: string
+  clock: VmClock
+}
+
+async function victimOf({ db, database }: Injection, victim: Victim): Promise<{ name: string; holder: Holder | undefined }> {
   if (victim.kind === 'container') return { name: victim.name, holder: undefined }
   const holder = await lockHolder(db, database)
   if (!holder) throw new Error(`no worker held the lock of the drop in ${database}`)
   return { name: holder.host, holder }
 }
 
-async function takenOverBefore(db: Client, database: string, clock: VmClock, killedPid: number, killedAt: number, deadline: number): Promise<number | null> {
+async function takenOverBefore({ db, database, clock }: Injection, killedPid: number, killedAt: number, deadline: number): Promise<number | null> {
   for (;;) {
     const holder = await lockHolder(db, database)
     if (holder && holder.pid !== killedPid) return clock.now() - killedAt
@@ -108,15 +115,29 @@ async function takenOverBefore(db: Client, database: string, clock: VmClock, kil
   }
 }
 
-async function downtime(db: Client, engine: Engine, database: string, clock: VmClock, killScheduledAt: number, victim: Victim): Promise<Downtime> {
+async function downUntilStart(
+  injection: Injection,
+  name: string,
+  holder: Holder | undefined,
+  startScheduledAt: number,
+): Promise<{ killedAt: number; takenOverAfterMs: number | null }> {
+  const { engine, clock } = injection
+  try {
+    const { finishedAt: killedAt } = await engine.times(name)
+    return { killedAt, takenOverAfterMs: holder ? await takenOverBefore(injection, holder.pid, killedAt, startScheduledAt) : null }
+  } finally {
+    await clock.until(startScheduledAt)
+    await engine.start(name)
+  }
+}
+
+async function downtime(injection: Injection, killScheduledAt: number, victim: Victim): Promise<Downtime> {
+  const { engine, clock } = injection
   const startScheduledAt = killScheduledAt + restartAfterMs
   await clock.until(killScheduledAt)
-  const { name, holder } = await victimOf(db, database, victim)
+  const { name, holder } = await victimOf(injection, victim)
   await engine.kill(name)
-  const { finishedAt: killedAt } = await engine.times(name)
-  const takenOverAfterMs = holder ? await takenOverBefore(db, database, clock, holder.pid, killedAt, startScheduledAt) : null
-  await clock.until(startScheduledAt)
-  await engine.start(name)
+  const { killedAt, takenOverAfterMs } = await downUntilStart(injection, name, holder, startScheduledAt)
   const { startedAt } = await engine.times(name)
   return {
     container: name,
@@ -128,15 +149,13 @@ async function downtime(db: Client, engine: Engine, database: string, clock: VmC
   }
 }
 
-export async function inject(admin: string, database: string, fault: Fault, approach: LabApproach, startsAt: number): Promise<FaultLog> {
+export async function inject(engine: Engine, admin: string, database: string, fault: Fault, approach: LabApproach, startsAt: number): Promise<FaultLog> {
   const log: FaultLog = { fault, clockOffsetMs: null, downtimes: [], failure: null }
   try {
-    const engine = await localEngine()
     await withClient(admin, async (db) => {
-      const clock = await vmClock(db)
-      log.clockOffsetMs = clock.offsetMs
-      for (const { afterStartMs, victim } of killsOf(fault, approach))
-        log.downtimes.push(await downtime(db, engine, database, clock, startsAt + afterStartMs, victim))
+      const injection = { db, engine, database, clock: await vmClock(db) }
+      log.clockOffsetMs = injection.clock.offsetMs
+      for (const { afterStartMs, victim } of killsOf(fault, approach)) log.downtimes.push(await downtime(injection, startsAt + afterStartMs, victim))
     })
   } catch (error) {
     log.failure = String(error)

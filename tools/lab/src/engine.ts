@@ -2,6 +2,8 @@ import { request } from 'node:http'
 import { laptop } from './host.ts'
 import { stringIn } from './json.ts'
 
+const callTimeoutMs = 10_000
+
 export interface ContainerTimes {
   startedAt: number
   finishedAt: number
@@ -27,7 +29,7 @@ export function dockerTime(value: string): number {
 
 function call(pipe: string, method: 'GET' | 'POST', path: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const sent = request({ socketPath: pipe, method, path }, (response) => {
+    const sent = request({ socketPath: pipe, method, path, timeout: callTimeoutMs }, (response) => {
       let body = ''
       response.setEncoding('utf8')
       response.on('data', (chunk: string) => (body += chunk))
@@ -36,6 +38,9 @@ function call(pipe: string, method: 'GET' | 'POST', path: string): Promise<strin
         if (status >= 200 && status < 300) resolve(body)
         else reject(new Error(`Docker answered ${method} ${path} with ${String(status)}: ${body.trim()}`))
       })
+    })
+    sent.on('timeout', () => {
+      sent.destroy(new Error(`Docker did not answer ${method} ${path} within ${String(callTimeoutMs / 1000)} s`))
     })
     sent.on('error', reject)
     sent.end()

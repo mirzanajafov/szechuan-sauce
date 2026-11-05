@@ -1,6 +1,7 @@
 import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { lockHolder } from '../src/faults.ts'
+import type { Engine } from '../src/engine.ts'
+import { inject, lockHolder } from '../src/faults.ts'
 
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
   const name = testDatabaseName('szechuan_test')
@@ -8,6 +9,87 @@ async function aDatabase(): Promise<{ name: string; as: (applicationName: string
   onTestFinished(() => dropDatabase(admin, name))
   return { name, as: (applicationName) => `${databaseUrl(admin, name)}?application_name=${encodeURIComponent(applicationName)}` }
 }
+
+function aRecordingEngine(failsToRead?: string, onKill: (name: string) => Promise<unknown> = () => Promise.resolve()): Engine & { calls: string[] } {
+  const calls: string[] = []
+  let at = 0
+  return {
+    calls,
+    kill: async (name) => {
+      calls.push(`kill ${name}`)
+      await onKill(name)
+    },
+    start: (name) => {
+      calls.push(`start ${name}`)
+      return Promise.resolve()
+    },
+    times: (name) => {
+      calls.push(`times ${name}`)
+      if (name === failsToRead) return Promise.reject(new Error(`Docker did not answer for ${name}`))
+      at += 1000
+      return Promise.resolve({ startedAt: at, finishedAt: at })
+    },
+  }
+}
+
+const longAgo = () => Date.now() - 60_000
+
+describe('injecting a fault', () => {
+  it("kills worker 1 and then worker 2 under a counter approach, starts each again, and logs Docker's times for them", async () => {
+    const engine = aRecordingEngine()
+
+    const log = await inject(engine, admin, 'szechuan_none', 'worker-killed', 'update', longAgo())
+
+    expect(engine.calls).toEqual([
+      'kill szechuan-lab-worker-1',
+      'times szechuan-lab-worker-1',
+      'start szechuan-lab-worker-1',
+      'times szechuan-lab-worker-1',
+      'kill szechuan-lab-worker-2',
+      'times szechuan-lab-worker-2',
+      'start szechuan-lab-worker-2',
+      'times szechuan-lab-worker-2',
+    ])
+    expect(log).toMatchObject({
+      fault: 'worker-killed',
+      failure: null,
+      downtimes: [
+        { container: 'szechuan-lab-worker-1', killedAt: 1000, startedAt: 2000, keeper: null },
+        { container: 'szechuan-lab-worker-2', killedAt: 3000, startedAt: 4000, keeper: null },
+      ],
+    })
+    expect(log.clockOffsetMs).toEqual(expect.any(Number))
+  })
+
+  it('starts a killed container again when reading what Docker did fails, and logs the failure rather than throwing', async () => {
+    const engine = aRecordingEngine('szechuan-lab-api-1')
+
+    const log = await inject(engine, admin, 'szechuan_none', 'api-killed', 'update', longAgo())
+
+    expect(engine.calls).toEqual(['kill szechuan-lab-api-1', 'times szechuan-lab-api-1', 'start szechuan-lab-api-1'])
+    expect(log).toMatchObject({ downtimes: [], failure: 'Error: Docker did not answer for szechuan-lab-api-1' })
+  })
+
+  it('kills the worker whose connection holds the lock under queue, says it was idle, and fails when no one holds the lock for the second kill', async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('queue 7 szechuan-lab-worker-2'), async (holder) => {
+        await holder.query('SELECT pg_advisory_lock(1)')
+        const killing = (name: string) =>
+          db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = $1', [`queue 7 ${name}`])
+        holder.on('error', () => undefined)
+        const engine = aRecordingEngine(undefined, killing)
+
+        const log = await inject(engine, admin, database.name, 'worker-killed', 'queue', longAgo())
+
+        expect(engine.calls.slice(0, 3)).toEqual(['kill szechuan-lab-worker-2', 'times szechuan-lab-worker-2', 'start szechuan-lab-worker-2'])
+        expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
+        expect(log.failure).toContain('no worker held the lock of the drop')
+      }),
+    )
+  })
+})
 
 describe("finding the worker that holds a run's drop", () => {
   it('names the host and the backend of the connection holding the advisory lock, not a standby named like it, and nothing when no one holds it', async () => {

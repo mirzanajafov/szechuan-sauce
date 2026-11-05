@@ -8,7 +8,16 @@ import { approaches, asExpected, capacityPlan, dropPlan, type LabApproach, type 
 import { cpuSplit, seriesSplit } from './system.ts'
 
 const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')}] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
-const { values, positionals } = parseArgs({ options: { fault: { type: 'string' }, 'eight-client-vcpus': { type: 'boolean' } }, allowPositionals: true })
+
+function parsedArgs() {
+  try {
+    return parseArgs({ options: { fault: { type: 'string' }, 'eight-client-vcpus': { type: 'boolean' } }, allowPositionals: true })
+  } catch (error) {
+    throw new Error(usage, { cause: error })
+  }
+}
+
+const { values, positionals } = parsedArgs()
 const split = values['eight-client-vcpus'] ? cpuSplit(8) : seriesSplit
 const [kind, approachArg, sizeArg, stockArg, ...rest] = positionals
 const approach = approaches.find((known): known is LabApproach => known === approachArg)
@@ -32,7 +41,7 @@ function report(lab: Lab, outcome: Outcome): void {
         startsAt: new Date(run.startsAt).toISOString(),
         invalid,
         verdict: reportedVerdict(run.verdict),
-        faults: run.faults,
+        faultLog: run.faultLog,
         metrics,
       },
       null,
