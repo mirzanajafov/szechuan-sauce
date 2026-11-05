@@ -59,7 +59,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
       }
       failures += 1
       if (failures > maxRetries) return undefined
-      await sleepUntil(retryAt(random, failures, answer?.outcome === 'busy' ? answer.retryAfterMs : undefined))
+      await sleepUntil(retryAt(random, failures, retryable(answer) ? answer?.retryAfterMs : undefined))
     }
     return undefined
   }

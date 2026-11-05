@@ -232,18 +232,30 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 0, 5000).purchase.decision).toEqual({ count: 2, p50: 50, p99: 2600, p999: 2600, max: 2600 })
   })
 
-  it('times the decisions of a run without a queue exactly as its purchases answered held and told no', () => {
+  it('times one decision per buyer, its first hold or else its last no, so a loser who retries counts once', () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, endedAt: 50 }),
       soldOut(2, false, { scheduledAt: 0, sentAt: 0, endedAt: 7 }),
       soldOut(2, true, { scheduledAt: 3000, sentAt: 3000, endedAt: 3009 }),
       aRecord({ buyer: 3, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, endedAt: 4 }),
+      soldOut(4, false, { scheduledAt: 0, sentAt: 0, endedAt: 5 }),
+      aRecord({ buyer: 4, scheduledAt: 4000, sentAt: 4000, endedAt: 4030 }),
     ]
 
     const { purchase } = dropMetrics(records, 0, 0, 5000)
 
-    expect(purchase.decision).toEqual(summarize([50, 7, 9]))
-    expect([purchase.held.count + purchase.toldNo.count, purchase.held.max, purchase.toldNo.max]).toEqual([3, 50, 9])
+    expect(purchase.decision).toEqual(summarize([50, 9, 30]))
+    expect(purchase.held.count + purchase.toldNo.count).toBe(5)
+  })
+
+  it('counts the polls apart from the other requests, so long polls dilute no share, while a refused poll still makes the run invalid', () => {
+    const refusedPoll = aPoll(1, 404, { error: 'not found' })
+    const records = [queued(1), aPoll(1, 202, { outcome: 'queued', requestId: '1' }), refusedPoll]
+
+    const metrics = dropMetrics(records, 0, 0, 5000)
+
+    expect([metrics.requests.count, metrics.polls.count, metrics.polls.rejected]).toEqual([1, 2, 1])
+    expect(invalidity(metrics)).toEqual([expect.stringContaining('refused 1 requests')])
   })
 
   it('counts busy answers apart from errors, and timeouts and cut connections as errors', () => {
