@@ -138,20 +138,15 @@ function heardFrom(record: RequestRecord): boolean {
   return gotHold(record) || toldNo(record) || heardAnswerOf(record)?.outcome === 'queued'
 }
 
+function finalNo(record: RequestRecord): boolean {
+  const answer = answerOf(record)
+  return answer?.outcome === 'ended' || (answer?.outcome === 'sold_out' && answer.final)
+}
+
 function decisionLatency(own: readonly RequestRecord[]): number | undefined {
-  let queuedAt: number | undefined
-  let lastNo: number | undefined
-  for (const record of own) {
-    if (record.type === 'purchase' && answerOf(record)?.outcome === 'queued') {
-      queuedAt = record.scheduledAt
-      continue
-    }
-    const from = record.type === 'purchase' ? record.scheduledAt : queuedAt
-    if (from === undefined) continue
-    if (isHold(answerOf(record))) return record.endedAt - from
-    if (toldNoNow(record)) lastNo = record.endedAt - from
-  }
-  return lastNo
+  const first = own.find((record) => record.type === 'purchase')
+  const decided = own.find((record) => isHold(answerOf(record))) ?? own.find(finalNo)
+  return first && decided && decided.endedAt - first.scheduledAt
 }
 
 function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {

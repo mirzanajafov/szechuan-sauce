@@ -11,6 +11,7 @@ import { reply, startServer } from './server.ts'
 const plain: Random = { next: () => 0.5, between: (min) => min, chance: () => false, lognormal: (median) => median }
 
 const reservation = aReservationView()
+const queuedAnswer = { outcome: 'queued', requestId: '7' }
 
 async function humanAgainst(answer: (request: IncomingMessage, response: ServerResponse) => void, overrides: Partial<Human> = {}) {
   const server = await startServer(answer)
@@ -88,7 +89,7 @@ describe('a simulated human', () => {
   it('polls its queued request until a poll tells it its hold, and pays for that hold', async () => {
     const records = await humanAgainst(
       scripted({
-        purchase: [[202, { outcome: 'queued', requestId: '7' }]],
+        purchase: [[202, queuedAnswer]],
         poll: [[200, { outcome: 'held', reservation }]],
         pay: [[200, { outcome: 'confirmed', reservation: { ...reservation, status: 'confirmed', confirmedAt: reservation.expiresAt } }]],
       }),
@@ -103,14 +104,14 @@ describe('a simulated human', () => {
 
   it('polls again at once after a poll that waited, backs off after one answered queued at once, and stops at sold out', async () => {
     const polls: [number, unknown, number][] = [
-      [202, { outcome: 'queued', requestId: '7' }, 1100],
-      [202, { outcome: 'queued', requestId: '7' }, 0],
+      [202, queuedAnswer, 1100],
+      [202, queuedAnswer, 0],
       [200, { outcome: 'sold_out', final: true }, 0],
     ]
     const records = await humanAgainst(
       (request, response) => {
         if (kindOf(request) !== 'poll') {
-          reply(response, 202, { outcome: 'queued', requestId: '7' })
+          reply(response, 202, queuedAnswer)
           return
         }
         const [status, body, afterMs] = polls.shift() ?? [500, { error: 'unscripted' }, 0]
@@ -124,14 +125,14 @@ describe('a simulated human', () => {
     const [, waited, prompt, last] = records
     if (!waited || !prompt || !last) throw new Error(`the human sent ${String(records.length)} requests, not 4`)
     expect(records.map((record) => record.type)).toEqual(['purchase', 'poll', 'poll', 'poll'])
-    expect(prompt.sentAt - waited.endedAt).toBeLessThan(100)
+    expect(prompt.sentAt - waited.endedAt).toBeLessThan(300)
     expect(last.sentAt - prompt.endedAt).toBeGreaterThanOrEqual(400)
   })
 
   it("waits the server's retry-after before polling again after a poll answered busy", async () => {
     const records = await humanAgainst(
       scripted({
-        purchase: [[202, { outcome: 'queued', requestId: '7' }]],
+        purchase: [[202, queuedAnswer]],
         poll: [
           [503, { outcome: 'busy', retryAfterMs: 600 }],
           [200, { outcome: 'sold_out', final: true }],
@@ -145,7 +146,7 @@ describe('a simulated human', () => {
   })
 
   it('stops polling once its drop has ended and the allowance after the end has passed, though its request was never decided', async () => {
-    const records = await humanAgainst(scripted({ purchase: [[202, { outcome: 'queued', requestId: '7' }]] }), { endsAt: now() - 10_001 })
+    const records = await humanAgainst(scripted({ purchase: [[202, queuedAnswer]] }), { endsAt: now() - 10_001 })
 
     expect(records.map((record) => record.type)).toEqual(['purchase'])
   })

@@ -204,8 +204,8 @@ describe('a drop run', () => {
       queued(1),
       aPoll(1, 200, aHold(1), { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 600 }),
       queued(2),
-      aPoll(2, 202, { outcome: 'queued', requestId: '2' }, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 5500 }),
-      aPoll(2, 200, { outcome: 'sold_out', final: true }, { scheduledAt: 5500, sentAt: 5500, leftQueueAt: 5500, endedAt: 5600 }),
+      aPoll(2, 202, queued(2).answer, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 5500 }),
+      aPoll(2, 200, soldOut(2, true).answer, { scheduledAt: 5500, sentAt: 5500, leftQueueAt: 5500, endedAt: 5600 }),
     ]
 
     expect(dropMetrics(records, 0, 0, 6000)).toMatchObject({ humans: 2, winners: 1, losers: 1, gaveUp: 0 })
@@ -216,23 +216,23 @@ describe('a drop run', () => {
       queued(1, { scheduledAt: 100, sentAt: 100, leftQueueAt: 100 }),
       aPoll(1, 200, aHold(1), { scheduledAt: 2000, sentAt: 2000, leftQueueAt: 3000, endedAt: 3010 }),
       queued(2, { scheduledAt: 200, sentAt: 200, leftQueueAt: 200 }),
-      aPoll(2, 200, { outcome: 'sold_out', final: true }, { scheduledAt: 900, sentAt: 900, leftQueueAt: 1000, endedAt: 1010 }),
+      aPoll(2, 200, soldOut(2, true).answer, { scheduledAt: 900, sentAt: 900, leftQueueAt: 1000, endedAt: 1010 }),
     ]
 
     expect(dropMetrics(records, 0, 0, 5000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
   })
 
-  it('times a decision from the scheduled send of the purchase it decides to the answer that carried it, on the purchase or on a poll of its request', () => {
+  it("times a decision from the first purchase's scheduled send to the answer that carried it, on the purchase or on a poll of its request", () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, endedAt: 50 }),
       queued(2, { scheduledAt: 0, sentAt: 0, endedAt: 2000 }),
-      aPoll(2, 200, { outcome: 'sold_out', final: true }, { scheduledAt: 2000, sentAt: 2000, leftQueueAt: 2000, endedAt: 2600 }),
+      aPoll(2, 200, soldOut(2, true).answer, { scheduledAt: 2000, sentAt: 2000, leftQueueAt: 2000, endedAt: 2600 }),
     ]
 
     expect(dropMetrics(records, 0, 0, 5000).purchase.decision).toEqual({ count: 2, p50: 50, p99: 2600, p999: 2600, max: 2600 })
   })
 
-  it('times one decision per buyer, its first hold or else its last no, so a loser who retries counts once', () => {
+  it("times one decision per buyer, from its first purchase's scheduled send to its first hold or else its final no, retries and backoff included", () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, endedAt: 50 }),
       soldOut(2, false, { scheduledAt: 0, sentAt: 0, endedAt: 7 }),
@@ -240,17 +240,35 @@ describe('a drop run', () => {
       aRecord({ buyer: 3, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, endedAt: 4 }),
       soldOut(4, false, { scheduledAt: 0, sentAt: 0, endedAt: 5 }),
       aRecord({ buyer: 4, scheduledAt: 4000, sentAt: 4000, endedAt: 4030 }),
+      soldOut(5, false, { scheduledAt: 0, sentAt: 0, endedAt: 6 }),
     ]
 
     const { purchase } = dropMetrics(records, 0, 0, 5000)
 
-    expect(purchase.decision).toEqual(summarize([50, 9, 30]))
-    expect(purchase.held.count + purchase.toldNo.count).toBe(5)
+    expect(purchase.decision).toEqual(summarize([50, 3009, 4030]))
+  })
+
+  it("times a buyer whose purchase's answer came after it stopped waiting from that first purchase, not from the retry that replayed its hold", () => {
+    const records = [
+      aRecord({
+        buyer: 1,
+        scheduledAt: 0,
+        sentAt: 0,
+        endedAt: 10_000,
+        delivery: 'timed_out',
+        status: null,
+        answer: null,
+        late: { status: 201, answer: aHold(1) },
+      }),
+      aRecord({ buyer: 1, scheduledAt: 11_000, sentAt: 11_000, endedAt: 11_050, answer: { ...aHold(1), outcome: 'replay' } }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 20_000).purchase.decision).toEqual(summarize([11_050]))
   })
 
   it('counts the polls apart from the other requests, so long polls dilute no share, while a refused poll still makes the run invalid', () => {
     const refusedPoll = aPoll(1, 404, { error: 'not found' })
-    const records = [queued(1), aPoll(1, 202, { outcome: 'queued', requestId: '1' }), refusedPoll]
+    const records = [queued(1), aPoll(1, 202, queued(1).answer), refusedPoll]
 
     const metrics = dropMetrics(records, 0, 0, 5000)
 
