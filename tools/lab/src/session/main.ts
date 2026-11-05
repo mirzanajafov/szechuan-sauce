@@ -12,10 +12,10 @@ import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../wa
 import {
   anchorNumbers,
   anchorReasons,
+  attemptClockReference,
   capacities,
   type Attempt,
   cellsUntilSentBack,
-  attemptClockReference,
   clockReference,
   heldAnchor,
   judgedAnchor,
