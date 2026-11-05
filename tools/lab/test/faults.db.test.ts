@@ -1,4 +1,4 @@
-import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
+import { type Client, createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine } from '../src/engine.ts'
@@ -39,6 +39,10 @@ function aRecordingEngine({ failsToRead, refusesToStart, onKill, timeOf }: Recor
       return Promise.resolve({ startedAt: at, finishedAt: at })
     },
   }
+}
+
+function terminatingKeeper(db: Client, dropId: number): (name: string) => Promise<unknown> {
+  return (name) => db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)} ${name}`])
 }
 
 const aDropLongStarted = (database = 'szechuan_none') => ({ database, id: 7, startsAt: Date.now() - 60_000 })
@@ -88,10 +92,8 @@ describe('injecting a fault', () => {
     await withClient(admin, (db) =>
       withClient(database.as('queue 7 szechuan-lab-worker-2'), async (holder) => {
         await holder.query('SELECT pg_advisory_lock(1)')
-        const killing = (name: string) =>
-          db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = $1', [`queue 7 ${name}`])
         holder.on('error', () => undefined)
-        const engine = aRecordingEngine({ onKill: killing })
+        const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7) })
 
         const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
 
@@ -108,6 +110,22 @@ describe('injecting a fault', () => {
   })
 })
 
+describe('choosing what to kill', () => {
+  it("refuses to kill a keeper whose host is no lab worker, so a stray connection can't point the injector at another container", async () => {
+    const database = await aDatabase()
+
+    await withClient(database.as('queue 7 3f9a1c2b7d4e'), async (stranger) => {
+      await stranger.query('SELECT pg_advisory_lock(1)')
+      const engine = aRecordingEngine()
+
+      const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
+
+      expect(engine.calls).toEqual([])
+      expect(log.failure).toContain('runs on 3f9a1c2b7d4e, which is no lab worker')
+    })
+  })
+})
+
 describe('measuring a takeover', () => {
   it('records how long the lock took to pass to the standby after its holder was killed', async () => {
     const database = await aDatabase()
@@ -118,9 +136,7 @@ describe('measuring a takeover', () => {
           await holder.query('SELECT pg_advisory_lock(1)')
           holder.on('error', () => undefined)
           const waiting = standby.query('SELECT pg_advisory_lock(1)')
-          const killing = (name: string) =>
-            db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = $1', [`queue 7 ${name}`])
-          const engine = aRecordingEngine({ onKill: killing, timeOf: now, refusesToStart: 'szechuan-lab-worker-2' })
+          const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7), timeOf: now, refusesToStart: 'szechuan-lab-worker-2' })
 
           const log = await inject(engine, admin, { database: database.name, id: 7, startsAt: now() - 2000 }, 'worker-killed', 'queue')
           await waiting

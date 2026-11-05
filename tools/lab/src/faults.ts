@@ -4,7 +4,7 @@ import { now, sleepUntil } from '@szechuan/loadgen'
 import { callTimeoutMs, type Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
-import { type ContainerState, containers } from './system.ts'
+import { type ContainerState, containers, label } from './system.ts'
 
 export const faults = ['api-killed', 'worker-killed'] as const
 export type Fault = (typeof faults)[number]
@@ -14,6 +14,7 @@ const restartAfterMs = 5000
 const takeoverPollMs = 100
 const clockReads = 20
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
+const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
 export type Victim = { kind: 'container'; name: string } | { kind: 'lock holder' }
 
@@ -28,11 +29,7 @@ export interface Holder {
   statementRunning: boolean
 }
 
-export interface Keeper {
-  pid: number
-  statementRunning: boolean
-  takenOverAfterMs: number | null
-}
+export type Keeper = Omit<Holder, 'host'> & { takenOverAfterMs: number | null }
 
 export interface Downtime {
   container: string
@@ -63,7 +60,7 @@ export function killsOf(fault: Fault, approach: LabApproach): PlannedKill[] {
 
 export async function lockHolder(db: Client, database: string, dropId: number): Promise<Holder | undefined> {
   const { rows } = await db.query<{ pid: number; host: string; running: boolean }>(
-    `SELECT a.pid, split_part(a.application_name, ' ', 3) AS host, a.state = 'active' AS running
+    `SELECT DISTINCT a.pid, split_part(a.application_name, ' ', 3) AS host, a.state = 'active' AS running
      FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
      WHERE l.locktype = 'advisory' AND l.granted AND a.datname = $1 AND split_part(a.application_name, ' ', 2) = $2`,
     [database, String(dropId)],
@@ -113,6 +110,7 @@ async function victimOf({ db, drop }: Injection, victim: Victim): Promise<{ name
   if (victim.kind === 'container') return { name: victim.name, keeper: null }
   const holder = await lockHolder(db, drop.database, drop.id)
   if (!holder) throw new Error(`no worker held the lock of drop ${String(drop.id)} when its kill was due, as a drop that has settled has no keeper`)
+  if (!labWorker.test(holder.host)) throw new Error(`the keeper of drop ${String(drop.id)} runs on ${holder.host}, which is no lab worker, so it is not killed`)
   return { name: holder.host, keeper: { pid: holder.pid, statementRunning: holder.statementRunning, takenOverAfterMs: null } }
 }
 

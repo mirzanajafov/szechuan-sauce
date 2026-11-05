@@ -177,7 +177,7 @@ function recorded(samples: readonly SlotSample[]) {
   return samples.map(({ at, free, pending }) => ({ at, free: [...free], pending: [...pending] }))
 }
 
-function generate(host: Host, clientVcpus: readonly number[], { script, size }: LoadScript, dropId: number): Promise<PromiseSettledResult<string>[]> {
+async function generate(host: Host, clientVcpus: readonly number[], { script, size }: LoadScript, dropId: number): Promise<PromiseSettledResult<string>[]> {
   const shards = clientVcpus.map((cpu, index) =>
     client(host, String(cpu), images.loadgen, [
       'node',
@@ -258,7 +258,7 @@ async function run(
     const loadStartedAt = Date.now()
     const backendsAtWindowEnd = capacityRun ? clientBackendsAt(lab.admin, database, drop.startsAt + capacityMs) : undefined
     const injecting = injector === undefined ? undefined : inject(injector.engine, lab.admin, { database, ...drop }, injector.fault, setup.approach)
-    const outputs = await generate(host, clientVcpus, generator, drop.id)
+    const outputs = await generate(host, clientVcpus, generator, drop.id).finally(() => injecting)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     const faultLog = await injecting
     const { records, failures } = recordsOf(outputs)
