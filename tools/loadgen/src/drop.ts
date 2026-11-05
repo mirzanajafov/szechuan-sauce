@@ -4,11 +4,11 @@ import { seededRandom } from './random.ts'
 import { burstArrivals } from './schedule.ts'
 import { owns, runShard } from './shard.ts'
 
-await runShard('usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key>', ({ dropId, size, shard, startsAt, sign }) => {
+await runShard('usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key>', ({ dropId, size, shard, startsAt, endsAt, sign }) => {
   const arrivals = burstArrivals(size, seededRandom(size))
   const humans = arrivals.flatMap((offset, buyer) =>
     owns(shard, buyer)
-      ? [{ buyer, token: sign(labBuyer(buyer)), dropId, arrivesAt: startsAt + offset, random: seededRandom(Math.imul(size, 0x9e3779b1) + buyer) }]
+      ? [{ buyer, token: sign(labBuyer(buyer)), dropId, arrivesAt: startsAt + offset, endsAt, random: seededRandom(Math.imul(size, 0x9e3779b1) + buyer) }]
       : [],
   )
   return { firstArrival: startsAt + (arrivals[0] ?? 0), send: (recorder) => Promise.all(humans.map((human) => actAsHuman(human, recorder))) }

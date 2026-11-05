@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '../src/clock.ts'
-import { actAsHuman } from '../src/human.ts'
+import { actAsHuman, type Human } from '../src/human.ts'
 import { ProxyLayer } from '../src/proxy.ts'
 import type { Random } from '../src/random.ts'
 import { Recorder } from '../src/records.ts'
@@ -12,19 +12,23 @@ const plain: Random = { next: () => 0.5, between: (min) => min, chance: () => fa
 
 const reservation = aReservationView()
 
-async function humanAgainst(answer: (request: IncomingMessage, response: ServerResponse) => void) {
+async function humanAgainst(answer: (request: IncomingMessage, response: ServerResponse) => void, overrides: Partial<Human> = {}) {
   const server = await startServer(answer)
   onTestFinished(() => server.close())
   const proxy = new ProxyLayer([server.origin], 8)
   onTestFinished(() => proxy.close())
   const recorder = new Recorder(proxy)
-  await actAsHuman({ buyer: 1, token: 'token', dropId: 7, arrivesAt: now(), random: plain }, recorder)
+  await actAsHuman({ buyer: 1, token: 'token', dropId: 7, arrivesAt: now(), endsAt: now() + 60_000, random: plain, ...overrides }, recorder)
   return recorder.records
+}
+
+function kindOf(request: IncomingMessage): string {
+  return request.url?.startsWith('/purchase-requests/') ? 'poll' : (request.url?.split('/').at(-1) ?? '')
 }
 
 function scripted(answers: Record<string, [number, unknown][]>) {
   return (request: IncomingMessage, response: ServerResponse): void => {
-    const kind = request.url?.split('/').at(-1) ?? ''
+    const kind = kindOf(request)
     const [status, body] = answers[kind]?.shift() ?? [500, { error: 'unscripted' }]
     reply(response, status, body)
   }
@@ -79,5 +83,54 @@ describe('a simulated human', () => {
     const payments = records.filter((record) => record.type === 'pay')
     expect(records.map((record) => record.type)).toEqual(['purchase', 'pay', 'pay', 'cancel'])
     expect(payments[0]?.key).not.toBe(payments[1]?.key)
+  })
+
+  it('polls its queued request until a poll tells it its hold, and pays for that hold', async () => {
+    const records = await humanAgainst(
+      scripted({
+        purchase: [[202, { outcome: 'queued', requestId: '7' }]],
+        poll: [[200, { outcome: 'held', reservation }]],
+        pay: [[200, { outcome: 'confirmed', reservation: { ...reservation, status: 'confirmed', confirmedAt: reservation.expiresAt } }]],
+      }),
+    )
+
+    expect(records.map((record) => [record.type, record.status])).toEqual([
+      ['purchase', 202],
+      ['poll', 200],
+      ['pay', 200],
+    ])
+  })
+
+  it('polls again at once after a poll that waited, backs off after one answered queued at once, and stops at sold out', async () => {
+    const polls: [number, unknown, number][] = [
+      [202, { outcome: 'queued', requestId: '7' }, 1100],
+      [202, { outcome: 'queued', requestId: '7' }, 0],
+      [200, { outcome: 'sold_out', final: true }, 0],
+    ]
+    const records = await humanAgainst(
+      (request, response) => {
+        if (kindOf(request) !== 'poll') {
+          reply(response, 202, { outcome: 'queued', requestId: '7' })
+          return
+        }
+        const [status, body, afterMs] = polls.shift() ?? [500, { error: 'unscripted' }, 0]
+        setTimeout(() => {
+          reply(response, status, body)
+        }, afterMs)
+      },
+      { random: { ...plain, between: (_min, max) => max } },
+    )
+
+    const [, waited, prompt, last] = records
+    if (!waited || !prompt || !last) throw new Error(`the human sent ${String(records.length)} requests, not 4`)
+    expect(records.map((record) => record.type)).toEqual(['purchase', 'poll', 'poll', 'poll'])
+    expect(prompt.sentAt - waited.endedAt).toBeLessThan(100)
+    expect(last.sentAt - prompt.endedAt).toBeGreaterThanOrEqual(400)
+  })
+
+  it('stops polling once its drop has ended and the allowance after the end has passed, though its request was never decided', async () => {
+    const records = await humanAgainst(scripted({ purchase: [[202, { outcome: 'queued', requestId: '7' }]] }), { endsAt: now() - 10_001 })
+
+    expect(records.map((record) => record.type)).toEqual(['purchase'])
   })
 })

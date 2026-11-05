@@ -54,6 +54,14 @@ export function notStarted(buyer: number, overrides: Partial<RequestRecord> = {}
   return aRecord({ buyer, status: 409, answer: { outcome: 'not_started', startsAt: '2026-10-30T12:00:00.000Z' }, ...overrides })
 }
 
+export function queued(buyer: number, overrides: Partial<RequestRecord> = {}): RequestRecord {
+  return aRecord({ buyer, status: 202, answer: { outcome: 'queued', requestId: String(buyer) }, ...overrides })
+}
+
+export function aPoll(buyer: number, status: number, answer: unknown, overrides: Partial<RequestRecord> = {}): RequestRecord {
+  return aRecord({ buyer, type: 'poll', key: null, status, answer, ...overrides })
+}
+
 export function soldOut(buyer: number, final: boolean, overrides: Partial<RequestRecord> = {}): RequestRecord {
   return aRecord({ buyer, status: 409, answer: { outcome: 'sold_out', final }, ...overrides })
 }

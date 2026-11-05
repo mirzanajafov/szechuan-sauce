@@ -10,10 +10,13 @@ export interface Human {
   token: string
   dropId: number
   arrivesAt: number
+  endsAt: number
   random: Random
 }
 
 const giveUpOnSoldOutMs = 60_000
+const waitedPollMs = 1000
+const decidedAfterTheEndMs = 10_000
 
 export async function actAsHuman(human: Human, recorder: Recorder): Promise<void> {
   const { random } = human
@@ -38,6 +41,27 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
       at,
     )
     return purchaseAnswer(record.answer)
+  }
+
+  const poll = (requestId: string) =>
+    recorder.send(human.buyer, 'poll', null, { method: 'GET', path: `/purchase-requests/${requestId}`, headers: { authorization } }, now())
+
+  const awaitDecision = async (requestId: string): Promise<ReservationView | undefined> => {
+    let failures = 0
+    while (now() < human.endsAt + decidedAfterTheEndMs) {
+      const record = await poll(requestId)
+      const answer = purchaseAnswer(record.answer)
+      if (answer?.outcome === 'held') return answer.reservation
+      if (answer?.outcome === 'sold_out') return undefined
+      if (answer?.outcome === 'queued' && record.endedAt - record.sentAt >= waitedPollMs) {
+        failures = 0
+        continue
+      }
+      failures += 1
+      if (failures > maxRetries) return undefined
+      await sleepUntil(retryAt(random, failures, answer?.outcome === 'busy' ? answer.retryAfterMs : undefined))
+    }
+    return undefined
   }
 
   const pay = async (reservation: ReservationView, key: string) => {
@@ -72,6 +96,8 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
         case 'replay':
         case 'already_reserved':
           return answer.reservation
+        case 'queued':
+          return awaitDecision(answer.requestId)
         case 'not_started':
           failures += 1
           if (failures > maxRetries) return undefined

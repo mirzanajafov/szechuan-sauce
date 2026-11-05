@@ -30,7 +30,7 @@ import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
 
 export const postgresApproaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
-export const approaches = [...postgresApproaches, 'redis'] as const satisfies readonly Approach[]
+export const approaches = [...postgresApproaches, 'redis', 'queue'] as const satisfies readonly Approach[]
 export type LabApproach = (typeof approaches)[number]
 
 export interface DropSettings {

@@ -32,7 +32,7 @@ export interface DropMetrics {
   purchasesPerHuman: number
   timeToSellOutMs: number | null
   timeToEndMs: number
-  purchase: { all: LatencySummary; held: LatencySummary; toldNo: LatencySummary; queue: LatencySummary }
+  purchase: { all: LatencySummary; held: LatencySummary; toldNo: LatencySummary; decision: LatencySummary; queue: LatencySummary }
   pay: LatencySummary
   requests: Requests
   scheduleLagP99Ms: number
@@ -132,15 +132,28 @@ function fairness(contenders: readonly Contender[]): Fairness {
   return { earlierLoserShare: earlierLoserShare(contenders), pairInversionRate: pairInversionRate(contenders) }
 }
 
-function decided(record: RequestRecord): boolean {
-  return gotHold(record) || toldNo(record)
+function heardFrom(record: RequestRecord): boolean {
+  return gotHold(record) || toldNo(record) || heardAnswerOf(record)?.outcome === 'queued'
 }
 
-function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] {
-  const byBuyer = Map.groupBy(purchases, (record) => record.buyer)
+function decisionLatencies(asks: readonly RequestRecord[]): number[] {
+  const queuedAt = new Map<number, number>()
+  const taken: number[] = []
+  for (const record of [...asks].sort((a, b) => a.sentAt - b.sentAt)) {
+    if (record.type === 'purchase' && answerOf(record)?.outcome === 'queued') queuedAt.set(record.buyer, record.scheduledAt)
+    else if (heldNow(record) || toldNoNow(record)) {
+      const from = record.type === 'purchase' ? record.scheduledAt : queuedAt.get(record.buyer)
+      if (from !== undefined) taken.push(record.endedAt - from)
+    }
+  }
+  return taken
+}
+
+function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {
+  const byBuyer = Map.groupBy(asks, (record) => record.buyer)
   return [...byBuyer.values()].map((own) => {
     const fate = own.some(gotHold) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
-    const heard = own.flatMap((record) => (decided(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
+    const heard = own.flatMap((record) => (heardFrom(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
     return {
       fate,
       arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
@@ -151,8 +164,9 @@ function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] 
 
 export function dropMetrics(records: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {
   const purchases = records.filter((record) => record.type === 'purchase')
+  const asks = records.filter((record) => record.type === 'purchase' || record.type === 'poll')
   const pays = records.filter((record) => record.type === 'pay')
-  const everyone = buyers(purchases, startsAt)
+  const everyone = buyers(asks, startsAt)
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,
@@ -166,6 +180,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
       all: latencies(purchases),
       held: latencies(purchases.filter(heldNow)),
       toldNo: latencies(purchases.filter(toldNoNow)),
+      decision: summarize(decisionLatencies(asks)),
       queue: queueWaits(purchases),
     },
     pay: latencies(pays),

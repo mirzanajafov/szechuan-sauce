@@ -1,7 +1,7 @@
-import { capacityWindow } from '@szechuan/loadgen'
+import { capacityWindow, summarize } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
-import { aConfirmation, aHold, aPayment, aRecord, notStarted, soldOut } from './builders.ts'
+import { aConfirmation, aHold, aPayment, aPoll, aRecord, notStarted, queued, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
   it('counts a buyer with a hold as a winner, one told sold out as a loser even before it was final, and one who never heard either as neither', () => {
@@ -105,6 +105,7 @@ describe('a drop run', () => {
       all: { count: 2, p50: 7, p99: 50, p999: 50, max: 50 },
       held: { count: 1, p50: 50, p99: 50, p999: 50, max: 50 },
       toldNo: { count: 1, p50: 7, p99: 7, p999: 7, max: 7 },
+      decision: { count: 2, p50: 7, p99: 50, p999: 50, max: 50 },
       queue: { count: 2, p50: 5, p99: 40, p999: 40, max: 40 },
     })
   })
@@ -196,6 +197,53 @@ describe('a drop run', () => {
     ]
 
     expect(dropMetrics(records, 0, 0, 2000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('counts a queued buyer whose poll told it a hold as a winner, and one told sold out by a poll at the end as a loser, not as giving up', () => {
+    const records = [
+      queued(1),
+      aPoll(1, 200, aHold(1), { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 600 }),
+      queued(2),
+      aPoll(2, 202, { outcome: 'queued', requestId: '2' }, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 5500 }),
+      aPoll(2, 200, { outcome: 'sold_out', final: true }, { scheduledAt: 5500, sentAt: 5500, leftQueueAt: 5500, endedAt: 5600 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 6000)).toMatchObject({ humans: 2, winners: 1, losers: 1, gaveUp: 0 })
+  })
+
+  it('orders a queued buyer by when its request was taken into the queue, not by when a poll told it the decision', () => {
+    const records = [
+      queued(1, { scheduledAt: 100, sentAt: 100, leftQueueAt: 100 }),
+      aPoll(1, 200, aHold(1), { scheduledAt: 2000, sentAt: 2000, leftQueueAt: 3000, endedAt: 3010 }),
+      queued(2, { scheduledAt: 200, sentAt: 200, leftQueueAt: 200 }),
+      aPoll(2, 200, { outcome: 'sold_out', final: true }, { scheduledAt: 900, sentAt: 900, leftQueueAt: 1000, endedAt: 1010 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 5000).fairness.firstRequest).toEqual({ earlierLoserShare: 0, pairInversionRate: 0 })
+  })
+
+  it('times a decision from the scheduled send of the purchase it decides to the answer that carried it, on the purchase or on a poll of its request', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, endedAt: 50 }),
+      queued(2, { scheduledAt: 0, sentAt: 0, endedAt: 2000 }),
+      aPoll(2, 200, { outcome: 'sold_out', final: true }, { scheduledAt: 2000, sentAt: 2000, leftQueueAt: 2000, endedAt: 2600 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 5000).purchase.decision).toEqual({ count: 2, p50: 50, p99: 2600, p999: 2600, max: 2600 })
+  })
+
+  it('times the decisions of a run without a queue exactly as its purchases answered held and told no', () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, endedAt: 50 }),
+      soldOut(2, false, { scheduledAt: 0, sentAt: 0, endedAt: 7 }),
+      soldOut(2, true, { scheduledAt: 3000, sentAt: 3000, endedAt: 3009 }),
+      aRecord({ buyer: 3, status: 503, answer: { outcome: 'busy', retryAfterMs: 1000 }, endedAt: 4 }),
+    ]
+
+    const { purchase } = dropMetrics(records, 0, 0, 5000)
+
+    expect(purchase.decision).toEqual(summarize([50, 7, 9]))
+    expect([purchase.held.count + purchase.toldNo.count, purchase.held.max, purchase.toldNo.max]).toEqual([3, 50, 9])
   })
 
   it('counts busy answers apart from errors, and timeouts and cut connections as errors', () => {
