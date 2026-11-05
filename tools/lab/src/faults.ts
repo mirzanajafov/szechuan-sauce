@@ -140,6 +140,7 @@ async function injectKill(injection: Injection, { afterStartMs, victim }: Planne
   const killScheduledAt = injection.drop.startsAt + afterStartMs
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
+  if (!(await injection.engine.labels(name)).includes(label)) throw new Error(`${name} carries no ${label} label, so the injector leaves it alone`)
   const downtime: Downtime = { container: name, killScheduledAt, killedAt: null, startScheduledAt: killScheduledAt + restartAfterMs, startedAt: null, keeper }
   downtimes.push(downtime)
   const killing = killAndRead(injection, downtime)

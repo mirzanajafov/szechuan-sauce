@@ -10,6 +10,10 @@ export function numberIn(value: unknown, ...path: string[]): number {
   return found
 }
 
+export function keysIn(value: unknown, ...path: string[]): string[] {
+  return Object.keys(fields(valueAt(value, path)) ?? {})
+}
+
 export function stringIn(value: unknown, ...path: string[]): string {
   const found = valueAt(value, path)
   if (typeof found !== 'string') throw new Error(`no string at ${path.join('.')}`)
