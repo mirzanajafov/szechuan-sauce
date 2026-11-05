@@ -9,7 +9,7 @@ const anchorLimit = 0.1
 
 export function anchorNumbers(measured: Measured): AnchorNumbers {
   return measured.kind === 'drop'
-    ? { timeToSellOutMs: measured.metrics.timeToSellOutMs, winnersPurchaseP50Ms: measured.metrics.purchase.winners.p50 }
+    ? { timeToSellOutMs: measured.metrics.timeToSellOutMs, winnersPurchaseP50Ms: measured.metrics.purchase.held.p50 }
     : { achieved: measured.metrics.achieved }
 }
 
