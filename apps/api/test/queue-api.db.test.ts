@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { PurchaseAnswer, ReservationView } from '@szechuan/contracts'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
-import { queuePollMs, queueWaitMs } from '../src/config.ts'
+import { longestPurchaseMs, queuePollMs, queueWaitMs } from '../src/config.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import type { QueuedRequest } from '../src/queue/purchase-requests.repository.ts'
 import { QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
@@ -106,6 +106,17 @@ describe('a purchase of a queue drop', () => {
 
     expect(await purchase(api, dropId, await aBuyer(db.pool))).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
     expect(await requestStatuses(db.pool, dropId)).toEqual([])
+  })
+
+  it('gives two first purchases of one account at once, with different keys, one request that both answers name', async () => {
+    const dropId = await aQueueDrop()
+    const buyer = await aBuyer(db.pool)
+
+    const [first, second] = await Promise.all([purchase(api, dropId, buyer), purchase(api, dropId, buyer, 'key-00000002')])
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
+    expect(first).toMatchObject({ status: 202, answer: { outcome: 'queued' } })
+    expect(second.answer).toEqual(first.answer)
   })
 
   it('answers a second purchase while its request waits with queued and the same request id, whichever key it carries', async () => {
@@ -238,16 +249,16 @@ describe("a waiting request's races with the listener", () => {
     const decisions = (await aFreshInstance()).get(RequestDecisions)
     const request = await aPendingRequest()
     const before = await listening()
-    decisions.listen()
+    decisions.notifiesSoFar()
     await until('the listener to listen', async () => (await listening()) > before)
-    const since = decisions.listen()
+    const since = decisions.notifiesSoFar()
     await tellSoldOutAndAnnounce(request.dropId)
     await sleep(200)
 
     const startedAt = Date.now()
-    const decided = await decisions.decided(request, queueWaitMs, since)
+    const answered = await decisions.waitFor(request, since, queueWaitMs, Date.now() + longestPurchaseMs)
 
-    expect(decided.decision.status).toBe('sold_out')
+    expect(answered.decision.status).toBe('sold_out')
     expect(Date.now() - startedAt).toBeLessThan(queueWaitMs / 2)
   })
 
@@ -256,15 +267,49 @@ describe("a waiting request's races with the listener", () => {
     const request = await aPendingRequest()
     const before = await listening()
     await tellSoldOutAndAnnounce(request.dropId)
-    const since = decisions.listen()
+    const since = decisions.notifiesSoFar()
     await until('the listener to listen', async () => (await listening()) > before)
     await sleep(200)
 
     const startedAt = Date.now()
-    const decided = await decisions.decided(request, queueWaitMs, since)
+    const answered = await decisions.waitFor(request, since, queueWaitMs, Date.now() + longestPurchaseMs)
 
-    expect(decided.decision.status).toBe('sold_out')
+    expect(answered.decision.status).toBe('sold_out')
     expect(Date.now() - startedAt).toBeLessThan(queueWaitMs / 2)
+  })
+
+  it('is reopened by the next request after the listener was lost, and hears decisions by notify again', async () => {
+    const decisions = (await aFreshInstance()).get(RequestDecisions)
+    const before = await listening()
+    decisions.notifiesSoFar()
+    await until('the listener to listen', async () => (await listening()) > before)
+    await db.pool.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'queue decisions'")
+    await until('every listener to be gone', async () => (await listening()) === 0)
+    const request = await aPendingRequest()
+
+    await until('the next request to open the listener again', async () => {
+      decisions.notifiesSoFar()
+      return (await listening()) > 0
+    })
+    const answering = decisions.waitFor(request, decisions.notifiesSoFar(), queueWaitMs, Date.now() + longestPurchaseMs)
+    await sleep(300)
+    const announcedAt = Date.now()
+    await tellSoldOutAndAnnounce(request.dropId)
+
+    expect((await answering).decision.status).toBe('sold_out')
+    expect(Date.now() - announcedAt).toBeLessThan(queueWaitMs / 2)
+  })
+
+  it('is answered by its deadline though its wait is longer, and at once when its deadline has passed', async () => {
+    const decisions = (await aFreshInstance()).get(RequestDecisions)
+    const request = await aPendingRequest()
+
+    const startedAt = Date.now()
+    const answered = await decisions.waitFor(request, decisions.notifiesSoFar(), queuePollMs, Date.now() + 300)
+    const late = await decisions.waitFor(request, decisions.notifiesSoFar(), queuePollMs, Date.now() - 1)
+
+    expect([answered.decision.status, late.decision.status]).toEqual(['pending', 'pending'])
+    expect(Date.now() - startedAt).toBeLessThan(queuePollMs / 2)
   })
 
   it('is answered queued at once when its instance shuts down, rather than hold the shutdown until its poll ends', async () => {

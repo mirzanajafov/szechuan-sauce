@@ -45,7 +45,7 @@ export class PurchasesService {
   }
 
   async poll(requestId: number, accountId: string): Promise<PollAnswer | undefined> {
-    const request = await this.queue.poll(requestId, accountId)
+    const request = await this.queue.poll(requestId, accountId, Date.now() + longestPurchaseMs)
     return request && pollAnswer(request)
   }
 

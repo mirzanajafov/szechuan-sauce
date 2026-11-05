@@ -12,11 +12,11 @@ export class QueueGate implements PurchaseGate {
   ) {}
 
   async purchase({ drop, accountId, idempotencyKey, deadline }: Purchase): Promise<GateOutcome> {
-    const since = this.decisions.listen()
+    const since = this.decisions.notifiesSoFar()
     const enqueued = await this.requests.enqueue(drop.id, accountId, idempotencyKey)
     if (!enqueued) return { kind: 'sold_out', final: true }
-    const decided = await this.decisions.decided(enqueued.request, Math.min(queueWaitMs, deadline - Date.now()), since)
-    return outcomeOf(decided, enqueued.created)
+    const request = await this.decisions.waitFor(enqueued.request, since, queueWaitMs, deadline)
+    return outcomeOf(request, enqueued.created)
   }
 
   async afterTheEnd(dropId: number, accountId: string): Promise<GateOutcome | undefined> {
@@ -24,10 +24,10 @@ export class QueueGate implements PurchaseGate {
     return request && outcomeOf(request, false)
   }
 
-  async poll(requestId: number, accountId: string): Promise<QueuedRequest | undefined> {
-    const since = this.decisions.listen()
+  async poll(requestId: number, accountId: string, deadline: number): Promise<QueuedRequest | undefined> {
+    const since = this.decisions.notifiesSoFar()
     const request = await this.requests.find(requestId, accountId)
-    return request && this.decisions.decided(request, queuePollMs, since)
+    return request && this.decisions.waitFor(request, since, queuePollMs, deadline)
   }
 }
 

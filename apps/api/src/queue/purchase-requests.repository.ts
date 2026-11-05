@@ -62,7 +62,7 @@ export class PurchaseRequestsRepository {
     return row && toQueuedRequest(row)
   }
 
-  async decided(ids: readonly number[]): Promise<QueuedRequest[]> {
+  async findDecided(ids: readonly number[]): Promise<QueuedRequest[]> {
     const { rows } = await this.db.pool.query<RequestRow>(`${selectRequests} WHERE p.id = ANY($1::bigint[]) AND p.status <> 'pending'`, [ids])
     return rows.map(toQueuedRequest)
   }

@@ -7,17 +7,16 @@ import { requestsDecided } from './queue.repository.ts'
 
 const listenerRetryMs = 1000
 
-type Decided = (request: QueuedRequest) => void
+type Settle = (request: QueuedRequest) => void
 
 interface Waiting {
-  requests: Map<number, Set<Decided>>
+  requests: Map<number, Set<Settle>>
   wakes: number
   reading: Promise<void> | undefined
 }
 
 interface Registration {
   decision: Promise<QueuedRequest>
-  answer: () => QueuedRequest | undefined
   release: () => void
 }
 
@@ -48,20 +47,20 @@ export class RequestDecisions implements BeforeApplicationShutdown, OnApplicatio
     private readonly requests: PurchaseRequestsRepository,
   ) {}
 
-  listen(): number {
+  notifiesSoFar(): number {
     if (!this.closed && Date.now() >= this.retryAt) void this.connection().catch(() => undefined)
     return this.heard
   }
 
-  async decided(request: QueuedRequest, waitMs: number, since: number): Promise<QueuedRequest> {
-    if (request.decision.status !== 'pending' || waitMs <= 0 || this.closed) return request
-    const { decision, answer, release } = this.register(request)
+  async waitFor(request: QueuedRequest, since: number, waitMs: number, deadline: number): Promise<QueuedRequest> {
+    if (request.decision.status !== 'pending' || this.closed || Date.now() >= deadline) return request
+    const { decision, release } = this.register(request)
     try {
       if (this.heard !== since) void this.wake(request.dropId)
-      const decided = await within(decision, waitMs)
-      if (decided) return decided
-      await this.wake(request.dropId)
-      return answer() ?? request
+      const notified = await within(decision, Math.min(waitMs, deadline - Date.now()))
+      if (notified) return notified
+      const reread = this.wake(request.dropId).then(() => undefined)
+      return (await within(Promise.race([decision, reread]), deadline - Date.now())) ?? request
     } finally {
       release()
     }
@@ -83,23 +82,18 @@ export class RequestDecisions implements BeforeApplicationShutdown, OnApplicatio
   }
 
   private register(request: QueuedRequest): Registration {
-    const waiting = this.waiting.get(request.dropId) ?? { requests: new Map<number, Set<Decided>>(), wakes: 0, reading: undefined }
+    const waiting = this.waiting.get(request.dropId) ?? { requests: new Map<number, Set<Settle>>(), wakes: 0, reading: undefined }
     this.waiting.set(request.dropId, waiting)
-    const listeners = waiting.requests.get(request.id) ?? new Set<Decided>()
+    const listeners = waiting.requests.get(request.id) ?? new Set<Settle>()
     waiting.requests.set(request.id, listeners)
-    let answered: QueuedRequest | undefined
-    const { promise: decision, resolve } = Promise.withResolvers<QueuedRequest>()
-    const decided: Decided = (made) => {
-      answered = made
-      resolve(made)
-    }
-    listeners.add(decided)
+    const { promise: decision, resolve: settle } = Promise.withResolvers<QueuedRequest>()
+    listeners.add(settle)
     const release = () => {
-      listeners.delete(decided)
+      listeners.delete(settle)
       if (listeners.size === 0) waiting.requests.delete(request.id)
       if (waiting.requests.size === 0 && !waiting.reading) this.waiting.delete(request.dropId)
     }
-    return { decision, answer: () => answered, release }
+    return { decision, release }
   }
 
   private wake(dropId: number): Promise<void> {
@@ -115,8 +109,8 @@ export class RequestDecisions implements BeforeApplicationShutdown, OnApplicatio
       let read = 0
       while (read < waiting.wakes && waiting.requests.size > 0) {
         read = waiting.wakes
-        for (const request of await this.requests.decided([...waiting.requests.keys()])) {
-          for (const decided of waiting.requests.get(request.id) ?? []) decided(request)
+        for (const request of await this.requests.findDecided([...waiting.requests.keys()])) {
+          for (const settle of waiting.requests.get(request.id) ?? []) settle(request)
         }
       }
     } catch (error) {
