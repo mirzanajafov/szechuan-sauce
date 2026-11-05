@@ -10,7 +10,11 @@ export interface Purchase {
 }
 
 export type GateOutcome =
-  { kind: 'created'; reservation: Reservation } | { kind: 'existing'; reservation: Reservation } | { kind: 'sold_out'; final: boolean } | { kind: 'gave_up' }
+  | { kind: 'created'; reservation: Reservation }
+  | { kind: 'existing'; reservation: Reservation }
+  | { kind: 'sold_out'; final: boolean }
+  | { kind: 'queued'; requestId: number }
+  | { kind: 'gave_up' }
 
 export interface PurchaseGate {
   purchase(purchase: Purchase): Promise<GateOutcome>

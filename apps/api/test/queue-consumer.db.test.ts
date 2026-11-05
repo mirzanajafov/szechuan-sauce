@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { WorkerConfig } from '../src/config.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueConsumer } from '../src/queue/queue-consumer.ts'
-import { QueueRepository } from '../src/queue/queue.repository.ts'
+import { QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
@@ -46,6 +46,27 @@ async function keeperConnections(dropId: number): Promise<number | null> {
 }
 
 describe('the queue consumer', () => {
+  it("announces a batch that decided something with its drop's id, and stays quiet after one that decided nothing", async () => {
+    const { queue, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 1)
+    const listener = await aClient(db)
+    const heard: string[] = []
+    listener.on('notification', (message) => {
+      if (message.payload !== undefined) heard.push(message.payload)
+    })
+    await listener.query(`LISTEN ${requestsDecided}`)
+    const client = await aClient(db)
+    await insertRequests(db.pool, dropId, 2)
+
+    await queue.decideBatch(client, dropId)
+    await until('the batch to be announced', () => heard.length === 1)
+    await queue.decideBatch(client, dropId)
+    await listener.query('SELECT 1')
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending'])
+    expect(heard).toEqual([String(dropId)])
+  })
+
   it('reserves the first requests up to what is available, keeps waiting as many as there are holds that could come back, its own new ones too, and tells the rest sold out', async () => {
     const { consumer, drops } = await aWorker()
     const dropId = await aQueueDrop(drops, 5)

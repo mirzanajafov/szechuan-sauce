@@ -36,6 +36,31 @@ async function statusAfterTick(id: number): Promise<string | undefined> {
 }
 
 describe('the drop job', () => {
+  it("re-checks a queue drop's units in the move that ends it early, so a request below its line that commits after the facts were read keeps it selling", async () => {
+    const id = await drops.create(aDrop({ stock: 1, approach: 'queue' }))
+    expect(await statusAfterTick(id)).toBe('selling')
+    const [below, line] = await insertRequests(db.pool, id, 2)
+    if (!below || !line) throw new Error('inserting the requests returned none')
+    const tellSoldOut = (requestId: number) =>
+      db.pool.query("UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp() WHERE id = $1", [requestId])
+    await tellSoldOut(line.id)
+    await db.pool.query('UPDATE drop_stock SET sold_out_from = $2 WHERE drop_id = $1', [id, line.id])
+
+    await drops.advance(id, 'selling', 'ended')
+    expect((await drops.find(id))?.status).toBe('selling')
+
+    await tellSoldOut(below.id)
+    await drops.advance(id, 'selling', 'ended')
+    expect((await drops.find(id))?.status).toBe('ended')
+  })
+
+  it('ends a queue drop at its end time though a request below its line still waits for a unit', async () => {
+    const id = await drops.create(aDrop({ stock: 1, approach: 'queue', endsAt: new Date(Date.now() - 1000) }))
+    await insertRequests(db.pool, id, 1)
+
+    expect(await statusAfterTick(id)).toBe('ended')
+  })
+
   it('keeps a drop scheduled before its start and opens its room ahead of it', async () => {
     const plain = await drops.create(aDrop({ startsAt: new Date(Date.now() + 60_000) }))
     const roomed = await drops.create(aDrop({ room: true, admissionRate: 100, startsAt: new Date(Date.now() + 60_000) }))

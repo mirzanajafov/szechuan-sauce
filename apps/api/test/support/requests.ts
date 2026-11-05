@@ -20,6 +20,11 @@ export async function purchase(
   return { status: response.statusCode, answer: response.json<PurchaseAnswer>(), retryAfter: response.headers['retry-after'] }
 }
 
+export async function poll(app: NestFastifyApplication, requestId: string, buyer: SessionClaims) {
+  const response = await app.inject({ method: 'GET', url: `/purchase-requests/${requestId}`, headers: { authorization: `Bearer ${signed(buyer)}` } })
+  return { status: response.statusCode, answer: response.json<PurchaseAnswer>() }
+}
+
 export async function cancel(app: NestFastifyApplication, reservationId: string, buyer: SessionClaims) {
   const response = await app.inject({ method: 'POST', url: `/reservations/${reservationId}/cancel`, headers: { authorization: `Bearer ${signed(buyer)}` } })
   return { status: response.statusCode, answer: response.json<CancelAnswer>() }

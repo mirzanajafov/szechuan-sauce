@@ -9,7 +9,7 @@ import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { PurchasesService } from './purchases.service.ts'
 
-const statusOf: Record<PurchaseAnswer['outcome'], number> = {
+export const statusOf: Record<PurchaseAnswer['outcome'], number> = {
   held: 201,
   replay: 200,
   already_reserved: 409,

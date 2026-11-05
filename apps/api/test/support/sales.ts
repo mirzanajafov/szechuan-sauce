@@ -59,6 +59,7 @@ function endingsOf(records: readonly RequestRecord[]): Partial<Record<Ending, nu
 
 interface SaleOptions {
   holdSeconds?: number
+  endsAt?: Date
   sampled?: boolean
 }
 
@@ -97,16 +98,17 @@ export async function runSale(
   await Promise.all(
     sessions.map(async (session, buyer) => {
       const key = `buyer-${String(buyer)}-key-1`
-      const request: Exchange = {
-        method: 'POST',
-        path: `/drops/${String(dropId)}/purchase`,
-        headers: { authorization: `Bearer ${tokens.sign(session)}`, 'idempotency-key': key },
-      }
+      const authorization = `Bearer ${tokens.sign(session)}`
+      const request: Exchange = { method: 'POST', path: `/drops/${String(dropId)}/purchase`, headers: { authorization, 'idempotency-key': key } }
       const random = seededRandom(buyer)
       let at = now()
       let failures = 0
       for (;;) {
-        const answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, at)).answer)
+        let answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, at)).answer)
+        while (answer?.outcome === 'queued' && now() < lastTryAt) {
+          const poll: Exchange = { method: 'GET', path: `/purchase-requests/${answer.requestId}`, headers: { authorization } }
+          answer = purchaseAnswer((await recorder.send(buyer, 'poll', null, poll, now())).answer)
+        }
         if (!retryable(answer)) return
         failures += 1
         if (failures > retryLimit) return

@@ -3,6 +3,8 @@ import type pg from 'pg'
 
 const readAhead = 1000
 
+export const requestsDecided = 'requests_decided'
+
 export interface Batch {
   decided: number
   highestRead: number | undefined
@@ -45,7 +47,7 @@ export class QueueRepository {
     if (!stock) throw new Error(`drop ${String(dropId)} has no counter row`)
     if (stock.early) return { decided: 0, highestRead: undefined, more: false }
     const available = stock.over ? 0 : stock.available
-    const line = stock.sold_out_from === null ? Infinity : Number(stock.sold_out_from)
+    const line = this.line(stock.sold_out_from)
     const belowLine = (ids: readonly number[]) => {
       const first = ids.findIndex((id) => id >= line)
       return first === -1 ? ids.length : first
@@ -74,7 +76,13 @@ export class QueueRepository {
         [dropId, reserved, lowestSoldOut ?? null],
       )
     }
-    return { decided: reserved + soldOut, highestRead: pending.at(-1), more }
+    const decided = reserved + soldOut
+    if (decided > 0) await client.query('SELECT pg_notify($1, $2)', [requestsDecided, String(dropId)])
+    return { decided, highestRead: pending.at(-1), more }
+  }
+
+  protected line(soldOutFrom: string | null): number {
+    return soldOutFrom === null ? Infinity : Number(soldOutFrom)
   }
 
   private async pending(client: pg.ClientBase, dropId: number, limit: number, after = 0): Promise<number[]> {
@@ -90,7 +98,7 @@ export class QueueRepository {
     return rows[0]?.live ?? 0
   }
 
-  private async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number): Promise<number> {
+  protected async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number): Promise<number> {
     if (requests.length === 0) return 0
     const { rowCount } = await client.query(
       `WITH chosen AS (

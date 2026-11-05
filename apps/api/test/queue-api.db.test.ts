@@ -1,0 +1,157 @@
+import { setTimeout as sleep } from 'node:timers/promises'
+import { Logger } from '@nestjs/common'
+import type { NestFastifyApplication } from '@nestjs/platform-fastify'
+import type { PurchaseAnswer, ReservationView } from '@szechuan/contracts'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { queueWaitMs } from '../src/config.ts'
+import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { QueueRepository } from '../src/queue/queue.repository.ts'
+import { startInstances } from './support/apps.ts'
+import { aDrop } from './support/builders.ts'
+import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
+import { aBuyer, insertRequests, requestStatuses } from './support/fixtures.ts'
+import { poll, purchase } from './support/requests.ts'
+import { until } from './support/until.ts'
+
+let db: TestDatabase
+let api: NestFastifyApplication
+const queue = new QueueRepository()
+
+beforeAll(async () => {
+  Logger.overrideLogger(false)
+  db = await createTestDatabase()
+  const [instance] = await startInstances(db, 4, { count: 1 })
+  if (!instance) throw new Error('no instance started')
+  api = instance
+  return async () => {
+    await api.close()
+    await db.drop()
+  }
+})
+
+async function aQueueDrop(stock = 1): Promise<number> {
+  return api.get(DropsRepository).create(aDrop({ approach: 'queue', stock }))
+}
+
+async function enqueued(dropId: number, count: number): Promise<void> {
+  await until(`${String(count)} requests in drop ${String(dropId)}`, async () => (await requestStatuses(db.pool, dropId)).length === count)
+}
+
+function requestIdOf(answer: PurchaseAnswer): string {
+  if (answer.outcome !== 'queued') throw new Error(`the purchase was answered ${answer.outcome}, not queued`)
+  return answer.requestId
+}
+
+function reservationOf(answer: PurchaseAnswer): ReservationView {
+  if (!('reservation' in answer)) throw new Error(`the purchase was answered ${answer.outcome}, with no reservation`)
+  return answer.reservation
+}
+
+describe('a purchase of a queue drop', () => {
+  it("is answered as soon as the consumer's batch decides it, woken by the batch's notify long before its wait ends", async () => {
+    const dropId = await aQueueDrop()
+    const client = await aClient(db)
+    const answering = purchase(api, dropId, await aBuyer(db.pool))
+    await enqueued(dropId, 1)
+    await sleep(300)
+
+    const decidedAt = Date.now()
+    await queue.decideBatch(client, dropId)
+
+    expect(await answering).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(Date.now() - decidedAt).toBeLessThan(queueWaitMs / 2)
+  })
+
+  it('reads its decision when its wait ends, though no notify came', async () => {
+    const dropId = await aQueueDrop()
+    const answering = purchase(api, dropId, await aBuyer(db.pool))
+    await enqueued(dropId, 1)
+    await sleep(300)
+
+    await db.pool.query("UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp() WHERE drop_id = $1", [dropId])
+
+    expect(await answering).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
+  })
+
+  it('is answered queued with its request id when nothing decides it within the wait, and a poll answers the decision once a batch makes it', async () => {
+    const dropId = await aQueueDrop()
+    const buyer = await aBuyer(db.pool)
+    const client = await aClient(db)
+    const queued = await purchase(api, dropId, buyer)
+    expect(queued.status).toBe(202)
+
+    const polling = poll(api, requestIdOf(queued.answer), buyer)
+    await sleep(300)
+    await queue.decideBatch(client, dropId)
+
+    expect(await polling).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+  })
+
+  it('answers a second purchase while its request waits with queued and the same request id, whichever key it carries', async () => {
+    const dropId = await aQueueDrop()
+    const buyer = await aBuyer(db.pool)
+    const first = await purchase(api, dropId, buyer)
+
+    const seconds = await Promise.all([purchase(api, dropId, buyer), purchase(api, dropId, buyer, 'key-00000002')])
+
+    for (const second of seconds) expect(second).toMatchObject({ status: 202, answer: { outcome: 'queued', requestId: requestIdOf(first.answer) } })
+  })
+
+  it('answers a second purchase of a reserved request with its hold, as a replay for the same key and as already reserved for another', async () => {
+    const dropId = await aQueueDrop()
+    const buyer = await aBuyer(db.pool)
+    const client = await aClient(db)
+    const answering = purchase(api, dropId, buyer)
+    await enqueued(dropId, 1)
+    await queue.decideBatch(client, dropId)
+    const reservation = reservationOf((await answering).answer)
+
+    expect(await purchase(api, dropId, buyer)).toMatchObject({ status: 200, answer: { outcome: 'replay', reservation } })
+    expect(await purchase(api, dropId, buyer, 'key-00000002')).toMatchObject({ status: 409, answer: { outcome: 'already_reserved', reservation } })
+  })
+
+  it('answers a second purchase of a request told sold out with sold out, final, whichever key it carries', async () => {
+    const dropId = await aQueueDrop(1)
+    const buyer = await aBuyer(db.pool)
+    const client = await aClient(db)
+    await insertRequests(db.pool, dropId, 2)
+    const answering = purchase(api, dropId, buyer)
+    await enqueued(dropId, 3)
+    await queue.decideBatch(client, dropId)
+    expect(await answering).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
+
+    for (const key of ['key-00000001', 'key-00000002']) {
+      expect(await purchase(api, dropId, buyer, key)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
+    }
+  })
+})
+
+describe('the poll of a purchase request', () => {
+  it("answers only the request's own account, and refuses an id that isn't one", async () => {
+    const dropId = await aQueueDrop()
+    const buyer = await aBuyer(db.pool)
+    const requestId = requestIdOf((await purchase(api, dropId, buyer)).answer)
+
+    expect((await poll(api, requestId, await aBuyer(db.pool))).status).toBe(404)
+    expect((await poll(api, '999999999', buyer)).status).toBe(404)
+    expect((await poll(api, 'not-an-id', buyer)).status).toBe(400)
+  })
+})
+
+describe("an API instance's listener for the queue's decisions", () => {
+  it('is one connection, opened by the first purchase of a queue drop and never by the other approaches', async () => {
+    const [fresh] = await startInstances(db, 4, { count: 1 })
+    if (!fresh) throw new Error('no instance started')
+    onTestFinished(() => fresh.close())
+    const listeners = async () =>
+      (await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'queue decisions'")).rowCount
+    const before = (await listeners()) ?? 0
+
+    await purchase(fresh, await api.get(DropsRepository).create(aDrop({ approach: 'update' })), await aBuyer(db.pool))
+    expect(await listeners()).toBe(before)
+
+    const dropId = await aQueueDrop()
+    await Promise.all([purchase(fresh, dropId, await aBuyer(db.pool)), purchase(fresh, dropId, await aBuyer(db.pool))])
+    expect(await listeners()).toBe(before + 1)
+  })
+})

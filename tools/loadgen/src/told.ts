@@ -7,7 +7,7 @@ export function toldFrom(records: readonly RequestRecord[], accountOf: (buyer: n
   const orders: string[] = []
   for (const record of records) {
     if (record.delivery !== 'answered') continue
-    if (record.type === 'purchase') {
+    if (record.type === 'purchase' || record.type === 'poll') {
       const answer = purchaseAnswer(record.answer)
       if (isHold(answer)) {
         const { id, idempotencyKey, expiresAt } = answer.reservation

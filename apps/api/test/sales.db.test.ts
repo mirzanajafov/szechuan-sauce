@@ -1,8 +1,8 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import type { Approach } from '../src/drops/drop-status.ts'
-import { startInstances } from './support/apps.ts'
+import { startInstances, startWorker } from './support/apps.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 
@@ -40,6 +40,20 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
       expect.soft({ told: held + replay, soldOut }).toEqual({ told: 100, soldOut: 1900 })
     },
   )
+
+  it('sells exactly the stock under queue, and tells everyone else sold out by the end, through the wait or a poll', { timeout: saleTimeoutMs }, async () => {
+    const worker = await startWorker(db, { queueTickMs: 10 })
+    onTestFinished(() => worker.close())
+    const sale = await runSale(db, instances, 'queue', 2000, 100, { endsAt: new Date(Date.now() + 10_000) })
+
+    const verdict = await sale.check()
+    const holds = await db.pool.query('SELECT count(*)::int AS count FROM reservations WHERE drop_id = $1', [sale.dropId])
+    const { held = 0, sold_out: soldOut = 0, ...others } = sale.endings
+    expect.soft(verdict).toMatchObject({ violations: [], maxOversell: 0, unsold: 0, stuck: 0 })
+    expect.soft(holds.rows).toEqual([{ count: 100 }])
+    expect.soft(others, 'how the buyers who were neither held nor sold out ended').toEqual({})
+    expect.soft({ held, soldOut }).toEqual({ held: 100, soldOut: 1900 })
+  })
 
   it(
     'oversells under naive, and the checker reports it from the change stream while one item per buyer and every answer still hold',
