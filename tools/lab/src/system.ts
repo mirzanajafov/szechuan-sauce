@@ -85,7 +85,7 @@ function inLab(host: Host): string[] {
 }
 
 function detached(host: Host, name: string, memory: string, cpus: string | undefined): string[] {
-  return ['run', '-d', ...inLab(host), '--label', systemLabel, '--name', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
+  return ['run', '-d', ...inLab(host), '--label', systemLabel, '--name', name, '--hostname', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
 }
 
 export async function createNetwork(host: Host): Promise<void> {

@@ -100,6 +100,12 @@ describe('the lab system', () => {
     expect(host.started.map(logDriver)).not.toContain('none')
   })
 
+  it("names each system container's host after the container, so a keeper's connection says which worker holds a drop", async () => {
+    const host = recordingHost()
+    await startWorkers(host, 2, defaultDatabase)
+    expect(host.started.map((args) => runOption(args, '--hostname'))).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2'])
+  })
+
   it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {
     const host = recordingHost()
     await startApis(host, 1, defaultDatabase, seriesSplit.cpusets.system, 4)
