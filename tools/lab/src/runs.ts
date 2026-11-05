@@ -283,7 +283,11 @@ async function run(
         dropId: drop.id,
         told,
         ...(freeSlots !== undefined && {
-          redis: { freeSlots, sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null, faults: faultLog !== undefined },
+          redis: {
+            freeSlots,
+            sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null,
+            faults: (faultLog?.downtimes.length ?? 0) > 0,
+          },
         }),
       })
       const done = {

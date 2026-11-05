@@ -48,6 +48,8 @@ export interface FaultLog {
 }
 
 const container = (name: string): Victim => ({ kind: 'container', name })
+const restartedByDocker = (name: string, count: number) =>
+  `${name} has a Docker restart count of ${String(count)}, so Docker restarted it, not the fault injector`
 
 export function killsOf(fault: Fault, approach: LabApproach): PlannedKill[] {
   if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container(containers.api(1)) }]
@@ -124,9 +126,16 @@ async function takenOverBefore({ db, drop, clock }: Injection, killedPid: number
   }
 }
 
-async function killAndRead({ engine }: Injection, downtime: Downtime): Promise<number> {
-  await engine.kill(downtime.container)
-  const { finishedAt } = await engine.times(downtime.container)
+async function statementRunningOf(db: Client, pid: number): Promise<boolean | undefined> {
+  const { rows } = await db.query<{ running: boolean }>("SELECT state = 'active' AS running FROM pg_stat_activity WHERE pid = $1", [pid])
+  return rows[0]?.running
+}
+
+async function killAndRead({ engine, db }: Injection, downtime: Downtime): Promise<number> {
+  const { container: name, keeper } = downtime
+  const [running] = await Promise.all([keeper ? statementRunningOf(db, keeper.pid) : undefined, engine.kill(name)])
+  if (keeper && running !== undefined) keeper.statementRunning = running
+  const { finishedAt } = await engine.inspect(name)
   downtime.killedAt = finishedAt
   return finishedAt
 }
@@ -134,17 +143,16 @@ async function killAndRead({ engine }: Injection, downtime: Downtime): Promise<n
 async function startOnTime({ engine, clock }: Injection, downtime: Downtime): Promise<void> {
   await clock.until(downtime.startScheduledAt)
   await engine.start(downtime.container)
-  downtime.startedAt = (await engine.times(downtime.container)).startedAt
+  downtime.startedAt = (await engine.inspect(downtime.container)).startedAt
 }
 
 async function injectKill(injection: Injection, { afterStartMs, victim }: PlannedKill, downtimes: Downtime[]): Promise<void> {
   const killScheduledAt = injection.drop.startsAt + afterStartMs
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
-  const { labels, restartCount } = await injection.engine.identity(name)
+  const { labels, restartCount } = await injection.engine.inspect(name)
   if (!labels.includes(label)) throw new Error(`${name} carries no ${label} label, so the injector leaves it alone`)
-  if (restartCount > 0)
-    throw new Error(`${name} has a Docker restart count of ${String(restartCount)} before its kill, so Docker restarted it, not the fault injector`)
+  if (restartCount > 0) throw new Error(restartedByDocker(name, restartCount))
   const downtime: Downtime = { container: name, killScheduledAt, killedAt: null, startScheduledAt: killScheduledAt + restartAfterMs, startedAt: null, keeper }
   downtimes.push(downtime)
   const killing = killAndRead(injection, downtime)
@@ -198,8 +206,7 @@ function startedByInjector(downtimes: readonly Downtime[], { name, startedAt }: 
 
 export function unexplainedStarts(states: readonly ContainerState[], since: number, log: FaultLog | undefined): string[] {
   return states.flatMap((state) => {
-    if (state.restartCount > 0)
-      return [`${state.name} has a Docker restart count of ${String(state.restartCount)}, so Docker restarted it, not the fault injector`]
+    if (state.restartCount > 0) return [restartedByDocker(state.name, state.restartCount)]
     if (state.startedAt <= since || startedByInjector(log?.downtimes ?? [], state)) return []
     return [`${state.name} started at ${new Date(state.startedAt).toISOString()}, during the run and not by the fault injector`]
   })

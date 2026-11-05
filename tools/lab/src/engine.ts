@@ -5,21 +5,17 @@ import { dockerTime } from './system.ts'
 
 export const callTimeoutMs = 10_000
 
-export interface ContainerTimes {
+export interface ContainerInspection {
+  labels: string[]
+  restartCount: number
   startedAt: number
   finishedAt: number
 }
 
-export interface ContainerIdentity {
-  labels: string[]
-  restartCount: number
-}
-
 export interface Engine {
-  identity(container: string): Promise<ContainerIdentity>
+  inspect(container: string): Promise<ContainerInspection>
   kill(container: string): Promise<void>
   start(container: string): Promise<void>
-  times(container: string): Promise<ContainerTimes>
 }
 
 export function pipeOf(endpoint: string): string {
@@ -61,13 +57,14 @@ export async function localEngine(host: Host): Promise<Engine> {
     start: async (name) => {
       await call(pipe, 'POST', container(name, 'start'))
     },
-    identity: async (name) => {
+    inspect: async (name) => {
       const inspected: unknown = JSON.parse(await call(pipe, 'GET', container(name, 'json')))
-      return { labels: keysIn(inspected, 'Config', 'Labels'), restartCount: numberIn(inspected, 'RestartCount') }
-    },
-    times: async (name) => {
-      const inspected: unknown = JSON.parse(await call(pipe, 'GET', container(name, 'json')))
-      return { startedAt: dockerTime(stringIn(inspected, 'State', 'StartedAt')), finishedAt: dockerTime(stringIn(inspected, 'State', 'FinishedAt')) }
+      return {
+        labels: keysIn(inspected, 'Config', 'Labels'),
+        restartCount: numberIn(inspected, 'RestartCount'),
+        startedAt: dockerTime(stringIn(inspected, 'State', 'StartedAt')),
+        finishedAt: dockerTime(stringIn(inspected, 'State', 'FinishedAt')),
+      }
     },
   }
 }

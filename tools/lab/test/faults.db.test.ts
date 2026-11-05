@@ -28,9 +28,17 @@ function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesT
   const reported = timeOf ?? (() => (counted += 1000))
   return {
     calls,
-    identity: (name) => {
-      calls.push(`identity ${name}`)
-      return Promise.resolve({ labels: name === unlabelled ? [] : ['szechuan-lab', 'szechuan-lab.system'], restartCount: name === restartedByDocker ? 1 : 0 })
+    inspect: (name) => {
+      calls.push(`inspect ${name}`)
+      const afterItsKill = calls.includes(`kill ${name}`) && !calls.includes(`start ${name}`)
+      if (name === failsToRead && afterItsKill) return Promise.reject(new Error(`Docker did not answer for ${name}`))
+      const at = reported()
+      return Promise.resolve({
+        labels: name === unlabelled ? [] : ['szechuan-lab', 'szechuan-lab.system'],
+        restartCount: name === restartedByDocker ? 1 : 0,
+        startedAt: at,
+        finishedAt: at,
+      })
     },
     kill: async (name) => {
       calls.push(`kill ${name}`)
@@ -39,12 +47,6 @@ function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesT
     start: (name) => {
       calls.push(`start ${name}`)
       return name === refusesToStart ? Promise.reject(new Error(`Docker refused to start ${name}`)) : Promise.resolve()
-    },
-    times: (name) => {
-      calls.push(`times ${name}`)
-      if (name === failsToRead && !calls.includes(`start ${name}`)) return Promise.reject(new Error(`Docker did not answer for ${name}`))
-      const at = reported()
-      return Promise.resolve({ startedAt: at, finishedAt: at })
     },
   }
 }
@@ -62,23 +64,23 @@ describe('injecting a fault', () => {
     const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
 
     expect(engine.calls).toEqual([
-      'identity szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-1',
       'kill szechuan-lab-worker-1',
-      'times szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-1',
       'start szechuan-lab-worker-1',
-      'times szechuan-lab-worker-1',
-      'identity szechuan-lab-worker-2',
+      'inspect szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-2',
       'kill szechuan-lab-worker-2',
-      'times szechuan-lab-worker-2',
+      'inspect szechuan-lab-worker-2',
       'start szechuan-lab-worker-2',
-      'times szechuan-lab-worker-2',
+      'inspect szechuan-lab-worker-2',
     ])
     expect(log).toMatchObject({
       fault: 'worker-killed',
       failure: null,
       downtimes: [
-        { container: 'szechuan-lab-worker-1', killedAt: 1000, startedAt: 2000, keeper: null },
-        { container: 'szechuan-lab-worker-2', killedAt: 3000, startedAt: 4000, keeper: null },
+        { container: 'szechuan-lab-worker-1', killedAt: 2000, startedAt: 3000, keeper: null },
+        { container: 'szechuan-lab-worker-2', killedAt: 5000, startedAt: 6000, keeper: null },
       ],
     })
     expect(log.clockOffsetMs).toEqual(expect.any(Number))
@@ -90,14 +92,14 @@ describe('injecting a fault', () => {
     const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
 
     expect(engine.calls).toEqual([
-      'identity szechuan-lab-api-1',
+      'inspect szechuan-lab-api-1',
       'kill szechuan-lab-api-1',
-      'times szechuan-lab-api-1',
+      'inspect szechuan-lab-api-1',
       'start szechuan-lab-api-1',
-      'times szechuan-lab-api-1',
+      'inspect szechuan-lab-api-1',
     ])
     expect(log).toMatchObject({
-      downtimes: [{ container: 'szechuan-lab-api-1', killedAt: null, startedAt: 1000 }],
+      downtimes: [{ container: 'szechuan-lab-api-1', killedAt: null, startedAt: 2000 }],
       failure: 'Error: Docker did not answer for szechuan-lab-api-1',
     })
   })
@@ -114,11 +116,11 @@ describe('injecting a fault', () => {
         const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
 
         expect(engine.calls).toEqual([
-          'identity szechuan-lab-worker-2',
+          'inspect szechuan-lab-worker-2',
           'kill szechuan-lab-worker-2',
-          'times szechuan-lab-worker-2',
+          'inspect szechuan-lab-worker-2',
           'start szechuan-lab-worker-2',
-          'times szechuan-lab-worker-2',
+          'inspect szechuan-lab-worker-2',
         ])
         expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
         expect(log.failure).toContain('no worker held the lock of drop 7 when its kill was due')
@@ -133,8 +135,8 @@ describe('choosing what to kill', () => {
 
     const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
 
-    expect(engine.calls).toEqual(['identity szechuan-lab-worker-1'])
-    expect(log.failure).toContain('szechuan-lab-worker-1 has a Docker restart count of 1 before its kill')
+    expect(engine.calls).toEqual(['inspect szechuan-lab-worker-1'])
+    expect(log.failure).toContain('szechuan-lab-worker-1 has a Docker restart count of 1')
   })
 
   it("neither kills nor starts a container that doesn't carry the lab's label, whatever its name", async () => {
@@ -142,7 +144,7 @@ describe('choosing what to kill', () => {
 
     const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
 
-    expect(engine.calls).toEqual(['identity szechuan-lab-api-1'])
+    expect(engine.calls).toEqual(['inspect szechuan-lab-api-1'])
     expect(log).toMatchObject({ downtimes: [], failure: 'Error: szechuan-lab-api-1 carries no szechuan-lab label, so the injector leaves it alone' })
   })
 
