@@ -1,3 +1,4 @@
+import { hostname } from 'node:os'
 import type pg from 'pg'
 import type { Database } from '../database/database.ts'
 import { messageOf } from '../periodic.ts'
@@ -20,6 +21,10 @@ export interface Keeping<State> {
 }
 
 const lockEnded = 'the connection holding its lock ended'
+
+export function keeperName(lock: string, dropId: number): string {
+  return `${lock} ${String(dropId)} ${hostname()}`
+}
 
 export async function whileHeld<T>(keeper: Readonly<Pick<Hold, 'lost'>>, work: () => Promise<T>): Promise<T> {
   if (keeper.lost) throw new Error(lockEnded)
@@ -71,7 +76,7 @@ export class DropKeepers<State> {
   }
 
   private async open(dropId: number): Promise<Kept<State>> {
-    const client = await this.db.connectAlone(`${this.keeping.lock} ${String(dropId)}`)
+    const client = await this.db.connectAlone(keeperName(this.keeping.lock, dropId))
     const keeper: Kept<State> = { ...this.keeping.fresh(), client, owner: false, lost: false }
     const lose = () => {
       keeper.lost = true

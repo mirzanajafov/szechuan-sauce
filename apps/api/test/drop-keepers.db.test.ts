@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { hostname } from 'node:os'
 import type pg from 'pg'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { Database } from '../src/database/database.ts'
-import { DropKeepers } from '../src/drops/drop-keepers.ts'
+import { DropKeepers, keeperName } from '../src/drops/drop-keepers.ts'
 import { databaseConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { until } from './support/until.ts'
@@ -39,7 +40,7 @@ function aWorkersKeepers(lock: string) {
 
 async function connectionsOf(lock: string, dropId: number): Promise<number> {
   const { rows } = await db.pool.query<{ count: number }>('SELECT count(*)::int AS count FROM pg_stat_activity WHERE application_name = $1', [
-    `${lock} ${String(dropId)}`,
+    keeperName(lock, dropId),
   ])
   return rows[0]?.count ?? 0
 }
@@ -81,6 +82,18 @@ describe('the keepers of drops', () => {
     expect(await passes(second, 2)).toEqual({ ran: true, failure: undefined })
   })
 
+  it('name the connection holding a drop after the lock, the drop and the host, so Postgres shows which process keeps it', async () => {
+    const lock = `keep_${randomUUID().slice(0, 8)}`
+    await aHolder(aWorkersKeepers(lock), 1)
+
+    const { rows } = await db.pool.query<{ name: string }>(
+      `SELECT a.application_name AS name FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'advisory' AND l.granted
+       WHERE a.application_name LIKE $1`,
+      [`${lock} %`],
+    )
+    expect(rows).toEqual([{ name: `${lock} 1 ${hostname()}` }])
+  })
+
   it('let a holder whose connection died fail once and let go, and the standby take the drop on its next pass', async () => {
     const lock = `keep_${randomUUID().slice(0, 8)}`
     const holder = aWorkersKeepers(lock)
@@ -91,7 +104,7 @@ describe('the keepers of drops', () => {
     await db.pool.query(
       `SELECT pg_terminate_backend(a.pid) FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid AND l.locktype = 'advisory' AND l.granted
        WHERE a.application_name = $1`,
-      [`${lock} 1`],
+      [keeperName(lock, 1)],
     )
     await ended
 
@@ -112,11 +125,11 @@ describe('the keepers of drops', () => {
     await until('the pass to be sleeping in its query', async () => {
       const { rows } = await db.pool.query(
         "SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND state = 'active' AND query LIKE 'SELECT pg_sleep%'",
-        [`${lock} 1`],
+        [keeperName(lock, 1)],
       )
       return rows.length === 1
     })
-    await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [`${lock} 1`])
+    await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [keeperName(lock, 1)])
 
     expect(await interrupted).toBe('drop 1 (terminating connection due to administrator command)')
     await ended
