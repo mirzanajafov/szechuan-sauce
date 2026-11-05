@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
+import { type Fault, type FaultLog, faultProblems, inject } from './faults.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
@@ -51,6 +52,7 @@ export interface DropPlan {
   burst: number
   stock: number
   databaseConnections?: number
+  fault?: Fault
 }
 
 export interface CapacityPlan {
@@ -71,6 +73,7 @@ export interface Run {
   verdict: Verdict
   changes: string[]
   stopped: string[]
+  faults?: FaultLog
 }
 
 const apiInstances = 2
@@ -204,7 +207,15 @@ async function generate(
   return { records, failures }
 }
 
-async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings, generator: LoadScript, databaseConnections: number): Promise<Run> {
+async function run(
+  host: Host,
+  lab: Lab,
+  experiment: string,
+  setup: DropSettings,
+  generator: LoadScript,
+  databaseConnections: number,
+  fault?: Fault,
+): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -243,12 +254,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
     const backendsAtWindowEnd = capacityRun ? clientBackendsAt(lab.admin, database, drop.startsAt + capacityMs) : undefined
+    const injecting = fault === undefined ? undefined : inject(lab.admin, database, fault, setup.approach, drop.startsAt)
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
+    const faults = await injecting
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
-    keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters })
+    keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters, faults })
     try {
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
@@ -261,7 +274,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         dropId: drop.id,
         told,
         ...(freeSlots !== undefined && {
-          redis: { freeSlots, sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null, faults: false },
+          redis: { freeSlots, sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null, faults: fault !== undefined },
         }),
       })
       const done = {
@@ -275,6 +288,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         verdict,
         changes: await changes(),
         stopped: await stoppedContainers(host),
+        ...(faults && { faults }),
       }
       keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
@@ -290,6 +304,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes().catch(unread),
         stopped,
         counters,
+        faults,
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         failure: String(error),
       })
@@ -300,7 +315,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan))
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan), plan.fault)
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
@@ -345,7 +360,12 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
   return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'verdict'>, metrics: Signals): string[] {
+export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'faults'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
-  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : [])]
+  return [
+    ...invalidity(metrics),
+    ...run.stopped.map((state) => `container ${state}`),
+    ...(sparseSampling ? [sparseSampling] : []),
+    ...(run.faults ? faultProblems(run.faults) : []),
+  ]
 }

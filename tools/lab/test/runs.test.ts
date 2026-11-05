@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { asExpected, capacityPlan, dropPlan, problems } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
-import { aVerdict } from './builders.ts'
+import { aDowntime, aFaultLog, aVerdict } from './builders.ts'
 
 describe('a drop plan', () => {
   it("names its database connections only when it asks for some, so a plan at the lab's default pool keeps the shape of the committed ones", () => {
@@ -74,5 +74,14 @@ describe('a run that cannot be used', () => {
 
     expect(problems({ stopped: [], verdict }, fine)).toEqual([sparse])
     expect(problems({ stopped: [], verdict: aVerdict(false) }, fine)).toEqual([])
+  })
+
+  it('is one whose injected fault landed off its schedule', () => {
+    const faults = aFaultLog({ downtimes: [aDowntime({ killedAt: 1250 })] })
+
+    expect(problems({ stopped: [], verdict: aVerdict(false), faults }, fine)).toEqual([
+      'the kill of szechuan-lab-worker-1 landed 250 ms late, more than 100 ms off its schedule',
+    ])
+    expect(problems({ stopped: [], verdict: aVerdict(false), faults: aFaultLog() }, fine)).toEqual([])
   })
 })

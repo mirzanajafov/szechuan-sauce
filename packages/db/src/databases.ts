@@ -58,7 +58,9 @@ export function databaseUrl(adminUrl: string, name: string): string {
   return url.toString()
 }
 
-export async function withClient<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
+export type Client = pg.Client
+
+export async function withClient<T>(url: string, work: (client: Client) => Promise<T>): Promise<T> {
   const client = new pg.Client(url)
   await client.connect()
   try {

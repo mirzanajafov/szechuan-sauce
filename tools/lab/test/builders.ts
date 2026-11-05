@@ -1,5 +1,6 @@
 import type { Verdict } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
+import type { Downtime, FaultLog } from '../src/faults.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
 
@@ -97,6 +98,22 @@ export function aVerdict(violated: boolean): Verdict {
     longestSlotSampleGapMs: null,
     sparseSampling: null,
   }
+}
+
+export function aDowntime(overrides: Partial<Downtime> = {}): Downtime {
+  return {
+    container: 'szechuan-lab-worker-1',
+    killScheduledAt: 1000,
+    killedAt: 1020,
+    startScheduledAt: 6000,
+    startedAt: 6040,
+    keeper: null,
+    ...overrides,
+  }
+}
+
+export function aFaultLog(overrides: Partial<FaultLog> = {}): FaultLog {
+  return { fault: 'worker-killed', clockOffsetMs: 1.4, downtimes: [aDowntime()], failure: null, ...overrides }
 }
 
 export function aGeneratorStep(overrides: Partial<GeneratorStep> = {}): GeneratorStep {
