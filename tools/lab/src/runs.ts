@@ -154,10 +154,11 @@ function clusterCounters(admin: string): Promise<ClusterCounters | undefined | s
   ).then(({ rows: [counters] }) => counters, unread)
 }
 
-export function clientBackends(admin: string, database: string): Promise<number | undefined | string> {
-  return withClient(admin, (db) =>
-    db.query<{ count: number }>("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'", [database]),
-  ).then(({ rows: [backends] }) => backends?.count, unread)
+export function clientBackendsAt(admin: string, database: string, at: number): Promise<number | undefined | string> {
+  return withClient(admin, async (db) => {
+    await db.query('SELECT pg_sleep_until($1)', [new Date(at)])
+    return db.query<{ count: number }>("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'", [database])
+  }).then(({ rows: [backends] }) => backends?.count, unread)
 }
 
 async function settleWithCounters(admin: string) {
@@ -241,7 +242,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     }
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
-    const backendsAtWindowEnd = capacityRun ? sleep(drop.startsAt + capacityMs - Date.now()).then(() => clientBackends(lab.admin, database)) : undefined
+    const backendsAtWindowEnd = capacityRun ? clientBackendsAt(lab.admin, database, drop.startsAt + capacityMs) : undefined
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     const counters = capacityRun

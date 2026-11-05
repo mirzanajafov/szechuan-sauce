@@ -1,7 +1,7 @@
 import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, testTemplate, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { clearRuns, clientBackends, createDrop } from '../src/runs.ts'
+import { clearRuns, clientBackendsAt, createDrop } from '../src/runs.ts'
 
 describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
@@ -55,20 +55,23 @@ describe("creating a run's drop", () => {
 })
 
 describe("reading a run's connections", () => {
-  it('counts the client backends connected to the run database', async () => {
+  it("counts the client backends connected to the run database when the database's clock reaches the given moment, not when it was asked", async () => {
     const name = testDatabaseName('szechuan_test')
     await createDatabase(admin, name)
     onTestFinished(() => dropDatabase(admin, name))
     const url = databaseUrl(admin, name)
+    const [clock] = (await withClient(admin, (db) => db.query<{ soon: Date }>("SELECT clock_timestamp() + interval '1 second' AS soon"))).rows
+    if (!clock) throw new Error('reading the database clock returned no row')
 
-    const backends = await withClient(url, () => withClient(url, () => withClient(url, () => clientBackends(admin, name))))
+    const counting = clientBackendsAt(admin, name, clock.soon.getTime())
+    const backends = await withClient(url, () => withClient(url, () => counting))
 
-    expect(backends).toBe(3)
+    expect(backends).toBe(2)
   })
 
   it('keeps a read whose connection failed as could not be read, so it never fails the run', async () => {
-    const unreachableAdmin = databaseUrl(admin, testDatabaseName('szechuan_test'))
+    const failingAdmin = databaseUrl(admin, testDatabaseName('szechuan_test'))
 
-    expect(await clientBackends(unreachableAdmin, uniqueDatabaseName('szechuan_run'))).toMatch(/^could not be read: /)
+    expect(await clientBackendsAt(failingAdmin, uniqueDatabaseName('szechuan_run'), 0)).toMatch(/^could not be read: /)
   })
 })
