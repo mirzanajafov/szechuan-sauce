@@ -80,13 +80,16 @@ function gotHold(record: RequestRecord): boolean {
   return isHold(heardAnswerOf(record))
 }
 
-function toldNo(record: RequestRecord): boolean {
-  const outcome = heardAnswerOf(record)?.outcome
+function saysNo(outcome: string | undefined): boolean {
   return outcome === 'sold_out' || outcome === 'ended'
 }
 
+function toldNo(record: RequestRecord): boolean {
+  return saysNo(heardAnswerOf(record)?.outcome)
+}
+
 function toldNoNow(record: RequestRecord): boolean {
-  return record.delivery === 'answered' && toldNo(record)
+  return saysNo(answerOf(record)?.outcome)
 }
 
 function paid(record: RequestRecord): boolean {

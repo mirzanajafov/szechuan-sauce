@@ -109,6 +109,17 @@ describe('a drop run', () => {
     })
   })
 
+  it('keeps a replayed hold out of the held group, and puts an ended answer with the sold out ones', () => {
+    const records = [
+      aRecord({ buyer: 1 }),
+      aRecord({ buyer: 1, answer: { ...aHold(1), outcome: 'replay' } }),
+      soldOut(2, true),
+      aRecord({ buyer: 3, status: 409, answer: { outcome: 'ended' } }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 1000).purchase).toMatchObject({ all: { count: 4 }, held: { count: 1 }, toldNo: { count: 2 } })
+  })
+
   it('counts a purchase dropped in the proxy queue as waiting there until its buyer gave up', () => {
     const records = [
       aRecord({ buyer: 1, scheduledAt: 0, sentAt: 0, leftQueueAt: 3, endedAt: 9 }),
