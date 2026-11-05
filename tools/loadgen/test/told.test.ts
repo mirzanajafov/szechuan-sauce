@@ -35,6 +35,7 @@ describe('what the generator was told', () => {
         late: { status: 200, answer: { outcome: 'confirmed', reservation: aReservationView({ id: 'r3', status: 'confirmed' }) } },
       }),
       aRecord(4, 'purchase', null, { delivery: 'dropped', status: null }),
+      aRecord(5, 'purchase', null, { delivery: 'timed_out', status: null, late: null }),
     ]
 
     const told = toldFrom(records, (buyer) => `account-${String(buyer)}`)
