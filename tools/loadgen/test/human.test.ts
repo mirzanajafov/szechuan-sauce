@@ -128,6 +128,22 @@ describe('a simulated human', () => {
     expect(last.sentAt - prompt.endedAt).toBeGreaterThanOrEqual(400)
   })
 
+  it("waits the server's retry-after before polling again after a poll answered busy", async () => {
+    const records = await humanAgainst(
+      scripted({
+        purchase: [[202, { outcome: 'queued', requestId: '7' }]],
+        poll: [
+          [503, { outcome: 'busy', retryAfterMs: 600 }],
+          [200, { outcome: 'sold_out', final: true }],
+        ],
+      }),
+    )
+
+    const [, busy, next] = records
+    if (!busy || !next) throw new Error(`the human sent ${String(records.length)} requests, not 3`)
+    expect(next.sentAt - busy.endedAt).toBeGreaterThanOrEqual(550)
+  })
+
   it('stops polling once its drop has ended and the allowance after the end has passed, though its request was never decided', async () => {
     const records = await humanAgainst(scripted({ purchase: [[202, { outcome: 'queued', requestId: '7' }]] }), { endsAt: now() - 10_001 })
 

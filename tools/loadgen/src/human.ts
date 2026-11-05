@@ -53,7 +53,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
       const answer = purchaseAnswer(record.answer)
       if (answer?.outcome === 'held') return answer.reservation
       if (answer?.outcome === 'sold_out') return undefined
-      if (answer?.outcome === 'queued' && record.endedAt - record.sentAt >= waitedPollMs) {
+      if (answer?.outcome === 'queued' && record.leftQueueAt !== null && record.endedAt - record.leftQueueAt >= waitedPollMs) {
         failures = 0
         continue
       }

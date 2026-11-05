@@ -1,3 +1,4 @@
+import { isTime } from './answers.ts'
 import { positive, type Shard, shardOf } from './arguments.ts'
 import { now, sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
@@ -23,19 +24,13 @@ function readDrop(recorder: Recorder, dropId: number, at: number) {
   return recorder.send(-1, 'probe', null, { method: 'GET', path: `/drops/${String(dropId)}`, headers: {} }, at)
 }
 
-function timeOf(value: unknown): number {
-  return typeof value === 'string' ? Date.parse(value) : Number.NaN
-}
-
 async function scheduleOf(proxy: ProxyLayer, dropId: number): Promise<{ startsAt: number; endsAt: number }> {
   const record = await readDrop(new Recorder(proxy), dropId, now())
   const drop = fields(record.answer)
-  const startsAt = timeOf(drop?.startsAt)
-  const endsAt = timeOf(drop?.endsAt)
-  if (record.status !== 200 || !Number.isFinite(startsAt) || !Number.isFinite(endsAt)) {
+  if (record.status !== 200 || !isTime(drop?.startsAt) || !isTime(drop.endsAt)) {
     throw new Error(`drop ${String(dropId)} could not be read: ${JSON.stringify(record.answer)}`)
   }
-  return { startsAt, endsAt }
+  return { startsAt: Date.parse(drop.startsAt), endsAt: Date.parse(drop.endsAt) }
 }
 
 async function warmUp(proxy: ProxyLayer, dropId: number, firstArrival: number): Promise<void> {

@@ -55,6 +55,7 @@ interface Buyer {
   fate: 'won' | 'lost' | 'gave_up'
   arrivedAt: number
   firstHeardAt: number | undefined
+  decisionMs: number | undefined
 }
 
 const lagLimitMs = 20
@@ -147,22 +148,17 @@ function decisionLatency(own: readonly RequestRecord[]): number | undefined {
     }
     const from = record.type === 'purchase' ? record.scheduledAt : queuedAt
     if (from === undefined) continue
-    if (heldNow(record)) return record.endedAt - from
+    if (isHold(answerOf(record))) return record.endedAt - from
     if (toldNoNow(record)) lastNo = record.endedAt - from
   }
   return lastNo
 }
 
-function decisionLatencies(asks: readonly RequestRecord[]): number[] {
+function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {
   const byBuyer = Map.groupBy(
     [...asks].sort((a, b) => a.sentAt - b.sentAt),
     (record) => record.buyer,
   )
-  return [...byBuyer.values()].flatMap((own) => decisionLatency(own) ?? [])
-}
-
-function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {
-  const byBuyer = Map.groupBy(asks, (record) => record.buyer)
   return [...byBuyer.values()].map((own) => {
     const fate = own.some(gotHold) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
     const heard = own.flatMap((record) => (heardFrom(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
@@ -170,6 +166,7 @@ function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {
       fate,
       arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
       firstHeardAt: heard.length === 0 ? undefined : Math.min(...heard),
+      decisionMs: decisionLatency(own),
     }
   })
 }
@@ -193,7 +190,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
       all: latencies(purchases),
       held: latencies(purchases.filter(heldNow)),
       toldNo: latencies(purchases.filter(toldNoNow)),
-      decision: summarize(decisionLatencies(asks)),
+      decision: summarize(everyone.flatMap((buyer) => buyer.decisionMs ?? [])),
       queue: queueWaits(purchases),
     },
     pay: latencies(pays),
