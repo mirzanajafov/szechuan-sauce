@@ -7,6 +7,7 @@ const hold = (reservationId: string, overrides: Partial<ToldHold> = {}): ToldHol
   idempotencyKey: `key-${reservationId}`,
   reservationId,
   expiresAt: at(10),
+  late: false,
   ...overrides,
 })
 
@@ -15,6 +16,12 @@ describe('what buyers were told against Postgres', () => {
     const toldCheck = checkTold({ holds: [hold('a')], orders: ['a'] }, [aReservation('a', { status: 'confirmed', confirmedAt: at(3) }), aReservation('b')])
 
     expect(toldCheck).toEqual({ violations: [], unknownOutcomes: 1 })
+  })
+
+  it('checks a hold a buyer heard only late like one heard in time, and still counts its reservation as an outcome nobody heard in time', () => {
+    const toldCheck = checkTold({ holds: [hold('a', { late: true }), hold('x', { late: true })], orders: [] }, [aReservation('a'), aReservation('b')])
+
+    expect(toldCheck).toEqual({ violations: [{ invariant: 'I4', message: 'told hold x is not in Postgres' }], unknownOutcomes: 2 })
   })
 
   it('catches one key naming two reservations', () => {

@@ -10,7 +10,13 @@ export function toldFrom(records: readonly RequestRecord[], accountOf: (buyer: n
       const answer = purchaseAnswer(heardBody(record))
       if (isHold(answer)) {
         const { id, idempotencyKey, expiresAt } = answer.reservation
-        holds.push({ accountId: accountOf(record.buyer), idempotencyKey, reservationId: id, expiresAt: new Date(expiresAt) })
+        holds.push({
+          accountId: accountOf(record.buyer),
+          idempotencyKey,
+          reservationId: id,
+          expiresAt: new Date(expiresAt),
+          late: record.delivery !== 'answered',
+        })
       }
     }
     if (record.type === 'pay') {

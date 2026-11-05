@@ -39,10 +39,10 @@ describe('what the generator was told', () => {
 
     const told = toldFrom(records, (buyer) => `account-${String(buyer)}`)
 
-    expect(told.holds.map(({ accountId, reservationId }) => [accountId, reservationId])).toEqual([
-      ['account-1', 'r1'],
-      ['account-2', 'r2'],
-      ['account-3', 'r3'],
+    expect(told.holds.map(({ accountId, reservationId, late }) => [accountId, reservationId, late])).toEqual([
+      ['account-1', 'r1', false],
+      ['account-2', 'r2', false],
+      ['account-3', 'r3', true],
     ])
     expect(told.orders).toEqual(['r1', 'r3'])
   })

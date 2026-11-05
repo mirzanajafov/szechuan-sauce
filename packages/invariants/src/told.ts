@@ -5,6 +5,7 @@ export interface ToldHold {
   idempotencyKey: string
   reservationId: string
   expiresAt: Date
+  late: boolean
 }
 
 export interface Told {
@@ -53,7 +54,7 @@ export function checkTold(told: Told, reservations: readonly Reservation[]): Tol
     if (status !== 'confirmed') violations.push({ invariant: 'I4', message: `told order ${order} is ${status ?? 'not in Postgres'}` })
   }
 
-  const toldIds = new Set(told.holds.map((hold) => hold.reservationId))
-  const unknownOutcomes = reservations.filter((reservation) => !toldIds.has(reservation.id)).length
+  const heardInTime = new Set(told.holds.flatMap((hold) => (hold.late ? [] : [hold.reservationId])))
+  const unknownOutcomes = reservations.filter((reservation) => !heardInTime.has(reservation.id)).length
   return { violations, unknownOutcomes }
 }
