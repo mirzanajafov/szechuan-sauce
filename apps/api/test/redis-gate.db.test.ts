@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createServer, type Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
@@ -60,6 +61,19 @@ async function holdingConnections(app: NestFastifyApplication, count: number): P
   onTestFinished(() => {
     for (const client of held) client.release()
   })
+}
+
+async function aSilentRedis(): Promise<string> {
+  const sockets = new Set<Socket>()
+  const server = createServer((socket) => sockets.add(socket))
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  onTestFinished(async () => {
+    for (const socket of sockets) socket.destroy()
+    await new Promise((resolve) => server.close(resolve))
+  })
+  const address = server.address()
+  if (typeof address !== 'object' || address === null) throw new Error('the silent Redis has no port')
+  return `redis://127.0.0.1:${String(address.port)}`
 }
 
 async function lockingTheDrop(database: TestDatabase, dropId: number): Promise<() => Promise<void>> {
@@ -227,15 +241,33 @@ describe('buying under redis', () => {
     expect(await freeSlots(redis, dropId)).toEqual([])
   })
 
-  it('fails fast and takes nothing when Redis is unreachable', async () => {
-    const withoutRedis = await createApp(AppModule.register({ ...apiConfig(db.url, 2), redisUrl: 'redis://127.0.0.1:1' }))
+  it.each([
+    ['refuses every connection', () => Promise.resolve('redis://127.0.0.1:1'), 2000],
+    ['takes the connection and never answers', aSilentRedis, 3000],
+  ])('answers busy with Retry-After, soon, and takes nothing when Redis %s', async (_, redisAt, withinMs) => {
+    const withoutRedis = await createApp(AppModule.register({ ...apiConfig(db.url, 2), redisUrl: await redisAt() }))
     await withoutRedis.init()
     onTestFinished(() => withoutRedis.close())
     const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
 
     const started = Date.now()
-    expect((await purchase(withoutRedis, dropId, await aBuyer(db.pool))).status).toBe(500)
-    expect(Date.now() - started).toBeLessThan(2000)
+    expect(await purchase(withoutRedis, dropId, buyer)).toMatchObject({
+      status: 503,
+      answer: { outcome: 'busy', retryAfterMs: 1000 },
+      retryAfter: '1',
+    })
+    expect(Date.now() - started).toBeLessThan(withinMs)
+    expect(await slotsHeldIn(db, dropId)).toEqual([])
+  })
+
+  it('answers 500, not busy, when Redis replies with an error, so a broken script does not look like load', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await redis.set(slotKeys(dropId).free, 'not a set')
+
+    expect((await purchase(app, dropId, buyer)).status).toBe(500)
+    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBeNull()
     expect(await slotsHeldIn(db, dropId)).toEqual([])
   })
 

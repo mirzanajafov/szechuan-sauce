@@ -3,6 +3,10 @@ import { Redis } from 'ioredis'
 
 const commandTimeoutMs = 2000
 
+export function isRedisDown(error: unknown): boolean {
+  return error instanceof Error && (error.name === 'MaxRetriesPerRequestError' || error.message === 'Command timed out')
+}
+
 function lazyClient(url: string): Redis {
   const logger = new Logger(RedisModule.name)
   const redis = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1, commandTimeout: commandTimeoutMs })

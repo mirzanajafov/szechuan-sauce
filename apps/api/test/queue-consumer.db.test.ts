@@ -4,6 +4,7 @@ import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants
 import pg from 'pg'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { WorkerConfig } from '../src/config.ts'
+import { keeperName } from '../src/drops/drop-keepers.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueConsumer } from '../src/queue/queue-consumer.ts'
 import { QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
@@ -41,7 +42,7 @@ async function liveHold(dropId: number, expiresInMs = 60_000) {
 }
 
 async function keeperConnections(dropId: number): Promise<number | null> {
-  const { rowCount } = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
+  const { rowCount } = await db.pool.query('SELECT 1 FROM pg_stat_activity WHERE application_name = $1', [keeperName('queue', dropId)])
   return rowCount
 }
 
@@ -212,11 +213,11 @@ describe('the queue consumer', () => {
     await until('the holder to wait on the counter row in its batch', async () => {
       const { rows } = await db.pool.query<{ waiting: boolean }>(
         "SELECT wait_event_type = 'Lock' AS waiting FROM pg_stat_activity WHERE application_name = $1",
-        [`queue ${String(dropId)}`],
+        [keeperName('queue', dropId)],
       )
       return rows[0]?.waiting === true
     })
-    await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)}`])
+    await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [keeperName('queue', dropId)])
     await expect(interrupted).rejects.toThrow(`could not decide queued purchases: drop ${String(dropId)}`)
     await blocker.query('ROLLBACK')
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'pending', 'pending'])
