@@ -42,14 +42,20 @@ export class RequestDecisions implements OnApplicationShutdown {
   private retryAt = 0
   private heard = 0
   private closed = false
+  private shutDown: () => void = () => undefined
+  private readonly shuttingDown = new Promise<undefined>((resolve) => {
+    this.shutDown = () => {
+      resolve(undefined)
+    }
+  })
 
   constructor(
     private readonly db: Database,
     private readonly requests: PurchaseRequestsRepository,
   ) {}
 
-  async ready(): Promise<number> {
-    if (!this.closed && Date.now() >= this.retryAt) await this.listening().catch(() => undefined)
+  listen(): number {
+    if (!this.closed && Date.now() >= this.retryAt) void this.connection().catch(() => undefined)
     return this.heard
   }
 
@@ -58,8 +64,9 @@ export class RequestDecisions implements OnApplicationShutdown {
     const { decision, answer, release } = this.register(request)
     try {
       if (this.heard !== heardBeforeRead) void this.wake(request.dropId)
-      const decided = await within(decision, waitMs)
+      const decided = await within(Promise.race([decision, this.shuttingDown]), waitMs)
       if (decided) return decided
+      if (this.closed) return request
       await this.wake(request.dropId)
       return answer() ?? request
     } finally {
@@ -69,6 +76,7 @@ export class RequestDecisions implements OnApplicationShutdown {
 
   async onApplicationShutdown(): Promise<void> {
     this.closed = true
+    this.shutDown()
     const opening = this.listener
     this.listener = undefined
     const client = await opening?.catch(() => undefined)
@@ -124,8 +132,8 @@ export class RequestDecisions implements OnApplicationShutdown {
     }
   }
 
-  private listening(): Promise<pg.Client> {
-    this.listener ??= this.listen().catch((error: unknown) => {
+  private connection(): Promise<pg.Client> {
+    this.listener ??= this.open().catch((error: unknown) => {
       this.listener = undefined
       this.retryAt = Date.now() + listenerRetryMs
       this.logger.warn(
@@ -136,7 +144,7 @@ export class RequestDecisions implements OnApplicationShutdown {
     return this.listener
   }
 
-  private async listen(): Promise<pg.Client> {
+  private async open(): Promise<pg.Client> {
     const client = await this.db.connectAlone('queue decisions')
     const lost = (reason: string) => {
       if (this.client !== client) return
@@ -163,6 +171,7 @@ export class RequestDecisions implements OnApplicationShutdown {
       throw error
     }
     this.client = client
+    for (const dropId of this.waiting.keys()) void this.wake(dropId)
     return client
   }
 }
