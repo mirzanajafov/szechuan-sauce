@@ -2,8 +2,8 @@ import { Controller, NotFoundException, Param, Post, Res } from '@nestjs/common'
 import type { PurchaseAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
 import { retryAfter } from '../busy.ts'
-import { DropIdPipe } from '../drops/drop-id.pipe.ts'
 import { IdempotencyKeyPipe } from '../idempotency-key.pipe.ts'
+import { PositiveIdPipe } from '../positive-id.pipe.ts'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
@@ -16,7 +16,7 @@ export class PurchasesController {
 
   @Post(':id/purchase')
   async purchase(
-    @Param('id', DropIdPipe) dropId: number,
+    @Param('id', new PositiveIdPipe('a drop id')) dropId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
     @RequestHeader('idempotency-key', IdempotencyKeyPipe) idempotencyKey: string,
     @Res({ passthrough: true }) reply: FastifyReply,

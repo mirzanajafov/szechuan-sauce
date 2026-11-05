@@ -7,7 +7,7 @@ import { requestsDecided } from './queue.repository.ts'
 
 const listenerRetryMs = 1000
 
-type Decided = (request: QueuedRequest | undefined) => void
+type Decided = (request: QueuedRequest) => void
 
 interface Waiting {
   requests: Map<number, Set<Decided>>
@@ -16,7 +16,7 @@ interface Waiting {
 }
 
 interface Registration {
-  decision: Promise<QueuedRequest | undefined>
+  decision: Promise<QueuedRequest>
   answer: () => QueuedRequest | undefined
   release: () => void
 }
@@ -54,13 +54,12 @@ export class RequestDecisions implements BeforeApplicationShutdown, OnApplicatio
   }
 
   async decided(request: QueuedRequest, waitMs: number, since: number): Promise<QueuedRequest> {
-    if (request.decision.status !== 'pending' || waitMs <= 0) return request
+    if (request.decision.status !== 'pending' || waitMs <= 0 || this.closed) return request
     const { decision, answer, release } = this.register(request)
     try {
       if (this.heard !== since) void this.wake(request.dropId)
       const decided = await within(decision, waitMs)
       if (decided) return decided
-      if (this.closed) return request
       await this.wake(request.dropId)
       return answer() ?? request
     } finally {
@@ -70,8 +69,8 @@ export class RequestDecisions implements BeforeApplicationShutdown, OnApplicatio
 
   beforeApplicationShutdown(): void {
     this.closed = true
-    for (const waiting of this.waiting.values()) {
-      for (const listeners of waiting.requests.values()) for (const settle of listeners) settle(undefined)
+    for (const [dropId, waiting] of this.waiting) {
+      for (const [id, listeners] of waiting.requests) for (const settle of listeners) settle({ id, dropId, decision: { status: 'pending' } })
     }
   }
 
@@ -89,10 +88,7 @@ export class RequestDecisions implements BeforeApplicationShutdown, OnApplicatio
     const listeners = waiting.requests.get(request.id) ?? new Set<Decided>()
     waiting.requests.set(request.id, listeners)
     let answered: QueuedRequest | undefined
-    let resolve: Decided = () => undefined
-    const decision = new Promise<QueuedRequest | undefined>((settle) => {
-      resolve = settle
-    })
+    const { promise: decision, resolve } = Promise.withResolvers<QueuedRequest>()
     const decided: Decided = (made) => {
       answered = made
       resolve(made)

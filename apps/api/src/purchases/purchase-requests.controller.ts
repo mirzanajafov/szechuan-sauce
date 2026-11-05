@@ -1,12 +1,12 @@
 import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common'
 import type { PollAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
+import { PositiveIdPipe } from '../positive-id.pipe.ts'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { pollStatusOf } from './answer-statuses.ts'
 import { PurchasesService } from './purchases.service.ts'
-import { RequestIdPipe } from './request-id.pipe.ts'
 
 @Controller('purchase-requests')
 export class PurchaseRequestsController {
@@ -14,7 +14,7 @@ export class PurchaseRequestsController {
 
   @Get(':id')
   async poll(
-    @Param('id', RequestIdPipe) requestId: number,
+    @Param('id', new PositiveIdPipe('a purchase request id')) requestId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<PollAnswer> {
