@@ -191,19 +191,26 @@ export interface ContainerState {
   name: string
   running: boolean
   oomKilled: boolean
+  restartCount: number
   startedAt: number
 }
 
 export async function systemStates(host: Host): Promise<ContainerState[]> {
   const ids = await labelled(host, ['ps', '-a'], systemLabel)
   if (ids.length === 0) return []
-  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}} {{.State.StartedAt}}', ...ids])
+  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.RestartCount}}', ...ids])
   return states
     .split('\n')
     .filter(Boolean)
     .map((state) => {
-      const [name = '', running, oomKilled, startedAt = ''] = state.split(' ')
-      return { name: name.slice(1), running: running === 'true', oomKilled: oomKilled === 'true', startedAt: dockerTime(startedAt) }
+      const [name = '', running, oomKilled, startedAt = '', restartCount] = state.split(' ')
+      return {
+        name: name.slice(1),
+        running: running === 'true',
+        oomKilled: oomKilled === 'true',
+        startedAt: dockerTime(startedAt),
+        restartCount: Number(restartCount),
+      }
     })
 }
 

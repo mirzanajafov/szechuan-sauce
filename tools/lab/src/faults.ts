@@ -193,7 +193,10 @@ function startedByInjector(downtimes: readonly Downtime[], { name, startedAt }: 
 }
 
 export function unexplainedStarts(states: readonly ContainerState[], since: number, log: FaultLog | undefined): string[] {
-  return states
-    .filter((state) => state.startedAt > since && !startedByInjector(log?.downtimes ?? [], state))
-    .map(({ name, startedAt }) => `${name} started at ${new Date(startedAt).toISOString()}, during the run and not by the fault injector`)
+  return states.flatMap((state) => {
+    if (state.restartCount > 0)
+      return [`${state.name} has a Docker restart count of ${String(state.restartCount)}, so Docker restarted it, not the fault injector`]
+    if (state.startedAt <= since || startedByInjector(log?.downtimes ?? [], state)) return []
+    return [`${state.name} started at ${new Date(state.startedAt).toISOString()}, during the run and not by the fault injector`]
+  })
 }

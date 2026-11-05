@@ -42,7 +42,7 @@ describe("a fault run's log", () => {
 
   it('explains the starts during a run that the injector made, and no other', () => {
     const log = aFaultLog({ downtimes: [aDowntime({ container: 'szechuan-lab-worker-1', startedAt: 6040 })] })
-    const running = (name: string, startedAt: number) => ({ name, running: true, oomKilled: false, startedAt })
+    const running = (name: string, startedAt: number) => ({ name, running: true, oomKilled: false, startedAt, restartCount: 0 })
     const states = [running('szechuan-lab-postgres', 10), running('szechuan-lab-worker-1', 6040), running('szechuan-lab-api-2', 3000)]
 
     expect(unexplainedStarts(states, 100, log)).toEqual([
@@ -54,12 +54,20 @@ describe("a fault run's log", () => {
 
   it('explains a start the injector made but could not read the time of only while its start call could have been answering, and judges only the times it read', () => {
     const log = aFaultLog({ downtimes: [aDowntime({ killedAt: null, startScheduledAt: 6000, startedAt: null })], failure: 'Error: Docker did not answer' })
-    const workerStartedAt = (startedAt: number) => [{ name: 'szechuan-lab-worker-1', running: true, oomKilled: false, startedAt }]
+    const workerStartedAt = (startedAt: number) => [{ name: 'szechuan-lab-worker-1', running: true, oomKilled: false, startedAt, restartCount: 0 }]
 
     expect(unexplainedStarts(workerStartedAt(6100), 100, log)).toEqual([])
     expect(unexplainedStarts(workerStartedAt(5950), 100, log)).toEqual([])
     expect(unexplainedStarts(workerStartedAt(30_000), 100, log)).toHaveLength(1)
     expect(faultProblems(log)).toEqual(['the fault injector failed: Error: Docker did not answer'])
+  })
+
+  it("calls any restart by Docker unexplained, even of a container the injector later started again, so a restart policy can't hide behind a planned kill", () => {
+    const log = aFaultLog({ downtimes: [aDowntime({ container: 'szechuan-lab-worker-1', startedAt: 6040 })] })
+
+    expect(unexplainedStarts([{ name: 'szechuan-lab-worker-1', running: true, oomKilled: false, startedAt: 6040, restartCount: 1 }], 100, log)).toEqual([
+      'szechuan-lab-worker-1 has a Docker restart count of 1, so Docker restarted it, not the fault injector',
+    ])
   })
 
   it('makes the run unusable when the injector failed, and says why', () => {

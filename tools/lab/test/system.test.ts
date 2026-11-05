@@ -115,17 +115,17 @@ describe('the lab system', () => {
     expect(() => dockerTime('yesterday')).toThrow('Docker gave yesterday as a time')
   })
 
-  it('reads whether each system container runs, was killed for its memory and when it started, with one inspect', async () => {
+  it('reads whether each system container runs, was killed for its memory, when it started and how often Docker restarted it, with one inspect', async () => {
     const host = inspectingHost(
-      '/szechuan-lab-postgres true false 2026-11-05T13:00:00.5Z\n/szechuan-lab-worker-1 false true 2026-11-05T13:07:16.25Z\n/szechuan-lab-api-2 false false 2026-11-05T13:07:17Z\n',
+      '/szechuan-lab-postgres true false 2026-11-05T13:00:00.5Z 0\n/szechuan-lab-worker-1 false true 2026-11-05T13:07:16.25Z 0\n/szechuan-lab-api-2 false false 2026-11-05T13:07:17Z 2\n',
     )
 
     const states = await systemStates(host)
 
     expect(states).toEqual([
-      { name: 'szechuan-lab-postgres', running: true, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 0, 0, 500) },
-      { name: 'szechuan-lab-worker-1', running: false, oomKilled: true, startedAt: Date.UTC(2026, 10, 5, 13, 7, 16, 250) },
-      { name: 'szechuan-lab-api-2', running: false, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 7, 17) },
+      { name: 'szechuan-lab-postgres', running: true, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 0, 0, 500), restartCount: 0 },
+      { name: 'szechuan-lab-worker-1', running: false, oomKilled: true, startedAt: Date.UTC(2026, 10, 5, 13, 7, 16, 250), restartCount: 0 },
+      { name: 'szechuan-lab-api-2', running: false, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 7, 17), restartCount: 2 },
     ])
     expect(stoppedOf(states)).toEqual(['szechuan-lab-worker-1 was killed for its memory', 'szechuan-lab-api-2 stopped'])
   })
