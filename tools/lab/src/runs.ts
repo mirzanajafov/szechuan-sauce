@@ -154,6 +154,12 @@ function clusterCounters(admin: string): Promise<ClusterCounters | undefined | s
   ).then(({ rows: [counters] }) => counters, unread)
 }
 
+export function clientBackends(admin: string, database: string): Promise<number | undefined | string> {
+  return withClient(admin, (db) =>
+    db.query<{ count: number }>("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'", [database]),
+  ).then(({ rows: [backends] }) => backends?.count, unread)
+}
+
 async function settleWithCounters(admin: string) {
   const before = await clusterCounters(admin)
   await sleep(settleMs)
@@ -237,7 +243,9 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const loadStartedAt = Date.now()
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
-    const counters = capacityRun ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin) } } : undefined
+    const counters = capacityRun
+      ? { settle, load: { before: beforeLoad, clientBackends: await clientBackends(lab.admin, database), after: await clusterCounters(lab.admin) } }
+      : undefined
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters })
     try {
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)

@@ -1,7 +1,7 @@
 import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, testTemplate, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { clearRuns, createDrop } from '../src/runs.ts'
+import { clearRuns, clientBackends, createDrop } from '../src/runs.ts'
 
 describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
@@ -51,5 +51,24 @@ describe("creating a run's drop", () => {
       [redis.id, 3],
     ])
     expect(rows.counters.map((row) => [Number(row.drop_id), row.available])).toEqual([[update.id, 3]])
+  })
+})
+
+describe("reading a run's connections", () => {
+  it('counts the client backends connected to the run database', async () => {
+    const name = testDatabaseName('szechuan_test')
+    await createDatabase(admin, name)
+    onTestFinished(() => dropDatabase(admin, name))
+    const url = databaseUrl(admin, name)
+
+    const backends = await withClient(url, () => withClient(url, () => withClient(url, () => clientBackends(admin, name))))
+
+    expect(backends).toBe(3)
+  })
+
+  it('keeps a read that failed as could not be read, so it never fails the run', async () => {
+    const missing = testDatabaseName('szechuan_test')
+
+    expect(await clientBackends(databaseUrl(admin, missing), missing)).toMatch(/^could not be read: /)
   })
 })
