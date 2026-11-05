@@ -1,10 +1,10 @@
 import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common'
-import type { PurchaseAnswer } from '@szechuan/contracts'
+import type { PollAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
-import { statusOf } from './answer-statuses.ts'
+import { pollStatusOf } from './answer-statuses.ts'
 import { PurchasesService } from './purchases.service.ts'
 import { RequestIdPipe } from './request-id.pipe.ts'
 
@@ -17,10 +17,10 @@ export class PurchaseRequestsController {
     @Param('id', RequestIdPipe) requestId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
     @Res({ passthrough: true }) reply: FastifyReply,
-  ): Promise<PurchaseAnswer> {
+  ): Promise<PollAnswer> {
     const answer = await this.purchases.poll(requestId, session.accountId)
     if (!answer) throw new NotFoundException(`purchase request ${String(requestId)} does not exist`)
-    reply.status(statusOf[answer.outcome])
+    reply.status(pollStatusOf[answer.outcome])
     return answer
   }
 }

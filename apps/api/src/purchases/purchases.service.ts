@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
-import type { PurchaseAnswer } from '@szechuan/contracts'
+import type { PollAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { busy } from '../busy.ts'
 import { longestPurchaseMs } from '../config.ts'
 import { type ConfiguredDrop, DropConfigs } from '../drops/drop-configs.ts'
@@ -44,7 +44,7 @@ export class PurchasesService {
     return drop && (await this.purchaseFrom(drop, request))
   }
 
-  async poll(requestId: number, accountId: string): Promise<PurchaseAnswer | undefined> {
+  async poll(requestId: number, accountId: string): Promise<PollAnswer | undefined> {
     const request = await this.queue.poll(requestId, accountId)
     return request && pollAnswer(request)
   }
@@ -99,7 +99,7 @@ function answerExisting(reservation: Reservation, idempotencyKey: string): Purch
   return { outcome: reservation.idempotencyKey === idempotencyKey ? 'replay' : 'already_reserved', reservation: view(reservation) }
 }
 
-function pollAnswer({ id, decision }: QueuedRequest): PurchaseAnswer {
+function pollAnswer({ id, decision }: QueuedRequest): PollAnswer {
   switch (decision.status) {
     case 'pending':
       return { outcome: 'queued', requestId: String(id) }

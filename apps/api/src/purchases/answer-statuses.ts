@@ -1,4 +1,4 @@
-import type { PurchaseAnswer } from '@szechuan/contracts'
+import type { PollAnswer, PurchaseAnswer } from '@szechuan/contracts'
 
 export const statusOf: Record<PurchaseAnswer['outcome'], number> = {
   held: 201,
@@ -11,4 +11,10 @@ export const statusOf: Record<PurchaseAnswer['outcome'], number> = {
   not_admitted: 403,
   rate_limited: 429,
   busy: 503,
+}
+
+export const pollStatusOf: Record<PollAnswer['outcome'], number> = {
+  held: 200,
+  sold_out: 200,
+  queued: 202,
 }

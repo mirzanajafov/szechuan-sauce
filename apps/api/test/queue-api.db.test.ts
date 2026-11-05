@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { queueWaitMs } from '../src/config.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueRepository } from '../src/queue/queue.repository.ts'
+import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { startInstances } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -35,6 +36,16 @@ async function aQueueDrop(stock = 1): Promise<number> {
 
 async function enqueued(dropId: number, count: number): Promise<void> {
   await until(`${String(count)} requests in drop ${String(dropId)}`, async () => (await requestStatuses(db.pool, dropId)).length === count)
+}
+
+async function aRequestOf(dropId: number, buyer: SessionClaims): Promise<string> {
+  const { rows } = await db.pool.query<{ id: string }>(
+    "INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status) VALUES ($1, $2, 'key-00000001', 'pending') RETURNING id",
+    [dropId, buyer.accountId],
+  )
+  const request = rows[0]
+  if (!request) throw new Error('inserting the request returned no row')
+  return request.id
 }
 
 function requestIdOf(answer: PurchaseAnswer): string {
@@ -84,7 +95,7 @@ describe('a purchase of a queue drop', () => {
     await sleep(300)
     await queue.decideBatch(client, dropId)
 
-    expect(await polling).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await polling).toMatchObject({ status: 200, answer: { outcome: 'held' } })
   })
 
   it('is answered sold out, final, once the drop has ended early, and leaves no request that nothing would decide', async () => {
@@ -148,6 +159,25 @@ describe('a purchase of a queue drop after its end time', () => {
 })
 
 describe('the poll of a purchase request', () => {
+  it('answers like a read: 200 for a decided request, held or sold out, and 202 queued for one still waiting, never a 201 or a 409', async () => {
+    const dropId = await aQueueDrop(1)
+    const client = await aClient(db)
+    const requests = []
+    for (let made = 0; made < 3; made += 1) {
+      const buyer = await aBuyer(db.pool)
+      requests.push({ buyer, id: await aRequestOf(dropId, buyer) })
+    }
+    await queue.decideBatch(client, dropId)
+
+    const polls = await Promise.all(requests.map(({ buyer, id }) => poll(api, id, buyer)))
+
+    expect(polls.map(({ status, answer }) => [status, answer.outcome])).toEqual([
+      [200, 'held'],
+      [202, 'queued'],
+      [200, 'sold_out'],
+    ])
+  })
+
   it("answers only the request's own account, and refuses an id that isn't one", async () => {
     const dropId = await aQueueDrop()
     const buyer = await aBuyer(db.pool)
