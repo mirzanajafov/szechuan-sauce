@@ -66,9 +66,9 @@ describe("reading a run's connections", () => {
     expect(backends).toBe(3)
   })
 
-  it('keeps a read that failed as could not be read, so it never fails the run', async () => {
-    const missing = testDatabaseName('szechuan_test')
+  it('keeps a read whose connection failed as could not be read, so it never fails the run', async () => {
+    const noSuchDatabase = databaseUrl(admin, testDatabaseName('szechuan_test'))
 
-    expect(await clientBackends(databaseUrl(admin, missing), missing)).toMatch(/^could not be read: /)
+    expect(await clientBackends(noSuchDatabase, uniqueDatabaseName('szechuan_run'))).toMatch(/^could not be read: /)
   })
 })
