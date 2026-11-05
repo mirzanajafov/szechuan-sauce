@@ -1,3 +1,4 @@
+import { isTime } from './answers.ts'
 import { positive, type Shard, shardOf } from './arguments.ts'
 import { now, sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
@@ -23,12 +24,13 @@ function readDrop(recorder: Recorder, dropId: number, at: number) {
   return recorder.send(-1, 'probe', null, { method: 'GET', path: `/drops/${String(dropId)}`, headers: {} }, at)
 }
 
-async function startOf(proxy: ProxyLayer, dropId: number): Promise<number> {
+async function scheduleOf(proxy: ProxyLayer, dropId: number): Promise<{ startsAt: number; endsAt: number }> {
   const record = await readDrop(new Recorder(proxy), dropId, now())
-  const startsAt = fields(record.answer)?.startsAt
-  const at = typeof startsAt === 'string' ? Date.parse(startsAt) : Number.NaN
-  if (record.status !== 200 || !Number.isFinite(at)) throw new Error(`drop ${String(dropId)} could not be read: ${JSON.stringify(record.answer)}`)
-  return at
+  const drop = fields(record.answer)
+  if (record.status !== 200 || !isTime(drop?.startsAt) || !isTime(drop.endsAt)) {
+    throw new Error(`drop ${String(dropId)} could not be read: ${JSON.stringify(record.answer)}`)
+  }
+  return { startsAt: Date.parse(drop.startsAt), endsAt: Date.parse(drop.endsAt) }
 }
 
 async function warmUp(proxy: ProxyLayer, dropId: number, firstArrival: number): Promise<void> {
@@ -49,6 +51,7 @@ export interface ShardContext {
   size: number
   shard: Shard
   startsAt: number
+  endsAt: number
   sign: (buyer: LabBuyer) => string
 }
 
@@ -63,8 +66,8 @@ export async function runShard(usage: string, plan: (context: ShardContext) => S
   const dropId = positive(drop, usage)
   const shard = shardOf(shardArg, usage)
   const proxy = shardProxy(origins, shard)
-  const startsAt = await startOf(proxy, dropId)
-  const { firstArrival, send } = plan({ dropId, size: positive(size, usage), shard, startsAt, sign: labTokens(sessionKey) })
+  const { startsAt, endsAt } = await scheduleOf(proxy, dropId)
+  const { firstArrival, send } = plan({ dropId, size: positive(size, usage), shard, startsAt, endsAt, sign: labTokens(sessionKey) })
   await warmUp(proxy, dropId, firstArrival)
   const recorder = new Recorder(proxy)
   await send(recorder)

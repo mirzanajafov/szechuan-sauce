@@ -3,7 +3,7 @@ import { fields, oneOf } from './json.ts'
 
 const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }
 
-function isTime(value: unknown): value is string {
+export function isTime(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
 }
 

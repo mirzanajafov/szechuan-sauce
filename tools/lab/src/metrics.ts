@@ -32,9 +32,10 @@ export interface DropMetrics {
   purchasesPerHuman: number
   timeToSellOutMs: number | null
   timeToEndMs: number
-  purchase: { all: LatencySummary; held: LatencySummary; toldNo: LatencySummary; queue: LatencySummary }
+  purchase: { all: LatencySummary; held: LatencySummary; toldNo: LatencySummary; decision: LatencySummary; queue: LatencySummary }
   pay: LatencySummary
   requests: Requests
+  polls: Requests
   scheduleLagP99Ms: number
   fairness: { arrival: Fairness; firstRequest: Fairness }
 }
@@ -54,6 +55,7 @@ interface Buyer {
   fate: 'won' | 'lost' | 'gave_up'
   arrivedAt: number
   firstHeardAt: number | undefined
+  decisionMs: number | undefined
 }
 
 const lagLimitMs = 20
@@ -132,27 +134,44 @@ function fairness(contenders: readonly Contender[]): Fairness {
   return { earlierLoserShare: earlierLoserShare(contenders), pairInversionRate: pairInversionRate(contenders) }
 }
 
-function decided(record: RequestRecord): boolean {
-  return gotHold(record) || toldNo(record)
+function heardFrom(record: RequestRecord): boolean {
+  return gotHold(record) || toldNo(record) || heardAnswerOf(record)?.outcome === 'queued'
 }
 
-function buyers(purchases: readonly RequestRecord[], startsAt: number): Buyer[] {
-  const byBuyer = Map.groupBy(purchases, (record) => record.buyer)
+function finalNo(record: RequestRecord): boolean {
+  const answer = answerOf(record)
+  return answer?.outcome === 'ended' || (answer?.outcome === 'sold_out' && answer.final)
+}
+
+function decisionLatency(own: readonly RequestRecord[]): number | undefined {
+  const first = own.find((record) => record.type === 'purchase')
+  const decided = own.find((record) => isHold(answerOf(record))) ?? own.find(finalNo)
+  return first && decided && decided.endedAt - first.scheduledAt
+}
+
+function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {
+  const byBuyer = Map.groupBy(
+    [...asks].sort((a, b) => a.sentAt - b.sentAt),
+    (record) => record.buyer,
+  )
   return [...byBuyer.values()].map((own) => {
     const fate = own.some(gotHold) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
-    const heard = own.flatMap((record) => (decided(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
+    const heard = own.flatMap((record) => (heardFrom(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
     return {
       fate,
       arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
       firstHeardAt: heard.length === 0 ? undefined : Math.min(...heard),
+      decisionMs: decisionLatency(own),
     }
   })
 }
 
 export function dropMetrics(records: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {
   const purchases = records.filter((record) => record.type === 'purchase')
+  const asks = records.filter((record) => record.type === 'purchase' || record.type === 'poll')
+  const polls = records.filter((record) => record.type === 'poll')
   const pays = records.filter((record) => record.type === 'pay')
-  const everyone = buyers(purchases, startsAt)
+  const everyone = buyers(asks, startsAt)
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,
@@ -166,10 +185,12 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
       all: latencies(purchases),
       held: latencies(purchases.filter(heldNow)),
       toldNo: latencies(purchases.filter(toldNoNow)),
+      decision: summarize(everyone.flatMap((buyer) => buyer.decisionMs ?? [])),
       queue: queueWaits(purchases),
     },
     pay: latencies(pays),
-    requests: requests(records),
+    requests: requests(records.filter((record) => record.type !== 'poll')),
+    polls: requests(polls),
     scheduleLagP99Ms: scheduleLagP99Ms(purchases),
     fairness: {
       arrival: fairness(everyone.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
@@ -199,9 +220,10 @@ export function capacityMetrics(records: readonly RequestRecord[], startsAt: num
   }
 }
 
-export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'>
+export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'> & Partial<Pick<DropMetrics, 'polls'>>
 
-export function invalidity({ scheduleLagP99Ms: lag, requests: { rejected: refused } }: Signals): string[] {
+export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals): string[] {
+  const refused = requests.rejected + (polls?.rejected ?? 0)
   return [
     ...(lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]),
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),
