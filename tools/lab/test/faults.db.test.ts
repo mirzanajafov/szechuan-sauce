@@ -25,7 +25,7 @@ function aRecordingEngine(failsToRead?: string, onKill: (name: string) => Promis
     },
     times: (name) => {
       calls.push(`times ${name}`)
-      if (name === failsToRead) return Promise.reject(new Error(`Docker did not answer for ${name}`))
+      if (name === failsToRead && !calls.includes(`start ${name}`)) return Promise.reject(new Error(`Docker did not answer for ${name}`))
       at += 1000
       return Promise.resolve({ startedAt: at, finishedAt: at })
     },
@@ -61,13 +61,16 @@ describe('injecting a fault', () => {
     expect(log.clockOffsetMs).toEqual(expect.any(Number))
   })
 
-  it('starts a killed container again when reading what Docker did fails, and logs the failure rather than throwing', async () => {
+  it("starts a killed container again on time when reading the kill's time fails, keeps the kill and the start in the log, and logs the failure rather than throwing", async () => {
     const engine = aRecordingEngine('szechuan-lab-api-1')
 
     const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
 
-    expect(engine.calls).toEqual(['kill szechuan-lab-api-1', 'times szechuan-lab-api-1', 'start szechuan-lab-api-1'])
-    expect(log).toMatchObject({ downtimes: [], failure: 'Error: Docker did not answer for szechuan-lab-api-1' })
+    expect(engine.calls).toEqual(['kill szechuan-lab-api-1', 'times szechuan-lab-api-1', 'start szechuan-lab-api-1', 'times szechuan-lab-api-1'])
+    expect(log).toMatchObject({
+      downtimes: [{ container: 'szechuan-lab-api-1', killedAt: null, startedAt: 1000 }],
+      failure: 'Error: Docker did not answer for szechuan-lab-api-1',
+    })
   })
 
   it('kills the worker whose connection holds the lock under queue, says it was idle, and fails when no one holds the lock for the second kill', async () => {
@@ -83,7 +86,12 @@ describe('injecting a fault', () => {
 
         const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
 
-        expect(engine.calls.slice(0, 3)).toEqual(['kill szechuan-lab-worker-2', 'times szechuan-lab-worker-2', 'start szechuan-lab-worker-2'])
+        expect(engine.calls).toEqual([
+          'kill szechuan-lab-worker-2',
+          'times szechuan-lab-worker-2',
+          'start szechuan-lab-worker-2',
+          'times szechuan-lab-worker-2',
+        ])
         expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
         expect(log.failure).toContain('no worker held the lock of drop 7 when its kill was due')
       }),

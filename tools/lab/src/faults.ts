@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Client, withClient } from '@szechuan/db'
+import { now, sleepUntil } from '@szechuan/loadgen'
 import type { Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
+import { allSucceeded } from './settle.ts'
 import { type ContainerState, containers } from './system.ts'
 
 export const faults = ['api-killed', 'worker-killed'] as const
@@ -9,7 +11,7 @@ export type Fault = (typeof faults)[number]
 
 const landingLimitMs = 100
 const restartAfterMs = 5000
-const takeoverPollMs = 50
+const takeoverPollMs = 100
 const pollStopsBeforeStartMs = 250
 const clockReads = 20
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
@@ -27,13 +29,19 @@ export interface Holder {
   statementRunning: boolean
 }
 
+export interface Keeper {
+  pid: number
+  statementRunning: boolean
+  takenOverAfterMs: number | null
+}
+
 export interface Downtime {
   container: string
   killScheduledAt: number
-  killedAt: number
+  killedAt: number | null
   startScheduledAt: number
-  startedAt: number
-  keeper: { statementRunning: boolean; takenOverAfterMs: number | null } | null
+  startedAt: number | null
+  keeper: Keeper | null
 }
 
 export interface FaultLog {
@@ -68,8 +76,6 @@ export async function lockHolder(db: Client, database: string, dropId: number): 
   return { pid: row.pid, host: row.host, statementRunning: row.running }
 }
 
-const hostNow = () => performance.timeOrigin + performance.now()
-
 interface VmClock {
   offsetMs: number
   now(): number
@@ -79,17 +85,16 @@ interface VmClock {
 async function vmClock(db: Client): Promise<VmClock> {
   let best = { roundTripMs: Infinity, offsetMs: 0 }
   for (let read = 0; read < clockReads; read += 1) {
-    const sentAt = hostNow()
+    const sentAt = now()
     const {
       rows: [row],
     } = await db.query<{ at: number }>('SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS at')
-    const receivedAt = hostNow()
+    const receivedAt = now()
     if (!row) throw new Error('reading the database clock returned no row')
     if (receivedAt - sentAt < best.roundTripMs) best = { roundTripMs: receivedAt - sentAt, offsetMs: row.at - (sentAt + receivedAt) / 2 }
   }
   const { offsetMs } = best
-  const now = () => hostNow() + offsetMs
-  return { offsetMs, now, until: (at) => sleep(Math.max(0, at - now())) }
+  return { offsetMs, now: () => now() + offsetMs, until: (at) => sleepUntil(at - offsetMs) }
 }
 
 export interface RunDrop {
@@ -105,11 +110,11 @@ interface Injection {
   clock: VmClock
 }
 
-async function victimOf({ db, drop }: Injection, victim: Victim): Promise<{ name: string; holder: Holder | undefined }> {
-  if (victim.kind === 'container') return { name: victim.name, holder: undefined }
+async function victimOf({ db, drop }: Injection, victim: Victim): Promise<{ name: string; keeper: Keeper | null }> {
+  if (victim.kind === 'container') return { name: victim.name, keeper: null }
   const holder = await lockHolder(db, drop.database, drop.id)
   if (!holder) throw new Error(`no worker held the lock of drop ${String(drop.id)} when its kill was due, as a drop that has settled has no keeper`)
-  return { name: holder.host, holder }
+  return { name: holder.host, keeper: { pid: holder.pid, statementRunning: holder.statementRunning, takenOverAfterMs: null } }
 }
 
 async function takenOverBefore({ db, drop, clock }: Injection, killedPid: number, killedAt: number, deadline: number): Promise<number | null> {
@@ -121,39 +126,30 @@ async function takenOverBefore({ db, drop, clock }: Injection, killedPid: number
   }
 }
 
-async function killedUntilStart(
-  injection: Injection,
-  name: string,
-  holder: Holder | undefined,
-  startScheduledAt: number,
-): Promise<{ killedAt: number; takenOverAfterMs: number | null }> {
-  const { engine, clock } = injection
-  try {
-    await engine.kill(name)
-    const { finishedAt: killedAt } = await engine.times(name)
-    const pollUntil = startScheduledAt - pollStopsBeforeStartMs
-    return { killedAt, takenOverAfterMs: holder ? await takenOverBefore(injection, holder.pid, killedAt, pollUntil) : null }
-  } finally {
-    await clock.until(startScheduledAt)
-    await engine.start(name)
-  }
+async function killWatched(injection: Injection, downtime: Downtime): Promise<void> {
+  const { engine } = injection
+  const { container: name, keeper } = downtime
+  await engine.kill(name)
+  const { finishedAt: killedAt } = await engine.times(name)
+  downtime.killedAt = killedAt
+  if (keeper) keeper.takenOverAfterMs = await takenOverBefore(injection, keeper.pid, killedAt, downtime.startScheduledAt - pollStopsBeforeStartMs)
 }
 
-async function downtime(injection: Injection, killScheduledAt: number, victim: Victim): Promise<Downtime> {
-  const { engine, clock } = injection
-  const startScheduledAt = killScheduledAt + restartAfterMs
-  await clock.until(killScheduledAt)
-  const { name, holder } = await victimOf(injection, victim)
-  const { killedAt, takenOverAfterMs } = await killedUntilStart(injection, name, holder, startScheduledAt)
-  const { startedAt } = await engine.times(name)
-  return {
-    container: name,
-    killScheduledAt,
-    killedAt,
-    startScheduledAt,
-    startedAt,
-    keeper: holder ? { statementRunning: holder.statementRunning, takenOverAfterMs } : null,
-  }
+async function startOnTime({ engine, clock }: Injection, downtime: Downtime): Promise<void> {
+  await clock.until(downtime.startScheduledAt)
+  await engine.start(downtime.container)
+  downtime.startedAt = (await engine.times(downtime.container)).startedAt
+}
+
+async function injectKill(injection: Injection, { afterStartMs, victim }: PlannedKill, downtimes: Downtime[]): Promise<void> {
+  const killScheduledAt = injection.drop.startsAt + afterStartMs
+  await injection.clock.until(killScheduledAt)
+  const { name, keeper } = await victimOf(injection, victim)
+  const downtime: Downtime = { container: name, killScheduledAt, killedAt: null, startScheduledAt: killScheduledAt + restartAfterMs, startedAt: null, keeper }
+  downtimes.push(downtime)
+  const watching = killWatched(injection, downtime)
+  const starting = watching.catch(() => undefined).then(() => startOnTime(injection, downtime))
+  await allSucceeded([watching, starting])
 }
 
 export async function inject(engine: Engine, admin: string, drop: RunDrop, fault: Fault, approach: LabApproach): Promise<FaultLog> {
@@ -162,7 +158,7 @@ export async function inject(engine: Engine, admin: string, drop: RunDrop, fault
     await withClient(admin, async (db) => {
       const injection = { db, engine, drop, clock: await vmClock(db) }
       log.clockOffsetMs = injection.clock.offsetMs
-      for (const { afterStartMs, victim } of killsOf(fault, approach)) log.downtimes.push(await downtime(injection, drop.startsAt + afterStartMs, victim))
+      for (const kill of killsOf(fault, approach)) await injectKill(injection, kill, log.downtimes)
     })
   } catch (error) {
     log.failure = String(error)
@@ -170,7 +166,8 @@ export async function inject(engine: Engine, admin: string, drop: RunDrop, fault
   return log
 }
 
-function offSchedule(action: string, name: string, scheduledAt: number, landedAt: number): string[] {
+function offSchedule(action: string, name: string, scheduledAt: number, landedAt: number | null): string[] {
+  if (landedAt === null) return []
   const offMs = landedAt - scheduledAt
   if (Math.abs(offMs) <= landingLimitMs) return []
   return [
@@ -188,9 +185,12 @@ export function faultProblems({ downtimes, failure }: FaultLog): string[] {
   ]
 }
 
+function startedByInjector(downtimes: readonly Downtime[], { name, startedAt }: ContainerState): boolean {
+  return downtimes.some((downtime) => downtime.container === name && (downtime.startedAt === null || downtime.startedAt === startedAt))
+}
+
 export function unexplainedStarts(states: readonly ContainerState[], since: number, log: FaultLog | undefined): string[] {
   return states
-    .filter(({ startedAt }) => startedAt > since)
-    .filter(({ name, startedAt }) => !log?.downtimes.some((downtime) => downtime.container === name && downtime.startedAt === startedAt))
+    .filter((state) => state.startedAt > since && !startedByInjector(log?.downtimes ?? [], state))
     .map(({ name, startedAt }) => `${name} started at ${new Date(startedAt).toISOString()}, during the run and not by the fault injector`)
 }

@@ -52,6 +52,13 @@ describe("a fault run's log", () => {
     expect(unexplainedStarts([running('szechuan-lab-worker-1', 6040)], 100, undefined)).toHaveLength(1)
   })
 
+  it('explains a start of a container the injector started when it could not read the start time, and judges only the times it read', () => {
+    const log = aFaultLog({ downtimes: [aDowntime({ killedAt: null, startedAt: null })], failure: 'Error: Docker did not answer' })
+
+    expect(unexplainedStarts([{ name: 'szechuan-lab-worker-1', running: true, oomKilled: false, startedAt: 6100 }], 100, log)).toEqual([])
+    expect(faultProblems(log)).toEqual(['the fault injector failed: Error: Docker did not answer'])
+  })
+
   it('makes the run unusable when the injector failed, and says why', () => {
     const log = aFaultLog({ downtimes: [], failure: 'Error: no worker held the lock of the drop in szechuan_run_1' })
 

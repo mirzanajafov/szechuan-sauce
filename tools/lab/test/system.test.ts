@@ -9,6 +9,7 @@ import {
   clientCommand,
   cpuSplit,
   defaultDatabase,
+  dockerTime,
   images,
   labSlotSampler,
   labVmSampler,
@@ -16,11 +17,10 @@ import {
   seriesSplit,
   startApis,
   startPostgres,
-  dockerTime,
-  stoppedOf,
-  systemStates,
   startRedis,
   startWorkers,
+  stoppedOf,
+  systemStates,
 } from '../src/system.ts'
 
 function recordingHost(): Host & { started: string[][] } {

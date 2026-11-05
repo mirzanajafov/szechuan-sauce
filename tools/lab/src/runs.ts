@@ -93,27 +93,27 @@ export async function clearRuns(admin: string): Promise<void> {
   for (const run of runs) await dropDatabase(admin, run.datname)
 }
 
-export async function createDrop(url: string, setup: DropSettings): Promise<{ id: number; startsAt: number }> {
+export async function createDrop(url: string, setup: DropSettings): Promise<{ id: number; startsAt: number; createdAt: number }> {
   const {
     rows: [drop],
   } = await withClient(url, (db) =>
-    db.query<{ id: string; starts_at: Date }>(
+    db.query<{ id: string; starts_at: Date; created_at: Date }>(
       `WITH created AS (
          INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
          SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
          FROM (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start) planned
-         RETURNING id, stock, approach, starts_at
+         RETURNING id, stock, approach, starts_at, created_at
        ), stock AS (
          INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
        ), slots AS (
          INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
        )
-       SELECT id, starts_at FROM created`,
+       SELECT id, starts_at, created_at FROM created`,
       [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds],
     ),
   )
   if (!drop) throw new Error('inserting the drop returned no row')
-  return { id: Number(drop.id), startsAt: drop.starts_at.getTime() }
+  return { id: Number(drop.id), startsAt: drop.starts_at.getTime(), createdAt: drop.created_at.getTime() }
 }
 
 async function settled(url: string, dropId: number): Promise<{ endedAt: number; settledAt: number }> {
@@ -265,7 +265,7 @@ async function run(
     const { records, failures } = recordsOf(outputs)
     const containerProblems = async () => {
       const states = await systemStates(host)
-      return { stopped: stoppedOf(states), restarted: unexplainedStarts(states, drop.startsAt - leadSeconds * 1000, faultLog) }
+      return { stopped: stoppedOf(states), restarted: unexplainedStarts(states, drop.createdAt, faultLog) }
     }
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
