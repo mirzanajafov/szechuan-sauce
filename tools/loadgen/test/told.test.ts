@@ -3,7 +3,7 @@ import type { RequestRecord, RequestType } from '../src/records.ts'
 import { toldFrom } from '../src/told.ts'
 import { aReservationView } from './builders.ts'
 
-function answered(buyer: number, type: RequestType, answer: unknown, overrides: Partial<RequestRecord> = {}): RequestRecord {
+function aRecord(buyer: number, type: RequestType, answer: unknown, overrides: Partial<RequestRecord> = {}): RequestRecord {
   return {
     buyer,
     type,
@@ -24,11 +24,11 @@ describe('what the generator was told', () => {
   it('takes the holds a purchase or a poll was told and the orders a payment was told, from answered records only', () => {
     const held = (id: string) => ({ outcome: 'held', reservation: aReservationView({ id, idempotencyKey: `key-${id}` }) })
     const records = [
-      answered(1, 'purchase', held('r1')),
-      answered(2, 'purchase', { outcome: 'queued', requestId: '7' }),
-      answered(2, 'poll', held('r2')),
-      answered(3, 'poll', held('r3'), { delivery: 'timed_out', status: null, answer: null, late: { status: 201, answer: held('r3') } }),
-      answered(1, 'pay', { outcome: 'confirmed', reservation: aReservationView({ id: 'r1', status: 'confirmed' }) }),
+      aRecord(1, 'purchase', held('r1')),
+      aRecord(2, 'purchase', { outcome: 'queued', requestId: '7' }),
+      aRecord(2, 'poll', held('r2')),
+      aRecord(3, 'poll', held('r3'), { delivery: 'timed_out', status: null, answer: null, late: { status: 201, answer: held('r3') } }),
+      aRecord(1, 'pay', { outcome: 'confirmed', reservation: aReservationView({ id: 'r1', status: 'confirmed' }) }),
     ]
 
     const told = toldFrom(records, (buyer) => `account-${String(buyer)}`)

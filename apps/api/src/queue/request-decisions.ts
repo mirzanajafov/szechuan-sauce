@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
+import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
 import type pg from 'pg'
 import { Database } from '../database/database.ts'
 import { messageOf } from '../periodic.ts'
@@ -34,7 +34,7 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
 }
 
 @Injectable()
-export class RequestDecisions implements OnApplicationShutdown {
+export class RequestDecisions implements BeforeApplicationShutdown, OnApplicationShutdown {
   private readonly logger = new Logger(RequestDecisions.name)
   private readonly waiting = new Map<number, Waiting>()
   private listener: Promise<pg.Client> | undefined
@@ -53,11 +53,11 @@ export class RequestDecisions implements OnApplicationShutdown {
     return this.heard
   }
 
-  async decided(request: QueuedRequest, waitMs: number, heardBeforeRead: number): Promise<QueuedRequest> {
+  async decided(request: QueuedRequest, waitMs: number, since: number): Promise<QueuedRequest> {
     if (request.decision.status !== 'pending' || waitMs <= 0) return request
     const { decision, answer, release } = this.register(request)
     try {
-      if (this.heard !== heardBeforeRead) void this.wake(request.dropId)
+      if (this.heard !== since) void this.wake(request.dropId)
       const decided = await within(decision, waitMs)
       if (decided) return decided
       if (this.closed) return request
@@ -68,11 +68,14 @@ export class RequestDecisions implements OnApplicationShutdown {
     }
   }
 
-  async onApplicationShutdown(): Promise<void> {
+  beforeApplicationShutdown(): void {
     this.closed = true
     for (const waiting of this.waiting.values()) {
       for (const listeners of waiting.requests.values()) for (const settle of listeners) settle(undefined)
     }
+  }
+
+  async onApplicationShutdown(): Promise<void> {
     const opening = this.listener
     this.listener = undefined
     const client = await opening?.catch(() => undefined)
