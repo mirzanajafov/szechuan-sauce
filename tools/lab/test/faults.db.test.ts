@@ -13,21 +13,24 @@ async function aDatabase(): Promise<{ name: string; as: (applicationName: string
 
 interface RecordingEngineOptions {
   unlabelled?: string
+  restartedByDocker?: string
   failsToRead?: string
   refusesToStart?: string
   onKill?: (name: string) => Promise<unknown>
   timeOf?: () => number
 }
 
-function aRecordingEngine({ unlabelled, failsToRead, refusesToStart, onKill, timeOf }: RecordingEngineOptions = {}): Engine & { calls: string[] } {
+function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesToStart, onKill, timeOf }: RecordingEngineOptions = {}): Engine & {
+  calls: string[]
+} {
   const calls: string[] = []
   let counted = 0
   const reported = timeOf ?? (() => (counted += 1000))
   return {
     calls,
-    labels: (name) => {
-      calls.push(`labels ${name}`)
-      return Promise.resolve(name === unlabelled ? [] : ['szechuan-lab', 'szechuan-lab.system'])
+    identity: (name) => {
+      calls.push(`identity ${name}`)
+      return Promise.resolve({ labels: name === unlabelled ? [] : ['szechuan-lab', 'szechuan-lab.system'], restartCount: name === restartedByDocker ? 1 : 0 })
     },
     kill: async (name) => {
       calls.push(`kill ${name}`)
@@ -59,12 +62,12 @@ describe('injecting a fault', () => {
     const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
 
     expect(engine.calls).toEqual([
-      'labels szechuan-lab-worker-1',
+      'identity szechuan-lab-worker-1',
       'kill szechuan-lab-worker-1',
       'times szechuan-lab-worker-1',
       'start szechuan-lab-worker-1',
       'times szechuan-lab-worker-1',
-      'labels szechuan-lab-worker-2',
+      'identity szechuan-lab-worker-2',
       'kill szechuan-lab-worker-2',
       'times szechuan-lab-worker-2',
       'start szechuan-lab-worker-2',
@@ -87,7 +90,7 @@ describe('injecting a fault', () => {
     const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
 
     expect(engine.calls).toEqual([
-      'labels szechuan-lab-api-1',
+      'identity szechuan-lab-api-1',
       'kill szechuan-lab-api-1',
       'times szechuan-lab-api-1',
       'start szechuan-lab-api-1',
@@ -111,7 +114,7 @@ describe('injecting a fault', () => {
         const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
 
         expect(engine.calls).toEqual([
-          'labels szechuan-lab-worker-2',
+          'identity szechuan-lab-worker-2',
           'kill szechuan-lab-worker-2',
           'times szechuan-lab-worker-2',
           'start szechuan-lab-worker-2',
@@ -125,12 +128,21 @@ describe('injecting a fault', () => {
 })
 
 describe('choosing what to kill', () => {
+  it('neither kills nor starts a container Docker has restarted, since a start by the injector would reset its restart count', async () => {
+    const engine = aRecordingEngine({ restartedByDocker: 'szechuan-lab-worker-1' })
+
+    const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
+
+    expect(engine.calls).toEqual(['identity szechuan-lab-worker-1'])
+    expect(log.failure).toContain('szechuan-lab-worker-1 has a Docker restart count of 1 before its kill')
+  })
+
   it("neither kills nor starts a container that doesn't carry the lab's label, whatever its name", async () => {
     const engine = aRecordingEngine({ unlabelled: 'szechuan-lab-api-1' })
 
     const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
 
-    expect(engine.calls).toEqual(['labels szechuan-lab-api-1'])
+    expect(engine.calls).toEqual(['identity szechuan-lab-api-1'])
     expect(log).toMatchObject({ downtimes: [], failure: 'Error: szechuan-lab-api-1 carries no szechuan-lab label, so the injector leaves it alone' })
   })
 

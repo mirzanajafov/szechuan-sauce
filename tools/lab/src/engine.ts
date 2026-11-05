@@ -1,6 +1,6 @@
 import { request } from 'node:http'
 import type { Host } from './host.ts'
-import { keysIn, stringIn } from './json.ts'
+import { keysIn, numberIn, stringIn } from './json.ts'
 import { dockerTime } from './system.ts'
 
 export const callTimeoutMs = 10_000
@@ -10,8 +10,13 @@ export interface ContainerTimes {
   finishedAt: number
 }
 
+export interface ContainerIdentity {
+  labels: string[]
+  restartCount: number
+}
+
 export interface Engine {
-  labels(container: string): Promise<string[]>
+  identity(container: string): Promise<ContainerIdentity>
   kill(container: string): Promise<void>
   start(container: string): Promise<void>
   times(container: string): Promise<ContainerTimes>
@@ -56,9 +61,9 @@ export async function localEngine(host: Host): Promise<Engine> {
     start: async (name) => {
       await call(pipe, 'POST', container(name, 'start'))
     },
-    labels: async (name) => {
+    identity: async (name) => {
       const inspected: unknown = JSON.parse(await call(pipe, 'GET', container(name, 'json')))
-      return keysIn(inspected, 'Config', 'Labels')
+      return { labels: keysIn(inspected, 'Config', 'Labels'), restartCount: numberIn(inspected, 'RestartCount') }
     },
     times: async (name) => {
       const inspected: unknown = JSON.parse(await call(pipe, 'GET', container(name, 'json')))

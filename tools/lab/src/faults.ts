@@ -118,8 +118,9 @@ async function takenOverBefore({ db, drop, clock }: Injection, killedPid: number
   for (;;) {
     const holder = await lockHolder(db, drop.database, drop.id)
     if (holder && holder.pid !== killedPid) return clock.now() - killedAt
-    if (clock.now() + takeoverPollMs > deadline) return null
-    await sleep(takeoverPollMs)
+    const leftMs = deadline - clock.now()
+    if (leftMs <= 0) return null
+    await sleep(Math.min(takeoverPollMs, leftMs))
   }
 }
 
@@ -140,7 +141,10 @@ async function injectKill(injection: Injection, { afterStartMs, victim }: Planne
   const killScheduledAt = injection.drop.startsAt + afterStartMs
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
-  if (!(await injection.engine.labels(name)).includes(label)) throw new Error(`${name} carries no ${label} label, so the injector leaves it alone`)
+  const { labels, restartCount } = await injection.engine.identity(name)
+  if (!labels.includes(label)) throw new Error(`${name} carries no ${label} label, so the injector leaves it alone`)
+  if (restartCount > 0)
+    throw new Error(`${name} has a Docker restart count of ${String(restartCount)} before its kill, so Docker restarted it, not the fault injector`)
   const downtime: Downtime = { container: name, killScheduledAt, killedAt: null, startScheduledAt: killScheduledAt + restartAfterMs, startedAt: null, keeper }
   downtimes.push(downtime)
   const killing = killAndRead(injection, downtime)

@@ -62,11 +62,11 @@ describe("a fault run's log", () => {
     expect(faultProblems(log)).toEqual(['the fault injector failed: Error: Docker did not answer'])
   })
 
-  it("calls any restart by Docker unexplained, even of a container the injector later started again, so a restart policy can't hide behind a planned kill", () => {
+  it('calls any restart by Docker unexplained by its restart count, even one that started the container before the run', () => {
     const log = aFaultLog({ downtimes: [aDowntime({ container: 'szechuan-lab-worker-1', startedAt: 6040 })] })
 
-    expect(unexplainedStarts([{ name: 'szechuan-lab-worker-1', running: true, oomKilled: false, startedAt: 6040, restartCount: 1 }], 100, log)).toEqual([
-      'szechuan-lab-worker-1 has a Docker restart count of 1, so Docker restarted it, not the fault injector',
+    expect(unexplainedStarts([{ name: 'szechuan-lab-api-2', running: true, oomKilled: false, startedAt: 50, restartCount: 1 }], 100, log)).toEqual([
+      'szechuan-lab-api-2 has a Docker restart count of 1, so Docker restarted it, not the fault injector',
     ])
   })
 
