@@ -3,15 +3,17 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { PurchaseAnswer, ReservationView } from '@szechuan/contracts'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
-import { queueWaitMs } from '../src/config.ts'
+import { queuePollMs, queueWaitMs } from '../src/config.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { QueueRepository } from '../src/queue/queue.repository.ts'
+import type { QueuedRequest } from '../src/queue/purchase-requests.repository.ts'
+import { QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
+import { RequestDecisions } from '../src/queue/request-decisions.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { startInstances } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, insertRequests, requestStatuses } from './support/fixtures.ts'
-import { poll, purchase } from './support/requests.ts'
+import { poll, purchase, signed } from './support/requests.ts'
 import { until } from './support/until.ts'
 
 let db: TestDatabase
@@ -204,5 +206,79 @@ describe("an API instance's listener for the queue's decisions", () => {
     const dropId = await aQueueDrop()
     await Promise.all([purchase(fresh, dropId, await aBuyer(db.pool)), purchase(fresh, dropId, await aBuyer(db.pool))])
     expect(await listeners()).toBe(before + 1)
+  })
+})
+
+describe("a waiting request's races with the listener", () => {
+  async function aFreshInstance(): Promise<NestFastifyApplication> {
+    const [fresh] = await startInstances(db, 4, { count: 1 })
+    if (!fresh) throw new Error('no instance started')
+    onTestFinished(() => fresh.close())
+    return fresh
+  }
+
+  async function listening(): Promise<number> {
+    const { rows } = await db.pool.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'queue decisions' AND query LIKE 'LISTEN%'",
+    )
+    return rows[0]?.count ?? 0
+  }
+
+  async function tellSoldOutAndAnnounce(dropId: number): Promise<void> {
+    await db.pool.query("UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp() WHERE drop_id = $1", [dropId])
+    await db.pool.query('SELECT pg_notify($1, $2)', [requestsDecided, String(dropId)])
+  }
+
+  async function aPendingRequest(): Promise<QueuedRequest> {
+    const dropId = await aQueueDrop()
+    return { id: Number(await aRequestOf(dropId, await aBuyer(db.pool))), dropId, decision: { status: 'pending' } }
+  }
+
+  it('re-reads its drop when its decision was announced while it was being read, rather than wait out its wait', async () => {
+    const decisions = (await aFreshInstance()).get(RequestDecisions)
+    const request = await aPendingRequest()
+    const before = await listening()
+    decisions.listen()
+    await until('the listener to listen', async () => (await listening()) > before)
+    const since = decisions.listen()
+    await tellSoldOutAndAnnounce(request.dropId)
+    await sleep(200)
+
+    const startedAt = Date.now()
+    const decided = await decisions.decided(request, queueWaitMs, since)
+
+    expect(decided.decision.status).toBe('sold_out')
+    expect(Date.now() - startedAt).toBeLessThan(queueWaitMs / 2)
+  })
+
+  it('re-reads its drop when it was read before the listener took effect and its decision was announced before then', async () => {
+    const decisions = (await aFreshInstance()).get(RequestDecisions)
+    const request = await aPendingRequest()
+    const before = await listening()
+    await tellSoldOutAndAnnounce(request.dropId)
+    const since = decisions.listen()
+    await until('the listener to listen', async () => (await listening()) > before)
+    await sleep(200)
+
+    const startedAt = Date.now()
+    const decided = await decisions.decided(request, queueWaitMs, since)
+
+    expect(decided.decision.status).toBe('sold_out')
+    expect(Date.now() - startedAt).toBeLessThan(queueWaitMs / 2)
+  })
+
+  it('is answered queued at once when its instance shuts down, rather than hold the shutdown until its poll ends', async () => {
+    const fresh = await aFreshInstance()
+    const dropId = await aQueueDrop()
+    const buyer = await aBuyer(db.pool)
+    const requestId = await aRequestOf(dropId, buyer)
+    const polling = fetch(`${await fresh.getUrl()}/purchase-requests/${requestId}`, { headers: { authorization: `Bearer ${signed(buyer)}` } })
+    await sleep(300)
+
+    const closingAt = Date.now()
+    await fresh.close()
+
+    expect((await polling).status).toBe(202)
+    expect(Date.now() - closingAt).toBeLessThan(queuePollMs / 2)
   })
 })
