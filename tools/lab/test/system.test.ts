@@ -16,6 +16,7 @@ import {
   seriesSplit,
   startApis,
   startPostgres,
+  startedSince,
   startRedis,
   startWorkers,
 } from '../src/system.ts'
@@ -40,6 +41,10 @@ function runOption(args: readonly string[], name: string): string | undefined {
 }
 
 const logDriver = (args: readonly string[]) => runOption(args, '--log-driver')
+
+function inspectingHost(starts: string): Host {
+  return { local: true, docker: (args) => Promise.resolve(args[0] === 'ps' ? 'a1\nb2\n' : starts) }
+}
 
 describe('the lab system', () => {
   it('runs the same Postgres and Redis images as the dev stack and CI', () => {
@@ -98,6 +103,14 @@ describe('the lab system', () => {
     await startWorkers(host, 2, defaultDatabase)
     expect(host.started).toHaveLength(6)
     expect(host.started.map(logDriver)).not.toContain('none')
+  })
+
+  it("lists the system containers that started after a moment, by Docker's own start times", async () => {
+    const host = inspectingHost('/szechuan-lab-postgres 2026-11-05T13:00:00.5Z\n/szechuan-lab-worker-1 2026-11-05T13:07:16.25Z\n')
+
+    expect(await startedSince(host, Date.UTC(2026, 10, 5, 13, 7, 0))).toEqual([
+      { name: 'szechuan-lab-worker-1', startedAt: Date.UTC(2026, 10, 5, 13, 7, 16, 250) },
+    ])
   })
 
   it("names each system container's host after the container, so a keeper's connection says which worker holds a drop", async () => {

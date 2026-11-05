@@ -20,11 +20,13 @@ describe('a capacity plan', () => {
 describe('a saturated capacity cell', () => {
   it('is used, since timeouts and errors past the plateau are its result, and only the generator, the API refusing requests or a stopped container make it unusable', () => {
     const saturated = { scheduleLagP99Ms: 13.2, requests: { count: 207_000, errorShare: 0.979, busyShare: 0, rejected: 0 } }
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, saturated)).toEqual([])
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false) }, saturated)).toEqual([])
     expect(asExpected(capacityPlan('update', 3200), aVerdict(false))).toBe(true)
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, { ...saturated, requests: { ...saturated.requests, rejected: 1 } })).toHaveLength(1)
-    expect(problems({ stopped: ['szechuan-lab-api-1 exited'], verdict: aVerdict(false) }, saturated)).toHaveLength(1)
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false) }, { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false) }, { ...saturated, requests: { ...saturated.requests, rejected: 1 } })).toHaveLength(
+      1,
+    )
+    expect(problems({ stopped: ['szechuan-lab-api-1 exited'], restarted: [], verdict: aVerdict(false) }, saturated)).toHaveLength(1)
   })
 })
 
@@ -72,16 +74,22 @@ describe('a run that cannot be used', () => {
     const sparse = 'the slot sampler went 450 ms without a sample, more than the one missed sample the release bound allows'
     const verdict = { ...aVerdict(false), longestSlotOutMs: 90, longestSlotSampleGapMs: 450, sparseSampling: sparse }
 
-    expect(problems({ stopped: [], verdict }, fine)).toEqual([sparse])
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, fine)).toEqual([])
+    expect(problems({ stopped: [], restarted: [], verdict }, fine)).toEqual([sparse])
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false) }, fine)).toEqual([])
   })
 
   it('is one whose injected fault landed off its schedule', () => {
     const faults = aFaultLog({ downtimes: [aDowntime({ killedAt: 1250 })] })
 
-    expect(problems({ stopped: [], verdict: aVerdict(false), faults }, fine)).toEqual([
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false), faults }, fine)).toEqual([
       'the kill of szechuan-lab-worker-1 landed 250 ms late, more than 100 ms off its schedule',
     ])
-    expect(problems({ stopped: [], verdict: aVerdict(false), faults: aFaultLog() }, fine)).toEqual([])
+    expect(problems({ stopped: [], restarted: [], verdict: aVerdict(false), faults: aFaultLog() }, fine)).toEqual([])
+  })
+
+  it('is one in which a system container started during the run without the fault injector, as a restart policy or a crash would make it', () => {
+    const restarted = ['szechuan-lab-api-2 started at 2026-11-05T13:07:16.250Z, during the run and not by the fault injector']
+
+    expect(problems({ stopped: [], restarted, verdict: aVerdict(false) }, fine)).toEqual([`container ${restarted[0] ?? ''}`])
   })
 })

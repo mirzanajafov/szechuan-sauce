@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { type Client, withClient } from '@szechuan/db'
 import { type Engine, localEngine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
-import { containers } from './system.ts'
+import { type ContainerStart, containers } from './system.ts'
 
 export const faults = ['api-killed', 'worker-killed'] as const
 export type Fault = (typeof faults)[number]
@@ -160,4 +160,10 @@ export function faultProblems({ downtimes, failure }: FaultLog): string[] {
       ...offSchedule('start', downtime.container, downtime.startScheduledAt, downtime.startedAt),
     ]),
   ]
+}
+
+export function unexplainedStarts(starts: readonly ContainerStart[], log: FaultLog | undefined): string[] {
+  return starts
+    .filter(({ name, startedAt }) => !log?.downtimes.some((downtime) => downtime.container === name && downtime.startedAt === startedAt))
+    .map(({ name, startedAt }) => `${name} started at ${new Date(startedAt).toISOString()}, during the run and not by the fault injector`)
 }

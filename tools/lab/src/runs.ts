@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
-import { type Fault, type FaultLog, faultProblems, inject } from './faults.ts'
+import { type Fault, type FaultLog, faultProblems, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
@@ -23,6 +23,7 @@ import {
   settleMs,
   startApis,
   startRedis,
+  startedSince,
   startWorkers,
   stoppedContainers,
   untilRedisHas,
@@ -73,6 +74,7 @@ export interface Run {
   verdict: Verdict
   changes: string[]
   stopped: string[]
+  restarted: string[]
   faults?: FaultLog
 }
 
@@ -258,6 +260,7 @@ async function run(
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     const faults = await injecting
+    const restarted = async () => unexplainedStarts(await startedSince(host, drop.startsAt - leadSeconds * 1000), faults)
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
@@ -288,6 +291,7 @@ async function run(
         verdict,
         changes: await changes(),
         stopped: await stoppedContainers(host),
+        restarted: await restarted(),
         ...(faults && { faults }),
       }
       keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
@@ -296,6 +300,7 @@ async function run(
       await stopSampler()
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
+      const restarts = await restarted().catch(unread)
       keep({
         dropId: drop.id,
         load,
@@ -303,6 +308,7 @@ async function run(
         records,
         changes: await changes().catch(unread),
         stopped,
+        restarted: restarts,
         counters,
         faults,
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
@@ -360,11 +366,12 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
   return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'faults'>, metrics: Signals): string[] {
+export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'faults'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
   return [
     ...invalidity(metrics),
     ...run.stopped.map((state) => `container ${state}`),
+    ...run.restarted.map((start) => `container ${start}`),
     ...(sparseSampling ? [sparseSampling] : []),
     ...(run.faults ? faultProblems(run.faults) : []),
   ]

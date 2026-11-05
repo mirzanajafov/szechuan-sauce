@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
+import { dockerTime } from './engine.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { allSucceeded } from './settle.ts'
@@ -192,6 +193,25 @@ export async function stoppedContainers(host: Host): Promise<string[]> {
       const [name = '', running, oomKilled] = state.split(' ')
       if (oomKilled === 'true') return [`${name.slice(1)} was killed for its memory`]
       return running === 'true' ? [] : [`${name.slice(1)} stopped`]
+    })
+}
+
+export interface ContainerStart {
+  name: string
+  startedAt: number
+}
+
+export async function startedSince(host: Host, since: number): Promise<ContainerStart[]> {
+  const ids = await labelled(host, ['ps', '-a'], systemLabel)
+  if (ids.length === 0) return []
+  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.StartedAt}}', ...ids])
+  return states
+    .split('\n')
+    .filter(Boolean)
+    .flatMap((state) => {
+      const [name = '', startedAt = ''] = state.split(' ')
+      const start = { name: name.slice(1), startedAt: dockerTime(startedAt) }
+      return start.startedAt > since ? [start] : []
     })
 }
 
