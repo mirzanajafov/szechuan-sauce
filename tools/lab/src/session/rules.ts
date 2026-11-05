@@ -99,12 +99,11 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
-  const tonight = sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
-  if (role !== 'cell') return tonight
+  if (role !== 'cell') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
-  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : tonight
+  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : null
 }
 
 export function whySentBack(run: JudgedRun): string | undefined {

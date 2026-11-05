@@ -154,11 +154,10 @@ describe("the clock a run's clock is compared with", () => {
     expect(referenceFor([standing(1, runs)], 'closing anchor', anchorPlan)).toEqual({ clock: 149, from: "this session's first clean run" })
   })
 
-  it("is this session's first clean run in a new series' first session, or while no session that stood has such a cell", () => {
-    const fallback = { clock: 149, from: "this session's first clean run" }
-    expect(referenceFor([], 'cell', naivePlan)).toEqual(fallback)
-    expect(referenceFor([sentBack(1, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toEqual(fallback)
-    expect(referenceFor([standing(1, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toEqual(fallback)
+  it("is none for a cell in a new series' first session, or while no session that stood has such a cell, so a light cell isn't held to the anchor, the heaviest cell", () => {
+    expect(referenceFor([], 'cell', naivePlan)).toBeNull()
+    expect(referenceFor([sentBack(1, [aRun(naivePlan, usedAt(120), 'cell')])], 'cell', naivePlan)).toBeNull()
+    expect(referenceFor([standing(1, [aRun(anchorPlan, usedAt(150), 'anchor')])], 'cell', naivePlan)).toBeNull()
   })
 
   it('is the earliest session that stood with such a cell, so a cell added to a series later gets a reference once it has one', () => {
