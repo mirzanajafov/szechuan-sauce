@@ -17,7 +17,7 @@ function bruteForceInversionRate(contenders: readonly Contender[]): number | nul
 function bruteForceEarlierLoserShare(contenders: readonly Contender[]): number | null {
   const winners = contenders.filter((contender) => contender.won)
   const losers = contenders.filter((contender) => !contender.won)
-  if (winners.length === 0 || losers.length === 0) return null
+  if (winners.length === 0 || losers.length === 0 || winners.every((winner) => losers.every((loser) => loser.at === winner.at))) return null
   return winners.filter((winner) => losers.some((loser) => loser.at < winner.at)).length / winners.length
 }
 
@@ -50,18 +50,21 @@ describe('fairness', () => {
     ).toBe(0)
   })
 
-  it('has nothing to say without both a winner and a loser, and no inversion rate when every pair is tied, while the share finds no winner behind a loser', () => {
+  it('has nothing to say without both a winner and a loser', () => {
+    for (const alone of [[{ at: 0, won: true }], [{ at: 0, won: false }]]) {
+      expect(pairInversionRate(alone)).toBeNull()
+      expect(earlierLoserShare(alone)).toBeNull()
+    }
+  })
+
+  it('has nothing to say when every winner and loser arrived at the same moment', () => {
     const tied = [
       { at: 0, won: true },
       { at: 0, won: false },
     ]
 
-    expect(pairInversionRate([{ at: 0, won: true }])).toBeNull()
-    expect(earlierLoserShare([{ at: 0, won: true }])).toBeNull()
-    expect(pairInversionRate([{ at: 0, won: false }])).toBeNull()
-    expect(earlierLoserShare([{ at: 0, won: false }])).toBeNull()
     expect(pairInversionRate(tied)).toBeNull()
-    expect(earlierLoserShare(tied)).toBe(0)
+    expect(earlierLoserShare(tied)).toBeNull()
   })
 
   it('agrees with the brute-force definitions on random contenders', () => {

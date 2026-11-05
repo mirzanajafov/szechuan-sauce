@@ -85,6 +85,10 @@ function toldNo(record: RequestRecord): boolean {
   return outcome === 'sold_out' || outcome === 'ended'
 }
 
+function toldNoNow(record: RequestRecord): boolean {
+  return record.delivery === 'answered' && toldNo(record)
+}
+
 function paid(record: RequestRecord): boolean {
   return payAnswer(heardBody(record))?.outcome === 'confirmed'
 }
@@ -158,7 +162,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     purchase: {
       all: latencies(purchases),
       held: latencies(purchases.filter(heldNow)),
-      toldNo: latencies(purchases.filter((record) => record.delivery === 'answered' && toldNo(record))),
+      toldNo: latencies(purchases.filter(toldNoNow)),
       queue: queueWaits(purchases),
     },
     pay: latencies(pays),

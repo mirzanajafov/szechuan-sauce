@@ -80,10 +80,10 @@ describe('a drop run', () => {
     expect(dropMetrics(records, 0, 0, 1000).fairness.arrival).toEqual({ earlierLoserShare: 0.5, pairInversionRate: 1 })
   })
 
-  it('ties everyone who arrived before the start at the start, so the order among them is no inversion and leaves no pair to compare', () => {
+  it('ties everyone who arrived before the start at the start, which leaves neither measure anything to compare', () => {
     const records = [aRecord({ buyer: 1, scheduledAt: -300, sentAt: -300 }), soldOut(2, true, { scheduledAt: -100, sentAt: -100 })]
 
-    expect(dropMetrics(records, 0, 0, 1000).fairness.arrival).toEqual({ earlierLoserShare: 0, pairInversionRate: null })
+    expect(dropMetrics(records, 0, 0, 1000).fairness.arrival).toEqual({ earlierLoserShare: null, pairInversionRate: null })
   })
 
   it('orders buyers by when the system first heard from them after the start, apart from when they arrived', () => {
