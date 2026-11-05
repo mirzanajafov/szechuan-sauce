@@ -80,7 +80,7 @@ describe('checking a run from the change stream', () => {
       databaseUrl: db.url,
       changeSlot,
       dropId,
-      told: { holds: [{ accountId, idempotencyKey: 'key-0001', reservationId, expiresAt: new Date(0), late: false }], orders: [reservationId] },
+      told: { holds: [{ accountId, idempotencyKey: 'key-0001', reservationId, expiresAt: new Date(0), heardLate: false }], orders: [reservationId] },
     })
 
     expect(verdict.violations.map((violation) => violation.invariant)).toEqual(['I4', 'I4'])

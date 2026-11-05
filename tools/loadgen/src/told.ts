@@ -15,7 +15,7 @@ export function toldFrom(records: readonly RequestRecord[], accountOf: (buyer: n
           idempotencyKey,
           reservationId: id,
           expiresAt: new Date(expiresAt),
-          late: record.delivery !== 'answered',
+          heardLate: record.delivery !== 'answered',
         })
       }
     }

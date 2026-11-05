@@ -40,7 +40,7 @@ describe('what the generator was told', () => {
 
     const told = toldFrom(records, (buyer) => `account-${String(buyer)}`)
 
-    expect(told.holds.map(({ accountId, reservationId, late }) => [accountId, reservationId, late])).toEqual([
+    expect(told.holds.map(({ accountId, reservationId, heardLate }) => [accountId, reservationId, heardLate])).toEqual([
       ['account-1', 'r1', false],
       ['account-2', 'r2', false],
       ['account-3', 'r3', true],
