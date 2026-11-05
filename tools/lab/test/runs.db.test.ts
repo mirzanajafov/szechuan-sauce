@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, testTemplate, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -60,10 +61,11 @@ describe("reading a run's connections", () => {
     await createDatabase(admin, name)
     onTestFinished(() => dropDatabase(admin, name))
     const url = databaseUrl(admin, name)
-    const [clock] = (await withClient(admin, (db) => db.query<{ soon: Date }>("SELECT clock_timestamp() + interval '2 seconds' AS soon"))).rows
+    const [clock] = (await withClient(admin, (db) => db.query<{ soon: Date }>("SELECT clock_timestamp() + interval '3 seconds' AS soon"))).rows
     if (!clock) throw new Error('reading the database clock returned no row')
 
     const counting = clientBackendsAt(admin, name, clock.soon.getTime())
+    await sleep(1000)
     const backends = await withClient(url, () => withClient(url, () => counting))
 
     expect(backends).toBe(2)
