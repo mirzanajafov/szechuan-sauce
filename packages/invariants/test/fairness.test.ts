@@ -51,9 +51,11 @@ describe('fairness', () => {
   })
 
   it('has nothing to say without both a winner and a loser', () => {
-    for (const alone of [[{ at: 0, won: true }], [{ at: 0, won: false }]]) {
-      expect(pairInversionRate(alone)).toBeNull()
-      expect(earlierLoserShare(alone)).toBeNull()
+    for (const won of [true, false]) {
+      const oneSide = [0, 5].map((at) => ({ at, won }))
+
+      expect(pairInversionRate(oneSide)).toBeNull()
+      expect(earlierLoserShare(oneSide)).toBeNull()
     }
   })
 
