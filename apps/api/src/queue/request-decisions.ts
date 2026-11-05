@@ -5,12 +5,20 @@ import { messageOf } from '../periodic.ts'
 import { PurchaseRequestsRepository, type QueuedRequest } from './purchase-requests.repository.ts'
 import { requestsDecided } from './queue.repository.ts'
 
+const listenerRetryMs = 1000
+
 type Decided = (request: QueuedRequest) => void
 
 interface Waiting {
   requests: Map<number, Set<Decided>>
-  reading: boolean
   wakes: number
+  reading: Promise<void> | undefined
+}
+
+interface Registration {
+  decision: Promise<QueuedRequest>
+  answer: () => QueuedRequest | undefined
+  release: () => void
 }
 
 function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
@@ -31,24 +39,28 @@ export class RequestDecisions implements OnApplicationShutdown {
   private readonly waiting = new Map<number, Waiting>()
   private listener: Promise<pg.Client> | undefined
   private client: pg.Client | undefined
+  private retryAt = 0
+  private heard = 0
 
   constructor(
     private readonly db: Database,
     private readonly requests: PurchaseRequestsRepository,
   ) {}
 
-  async ready(): Promise<void> {
-    await this.listening().catch((error: unknown) => {
-      this.logger.warn(`the queue's decision listener could not be opened, so waiting requests read their decisions when their waits end: ${messageOf(error)}`)
-    })
+  async ready(): Promise<number> {
+    if (Date.now() >= this.retryAt) await this.listening().catch(() => undefined)
+    return this.heard
   }
 
-  async decided(request: QueuedRequest, waitMs: number): Promise<QueuedRequest> {
+  async decided(request: QueuedRequest, waitMs: number, heardBeforeRead: number): Promise<QueuedRequest> {
     if (request.decision.status !== 'pending' || waitMs <= 0) return request
-    await this.ready()
-    const { decision, release } = this.register(request)
+    const { decision, answer, release } = this.register(request)
     try {
-      return (await within(decision, waitMs)) ?? (await this.current(request))
+      if (this.heard !== heardBeforeRead) void this.wake(request.dropId)
+      const decided = await within(decision, waitMs)
+      if (decided) return decided
+      await this.wake(request.dropId)
+      return answer() ?? request
     } finally {
       release()
     }
@@ -62,35 +74,41 @@ export class RequestDecisions implements OnApplicationShutdown {
     await client?.end()
   }
 
-  private async current(request: QueuedRequest): Promise<QueuedRequest> {
-    const [decided] = await this.requests.decided([request.id])
-    return decided ?? request
-  }
-
-  private register(request: QueuedRequest): { decision: Promise<QueuedRequest>; release: () => void } {
-    const waiting = this.waiting.get(request.dropId) ?? { requests: new Map<number, Set<Decided>>(), reading: false, wakes: 0 }
+  private register(request: QueuedRequest): Registration {
+    const waiting = this.waiting.get(request.dropId) ?? { requests: new Map<number, Set<Decided>>(), wakes: 0, reading: undefined }
     this.waiting.set(request.dropId, waiting)
     const listeners = waiting.requests.get(request.id) ?? new Set<Decided>()
     waiting.requests.set(request.id, listeners)
-    let decided: Decided = () => undefined
-    const decision = new Promise<QueuedRequest>((resolve) => {
-      decided = resolve
+    let answered: QueuedRequest | undefined
+    let resolve: Decided = () => undefined
+    const decision = new Promise<QueuedRequest>((settle) => {
+      resolve = settle
     })
+    const decided: Decided = (made) => {
+      answered = made
+      resolve(made)
+    }
     listeners.add(decided)
     const release = () => {
       listeners.delete(decided)
       if (listeners.size === 0) waiting.requests.delete(request.id)
       if (waiting.requests.size === 0 && !waiting.reading) this.waiting.delete(request.dropId)
     }
-    return { decision, release }
+    return { decision, answer: () => answered, release }
   }
 
-  private async wake(dropId: number): Promise<void> {
+  private wake(dropId: number): Promise<void> {
     const waiting = this.waiting.get(dropId)
-    if (!waiting) return
+    if (!waiting) return Promise.resolve()
     waiting.wakes += 1
-    if (waiting.reading) return
-    waiting.reading = true
+    waiting.reading ??= this.read(dropId, waiting).finally(() => {
+      waiting.reading = undefined
+      if (waiting.requests.size === 0) this.waiting.delete(dropId)
+    })
+    return waiting.reading
+  }
+
+  private async read(dropId: number, waiting: Waiting): Promise<void> {
     try {
       let read = 0
       while (read < waiting.wakes && waiting.requests.size > 0) {
@@ -100,16 +118,17 @@ export class RequestDecisions implements OnApplicationShutdown {
         }
       }
     } catch (error) {
-      this.logger.warn(`reading the decisions of drop ${String(dropId)} failed, so its waiting requests read them at their deadlines: ${messageOf(error)}`)
-    } finally {
-      waiting.reading = false
-      if (waiting.requests.size === 0) this.waiting.delete(dropId)
+      this.logger.warn(`reading the decisions of drop ${String(dropId)} failed, so the requests waiting for it may be answered queued: ${messageOf(error)}`)
     }
   }
 
   private listening(): Promise<pg.Client> {
     this.listener ??= this.listen().catch((error: unknown) => {
       this.listener = undefined
+      this.retryAt = Date.now() + listenerRetryMs
+      this.logger.warn(
+        `the queue's decision listener could not be opened, so waiting requests read their decisions when their waits end until it opens, tried again in ${String(listenerRetryMs)} ms: ${messageOf(error)}`,
+      )
       throw error
     })
     return this.listener
@@ -131,7 +150,9 @@ export class RequestDecisions implements OnApplicationShutdown {
       lost('closed')
     })
     client.on('notification', (message) => {
-      if (message.payload !== undefined) void this.wake(Number(message.payload))
+      if (message.payload === undefined) return
+      this.heard += 1
+      void this.wake(Number(message.payload))
     })
     try {
       await client.query(`LISTEN ${client.escapeIdentifier(requestsDecided)}`)

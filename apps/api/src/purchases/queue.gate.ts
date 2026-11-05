@@ -12,10 +12,10 @@ export class QueueGate implements PurchaseGate {
   ) {}
 
   async purchase({ drop, accountId, idempotencyKey, deadline }: Purchase): Promise<GateOutcome> {
-    await this.decisions.ready()
+    const heard = await this.decisions.ready()
     const enqueued = await this.requests.enqueue(drop.id, accountId, idempotencyKey)
     if (!enqueued) return { kind: 'sold_out', final: true }
-    const { id, decision } = await this.decisions.decided(enqueued.request, Math.min(queueWaitMs, deadline - Date.now()))
+    const { id, decision } = await this.decisions.decided(enqueued.request, Math.min(queueWaitMs, deadline - Date.now()), heard)
     switch (decision.status) {
       case 'pending':
         return { kind: 'queued', requestId: id }
@@ -27,8 +27,8 @@ export class QueueGate implements PurchaseGate {
   }
 
   async poll(requestId: number, accountId: string): Promise<QueuedRequest | undefined> {
-    await this.decisions.ready()
+    const heard = await this.decisions.ready()
     const request = await this.requests.find(requestId, accountId)
-    return request && this.decisions.decided(request, queuePollMs)
+    return request && this.decisions.decided(request, queuePollMs, heard)
   }
 }
