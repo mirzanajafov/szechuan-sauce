@@ -75,7 +75,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)
-      if (role === 'anchor' && found.length === 0 && expected) sessionClock ??= quiet.processorPerformanceMean
+      if (found.length === 0 && expected) sessionClock ??= quiet.processorPerformanceMean
       const reasons = [...found, ...(expected ? [] : ["the verdict isn't what this approach gives"])]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
       if (!tryAgain(attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, asExpected: expected, measured }
