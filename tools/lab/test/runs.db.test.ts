@@ -67,8 +67,8 @@ describe("reading a run's connections", () => {
   })
 
   it('keeps a read whose connection failed as could not be read, so it never fails the run', async () => {
-    const noSuchDatabase = databaseUrl(admin, testDatabaseName('szechuan_test'))
+    const unreachableAdmin = databaseUrl(admin, testDatabaseName('szechuan_test'))
 
-    expect(await clientBackends(noSuchDatabase, uniqueDatabaseName('szechuan_run'))).toMatch(/^could not be read: /)
+    expect(await clientBackends(unreachableAdmin, uniqueDatabaseName('szechuan_run'))).toMatch(/^could not be read: /)
   })
 })

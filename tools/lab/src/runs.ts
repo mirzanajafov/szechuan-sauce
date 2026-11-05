@@ -241,10 +241,11 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     }
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
+    const backendsAtWindowEnd = capacityRun ? sleep(drop.startsAt + capacityMs - Date.now()).then(() => clientBackends(lab.admin, database)) : undefined
     const { records, failures } = await generate(host, clientVcpus, generator, drop.id)
     const load = { startedAt: loadStartedAt, endedAt: Date.now() }
     const counters = capacityRun
-      ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await clientBackends(lab.admin, database) } }
+      ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters })
     try {
