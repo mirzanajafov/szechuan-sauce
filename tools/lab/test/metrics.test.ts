@@ -52,9 +52,11 @@ describe('a drop run', () => {
       aRecord({ buyer: 3 }),
       aPayment(3, 'confirmed', { delivery: 'timed_out', status: null, answer: null, late: { status: 200, answer: aConfirmation(3) } }),
       aRecord({ buyer: 4 }),
+      aRecord({ buyer: 5 }),
+      aPayment(5, 'too_late'),
     ]
 
-    expect(dropMetrics(records, 0, 0, 1000)).toMatchObject({ winners: 4, bought: 2 })
+    expect(dropMetrics(records, 0, 0, 1000)).toMatchObject({ winners: 5, bought: 2 })
   })
 
   it('counts a buyer turned away with busy answers until they gave up as losing to a later winner by arrival, and has no first-request fairness without them', () => {

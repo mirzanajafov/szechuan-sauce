@@ -39,9 +39,15 @@ export function aRecord(overrides: Partial<RequestRecord> = {}): RequestRecord {
   }
 }
 
-export function aPayment(buyer: number, outcome: 'confirmed' | 'payment_failed', overrides: Partial<RequestRecord> = {}): RequestRecord {
-  const answer = outcome === 'confirmed' ? aConfirmation(buyer) : { outcome }
-  return aRecord({ buyer, type: 'pay', key: `buyer-${String(buyer)}-key-2`, status: outcome === 'confirmed' ? 200 : 402, answer, ...overrides })
+const payStatuses = { confirmed: 200, payment_failed: 402, too_late: 410 }
+
+export function aPayment(buyer: number, outcome: keyof typeof payStatuses, overrides: Partial<RequestRecord> = {}): RequestRecord {
+  const answers = {
+    confirmed: aConfirmation(buyer),
+    payment_failed: { outcome: 'payment_failed' },
+    too_late: { outcome: 'too_late', reservation: { ...aHold(buyer).reservation, status: 'expired' } },
+  }
+  return aRecord({ buyer, type: 'pay', key: `buyer-${String(buyer)}-key-2`, status: payStatuses[outcome], answer: answers[outcome], ...overrides })
 }
 
 export function notStarted(buyer: number, overrides: Partial<RequestRecord> = {}): RequestRecord {
