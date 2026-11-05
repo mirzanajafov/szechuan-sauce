@@ -1,7 +1,7 @@
 import { capacityWindow } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
-import { aHold, aPayment, aRecord, notStarted, soldOut } from './builders.ts'
+import { aConfirmation, aHold, aPayment, aRecord, notStarted, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
   it('counts a buyer with a hold as a winner, one told sold out as a loser even before it was final, and one who never heard either as neither', () => {
@@ -50,7 +50,7 @@ describe('a drop run', () => {
       aRecord({ buyer: 2 }),
       aPayment(2, 'payment_failed'),
       aRecord({ buyer: 3 }),
-      aPayment(3, 'confirmed', { delivery: 'timed_out', status: null, answer: null, late: { status: 200, answer: aPayment(3, 'confirmed').answer } }),
+      aPayment(3, 'confirmed', { delivery: 'timed_out', status: null, answer: null, late: { status: 200, answer: aConfirmation(3) } }),
       aRecord({ buyer: 4 }),
     ]
 
@@ -96,13 +96,13 @@ describe('a drop run', () => {
     })
   })
 
-  it('times the purchases answered held and those told sold out apart from the scheduled send, and the wait in the proxy queue on its own', () => {
+  it('times the purchases answered held and those told sold out or ended apart from the scheduled send, and the wait in the proxy queue on its own', () => {
     const records = [aRecord({ buyer: 1, scheduledAt: 0, leftQueueAt: 40, endedAt: 50 }), soldOut(2, true, { scheduledAt: 0, leftQueueAt: 5, endedAt: 7 })]
 
     expect(dropMetrics(records, 0, 0, 1000).purchase).toEqual({
       all: { count: 2, p50: 7, p99: 50, p999: 50, max: 50 },
       held: { count: 1, p50: 50, p99: 50, p999: 50, max: 50 },
-      soldOut: { count: 1, p50: 7, p99: 7, p999: 7, max: 7 },
+      toldNo: { count: 1, p50: 7, p99: 7, p999: 7, max: 7 },
       queue: { count: 2, p50: 5, p99: 40, p999: 40, max: 40 },
     })
   })

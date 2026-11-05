@@ -32,7 +32,7 @@ export interface DropMetrics {
   purchasesPerHuman: number
   timeToSellOutMs: number | null
   timeToEndMs: number
-  purchase: { all: LatencySummary; held: LatencySummary; soldOut: LatencySummary; queue: LatencySummary }
+  purchase: { all: LatencySummary; held: LatencySummary; toldNo: LatencySummary; queue: LatencySummary }
   pay: LatencySummary
   requests: Requests
   scheduleLagP99Ms: number
@@ -64,8 +64,12 @@ function answerOf(record: RequestRecord) {
   return record.delivery === 'answered' ? purchaseAnswer(record.answer) : undefined
 }
 
+function heardBody(record: RequestRecord): unknown {
+  return record.delivery === 'answered' ? record.answer : record.late?.answer
+}
+
 function heardAnswerOf(record: RequestRecord) {
-  return answerOf(record) ?? (record.late ? purchaseAnswer(record.late.answer) : undefined)
+  return purchaseAnswer(heardBody(record))
 }
 
 function heldNow(record: RequestRecord): boolean {
@@ -82,7 +86,7 @@ function toldNo(record: RequestRecord): boolean {
 }
 
 function paid(record: RequestRecord): boolean {
-  return payAnswer(record.delivery === 'answered' ? record.answer : record.late?.answer)?.outcome === 'confirmed'
+  return payAnswer(heardBody(record))?.outcome === 'confirmed'
 }
 
 function busy(record: RequestRecord): boolean {
@@ -154,7 +158,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     purchase: {
       all: latencies(purchases),
       held: latencies(purchases.filter(heldNow)),
-      soldOut: latencies(purchases.filter((record) => record.delivery === 'answered' && toldNo(record))),
+      toldNo: latencies(purchases.filter((record) => record.delivery === 'answered' && toldNo(record))),
       queue: queueWaits(purchases),
     },
     pay: latencies(pays),

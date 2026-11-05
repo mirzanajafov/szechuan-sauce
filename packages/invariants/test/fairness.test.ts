@@ -50,7 +50,7 @@ describe('fairness', () => {
     ).toBe(0)
   })
 
-  it('has nothing to say without both a winner and a loser, and no inversion rate when every pair is tied', () => {
+  it('has nothing to say without both a winner and a loser, and no inversion rate when every pair is tied, while the share finds no winner behind a loser', () => {
     const tied = [
       { at: 0, won: true },
       { at: 0, won: false },

@@ -16,6 +16,11 @@ export function aHold(buyer: number) {
   }
 }
 
+export function aConfirmation(buyer: number) {
+  const { reservation } = aHold(buyer)
+  return { outcome: 'confirmed', reservation: { ...reservation, status: 'confirmed', confirmedAt: '2026-10-30T12:00:05.000Z' } }
+}
+
 export function aRecord(overrides: Partial<RequestRecord> = {}): RequestRecord {
   const buyer = overrides.buyer ?? 1
   return {
@@ -35,9 +40,7 @@ export function aRecord(overrides: Partial<RequestRecord> = {}): RequestRecord {
 }
 
 export function aPayment(buyer: number, outcome: 'confirmed' | 'payment_failed', overrides: Partial<RequestRecord> = {}): RequestRecord {
-  const { reservation } = aHold(buyer)
-  const answer =
-    outcome === 'confirmed' ? { outcome, reservation: { ...reservation, status: 'confirmed', confirmedAt: '2026-10-30T12:00:05.000Z' } } : { outcome }
+  const answer = outcome === 'confirmed' ? aConfirmation(buyer) : { outcome }
   return aRecord({ buyer, type: 'pay', key: `buyer-${String(buyer)}-key-2`, status: outcome === 'confirmed' ? 200 : 402, answer, ...overrides })
 }
 
