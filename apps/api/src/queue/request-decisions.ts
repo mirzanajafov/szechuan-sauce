@@ -41,6 +41,7 @@ export class RequestDecisions implements OnApplicationShutdown {
   private client: pg.Client | undefined
   private retryAt = 0
   private heard = 0
+  private closed = false
 
   constructor(
     private readonly db: Database,
@@ -48,7 +49,7 @@ export class RequestDecisions implements OnApplicationShutdown {
   ) {}
 
   async ready(): Promise<number> {
-    if (Date.now() >= this.retryAt) await this.listening().catch(() => undefined)
+    if (!this.closed && Date.now() >= this.retryAt) await this.listening().catch(() => undefined)
     return this.heard
   }
 
@@ -67,6 +68,7 @@ export class RequestDecisions implements OnApplicationShutdown {
   }
 
   async onApplicationShutdown(): Promise<void> {
+    this.closed = true
     const opening = this.listener
     this.listener = undefined
     const client = await opening?.catch(() => undefined)
@@ -99,12 +101,9 @@ export class RequestDecisions implements OnApplicationShutdown {
 
   private wake(dropId: number): Promise<void> {
     const waiting = this.waiting.get(dropId)
-    if (!waiting) return Promise.resolve()
+    if (!waiting || waiting.requests.size === 0) return Promise.resolve()
     waiting.wakes += 1
-    waiting.reading ??= this.read(dropId, waiting).finally(() => {
-      waiting.reading = undefined
-      if (waiting.requests.size === 0) this.waiting.delete(dropId)
-    })
+    waiting.reading ??= this.read(dropId, waiting)
     return waiting.reading
   }
 
@@ -119,6 +118,9 @@ export class RequestDecisions implements OnApplicationShutdown {
       }
     } catch (error) {
       this.logger.warn(`reading the decisions of drop ${String(dropId)} failed, so the requests waiting for it may be answered queued: ${messageOf(error)}`)
+    } finally {
+      waiting.reading = undefined
+      if (waiting.requests.size === 0) this.waiting.delete(dropId)
     }
   }
 

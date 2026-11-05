@@ -53,8 +53,8 @@ export class PurchasesService {
     const checkedAt = Date.now()
     if (checkedAt < drop.startsAt.getTime()) return { outcome: 'not_started', startsAt: drop.startsAt.toISOString() }
     if (checkedAt >= drop.endsAt.getTime()) {
-      const reservation = await this.reservations.findForAccount(drop.id, request.accountId)
-      return reservation ? answerExisting(reservation, request.idempotencyKey) : { outcome: 'ended' }
+      const outcome = await this.afterTheEnd(drop, request.accountId)
+      return outcome ? answer(outcome, request.idempotencyKey) : { outcome: 'ended' }
     }
     if (drop.room) return { outcome: 'not_admitted' }
     const { accountId, idempotencyKey } = request
@@ -65,6 +65,12 @@ export class PurchasesService {
         return this.raceWinner(drop.id, accountId)
       })
     return answer(outcome, idempotencyKey)
+  }
+
+  private async afterTheEnd(drop: ConfiguredDrop, accountId: string): Promise<GateOutcome | undefined> {
+    if (drop.approach === 'queue') return this.queue.afterTheEnd(drop.id, accountId)
+    const reservation = await this.reservations.findForAccount(drop.id, accountId)
+    return reservation && { kind: 'existing', reservation }
   }
 
   private async raceWinner(dropId: number, accountId: string): Promise<GateOutcome> {

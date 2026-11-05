@@ -67,7 +67,7 @@ export class PurchaseRequestsRepository {
     return rows.map(toQueuedRequest)
   }
 
-  private async findForAccount(dropId: number, accountId: string): Promise<QueuedRequest | undefined> {
+  async findForAccount(dropId: number, accountId: string): Promise<QueuedRequest | undefined> {
     const { rows } = await this.db.pool.query<RequestRow>(`${selectRequests} WHERE p.drop_id = $1 AND p.account_id = $2`, [dropId, accountId])
     const row = rows[0]
     return row && toQueuedRequest(row)

@@ -134,6 +134,19 @@ describe('a purchase of a queue drop', () => {
   })
 })
 
+describe('a purchase of a queue drop after its end time', () => {
+  it("is answered from the account's request when it has one, and ended when it has none", async () => {
+    const endsAt = Date.now() + 3000
+    const dropId = await api.get(DropsRepository).create(aDrop({ approach: 'queue', stock: 1, endsAt: new Date(endsAt) }))
+    const buyer = await aBuyer(db.pool)
+    const queued = await purchase(api, dropId, buyer)
+    await until('the drop to pass its end time', () => Date.now() > endsAt + 100)
+
+    expect(await purchase(api, dropId, buyer, 'key-00000002')).toMatchObject({ status: 202, answer: queued.answer })
+    expect(await purchase(api, dropId, await aBuyer(db.pool))).toMatchObject({ status: 409, answer: { outcome: 'ended' } })
+  })
+})
+
 describe('the poll of a purchase request', () => {
   it("answers only the request's own account, and refuses an id that isn't one", async () => {
     const dropId = await aQueueDrop()

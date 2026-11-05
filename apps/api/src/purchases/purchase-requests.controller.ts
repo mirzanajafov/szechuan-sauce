@@ -4,7 +4,7 @@ import type { FastifyReply } from 'fastify'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
-import { statusOf } from './purchases.controller.ts'
+import { statusOf } from './answer-statuses.ts'
 import { PurchasesService } from './purchases.service.ts'
 import { RequestIdPipe } from './request-id.pipe.ts'
 
