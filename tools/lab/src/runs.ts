@@ -81,6 +81,7 @@ const leadSeconds = 15
 const settleTimeoutMs = 5 * 60_000
 const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
+const vmTimeLimitMs = 5000
 
 export async function clearRuns(admin: string): Promise<void> {
   const { rows: runs } = await withClient(admin, (db) =>
@@ -240,13 +241,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const wallClockUntil = wallClockOnce(clock, drop.startsAt)
-    const vmTime = async () => {
-      const {
-        rows: [read],
-      } = await withClient(lab.admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
-      if (!read) throw new Error('reading the database clock returned no row')
-      return read.now.getTime()
-    }
+    const vmTime = () =>
+      Promise.race([
+        withClient(lab.admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).then(({ rows: [read] }) => {
+          if (!read) throw new Error('reading the database clock returned no row')
+          return read.now.getTime()
+        }),
+        sleep(vmTimeLimitMs).then(() => Promise.reject(new Error(`the database did not answer within ${String(vmTimeLimitMs)} ms`))),
+      ])
     const slotsRecord = async (freeSlots: number[] | string) => {
       const stop = await stopSampler()
       return {

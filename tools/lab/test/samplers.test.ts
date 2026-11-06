@@ -190,13 +190,13 @@ describe('the clock sampler', () => {
     expect(clockRecord([aClockReading(-50, 0)], 0, { at: 0 }, 'stopped')).toEqual(neverOpened)
   })
 
-  it("records the gap as unknown, with the reason, when the window's end couldn't be read", () => {
+  it("keeps the gap it knows, to the last reading, when the window's end couldn't be read, and says so", () => {
     const readings = [aClockReading(-100, 0), aClockReading(5, 0), aClockReading(15, -300_000)]
 
     expect(clockRecord(readings, 0, { unread: 'the database did not answer' }, 'stopped')).toEqual({
       readingCount: 2,
-      longestGapMs: null,
-      gapUnknown: 'the database did not answer',
+      longestGapMs: 10,
+      gapUnknown: 'the database did not answer, so the gap only runs to the last reading',
       steps: [{ from: 5, to: 15, byUs: -300 }],
       sampler: 'stopped',
     })
@@ -205,23 +205,33 @@ describe('the clock sampler', () => {
 
 describe("a run's wall clock record", () => {
   function aClockSampler(events: string[]) {
+    const readings = [aClockReading(5, 0), aClockReading(15, 0)]
     return {
-      readings: [aClockReading(5, 0), aClockReading(15, 0)],
+      readings,
       stop: () => {
         events.push('stop')
+        readings.push(aClockReading(400, -2_000_000))
         return Promise.resolve()
       },
       failure: () => undefined,
     }
   }
 
-  it('reads the end of the window before it stops the sampler, so the stop adds no gap', async () => {
+  const later = <T>(value: T) =>
+    new Promise<T>((resolve) => {
+      setTimeout(() => {
+        resolve(value)
+      }, 5)
+    })
+
+  it('reads the end of the window before it starts to stop the sampler, so the stop adds no gap', async () => {
     const events: string[] = []
     const record = wallClockOnce(aClockSampler(events), 0)
 
-    await record(() => {
+    await record(async () => {
+      const end = await later(20)
       events.push('end')
-      return Promise.resolve(20)
+      return end
     })
 
     expect(events).toEqual(['end', 'stop'])
@@ -231,17 +241,23 @@ describe("a run's wall clock record", () => {
     const events: string[] = []
     const record = wallClockOnce(aClockSampler(events), 0)
 
-    const first = await record(() => Promise.resolve(20))
-    const second = await record(() => Promise.resolve(900))
+    const first = await record(() => later(20))
+    const second = await record(() => later(900))
 
     expect(second).toBe(first)
     expect(first.longestGapMs).toBe(10)
     expect(events).toEqual(['stop'])
   })
 
-  it("records the gap as unknown when the VM's clock can't be read for the end", async () => {
+  it("keeps the readings it had when the VM's clock couldn't be read, so readings taken while stopping don't count", async () => {
     const record = await wallClockOnce(aClockSampler([]), 0)(() => Promise.reject(new Error('connection refused')))
 
-    expect(record).toMatchObject({ longestGapMs: null, gapUnknown: "the VM's clock could not be read: Error: connection refused", sampler: 'stopped' })
+    expect(record).toEqual({
+      readingCount: 2,
+      longestGapMs: 10,
+      gapUnknown: "the VM's clock could not be read: Error: connection refused, so the gap only runs to the last reading",
+      steps: [],
+      sampler: 'stopped',
+    })
   })
 })
