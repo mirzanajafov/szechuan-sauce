@@ -94,6 +94,15 @@ describe('replaying the stream in commit order', () => {
     expect(invariantsOf(replayed)).toEqual(['I4'])
   })
 
+  it.each([
+    ['confirmed', aReservation('a', { status: 'confirmed', confirmedAt: at(2) })],
+    ['cancelled', aReservation('a', { status: 'cancelled', releasedAt: at(12) })],
+  ])('catches a reservation inserted %s instead of held', (status, reservation) => {
+    const replayed = replay(aDrop(), [committed(1, counter(1), inserted(reservation))])
+
+    expect(replayed.violations).toContainEqual({ invariant: 'I4', message: `reservation a was inserted ${status}, not held` })
+  })
+
   it('catches an order that changes state again', () => {
     const replayed = replay(aDrop(), [
       committed(1, counter(1), inserted(aReservation('a'))),

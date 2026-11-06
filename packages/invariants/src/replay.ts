@@ -137,6 +137,7 @@ class Replayer {
     const next = toReservation(change.columns)
     if (change.kind === 'INSERT') {
       if (previous) this.violate('stream', `reservation ${id} was inserted twice`)
+      if (next.status !== 'held') this.violate('I4', `reservation ${id} was inserted ${next.status}, not held`)
       this.checkSchedule(id, transaction.committedAt)
       this.reservations.set(id, next)
       if (isLive(next.status)) {
