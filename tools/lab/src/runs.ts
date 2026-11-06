@@ -6,7 +6,7 @@ import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import { type ClockStep, clockRecord, startClockSampler, startSlotSampler } from './samplers.ts'
+import { type ClockRecord, clockRecord, startClockSampler, startSlotSampler } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -72,7 +72,7 @@ export interface Run {
   verdict: Verdict
   changes: string[]
   stopped: string[]
-  clockSteps: ClockStep[]
+  clock: ClockRecord
 }
 
 const apiInstances = 2
@@ -244,7 +244,11 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const stopClock = stoppedOnce(() => clock.stop())
-    const clockOfRun = async () => ({ ...clockRecord(clock.samples), sampler: await stopClock() })
+    const clockOfRun = async (to: number) => {
+      const stop = await stopClock()
+      const failure = clock.failure()
+      return clockRecord(clock.readings, { from: drop.startsAt, to }, failure === undefined ? stop : `failed: ${failure}`)
+    }
     const slotsRecord = async (freeSlots: number[] | string) => {
       const stop = await stopSampler()
       return { freeSlots, samples: sampler && recorded(sampler.samples), sampler: stop, firstRejected: sampler?.firstRejected() }
@@ -262,8 +266,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-      await stopSampler()
-      const clockRun = await clockOfRun()
+      const [, clockRun] = await Promise.all([stopSampler(), clockOfRun(settledAt)])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id) : undefined
       const verdict = await checkRun({
         databaseUrl: url,
@@ -285,13 +288,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         verdict,
         changes: await changes(),
         stopped: await stoppedContainers(host),
-        clockSteps: clockRun.steps,
+        clock: clockRun,
       }
-      keep({ ...done, counters, clock: clockRun, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
+      keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
     } catch (error) {
-      await stopSampler()
-      const clockRun = await clockOfRun()
+      const [, clockRun] = await Promise.all([stopSampler(), clockOfRun(Date.now())])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
       keep({

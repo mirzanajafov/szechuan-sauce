@@ -100,29 +100,38 @@ describe('the clock sampler', () => {
     expect(parseClockReading('Traceback (most recent call last):')).toBeUndefined()
   })
 
-  it('finds a step of the wall clock against the monotonic clock, back or forward, and its size', () => {
+  it('finds a step of the wall clock against the monotonic clock, back or forward, with its size and the readings it fell between', () => {
     const readings = [aClockReading(0, 0), aClockReading(10, 1000), aClockReading(20, -241_000), aClockReading(30, -240_000), aClockReading(40, 60_000)]
 
     expect(clockSteps(readings)).toEqual([
-      { at: 20, byUs: -242 },
-      { at: 40, byUs: 300 },
+      { from: 10, to: 20, byUs: -242 },
+      { from: 30, to: 40, byUs: 300 },
     ])
   })
 
-  it('takes neither a slew nor the time a read took for a step', () => {
-    const slewing = Array.from({ length: 100 }, (_, index) => aClockReading(index * 10, index * 5000))
-    const slowRead = [aClockReading(0, 0), aClockReading(10, 150_000, 60_000), aClockReading(20, 0)]
+  it("takes a change within half of the two reads' times for the reads' own jitter, and a larger one on a slow read for a step", () => {
+    const jitter = [aClockReading(0, 0, 30_000), aClockReading(10, 20_000, 30_000)]
+    const stepOnASlowRead = [aClockReading(0, 0), aClockReading(10, 120_000, 60_000)]
 
-    expect(clockSteps(slewing)).toEqual([])
-    expect(clockSteps(slowRead)).toEqual([])
+    expect(clockSteps(jitter)).toEqual([])
+    expect(clockSteps(stepOnASlowRead)).toEqual([{ from: 0, to: 10, byUs: 120 }])
   })
 
-  it('records how many readings a run had, its longest gap between two and its steps', () => {
-    expect(clockRecord([aClockReading(0, 0), aClockReading(10, 0), aClockReading(240, -500_000)])).toEqual({
+  it("records a run's readings, its longest gap within the run's window, its steps and how the sampler ended", () => {
+    expect(clockRecord([aClockReading(5, 0), aClockReading(10, 0), aClockReading(240, -500_000)], { from: 0, to: 300 }, 'stopped')).toEqual({
       readings: 3,
       longestGapMs: 230,
-      steps: [{ at: 240, byUs: -500 }],
+      steps: [{ from: 10, to: 240, byUs: -500 }],
+      sampler: 'stopped',
     })
-    expect(clockRecord([])).toEqual({ readings: 0, longestGapMs: null, steps: [] })
+  })
+
+  it('shows a sampler that died at the start as a gap the length of the run', () => {
+    expect(clockRecord([aClockReading(3000, 0)], { from: 0, to: 140_000 }, 'failed: the process exited with 1')).toEqual({
+      readings: 1,
+      longestGapMs: 137_000,
+      steps: [],
+      sampler: 'failed: the process exited with 1',
+    })
   })
 })

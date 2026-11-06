@@ -48,7 +48,7 @@ describe('the lab system', () => {
     expect([images.postgres, images.redis].filter((image) => !compose.includes(`image: ${image}\n`))).toEqual([])
   })
 
-  it('keeps no Docker log of what the clients and the VM sampler print, which dockerd would write outside the lab', () => {
+  it("keeps no Docker log of what the clients and the lab's samplers print, which dockerd would write outside the lab", () => {
     expect(logDriver(clientCommand(laptop, '12', images.loadgen, ['node']))).toBe('none')
     expect(logDriver(vmSamplerCommand(labVmSampler, 5))).toBe('none')
     expect(logDriver(slotSamplerCommand(labSlotSampler, 7, '0-11'))).toBe('none')

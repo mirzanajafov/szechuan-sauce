@@ -1,7 +1,7 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import type { CapacityMetrics } from '../metrics.ts'
-import type { ClockStep } from '../samplers.ts'
+import type { ClockRecord } from '../samplers.ts'
 import { databaseConnectionsOf, type LabApproach, type Measured, type Plan, type ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
@@ -20,7 +20,7 @@ export interface Attempt {
   asExpected: boolean
   verdict: ReportedVerdict
   quiet: QuietStats
-  clockSteps: ClockStep[]
+  clock: ClockRecord
 }
 
 export interface JudgedRun {

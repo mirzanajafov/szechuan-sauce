@@ -17,7 +17,6 @@ import {
   labVmSampler,
   pinPostgres,
   postgresSettings,
-  labImages,
   publicImages,
   removeSystem,
   requireLayout,
@@ -145,9 +144,9 @@ async function onLaptop(): Promise<void> {
   requireLayout(info)
   await removeSystem(laptop)
   await cleaningUp(async () => {
-    await pull(laptop, await missingImages(laptop, labImages))
+    await pull(laptop, await missingImages(laptop, publicImages))
     await allSucceeded([buildFromCommit('api', commit), buildFromCommit('loadgen', commit)])
-    await laptopSeries({ ...windowsFacts, docker: info, images: await imageIds(laptop, Object.values(images)), commit })
+    await laptopSeries({ ...windowsFacts, docker: info, images: await imageIds(laptop, [...publicImages, images.api, images.loadgen]), commit })
   }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
 }
 

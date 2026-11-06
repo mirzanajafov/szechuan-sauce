@@ -8,6 +8,7 @@ import { run } from './host.ts'
 export interface Sampler<T> {
   samples: T[]
   checkSince(time: number): void
+  failure(): Error | undefined
   stop(): Promise<void>
 }
 
@@ -69,6 +70,7 @@ function sampler<T extends { at: number }>(
   })
   return {
     samples,
+    failure: () => failure,
     checkSince: (time) => {
       if (failure) throw new Error(`the ${name} sampler failed`, { cause: failure })
       const gap = longestGap(
@@ -136,14 +138,14 @@ export function vmSamples(readings: readonly VmReading[]): VmSample[] {
   })
 }
 
-interface VmSamplerContainer {
+interface SamplerContainer {
   name: string
   label: string
   image: string
   cgroup: string
 }
 
-export function vmSamplerCommand(container: VmSamplerContainer, intervalSeconds: number): string[] {
+function samplerRun(container: SamplerContainer, options: readonly string[]): string[] {
   return [
     'run',
     '--rm',
@@ -155,14 +157,13 @@ export function vmSamplerCommand(container: VmSamplerContainer, intervalSeconds:
     container.label,
     '--cgroup-parent',
     container.cgroup,
-    '--cgroupns=host',
-    '-v',
-    '/sys/fs/cgroup:/cg:ro',
+    ...options,
     container.image,
-    'sh',
-    '-c',
-    vmScript(container.cgroup, intervalSeconds),
   ]
+}
+
+export function vmSamplerCommand(container: SamplerContainer, intervalSeconds: number): string[] {
+  return [...samplerRun(container, ['--cgroupns=host', '-v', '/sys/fs/cgroup:/cg:ro']), 'sh', '-c', vmScript(container.cgroup, intervalSeconds)]
 }
 
 function containerSampler<T extends { at: number }>(
@@ -188,7 +189,7 @@ function containerSampler<T extends { at: number }>(
   })
 }
 
-export function startVmSampler(container: VmSamplerContainer, intervalSeconds: number): Sampler<VmReading> {
+export function startVmSampler(container: SamplerContainer, intervalSeconds: number): Sampler<VmReading> {
   return containerSampler('VM', intervalSeconds, container.name, vmSamplerCommand(container, intervalSeconds), parseVmReading)
 }
 
@@ -212,11 +213,7 @@ export async function serverSnapshot(server: string, ours: (container: string) =
   return parseServerSnapshot(await run('ssh', [server, snapshotScript]), Date.now(), ours)
 }
 
-interface SlotSamplerContainer {
-  name: string
-  label: string
-  image: string
-  cgroup: string
+interface SlotSamplerContainer extends SamplerContainer {
   network: string
   redis: string
 }
@@ -224,21 +221,7 @@ interface SlotSamplerContainer {
 export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
   const { free, pending } = redisKeysOf(dropId)
   return [
-    'run',
-    '--rm',
-    '--log-driver',
-    'none',
-    '--name',
-    container.name,
-    '--label',
-    container.label,
-    '--cgroup-parent',
-    container.cgroup,
-    '--network',
-    container.network,
-    '--cpuset-cpus',
-    cpus,
-    container.image,
+    ...samplerRun(container, ['--network', container.network, '--cpuset-cpus', cpus]),
     'redis-cli',
     '-h',
     container.redis,
@@ -294,25 +277,26 @@ export interface ClockReading {
 }
 
 export interface ClockStep {
-  at: number
+  from: number
+  to: number
   byUs: number
 }
 
 export interface ClockRecord {
   readings: number
-  longestGapMs: number | null
+  longestGapMs: number
   steps: ClockStep[]
+  sampler: string
 }
 
-interface ClockSamplerContainer {
-  name: string
-  label: string
-  image: string
-  cgroup: string
+interface ClockSampler {
+  readings: readonly ClockReading[]
+  stop(): Promise<void>
+  failure(): string | undefined
 }
 
 const clockSampleEveryMs = 10
-const clockStepNs = 100_000
+const clockStepFloorNs = 10_000
 
 const clockScript = `import time
 read, wall, steady = time.clock_gettime_ns, time.CLOCK_REALTIME, time.CLOCK_MONOTONIC
@@ -326,25 +310,8 @@ while True:
     print(now // 1000, offset - first, after - before, flush=True)
     time.sleep(${String(clockSampleEveryMs / 1000)})`
 
-export function clockSamplerCommand(container: ClockSamplerContainer, cpus: string): string[] {
-  return [
-    'run',
-    '--rm',
-    '--log-driver',
-    'none',
-    '--name',
-    container.name,
-    '--label',
-    container.label,
-    '--cgroup-parent',
-    container.cgroup,
-    '--cpuset-cpus',
-    cpus,
-    container.image,
-    'python3',
-    '-c',
-    clockScript,
-  ]
+export function clockSamplerCommand(container: SamplerContainer, cpus: string): string[] {
+  return [...samplerRun(container, ['--cpuset-cpus', cpus]), 'python3', '-c', clockScript]
 }
 
 export function parseClockReading(line: string): ClockReading | undefined {
@@ -359,21 +326,32 @@ export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
     const previous = readings[index]
     if (!previous) return []
     const byNs = next.offsetNs - previous.offsetNs
-    return Math.abs(byNs) > clockStepNs + previous.readNs + next.readNs ? [{ at: next.at, byUs: byNs / 1000 }] : []
+    return Math.abs(byNs) > clockStepFloorNs + (previous.readNs + next.readNs) / 2 ? [{ from: previous.at, to: next.at, byUs: byNs / 1000 }] : []
   })
 }
 
-export function clockRecord(readings: readonly ClockReading[]): ClockRecord {
-  const times = readings.map(({ at }) => at)
-  const [first] = times
-  const last = times.at(-1)
+export function clockRecord(readings: readonly ClockReading[], window: { from: number; to: number }, sampler: string): ClockRecord {
   return {
     readings: readings.length,
-    longestGapMs: first === undefined || last === undefined ? null : longestGap(times, first, last),
+    longestGapMs: longestGap(
+      readings.map(({ at }) => at),
+      window.from,
+      window.to,
+    ),
     steps: clockSteps(readings),
+    sampler,
   }
 }
 
-export function startClockSampler(container: ClockSamplerContainer, cpus: string): Sampler<ClockReading> {
-  return containerSampler('clock', clockSampleEveryMs / 1000, container.name, clockSamplerCommand(container, cpus), parseClockReading)
+export function startClockSampler(container: SamplerContainer, cpus: string): ClockSampler {
+  let failure: string | undefined
+  const sampler = containerSampler('clock', clockSampleEveryMs / 1000, container.name, clockSamplerCommand(container, cpus), parseClockReading)
+  return {
+    readings: sampler.samples,
+    stop: () => {
+      failure = sampler.failure()?.message
+      return sampler.stop()
+    },
+    failure: () => failure,
+  }
 }
