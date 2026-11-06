@@ -10,27 +10,31 @@ export interface TestDatabase {
   drop(): Promise<void>
 }
 
-const ignore = () => undefined
-
-export function testPool(config: pg.PoolConfig): pg.Pool {
-  const pool = new pg.Pool(config)
-  pool.on('error', ignore)
-  pool.on('connect', (client) => client.on('error', ignore))
-  return pool
+export async function endPool(pool: pg.Pool): Promise<void> {
+  const open = pool.totalCount
+  let closed = 0
+  const allClosed = new Promise<void>((resolve) => {
+    pool.on('remove', () => {
+      closed += 1
+      if (closed === open) resolve()
+    })
+  })
+  await pool.end()
+  if (open > 0) await allClosed
 }
 
 export async function createTestDatabase(): Promise<TestDatabase> {
   const name = testDatabaseName('szechuan_test')
   await createDatabase(testAdminUrl, name, inject('templateDatabase'))
   const url = databaseUrl(testAdminUrl, name)
-  const pool = testPool({ connectionString: url, max: 4 })
+  const pool = new pg.Pool({ connectionString: url, max: 4 })
   await pool.query("SELECT setval('drops_id_seq', $1)", [randomInt(1_000_000, 2 ** 47)])
   return {
     url,
     pool,
     async drop() {
       const { rows } = await pool.query<{ id: string }>('SELECT id FROM drops')
-      await pool.end()
+      await endPool(pool)
       await dropDatabase(testAdminUrl, name)
       await forgetDrops(rows.map((row) => Number(row.id)))
     },
@@ -39,7 +43,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 
 export async function aClient(db: TestDatabase): Promise<pg.Client> {
   const client = new pg.Client(db.url)
-  await client.connect()
   onTestFinished(() => client.end())
+  await client.connect()
   return client
 }
