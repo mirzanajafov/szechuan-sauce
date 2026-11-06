@@ -22,8 +22,9 @@ export async function createTestDatabase(): Promise<TestDatabase> {
     async drop() {
       const { rows } = await pool.query<{ id: string }>('SELECT id FROM drops')
       await pool.end()
-      await dropDatabase(testAdminUrl, name)
+      const forced = await dropDatabase(testAdminUrl, name)
       await forgetDrops(rows.map((row) => Number(row.id)))
+      if (forced) throw new Error(`a test left a connection open on its database ${name}`)
     },
   }
 }

@@ -77,14 +77,16 @@ export async function createDatabase(adminUrl: string, name: string, template?: 
   await withClient(adminUrl, (admin) => admin.query(`CREATE DATABASE ${pg.escapeIdentifier(name)}${from}`))
 }
 
-export async function dropDatabase(adminUrl: string, name: string): Promise<void> {
+export async function dropDatabase(adminUrl: string, name: string): Promise<boolean> {
   const database = pg.escapeIdentifier(name)
-  await withClient(adminUrl, async (admin) => {
+  return withClient(adminUrl, async (admin) => {
     try {
       await admin.query(`DROP DATABASE IF EXISTS ${database}`)
+      return false
     } catch (error) {
       if (!(error instanceof pg.DatabaseError && error.code === objectInUse)) throw error
       await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`)
+      return true
     }
   })
 }

@@ -80,11 +80,13 @@ const settleTimeoutMs = 5 * 60_000
 const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
 
-export async function clearRuns(admin: string): Promise<void> {
+export async function clearRuns(admin: string): Promise<string[]> {
   const { rows: runs } = await withClient(admin, (db) =>
     db.query<{ datname: string }>('SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [`${runPrefix}_`]),
   )
-  for (const run of runs) await dropDatabase(admin, run.datname)
+  const forced: string[] = []
+  for (const run of runs) if (await dropDatabase(admin, run.datname)) forced.push(run.datname)
+  return forced
 }
 
 export async function createDrop(url: string, setup: DropSettings): Promise<{ id: number; startsAt: number }> {
@@ -215,7 +217,9 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     )
     return rows.map((row) => row.data)
   }
+  let kept: object = {}
   const keep = (measured: object) => {
+    kept = measured
     writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...measured })
   }
   const redisRun = setup.approach === 'redis'
@@ -295,7 +299,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       })
       throw error
     }
-  }, [() => removeApps(host), ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []), () => clearRuns(lab.admin)])
+  }, [
+    () => removeApps(host),
+    ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
+    async () => {
+      const forcedDrops = await clearRuns(lab.admin)
+      if (forcedDrops.length > 0) keep({ ...kept, forcedDrops })
+    },
+  ])
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {

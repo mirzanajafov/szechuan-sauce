@@ -61,16 +61,29 @@ describe('dropping leftover test databases', () => {
 })
 
 describe('dropping a database', () => {
-  it('gives a connection that stays open the time Postgres waits for it, then forces the drop, and the connection learns why it ended', async () => {
+  it('lets a connection that has asked to close finish its statement and leave, instead of terminating it', async () => {
+    const name = await aDatabase(testDatabaseName('szechuan_test'))
+    const closing = new pg.Client(databaseUrl(testAdminUrl, name))
+    const codes: (string | undefined)[] = []
+    closing.on('error', (error: Error & { code?: string }) => codes.push(error.code))
+    await closing.connect()
+    closing.connection.query('DO $$ BEGIN PERFORM pg_sleep(0.5); END $$')
+    closing.connection.end()
+
+    expect(await dropDatabase(testAdminUrl, name)).toBe(false)
+
+    expect(codes).not.toContain('57P01')
+    expect((await present([name])).databases).toEqual([])
+  })
+
+  it('forces the drop when a connection stays open, says it had to, and the connection learns why it ended', async () => {
     const name = await aDatabase(testDatabaseName('szechuan_test'))
     const open = new pg.Client(databaseUrl(testAdminUrl, name))
     const ended = new Promise<unknown>((resolve) => open.on('error', resolve))
     await open.connect()
-    const startedAt = Date.now()
 
-    await dropDatabase(testAdminUrl, name)
+    expect(await dropDatabase(testAdminUrl, name)).toBe(true)
 
-    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(4500)
     expect(await ended).toMatchObject({ code: '57P01' })
     expect((await present([name])).databases).toEqual([])
   })
