@@ -10,10 +10,12 @@ export const images = {
   postgres: 'postgres:17.10-alpine',
   redis: 'redis:8.10.2-alpine',
   k6: 'grafana/k6:1.8.2',
+  python: 'python:3.14.9-alpine',
   api: `${label}-api`,
   loadgen: `${label}-loadgen`,
 }
 export const publicImages = [images.postgres, images.redis, images.k6]
+export const labImages = [...publicImages, images.python]
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 export const redisSettings = { appendonly: 'yes', appendfsync: 'everysec' }
 export const runRedisSettings = { ...redisSettings, 'auto-aof-rewrite-percentage': '0' }
@@ -36,6 +38,7 @@ export const containers = {
   worker: (index: number) => `${label}-worker-${String(index)}`,
   sampler: `${label}-sampler`,
   slotSampler: `${label}-slot-sampler`,
+  clockSampler: `${label}-clock-sampler`,
 }
 export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
@@ -44,6 +47,7 @@ const network = label
 const labCgroup = `/${label}`
 export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
+export const labClockSampler = { name: containers.clockSampler, label, image: images.python, cgroup: labCgroup }
 const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
 const systemLabel = `${label}.system`

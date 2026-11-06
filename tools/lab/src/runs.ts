@@ -6,7 +6,7 @@ import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import { startSlotSampler } from './samplers.ts'
+import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -15,6 +15,7 @@ import {
   defaultDatabaseConnections,
   freeSlotsOf,
   images,
+  labClockSampler,
   labSlotSampler,
   removeApps,
   runRedisSettings,
@@ -71,6 +72,7 @@ export interface Run {
   verdict: Verdict
   changes: string[]
   stopped: string[]
+  wallClock: ClockRecord
 }
 
 const apiInstances = 2
@@ -79,6 +81,7 @@ const leadSeconds = 15
 const settleTimeoutMs = 5 * 60_000
 const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
+const vmTimeLimitMs = 5000
 
 export async function clearRuns(admin: string): Promise<void> {
   const { rows: runs } = await withClient(admin, (db) =>
@@ -173,6 +176,11 @@ async function settleWithCounters(admin: string) {
   return { before, after: await clusterCounters(admin) }
 }
 
+function stoppedOnce(stop: () => Promise<void>): () => Promise<string> {
+  let stopping: Promise<string> | undefined
+  return () => (stopping ??= stopOutcome(stop()))
+}
+
 function recorded(samples: readonly SlotSample[]) {
   return samples.map(({ at, free, pending }) => ({ at, free: [...free], pending: [...pending] }))
 }
@@ -236,15 +244,25 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
     const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
-    let samplerStop: Promise<string> | undefined
-    const stopSampler = () =>
-      (samplerStop ??= sampler?.stop().then(
-        () => 'stopped',
-        (reason: unknown) => `could not be stopped: ${String(reason)}`,
-      ))
+    const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
+    const clock = startClockSampler(labClockSampler, cpusets.system)
+    const wallClockUntil = wallClockOnce(clock, drop.startsAt)
+    const vmTime = () =>
+      Promise.race([
+        withClient(lab.admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).then(({ rows: [read] }) => {
+          if (!read) throw new Error('reading the database clock returned no row')
+          return read.now.getTime()
+        }),
+        sleep(vmTimeLimitMs).then(() => Promise.reject(new Error(`the database did not answer within ${String(vmTimeLimitMs)} ms`))),
+      ])
     const slotsRecord = async (freeSlots: number[] | string) => {
       const stop = await stopSampler()
-      return { freeSlots, samples: sampler && recorded(sampler.samples), sampler: stop, firstRejected: sampler?.firstRejected() }
+      return {
+        freeSlots,
+        samples: sampler && recorded(sampler.samples),
+        sampler: stop === undefined ? undefined : samplerEnd(stop, sampler?.failure()),
+        firstRejected: sampler?.firstRejected(),
+      }
     }
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
@@ -259,7 +277,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-      await stopSampler()
+      const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(() => Promise.resolve(settledAt))])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id) : undefined
       const verdict = await checkRun({
         databaseUrl: url,
@@ -281,11 +299,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         verdict,
         changes: await changes(),
         stopped: await stoppedContainers(host),
+        wallClock: clockRun,
       }
-      keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
+      keep({ ...done, counters, wallClockReadings: rawClockReadings(clock.readings), ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
     } catch (error) {
-      await stopSampler()
+      const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
       keep({
@@ -296,6 +315,8 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes().catch(unread),
         stopped,
         counters,
+        wallClock: clockRun,
+        wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         failure: String(error),
       })
@@ -303,6 +324,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     }
   }, [
     () => removeApps(host),
+    () => host.docker(['rm', '-f', containers.clockSampler]),
     ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
     () => dropRunDatabase(lab.admin, experiment, database),
     () => clearRuns(lab.admin),

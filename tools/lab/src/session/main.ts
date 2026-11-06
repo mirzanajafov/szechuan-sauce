@@ -71,7 +71,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
       const expected = asExpected(plan, run.verdict)
-      const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet }
+      const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet, wallClock: run.wallClock }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)

@@ -1,4 +1,9 @@
 export function longestGap(times: readonly number[], from: number, to: number): number {
-  const bounds = [from, ...times.filter((time) => time > from && time < to).sort((a, b) => a - b), to]
-  return Math.max(...bounds.slice(1).map((time, index) => time - (bounds[index] ?? time)))
+  let longest = 0
+  let previous = from
+  for (const time of times.filter((time) => time > from && time < to).sort((a, b) => a - b)) {
+    longest = Math.max(longest, time - previous)
+    previous = time
+  }
+  return Math.max(longest, to - previous)
 }
