@@ -11,6 +11,13 @@ export interface Batch {
   more: boolean
 }
 
+interface Timing {
+  early: boolean
+  over: boolean
+  holdSeconds: number
+  decidedAt: string
+}
+
 @Injectable()
 export class QueueRepository {
   async highestPending(client: pg.ClientBase, dropId: number): Promise<number | undefined> {
@@ -42,16 +49,7 @@ export class QueueRepository {
       [dropId],
     )
     if (!stock) throw new Error(`drop ${String(dropId)} has no counter row`)
-    const {
-      rows: [timing],
-    } = await client.query<{ early: boolean; over: boolean; hold_seconds: number }>(
-      `WITH c AS (SELECT clock_timestamp() AS now)
-       SELECT c.now < d.starts_at AS early, (c.now >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds
-       FROM drops d CROSS JOIN c
-       WHERE d.id = $1`,
-      [dropId],
-    )
-    if (!timing) throw new Error(`drop ${String(dropId)} disappeared while its batch held the counter row`)
+    const timing = await this.timing(client, dropId)
     if (timing.early) return { decided: 0, highestRead: undefined, more: false }
     const available = timing.over ? 0 : stock.available
     const line = this.line(stock.sold_out_from)
@@ -74,8 +72,8 @@ export class QueueRepository {
     const open = belowLine(pending)
     const toReserve = pending.slice(0, Math.min(available, open))
     const toSellOut = pending.slice(Math.min(available + waiting, open))
-    const reserved = await this.reserve(client, dropId, toReserve, timing.hold_seconds)
-    const soldOut = await this.sellOut(client, dropId, toSellOut)
+    const reserved = await this.reserve(client, dropId, toReserve, timing.holdSeconds, timing.decidedAt)
+    const soldOut = await this.sellOut(client, dropId, toSellOut, timing.decidedAt)
     const [lowestSoldOut] = toSellOut
     if (reserved > 0 || (lowestSoldOut !== undefined && lowestSoldOut < line)) {
       await client.query(
@@ -92,6 +90,20 @@ export class QueueRepository {
     return soldOutFrom === null ? Infinity : Number(soldOutFrom)
   }
 
+  private async timing(client: pg.ClientBase, dropId: number): Promise<Timing> {
+    const {
+      rows: [timing],
+    } = await client.query<{ early: boolean; over: boolean; hold_seconds: number; decided_at: string }>(
+      `WITH c AS (SELECT clock_timestamp() AS now)
+       SELECT c.now < d.starts_at AS early, (c.now >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds, c.now::text AS decided_at
+       FROM drops d CROSS JOIN c
+       WHERE d.id = $1`,
+      [dropId],
+    )
+    if (!timing) throw new Error(`drop ${String(dropId)} disappeared while its batch held the counter row`)
+    return { early: timing.early, over: timing.over, holdSeconds: timing.hold_seconds, decidedAt: timing.decided_at }
+  }
+
   private async pending(client: pg.ClientBase, dropId: number, limit: number, after = 0): Promise<number[]> {
     const { rows } = await client.query<{ id: string }>(
       "SELECT id FROM purchase_requests WHERE drop_id = $1 AND status = 'pending' AND id > $3 ORDER BY id LIMIT $2",
@@ -105,31 +117,27 @@ export class QueueRepository {
     return rows[0]?.live ?? 0
   }
 
-  protected async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number): Promise<number> {
+  protected async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number, decidedAt: string): Promise<number> {
     if (requests.length === 0) return 0
     const { rowCount } = await client.query(
-      `WITH c AS (SELECT clock_timestamp() AS now), chosen AS (
-         UPDATE purchase_requests p SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = c.now
-         FROM c
-         WHERE p.drop_id = $1 AND p.id = ANY($2::bigint[]) AND p.status = 'pending'
-         RETURNING p.account_id, p.idempotency_key, p.reservation_id, p.decided_at
+      `WITH chosen AS (
+         UPDATE purchase_requests SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = $4::timestamptz
+         WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'
+         RETURNING account_id, idempotency_key, reservation_id
        )
        INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
-       SELECT reservation_id, $1, account_id, idempotency_key, 'held', decided_at + make_interval(secs => $3::int)
+       SELECT reservation_id, $1, account_id, idempotency_key, 'held', $4::timestamptz + make_interval(secs => $3::int)
        FROM chosen`,
-      [dropId, requests, holdSeconds],
+      [dropId, requests, holdSeconds, decidedAt],
     )
     return rowCount ?? 0
   }
 
-  private async sellOut(client: pg.ClientBase, dropId: number, requests: readonly number[]): Promise<number> {
+  private async sellOut(client: pg.ClientBase, dropId: number, requests: readonly number[], decidedAt: string): Promise<number> {
     if (requests.length === 0) return 0
     const { rowCount } = await client.query(
-      `WITH c AS (SELECT clock_timestamp() AS now)
-       UPDATE purchase_requests p SET status = 'sold_out', decided_at = c.now
-       FROM c
-       WHERE p.drop_id = $1 AND p.id = ANY($2::bigint[]) AND p.status = 'pending'`,
-      [dropId, requests],
+      "UPDATE purchase_requests SET status = 'sold_out', decided_at = $3::timestamptz WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'",
+      [dropId, requests, decidedAt],
     )
     return rowCount ?? 0
   }

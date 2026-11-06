@@ -4,10 +4,11 @@ import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants
 import pg from 'pg'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { WorkerConfig } from '../src/config.ts'
+import { databaseNow } from '../src/database/database.ts'
 import { keeperName } from '../src/drops/drop-keepers.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueConsumer } from '../src/queue/queue-consumer.ts'
-import { QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
+import { type Batch, QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
@@ -37,17 +38,22 @@ async function aQueueDrop(drops: DropsRepository, stock: number): Promise<number
 
 const times = (count: number, status: string) => Array.from({ length: count }, () => status)
 
-async function aBatchWaitingOnTheCounterRow(queue: QueueRepository, dropId: number): Promise<{ deciding: Promise<unknown> }> {
+async function aBatchWaitingOnTheCounterRow(queue: QueueRepository, dropId: number): Promise<{ deciding: Promise<Batch> }> {
   const batch = await aClient(db)
   const {
     rows: [backend],
   } = await batch.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
   if (!backend) throw new Error('reading the batch connection backend pid returned no row')
   const deciding = queue.decideBatch(batch, dropId)
-  await until('the batch to wait on the counter row', async () => {
-    const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [backend.pid])
-    return rows.length > 0
-  })
+  await Promise.race([
+    until('the batch to wait on the counter row', async () => {
+      const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [backend.pid])
+      return rows.length > 0
+    }),
+    deciding.then(() => {
+      throw new Error('the batch finished without waiting on the counter row')
+    }),
+  ])
   return { deciding }
 }
 
@@ -179,7 +185,7 @@ describe('the queue consumer', () => {
     ['a lock that left it as it was', undefined],
   ])("sells out a batch that waited on the counter row past the drop's end, behind %s", async (_, change) => {
     const { queue, drops } = await aWorker()
-    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, endsAt: new Date(Date.now() + 1500) }))
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, endsAt: new Date((await databaseNow(db.pool)).getTime() + 300) }))
     await insertRequests(db.pool, dropId, 2)
     const other = await aClient(db)
     await other.query('BEGIN')

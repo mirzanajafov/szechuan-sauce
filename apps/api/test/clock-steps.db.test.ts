@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
-import { Database } from '../src/database/database.ts'
+import { Database, databaseNow } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { PaymentsRepository, stalePaymentMs } from '../src/payments/payments.repository.ts'
 import { QueueRepository } from '../src/queue/queue.repository.ts'
@@ -7,7 +7,7 @@ import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { aDrop, databaseConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, insertBuyers, insertHold, insertPendingPayment, insertRequests } from './support/fixtures.ts'
+import { aBuyer, insertBuyers, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
 
 const anHourBack = '-01:00:00'
 const anHourOn = '01:00:00'
@@ -46,11 +46,11 @@ function steppingBy(step: string): Database {
   return database
 }
 
-function expectOneRealReading(nows: readonly Date[]): void {
-  const readings = new Set(nows.map((now) => now.getTime()))
+async function expectOneRealReading(nows: readonly Date[]): Promise<void> {
+  const real = (await databaseNow(db.pool)).getTime()
   expect(nows.length).toBeGreaterThanOrEqual(2)
-  expect(readings.size).toBe(1)
-  expect(Math.abs((nows[0]?.getTime() ?? 0) - Date.now())).toBeLessThan(60_000)
+  expect(new Set(nows.map((now) => now.getTime())).size).toBe(1)
+  expect(Math.abs((nows[0]?.getTime() ?? 0) - real)).toBeLessThan(60_000)
 }
 
 async function decideWith(database: Database, dropId: number): Promise<void> {
@@ -70,7 +70,8 @@ describe('a statement that uses the clock, when the clock steps between two read
         rows: [reads],
       } = await stepping.pool.query<{ first: Date; second: Date }>('SELECT clock_timestamp() AS first, clock_timestamp() AS second')
       if (!reads) throw new Error('reading the clock twice returned no row')
-      return { stepMs: reads.second.getTime() - reads.first.getTime(), offRealMs: Math.abs(reads.first.getTime() - Date.now()) }
+      const real = await databaseNow(db.pool)
+      return { stepMs: reads.second.getTime() - reads.first.getTime(), offRealMs: Math.abs(reads.first.getTime() - real.getTime()) }
     }
 
     for (const reads of [await twoReads(), await twoReads()]) {
@@ -117,7 +118,7 @@ describe('a statement that uses the clock, when the clock steps between two read
   })
 
   it('stamps a drop that ends at its end time no earlier than that end time', async () => {
-    const id = await drops.create(aDrop({ endsAt: new Date(Date.now() - 1000) }))
+    const id = await drops.create(aDrop({ endsAt: new Date((await databaseNow(db.pool)).getTime() - 1000) }))
     await db.pool.query("UPDATE drops SET status = 'selling' WHERE id = $1", [id])
 
     expect(await new DropsRepository(steppingBy(anHourBack)).advance(id, 'selling', 'ended')).toBe(true)
@@ -155,7 +156,7 @@ describe('a statement that uses the clock, when the clock steps between two read
   })
 
   it('sells out the requests of a queue drop past its end at one moment, instead of reserving them', async () => {
-    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 3, endsAt: new Date(Date.now() - 1000) }))
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 3, endsAt: new Date((await databaseNow(db.pool)).getTime() - 1000) }))
     await insertRequests(db.pool, dropId, 2)
 
     await decideWith(steppingBy(anHourBack), dropId)
@@ -165,6 +166,19 @@ describe('a statement that uses the clock, when the clock steps between two read
       [dropId],
     )
     expect(rows).toEqual([{ status: 'sold_out', stamps: 1 }])
+  })
+
+  it('stamps every request a queue batch decides with the one reading it decided on', async () => {
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 1 }))
+    await insertRequests(db.pool, dropId, 3)
+
+    await decideWith(steppingBy(anHourBack), dropId)
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
+    const { rows } = await db.pool.query<{ stamps: number }>('SELECT count(DISTINCT decided_at)::int AS stamps FROM purchase_requests WHERE drop_id = $1', [
+      dropId,
+    ])
+    expect(rows[0]?.stamps).toBe(1)
   })
 
   it('finds every drop with a hold past its deadline', async () => {
@@ -178,13 +192,13 @@ describe('a statement that uses the clock, when the clock steps between two read
     await drops.create(aDrop())
     await drops.create(aDrop())
 
-    expectOneRealReading((await new DropsRepository(steppingBy(anHourBack)).lifecycleFacts()).map(({ now }) => now))
+    await expectOneRealReading((await new DropsRepository(steppingBy(anHourBack)).lifecycleFacts()).map(({ now }) => now))
   })
 
   it('gives every redis drop it keeps the one real reading of the clock', async () => {
     await drops.create(aDrop({ approach: 'redis' }))
     await drops.create(aDrop({ approach: 'redis' }))
 
-    expectOneRealReading((await new DropsRepository(steppingBy(anHourBack)).redisDropsToKeep()).map(({ now }) => now))
+    await expectOneRealReading((await new DropsRepository(steppingBy(anHourBack)).redisDropsToKeep()).map(({ now }) => now))
   })
 })
