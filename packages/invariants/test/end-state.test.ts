@@ -91,6 +91,12 @@ describe('the end state', () => {
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
 
+  it('passes a queue request decided in the microsecond it was created', () => {
+    const requests = [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1) }), aRequest(2, 'c', 'sold_out')]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
+  })
+
   it('passes a queue request reserved after a later one was told sold out, as one that arrived first but committed late is', () => {
     const requests = [aRequest(1, 'a', 'reserved', { decidedAtMicros: microsAt(9) }), aRequest(2, 'c', 'sold_out')]
 
@@ -116,6 +122,11 @@ describe('the end state', () => {
       'told its account sold out while the account has a unit',
       [aRequest(1, 'a', 'reserved'), aRequest(3, 'b', 'sold_out')],
       ['reservation b is named by no reserved request', 'request 3 told account account-b sold out, but it has reservation b'],
+    ],
+    [
+      'was decided before it was created',
+      [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1.0005) }), aRequest(2, 'b', 'reserved')],
+      ['request 1 was decided before it was created'],
     ],
     [
       'is reserved after a request before it was told sold out',

@@ -56,10 +56,10 @@ export async function insertOrderPastItsHold(pool: pg.Pool, dropId: number): Pro
   const order = await insertHold(pool, dropId, (await aBuyer(pool)).accountId, 60_000)
   const paymentId = randomUUID()
   await pool.query(
-    `WITH confirmed AS (
+    `WITH c AS (SELECT clock_timestamp() - interval '1 second' AS deadline), confirmed AS (
        UPDATE reservations r SET status = 'confirmed', expires_at = c.deadline, created_at = c.deadline - make_interval(secs => d.hold_seconds),
          confirmed_at = c.deadline - make_interval(secs => d.hold_seconds / 2.0)
-       FROM drops d, (SELECT clock_timestamp() - interval '1 second' AS deadline) c
+       FROM drops d CROSS JOIN c
        WHERE r.id = $1 AND d.id = r.drop_id
        RETURNING r.id, r.created_at, r.confirmed_at
      )

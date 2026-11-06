@@ -92,10 +92,10 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
     rows: [drop],
   } = await withClient(url, (db) =>
     db.query<{ id: string; starts_at: Date }>(
-      `WITH created AS (
+      `WITH planned AS (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start), created AS (
          INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
          SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
-         FROM (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start) planned
+         FROM planned
          RETURNING id, stock, approach, starts_at
        ), stock AS (
          INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
