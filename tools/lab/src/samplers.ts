@@ -291,9 +291,12 @@ export interface ClockStep {
 export interface ClockRecord {
   readingCount: number
   longestGapMs: number | null
+  gapUnknown: string | null
   steps: ClockStep[]
   sampler: string
 }
+
+export type WindowEnd = { at: number } | { unread: string }
 
 interface ClockSampler {
   readings: readonly ClockReading[]
@@ -345,21 +348,52 @@ export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
   })
 }
 
-export function clockRecord(readings: readonly ClockReading[], window: { from: number; to: number }, sampler: string): ClockRecord {
-  const inWindow = readings.filter(({ at }) => at >= window.from && at <= window.to)
+export function stopOutcome(stopping: Promise<void>): Promise<string> {
+  return stopping.then(
+    () => 'stopped',
+    (reason: unknown) => `could not be stopped: ${String(reason)}`,
+  )
+}
+
+export function samplerEnd(stop: string, failure: string | undefined): string {
+  return failure === undefined ? stop : `failed: ${failure}`
+}
+
+export function clockRecord(readings: readonly ClockReading[], from: number, end: WindowEnd, sampler: string): ClockRecord {
+  const to = 'at' in end ? end.at : Infinity
+  if (to <= from) return { readingCount: 0, longestGapMs: null, gapUnknown: 'the run ended before its window opened', steps: [], sampler }
+  const inWindow = readings.filter(({ at }) => at >= from && at <= to)
   return {
     readingCount: inWindow.length,
     longestGapMs:
-      window.to < window.from
-        ? null
-        : longestGap(
+      'at' in end
+        ? longestGap(
             inWindow.map(({ at }) => at),
-            window.from,
-            window.to,
-          ),
-    steps: clockSteps(readings).filter(({ from, to }) => to > window.from && from < window.to),
+            from,
+            to,
+          )
+        : null,
+    gapUnknown: 'unread' in end ? end.unread : null,
+    steps: clockSteps(readings).filter((step) => step.to > from && step.from < to),
     sampler,
   }
+}
+
+export function wallClockOnce(sampler: ClockSampler, from: number): (end: () => Promise<number>) => Promise<ClockRecord> {
+  let record: Promise<ClockRecord> | undefined
+  return (end) =>
+    (record ??= (async () => {
+      const windowEnd = await end().then(
+        (at): WindowEnd => ({ at }),
+        (reason: unknown): WindowEnd => ({ unread: `the VM's clock could not be read: ${String(reason)}` }),
+      )
+      const stop = await stopOutcome(sampler.stop())
+      return clockRecord(sampler.readings, from, windowEnd, samplerEnd(stop, sampler.failure()))
+    })())
+}
+
+export function rawClockReadings(readings: readonly ClockReading[]): [number, number, number][] {
+  return readings.map(({ at, offsetNs, readNs }) => [Math.round(at * 1000), offsetNs, readNs])
 }
 
 export function startClockSampler(container: SamplerContainer, cpus: string): ClockSampler {

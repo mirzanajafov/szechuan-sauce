@@ -11,6 +11,7 @@ import {
   parseTypeperf,
   parseVmReading,
   vmSamples,
+  wallClockOnce,
 } from '../src/samplers.ts'
 
 const aClockReading = (at: number, offsetNs: number, readNs = 200) => ({ at, offsetNs, readNs })
@@ -160,9 +161,10 @@ describe('the clock sampler', () => {
       aClockReading(240, -1_400_000),
     ]
 
-    expect(clockRecord(readings, { from: 0, to: 300 }, 'stopped')).toEqual({
+    expect(clockRecord(readings, 0, { at: 300 }, 'stopped')).toEqual({
       readingCount: 3,
       longestGapMs: 230,
+      gapUnknown: null,
       steps: [{ from: 10, to: 240, byUs: -500 }],
       sampler: 'stopped',
     })
@@ -171,16 +173,75 @@ describe('the clock sampler', () => {
   it('shows a sampler that died 3 s into the run as a gap of the rest of it, and one that never read as a gap of all of it', () => {
     const died = 'failed: the process exited with 1'
 
-    expect(clockRecord([aClockReading(3000, 0)], { from: 0, to: 140_000 }, died)).toEqual({ readingCount: 1, longestGapMs: 137_000, steps: [], sampler: died })
-    expect(clockRecord([], { from: 0, to: 140_000 }, died)).toEqual({ readingCount: 0, longestGapMs: 140_000, steps: [], sampler: died })
+    expect(clockRecord([aClockReading(3000, 0)], 0, { at: 140_000 }, died)).toEqual({
+      readingCount: 1,
+      longestGapMs: 137_000,
+      gapUnknown: null,
+      steps: [],
+      sampler: died,
+    })
+    expect(clockRecord([], 0, { at: 140_000 }, died)).toEqual({ readingCount: 0, longestGapMs: 140_000, gapUnknown: null, steps: [], sampler: died })
   })
 
-  it('records no gap for a run that failed before its window opened', () => {
-    expect(clockRecord([aClockReading(-50, 0)], { from: 0, to: -20 }, 'stopped')).toEqual({
-      readingCount: 0,
+  it('records no gap, and says why, for a run that ended before or as its window opened', () => {
+    const neverOpened = { readingCount: 0, longestGapMs: null, gapUnknown: 'the run ended before its window opened', steps: [], sampler: 'stopped' }
+
+    expect(clockRecord([aClockReading(-50, 0)], 0, { at: -20 }, 'stopped')).toEqual(neverOpened)
+    expect(clockRecord([aClockReading(-50, 0)], 0, { at: 0 }, 'stopped')).toEqual(neverOpened)
+  })
+
+  it("records the gap as unknown, with the reason, when the window's end couldn't be read", () => {
+    const readings = [aClockReading(-100, 0), aClockReading(5, 0), aClockReading(15, -300_000)]
+
+    expect(clockRecord(readings, 0, { unread: 'the database did not answer' }, 'stopped')).toEqual({
+      readingCount: 2,
       longestGapMs: null,
-      steps: [],
+      gapUnknown: 'the database did not answer',
+      steps: [{ from: 5, to: 15, byUs: -300 }],
       sampler: 'stopped',
     })
+  })
+})
+
+describe("a run's wall clock record", () => {
+  function aClockSampler(events: string[]) {
+    return {
+      readings: [aClockReading(5, 0), aClockReading(15, 0)],
+      stop: () => {
+        events.push('stop')
+        return Promise.resolve()
+      },
+      failure: () => undefined,
+    }
+  }
+
+  it('reads the end of the window before it stops the sampler, so the stop adds no gap', async () => {
+    const events: string[] = []
+    const record = wallClockOnce(aClockSampler(events), 0)
+
+    await record(() => {
+      events.push('end')
+      return Promise.resolve(20)
+    })
+
+    expect(events).toEqual(['end', 'stop'])
+  })
+
+  it('is taken once, so a later failure in the run cannot take it again with another end', async () => {
+    const events: string[] = []
+    const record = wallClockOnce(aClockSampler(events), 0)
+
+    const first = await record(() => Promise.resolve(20))
+    const second = await record(() => Promise.resolve(900))
+
+    expect(second).toBe(first)
+    expect(first.longestGapMs).toBe(10)
+    expect(events).toEqual(['stop'])
+  })
+
+  it("records the gap as unknown when the VM's clock can't be read for the end", async () => {
+    const record = await wallClockOnce(aClockSampler([]), 0)(() => Promise.reject(new Error('connection refused')))
+
+    expect(record).toMatchObject({ longestGapMs: null, gapUnknown: "the VM's clock could not be read: Error: connection refused", sampler: 'stopped' })
   })
 })

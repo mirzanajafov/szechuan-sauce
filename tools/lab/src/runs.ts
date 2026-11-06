@@ -6,7 +6,7 @@ import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import { type ClockRecord, clockRecord, startClockSampler, startSlotSampler } from './samplers.ts'
+import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -171,15 +171,7 @@ async function settleWithCounters(admin: string) {
 
 function stoppedOnce(stop: () => Promise<void>): () => Promise<string> {
   let stopping: Promise<string> | undefined
-  return () =>
-    (stopping ??= stop().then(
-      () => 'stopped',
-      (reason: unknown) => `could not be stopped: ${String(reason)}`,
-    ))
-}
-
-function samplerEnd(stop: string, failure: string | undefined): string {
-  return failure === undefined ? stop : `failed: ${failure}`
+  return () => (stopping ??= stopOutcome(stop()))
 }
 
 function recorded(samples: readonly SlotSample[]) {
@@ -247,19 +239,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
-    const stopClock = stoppedOnce(() => clock.stop())
-    let wallClock: Promise<ClockRecord> | undefined
-    const wallClockUntil = (end: () => Promise<number>) =>
-      (wallClock ??= (async () => {
-        const stop = await stopClock()
-        return clockRecord(clock.readings, { from: drop.startsAt, to: await end() }, samplerEnd(stop, clock.failure()))
-      })())
-    const lastReadingAt = () => clock.readings.at(-1)?.at ?? drop.startsAt
-    const vmTime = () =>
-      withClient(lab.admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).then(
-        ({ rows: [read] }) => read?.now.getTime() ?? lastReadingAt(),
-        lastReadingAt,
-      )
+    const wallClockUntil = wallClockOnce(clock, drop.startsAt)
+    const vmTime = async () => {
+      const {
+        rows: [read],
+      } = await withClient(lab.admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
+      if (!read) throw new Error('reading the database clock returned no row')
+      return read.now.getTime()
+    }
     const slotsRecord = async (freeSlots: number[] | string) => {
       const stop = await stopSampler()
       return {
@@ -306,7 +293,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         stopped: await stoppedContainers(host),
         wallClock: clockRun,
       }
-      keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
+      keep({ ...done, counters, wallClockReadings: rawClockReadings(clock.readings), ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
     } catch (error) {
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
@@ -321,6 +308,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         stopped,
         counters,
         wallClock: clockRun,
+        wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         failure: String(error),
       })
