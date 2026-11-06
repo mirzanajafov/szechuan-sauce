@@ -10,7 +10,7 @@ import { slotKeys } from '../src/slots/drop-slots.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
-import { availableIn, expireHolds, insertRequests, insertReservation, requestStatuses } from './support/fixtures.ts'
+import { aBuyer, availableIn, expireHolds, insertHold, insertRequests, insertReservation, requestStatuses } from './support/fixtures.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -191,14 +191,16 @@ describe('the drop job', () => {
   })
 
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
-    const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 20_000), endsAt: new Date(Date.now() - 8000) }))
-    const reservation = await insertReservation(db.pool, { dropId: id })
+    const id = await drops.create(aDrop({ stock: 5, startsAt: new Date(Date.now() - 20_000), endsAt: new Date(Date.now() - 8000) }))
+    await insertHold(db.pool, id, (await aBuyer(db.pool)).accountId, 10_000)
 
     expect(await statusAfterTick(id)).toBe('ended')
-    expect(await statusAfterTick(id)).toBe('ended')
-
-    await db.pool.query(`UPDATE reservations SET status = 'expired', released_at = now() WHERE id = $1`, [reservation])
     await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
+    expect(await statusAfterTick(id)).toBe('ended')
+
+    await expireHolds(db.pool, worker.get(Releases), id)
+
     expect(await statusAfterTick(id)).toBe('settled')
+    expect(await availableIn(db.pool, id)).toBe(5)
   })
 })

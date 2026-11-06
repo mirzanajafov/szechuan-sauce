@@ -7,7 +7,7 @@ import type { WorkerConfig } from '../src/config.ts'
 import { keeperName } from '../src/drops/drop-keepers.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueConsumer } from '../src/queue/queue-consumer.ts'
-import { QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
+import { type Batch, QueueRepository, requestsDecided } from '../src/queue/queue.repository.ts'
 import { ExpirySweeper } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
@@ -36,6 +36,29 @@ async function aQueueDrop(drops: DropsRepository, stock: number): Promise<number
 }
 
 const times = (count: number, status: string) => Array.from({ length: count }, () => status)
+
+async function aBatchWaitingOnALock(queue: QueueRepository, dropId: number): Promise<{ deciding: Promise<Batch> }> {
+  const batch = await aClient(db)
+  const {
+    rows: [backend],
+  } = await batch.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+  if (!backend) throw new Error('reading the batch connection backend pid returned no row')
+  let settled = false
+  const deciding = queue.decideBatch(batch, dropId)
+  const settle = () => {
+    settled = true
+  }
+  deciding.then(settle, settle)
+  await until('the batch to wait on a lock', async () => {
+    if (settled) {
+      await deciding
+      throw new Error('the batch finished without waiting on a lock')
+    }
+    const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [backend.pid])
+    return rows.length > 0
+  })
+  return { deciding }
+}
 
 async function liveHold(dropId: number, expiresInMs = 60_000) {
   return insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, expiresInMs)
@@ -152,18 +175,74 @@ describe('the queue consumer', () => {
       [dropId],
     )
     await other.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [dropId])
-    const deciding = aClient(db).then((client) => queue.decideBatch(client, dropId))
-    await until('the batch to wait on the counter row', async () => {
-      const { rows } = await db.pool.query(
-        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT s.available%'",
-      )
-      return rows.length > 0
-    })
+    const { deciding } = await aBatchWaitingOnALock(queue, dropId)
 
     await other.query('COMMIT')
     await deciding
 
     expect(await requestStatuses(db.pool, dropId)).toEqual([...times(5, 'pending'), ...times(2, 'sold_out')])
+  })
+
+  it.each([
+    ['a batch that changed it', 'UPDATE drop_stock SET version = version + 1 WHERE drop_id = $1'],
+    ['a lock that left it as it was', undefined],
+  ])("sells out a batch that waited on the counter row past the drop's end, behind %s", async (_, change) => {
+    const { queue, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 5)
+    await insertRequests(db.pool, dropId, 2)
+    const other = await aClient(db)
+    await other.query('BEGIN')
+    await other.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
+    const { deciding } = await aBatchWaitingOnALock(queue, dropId)
+    await db.pool.query('UPDATE drops SET ends_at = clock_timestamp() WHERE id = $1', [dropId])
+
+    if (change) await other.query(change, [dropId])
+    await other.query('COMMIT')
+    await deciding
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['sold_out', 'sold_out'])
+    const { rows } = await db.pool.query<{ after_the_end: boolean }>(
+      'SELECT bool_and(p.decided_at >= d.ends_at) AS after_the_end FROM purchase_requests p JOIN drops d ON d.id = p.drop_id WHERE p.drop_id = $1',
+      [dropId],
+    )
+    expect(rows[0]?.after_the_end).toBe(true)
+  })
+
+  it('stamps a request that committed while the batch waited to read the pending ones no earlier than it was created', async () => {
+    const { queue, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 1)
+    const { accountId } = await aBuyer(db.pool)
+    const other = await aClient(db)
+    await other.query('BEGIN')
+    await other.query('LOCK TABLE purchase_requests IN ACCESS EXCLUSIVE MODE')
+    const { deciding } = await aBatchWaitingOnALock(queue, dropId)
+    await other.query(
+      `INSERT INTO purchase_requests (drop_id, account_id, idempotency_key, status, created_at) VALUES ($1, $2, 'key-0001', 'pending', clock_timestamp())`,
+      [dropId, accountId],
+    )
+
+    await other.query('COMMIT')
+    await deciding
+
+    const { rows } = await db.pool.query<{ status: string; in_order: boolean }>(
+      'SELECT status, decided_at >= created_at AS in_order FROM purchase_requests WHERE drop_id = $1',
+      [dropId],
+    )
+    expect(rows).toEqual([{ status: 'reserved', in_order: true }])
+  })
+
+  it('stamps every request a batch decides with one reading', async () => {
+    const { queue, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 1)
+    await insertRequests(db.pool, dropId, 3)
+
+    await queue.decideBatch(await aClient(db), dropId)
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
+    const { rows } = await db.pool.query<{ stamps: number }>('SELECT count(DISTINCT decided_at)::int AS stamps FROM purchase_requests WHERE drop_id = $1', [
+      dropId,
+    ])
+    expect(rows[0]?.stamps).toBe(1)
   })
 
   it('decides every request exactly once, and the checker finds nothing, with two consumers deciding one drop at once and no lock between them', async () => {

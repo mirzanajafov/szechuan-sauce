@@ -53,6 +53,7 @@ export function aRequest(id: number, account: string, status: QueuedRequestStatu
     accountId: `account-${account}`,
     status,
     reservationId: status === 'reserved' ? account : null,
+    createdAtMicros: microsAt(0),
     decidedAtMicros: status === 'pending' ? null : microsAt(id),
     ...overrides,
   }
