@@ -16,7 +16,9 @@ const fiftyNineMinutesMs = 59 * 60_000
 
 async function aDatabase(name: string): Promise<string> {
   await createDatabase(testAdminUrl, name)
-  onTestFinished(() => dropDatabase(testAdminUrl, name))
+  onTestFinished(async () => {
+    await dropDatabase(testAdminUrl, name)
+  })
   return name
 }
 

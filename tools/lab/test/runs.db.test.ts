@@ -35,7 +35,9 @@ describe("creating a run's drop", () => {
   it('gives a redis drop its slots 1 to N and no counter, and a counter drop its counter and no slots', async () => {
     const name = testDatabaseName('szechuan_test')
     await createDatabase(admin, name, testTemplate())
-    onTestFinished(() => dropDatabase(admin, name))
+    onTestFinished(async () => {
+      await dropDatabase(admin, name)
+    })
     const url = databaseUrl(admin, name)
     const settings = { stock: 3, holdSeconds: 10, sellingSeconds: 60 }
 
@@ -59,7 +61,9 @@ describe("reading a run's connections", () => {
   it("counts the client backends connected to the run database when the database's clock reaches the given moment, not when it was asked", async () => {
     const name = testDatabaseName('szechuan_test')
     await createDatabase(admin, name)
-    onTestFinished(() => dropDatabase(admin, name))
+    onTestFinished(async () => {
+      await dropDatabase(admin, name)
+    })
     const url = databaseUrl(admin, name)
     const [clock] = (await withClient(admin, (db) => db.query<{ soon: Date }>("SELECT clock_timestamp() + interval '3 seconds' AS soon"))).rows
     if (!clock) throw new Error('reading the database clock returned no row')
