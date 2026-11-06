@@ -59,3 +59,19 @@ describe('dropping leftover test databases', () => {
     expect(await present(ours)).toEqual({ databases: [busy, live, unstamped, otherKind].sort(), slots: [busy, live].sort() })
   })
 })
+
+describe('dropping a database', () => {
+  it('gives a connection that stays open the time Postgres waits for it, then forces the drop, and the connection learns why it ended', async () => {
+    const name = await aDatabase(testDatabaseName('szechuan_test'))
+    const open = new pg.Client(databaseUrl(testAdminUrl, name))
+    const ended = new Promise<unknown>((resolve) => open.on('error', resolve))
+    await open.connect()
+    const startedAt = Date.now()
+
+    await dropDatabase(testAdminUrl, name)
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(4500)
+    expect(await ended).toMatchObject({ code: '57P01' })
+    expect((await present([name])).databases).toEqual([])
+  })
+})
