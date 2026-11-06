@@ -43,16 +43,20 @@ async function aBatchWaitingOnTheCounterRow(queue: QueueRepository, dropId: numb
     rows: [backend],
   } = await batch.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
   if (!backend) throw new Error('reading the batch connection backend pid returned no row')
+  let settled = false
   const deciding = queue.decideBatch(batch, dropId)
-  await Promise.race([
-    until('the batch to wait on the counter row', async () => {
-      const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [backend.pid])
-      return rows.length > 0
-    }),
-    deciding.then(() => {
+  const settle = () => {
+    settled = true
+  }
+  deciding.then(settle, settle)
+  await until('the batch to wait on the counter row', async () => {
+    if (settled) {
+      await deciding
       throw new Error('the batch finished without waiting on the counter row')
-    }),
-  ])
+    }
+    const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [backend.pid])
+    return rows.length > 0
+  })
   return { deciding }
 }
 
@@ -197,6 +201,25 @@ describe('the queue consumer', () => {
     await deciding
 
     expect(await requestStatuses(db.pool, dropId)).toEqual(['sold_out', 'sold_out'])
+    const { rows } = await db.pool.query<{ after_the_end: boolean }>(
+      'SELECT bool_and(p.decided_at >= d.ends_at) AS after_the_end FROM purchase_requests p JOIN drops d ON d.id = p.drop_id WHERE p.drop_id = $1',
+      [dropId],
+    )
+    expect(rows[0]?.after_the_end).toBe(true)
+  })
+
+  it('stamps every request a batch decides with the one reading it decided on', async () => {
+    const { queue, drops } = await aWorker()
+    const dropId = await aQueueDrop(drops, 1)
+    await insertRequests(db.pool, dropId, 3)
+
+    await queue.decideBatch(await aClient(db), dropId)
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
+    const { rows } = await db.pool.query<{ stamps: number }>('SELECT count(DISTINCT decided_at)::int AS stamps FROM purchase_requests WHERE drop_id = $1', [
+      dropId,
+    ])
+    expect(rows[0]?.stamps).toBe(1)
   })
 
   it('decides every request exactly once, and the checker finds nothing, with two consumers deciding one drop at once and no lock between them', async () => {

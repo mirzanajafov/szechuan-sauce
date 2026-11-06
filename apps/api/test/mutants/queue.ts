@@ -6,13 +6,7 @@ export const diedBetween = 'the consumer died after marking its requests reserve
 
 @Injectable()
 export class MarksBeforeItReserves extends QueueRepository {
-  protected override async reserve(
-    client: pg.ClientBase,
-    dropId: number,
-    requests: readonly number[],
-    _holdSeconds: number,
-    decidedAt: string,
-  ): Promise<number> {
+  protected override async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], decidedAt: string): Promise<number> {
     if (requests.length === 0) return 0
     const { rowCount } = await client.query(
       `UPDATE purchase_requests SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = $3::timestamptz

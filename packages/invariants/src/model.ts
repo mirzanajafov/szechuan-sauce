@@ -40,6 +40,7 @@ export interface QueuedRequest {
   accountId: string
   status: QueuedRequestStatus
   reservationId: string | null
+  createdAtMicros: number
   decidedAtMicros: number | null
 }
 

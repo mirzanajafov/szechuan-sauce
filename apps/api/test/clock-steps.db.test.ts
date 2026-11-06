@@ -7,7 +7,7 @@ import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { aDrop, databaseConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { aBuyer, insertBuyers, insertHold, insertPendingPayment, insertRequests, requestStatuses } from './support/fixtures.ts'
+import { aBuyer, insertBuyers, insertHold, insertPendingPayment, insertRequests } from './support/fixtures.ts'
 
 const anHourBack = '-01:00:00'
 const anHourOn = '01:00:00'
@@ -118,8 +118,8 @@ describe('a statement that uses the clock, when the clock steps between two read
   })
 
   it('stamps a drop that ends at its end time no earlier than that end time', async () => {
-    const id = await drops.create(aDrop({ endsAt: new Date((await databaseNow(db.pool)).getTime() - 1000) }))
-    await db.pool.query("UPDATE drops SET status = 'selling' WHERE id = $1", [id])
+    const id = await drops.create(aDrop())
+    await db.pool.query("UPDATE drops SET status = 'selling', ends_at = clock_timestamp() - interval '1 second' WHERE id = $1", [id])
 
     expect(await new DropsRepository(steppingBy(anHourBack)).advance(id, 'selling', 'ended')).toBe(true)
 
@@ -156,7 +156,8 @@ describe('a statement that uses the clock, when the clock steps between two read
   })
 
   it('sells out the requests of a queue drop past its end at one moment, instead of reserving them', async () => {
-    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 3, endsAt: new Date((await databaseNow(db.pool)).getTime() - 1000) }))
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 3 }))
+    await db.pool.query("UPDATE drops SET ends_at = clock_timestamp() - interval '1 second' WHERE id = $1", [dropId])
     await insertRequests(db.pool, dropId, 2)
 
     await decideWith(steppingBy(anHourBack), dropId)
@@ -166,19 +167,6 @@ describe('a statement that uses the clock, when the clock steps between two read
       [dropId],
     )
     expect(rows).toEqual([{ status: 'sold_out', stamps: 1 }])
-  })
-
-  it('stamps every request a queue batch decides with the one reading it decided on', async () => {
-    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 1 }))
-    await insertRequests(db.pool, dropId, 3)
-
-    await decideWith(steppingBy(anHourBack), dropId)
-
-    expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'pending', 'sold_out'])
-    const { rows } = await db.pool.query<{ stamps: number }>('SELECT count(DISTINCT decided_at)::int AS stamps FROM purchase_requests WHERE drop_id = $1', [
-      dropId,
-    ])
-    expect(rows[0]?.stamps).toBe(1)
   })
 
   it('finds every drop with a hold past its deadline', async () => {

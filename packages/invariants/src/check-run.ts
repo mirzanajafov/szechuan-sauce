@@ -110,8 +110,9 @@ async function readFinalState(client: pg.Client, dropId: number, readAt: Date): 
     account_id: string
     status: QueuedRequestStatus
     reservation_id: string | null
+    created_at: string
     decided_at: string | null
-  }>('SELECT id, account_id, status, reservation_id, decided_at::text FROM purchase_requests WHERE drop_id = $1', [dropId])
+  }>('SELECT id, account_id, status, reservation_id, created_at::text, decided_at::text FROM purchase_requests WHERE drop_id = $1', [dropId])
   const payments = await client.query<{ reservation_id: string; status: PaymentStatus }>(
     'SELECT p.reservation_id, p.status FROM payments p JOIN reservations r ON r.id = p.reservation_id WHERE r.drop_id = $1',
     [dropId],
@@ -136,6 +137,7 @@ async function readFinalState(client: pg.Client, dropId: number, readAt: Date): 
       accountId: request.account_id,
       status: request.status,
       reservationId: request.reservation_id,
+      createdAtMicros: parseMicros(request.created_at),
       decidedAtMicros: request.decided_at === null ? null : parseMicros(request.decided_at),
     })),
   }
