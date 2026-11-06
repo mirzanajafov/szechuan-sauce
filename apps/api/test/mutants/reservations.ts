@@ -26,14 +26,16 @@ export class SweepsByDeadlineAlone extends ReservationsRepository {
 
   override async expireDue(dropId: number, limit: number): Promise<Expired> {
     const { rows } = await this.database.pool.query<Expired>(
-      `WITH due AS (
-         SELECT id FROM reservations
-         WHERE drop_id = $1 AND expires_at <= clock_timestamp()
-         ORDER BY expires_at LIMIT $2
-         FOR UPDATE SKIP LOCKED
+      `WITH c AS (
+         SELECT clock_timestamp() AS now
+       ), due AS (
+         SELECT r.id FROM reservations r CROSS JOIN c
+         WHERE r.drop_id = $1 AND r.expires_at <= c.now
+         ORDER BY r.expires_at LIMIT $2
+         FOR UPDATE OF r SKIP LOCKED
        ), expired AS (
-         UPDATE reservations r SET status = 'expired', released_at = clock_timestamp()
-         FROM due WHERE r.id = due.id
+         UPDATE reservations r SET status = 'expired', released_at = c.now
+         FROM due CROSS JOIN c WHERE r.id = due.id
          RETURNING r.id, r.slot
        ), given_back AS (
          UPDATE drop_stock SET available = available + (SELECT count(*) FROM expired), version = version + 1
