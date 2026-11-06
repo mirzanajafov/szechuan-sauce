@@ -88,18 +88,12 @@ describe('a clean run corrupted one way at a time, which the check that owns eac
 
   it('catches a deadline moved after the buyer was told it', { timeout: saleTimeoutMs }, async () => {
     const sale = await aCleanSale()
-    const {
-      rows: [unreleased],
-    } = await db.pool.query<{ id: string }>("SELECT id FROM reservations WHERE id = ANY($1) AND status IN ('held', 'confirmed') LIMIT 1", [
-      sale.told.holds.map((hold) => hold.reservationId),
-    ])
-    if (!unreleased) throw new Error('every hold the sale told a buyer about was released, so none can have its deadline moved')
-    await db.pool.query(`UPDATE reservations SET expires_at = expires_at + interval '1 minute' WHERE id = $1`, [unreleased.id])
+    await db.pool.query(`UPDATE reservations SET expires_at = expires_at + interval '1 minute' WHERE id = $1`, [sale.toldHold])
 
     const messages = await invariantsOf(sale)
     expect(messages).toEqual([
-      `I4 reservation ${unreleased.id} had its deadline moved`,
-      expect.stringMatching(new RegExp(`^I4 told hold ${unreleased.id} expires at`)),
+      `I4 reservation ${sale.toldHold} had its deadline moved`,
+      expect.stringMatching(new RegExp(`^I4 told hold ${sale.toldHold} expires at`)),
     ])
   })
 

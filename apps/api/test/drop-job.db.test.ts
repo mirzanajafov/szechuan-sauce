@@ -192,13 +192,14 @@ describe('the drop job', () => {
 
   it('ends a drop at its hard end with stock left, and waits for live holds before settling', async () => {
     const id = await drops.create(aDrop({ startsAt: new Date(Date.now() - 20_000), endsAt: new Date(Date.now() - 8000) }))
-    const reservation = await insertReservation(db.pool, { dropId: id, expiresIn: '-1 second' })
+    await insertReservation(db.pool, { dropId: id })
 
     expect(await statusAfterTick(id)).toBe('ended')
-    expect(await statusAfterTick(id)).toBe('ended')
-
-    await db.pool.query(`UPDATE reservations SET status = 'expired', released_at = now() WHERE id = $1`, [reservation])
     await db.pool.query(`UPDATE drops SET ended_at = now() - interval '8 seconds' WHERE id = $1`, [id])
+    expect(await statusAfterTick(id)).toBe('ended')
+
+    await expireHolds(db.pool, worker.get(Releases), id)
+
     expect(await statusAfterTick(id)).toBe('settled')
   })
 })
