@@ -152,7 +152,7 @@ export async function insertReservation(connection: pg.Pool | pg.PoolClient, fix
       fixture.accountId ?? (await insertAccount(connection)),
       fixture.status ?? 'held',
       fixture.slot ?? null,
-      fixture.expiresIn ?? '10 seconds',
+      fixture.expiresIn ?? (fixture.status === 'expired' ? '-10 seconds' : '10 seconds'),
       fixture.confirmedAfter ?? null,
     ],
   )
