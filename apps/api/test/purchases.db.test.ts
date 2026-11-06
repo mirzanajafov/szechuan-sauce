@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
-import pg from 'pg'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
@@ -14,7 +13,7 @@ import { NaiveGate } from '../src/purchases/naive.gate.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
-import { createTestDatabase, type TestDatabase } from './support/database.ts'
+import { createTestDatabase, type TestDatabase, testPool } from './support/database.ts'
 import { aBuyer, availableIn, deadlinesAround } from './support/fixtures.ts'
 import { purchase, signed } from './support/requests.ts'
 import { freeSlots, loadSlots, slotsUpTo } from './support/slots.ts'
@@ -183,7 +182,7 @@ describe('the rules around every approach', () => {
   )
 
   it('counts a pool that had no connection free within its wait as busy', async () => {
-    const pool = new pg.Pool({ connectionString: db.url, max: 1, connectionTimeoutMillis: 50 })
+    const pool = testPool({ connectionString: db.url, max: 1, connectionTimeoutMillis: 50 })
     const held = await pool.connect()
     try {
       await expect(pool.connect()).rejects.toSatisfy(isDatabaseBusy)

@@ -10,11 +10,20 @@ export interface TestDatabase {
   drop(): Promise<void>
 }
 
+const ignore = () => undefined
+
+export function testPool(config: pg.PoolConfig): pg.Pool {
+  const pool = new pg.Pool(config)
+  pool.on('error', ignore)
+  pool.on('connect', (client) => client.on('error', ignore))
+  return pool
+}
+
 export async function createTestDatabase(): Promise<TestDatabase> {
   const name = testDatabaseName('szechuan_test')
   await createDatabase(testAdminUrl, name, inject('templateDatabase'))
   const url = databaseUrl(testAdminUrl, name)
-  const pool = new pg.Pool({ connectionString: url, max: 4 })
+  const pool = testPool({ connectionString: url, max: 4 })
   await pool.query("SELECT setval('drops_id_seq', $1)", [randomInt(1_000_000, 2 ** 47)])
   return {
     url,
