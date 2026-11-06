@@ -6,7 +6,17 @@ import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
+import {
+  type ClockRecord,
+  type ClockStep,
+  clockSampleEveryMs,
+  rawClockReadings,
+  samplerEnd,
+  startClockSampler,
+  startSlotSampler,
+  stopOutcome,
+  wallClockOnce,
+} from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -366,10 +376,34 @@ export function databaseConnectionsOf(plan: Plan): number {
 
 const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
 
-export function asExpected(plan: Plan, { violations, maxOversell }: Verdict): boolean {
+export interface ExplainedViolation {
+  violation: Violation
+  step: ClockStep
+}
+
+export function stepExplaining({ clock }: Violation, steps: readonly ClockStep[]): ClockStep | undefined {
+  if (!clock) return undefined
+  const stamped = clock.atMicros / 1000
+  const due = stamped - clock.byMicros / 1000
+  const from = Math.min(stamped, due) - clockSampleEveryMs
+  const to = Math.max(stamped, due) + clockSampleEveryMs
+  return steps.find(
+    (step) => Math.sign(step.byUs) === Math.sign(clock.byMicros) && Math.abs(step.byUs) >= Math.abs(clock.byMicros) && step.to >= from && step.from <= to,
+  )
+}
+
+export function explainedBySteps({ violations }: Verdict, steps: readonly ClockStep[]): ExplainedViolation[] {
+  return violations.flatMap((violation) => {
+    const step = stepExplaining(violation, steps)
+    return step ? [{ violation, step }] : []
+  })
+}
+
+export function asExpected(plan: Plan, verdict: Verdict, steps: readonly ClockStep[]): boolean {
+  const violations = verdict.violations.filter((violation) => !stepExplaining(violation, steps))
   if (plan.approach !== 'naive') return violations.length === 0
   const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
-  return racesOnly && (maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
+  return racesOnly && (verdict.maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
 }
 
 export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }
@@ -378,7 +412,11 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
   return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'verdict'>, metrics: Signals): string[] {
+export function problems(run: Pick<Run, 'stopped' | 'verdict'>, metrics: Signals, steps: readonly ClockStep[]): string[] {
   const { sparseSampling } = run.verdict
-  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : [])]
+  const explained = explainedBySteps(run.verdict, steps).map(
+    ({ violation, step }) =>
+      `${violation.invariant} "${violation.message}" coincides with a clock step of ${String(step.byUs)} µs at ${new Date(step.to).toISOString()}`,
+  )
+  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : []), ...explained]
 }

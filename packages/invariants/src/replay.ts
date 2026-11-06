@@ -1,6 +1,6 @@
 import { type ColumnValue, parseMicros, type RowChange, type Transaction } from './decoding.ts'
 import type { FinalState } from './end-state.ts'
-import { type DropFacts, isLive, longestPurchaseMs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
+import { type ClockInversion, type DropFacts, isLive, longestPurchaseMs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
 
 export interface SlotChange {
   slot: number
@@ -138,7 +138,7 @@ class Replayer {
     if (change.kind === 'INSERT') {
       if (previous) this.violate('stream', `reservation ${id} was inserted twice`)
       if (next.status !== 'held') this.violate('I4', `reservation ${id} was inserted ${next.status}, not held`)
-      this.checkSchedule(id, transaction.committedAt)
+      this.checkSchedule(id, transaction.committedAtMicros)
       this.reservations.set(id, next)
       if (isLive(next.status)) {
         this.handedOut += 1
@@ -159,11 +159,17 @@ class Replayer {
     this.reservations.set(id, next)
   }
 
-  private checkSchedule(id: string, committedAt: Date): void {
-    if (committedAt < this.drop.startsAt) this.violate('schedule', `reservation ${id} committed before the start`)
-    const end = Math.min(this.drop.endsAt.getTime(), this.drop.endedAt?.getTime() ?? Infinity)
-    if (committedAt.getTime() > end + longestPurchaseMs) {
-      this.violate('schedule', `reservation ${id} committed after the drop ended, plus the longest a purchase may take`)
+  private checkSchedule(id: string, committedAtMicros: number): void {
+    const startsAtMicros = this.drop.startsAt.getTime() * 1000
+    if (committedAtMicros < startsAtMicros) {
+      this.violate('schedule', `reservation ${id} committed before the start`, { atMicros: committedAtMicros, byMicros: committedAtMicros - startsAtMicros })
+    }
+    const lastCommitMicros = (Math.min(this.drop.endsAt.getTime(), this.drop.endedAt?.getTime() ?? Infinity) + longestPurchaseMs) * 1000
+    if (committedAtMicros > lastCommitMicros) {
+      this.violate('schedule', `reservation ${id} committed after the drop ended, plus the longest a purchase may take`, {
+        atMicros: committedAtMicros,
+        byMicros: committedAtMicros - lastCommitMicros,
+      })
     }
   }
 
@@ -217,8 +223,8 @@ class Replayer {
     this.slotChanges.push({ slot: reservation.slot, at, live: false })
   }
 
-  private violate(invariant: Violation['invariant'], message: string): void {
-    this.violations.push({ invariant, message })
+  private violate(invariant: Violation['invariant'], message: string, clock?: ClockInversion): void {
+    this.violations.push({ invariant, message, ...(clock && { clock }) })
   }
 }
 

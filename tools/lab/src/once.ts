@@ -18,7 +18,7 @@ const plan = asDrop ? dropPlan(approach, size, positive(stockArg, usage)) : capa
 
 function report(lab: Lab, outcome: Outcome): void {
   const { run, metrics } = outcome
-  const invalid = problems(run, metrics)
+  const invalid = problems(run, metrics, run.wallClock.steps)
   console.log(
     JSON.stringify(
       {
@@ -35,7 +35,7 @@ function report(lab: Lab, outcome: Outcome): void {
       2,
     ),
   )
-  process.exitCode = invalid.length === 0 && asExpected(plan, run.verdict) ? 0 : 1
+  process.exitCode = invalid.length === 0 && asExpected(plan, run.verdict, run.wallClock.steps) ? 0 : 1
 }
 
 await withLab(split, async (lab) => {

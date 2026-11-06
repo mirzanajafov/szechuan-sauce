@@ -124,11 +124,6 @@ describe('the end state', () => {
       ['reservation b is named by no reserved request', 'request 3 told account account-b sold out, but it has reservation b'],
     ],
     [
-      'was decided before it was created',
-      [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1.0005) }), aRequest(2, 'b', 'reserved')],
-      ['request 1 was decided before it was created'],
-    ],
-    [
       'is reserved after a request before it was told sold out',
       [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved')],
       ['request 3 was reserved after request 2, which came before it, was told sold out'],
@@ -152,5 +147,13 @@ describe('the end state', () => {
     const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
 
     expect(endState.violations).toEqual(messages.map((message) => ({ invariant: 'I4', message })))
+  })
+
+  it('catches a queue request decided before it was created, with when and by how much, for a clock step to explain', () => {
+    const requests = [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1) + 500 }), aRequest(2, 'b', 'reserved')]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
+      { invariant: 'I4', message: 'request 1 was decided before it was created', clock: { atMicros: microsAt(1), byMicros: -500 } },
+    ])
   })
 })

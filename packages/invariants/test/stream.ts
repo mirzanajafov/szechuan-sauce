@@ -86,5 +86,5 @@ let xid = 1000
 
 export function committed(seconds: number, ...changes: RowChange[]): Transaction {
   xid += 1
-  return { xid: String(xid), committedAt: at(seconds), changes }
+  return { xid: String(xid), committedAt: at(seconds), committedAtMicros: microsAt(seconds), changes }
 }

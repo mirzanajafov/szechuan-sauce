@@ -113,7 +113,11 @@ function checkRequests(drop: DropFacts, requests: readonly QueuedRequest[], rese
     const reservation = reservationOf.get(request.accountId)
     if (request.status === 'pending') violations.push({ invariant: 'I4', message: `request ${String(request.id)} is still pending at the end` })
     if (request.decidedAtMicros !== null && request.decidedAtMicros < request.createdAtMicros) {
-      violations.push({ invariant: 'I4', message: `request ${String(request.id)} was decided before it was created` })
+      violations.push({
+        invariant: 'I4',
+        message: `request ${String(request.id)} was decided before it was created`,
+        clock: { atMicros: request.decidedAtMicros, byMicros: request.decidedAtMicros - request.createdAtMicros },
+      })
     }
     if (request.status === 'reserved' && reservation?.id !== request.reservationId) {
       violations.push({

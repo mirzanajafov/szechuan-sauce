@@ -9,6 +9,7 @@ export interface RowChange {
 export interface Transaction {
   xid: string
   committedAt: Date
+  committedAtMicros: number
   changes: RowChange[]
 }
 
@@ -28,7 +29,7 @@ export function decodeTransactions(lines: readonly string[]): Transaction[] {
     const commit = commitLine.exec(line)
     if (commit) {
       if (!open || commit[1] !== open.xid || commit[2] === undefined) throw new Error(`a commit without its transaction: ${line}`)
-      transactions.push({ xid: open.xid, committedAt: parseTimestamp(commit[2]), changes: open.changes })
+      transactions.push({ xid: open.xid, committedAt: parseTimestamp(commit[2]), committedAtMicros: parseMicros(commit[2]), changes: open.changes })
       open = undefined
       continue
     }

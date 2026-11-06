@@ -10,9 +10,15 @@ export type QueuedRequestStatus = 'pending' | 'reserved' | 'sold_out'
 
 export type Invariant = 'I1' | 'I2' | 'I3' | 'I4' | 'schedule' | 'stream'
 
+export interface ClockInversion {
+  atMicros: number
+  byMicros: number
+}
+
 export interface Violation {
   invariant: Invariant
   message: string
+  clock?: ClockInversion
 }
 
 export interface DropFacts {

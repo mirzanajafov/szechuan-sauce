@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkStreamAgainstEnd, replay } from '../src/replay.ts'
-import { aDrop, aReservation, at, committed, counter, inserted, updated, withColumns } from './stream.ts'
+import { aDrop, aReservation, at, committed, counter, inserted, microsAt, updated, withColumns } from './stream.ts'
 
 const invariantsOf = (replayed: ReturnType<typeof replay>) => replayed.violations.map((violation) => violation.invariant)
 
@@ -239,13 +239,20 @@ describe('replaying the stream in commit order', () => {
     expect(replayed.violations.map((violation) => violation.message)).toEqual(['reservation a moved from slot 1 to 2 while it was live'])
   })
 
-  it('reports holds committed before the start or after the end', () => {
+  it('reports holds committed before the start or after the end, with when and by how much, for a clock step to explain', () => {
     const replayed = replay(aDrop({ stock: 5 }), [
       committed(-1, counter(4), inserted(aReservation('a'))),
       committed(128, counter(3), inserted(aReservation('b'))),
     ])
 
-    expect(invariantsOf(replayed)).toEqual(['schedule', 'schedule'])
+    expect(replayed.violations).toEqual([
+      { invariant: 'schedule', message: 'reservation a committed before the start', clock: { atMicros: microsAt(-1), byMicros: -1_000_000 } },
+      {
+        invariant: 'schedule',
+        message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
+        clock: { atMicros: microsAt(128), byMicros: 1_000_000 },
+      },
+    ])
   })
 
   it('agrees with an end state that the stream leads to', () => {

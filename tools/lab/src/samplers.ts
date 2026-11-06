@@ -304,7 +304,7 @@ interface ClockSampler {
   failure(): string | undefined
 }
 
-const clockSampleEveryMs = 10
+export const clockSampleEveryMs = 10
 const clockStepFloorNs = 10_000
 const tightReadNs = 5000
 const readTries = 10

@@ -5,7 +5,7 @@ import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
+import { asExpected, explainedBySteps, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -68,10 +68,18 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     for (;;) {
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
-      const found = [...problems(run, measured.metrics), ...noise]
+      const found = [...problems(run, measured.metrics, run.wallClock.steps), ...noise]
       const verdict = reportedVerdict(run.verdict)
-      const expected = asExpected(plan, run.verdict)
-      const judged = { database: run.database, problems: found, asExpected: expected, verdict, quiet, wallClock: run.wallClock }
+      const expected = asExpected(plan, run.verdict, run.wallClock.steps)
+      const judged = {
+        database: run.database,
+        problems: found,
+        asExpected: expected,
+        verdict,
+        quiet,
+        wallClock: run.wallClock,
+        explainedBySteps: explainedBySteps(run.verdict, run.wallClock.steps),
+      }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)
