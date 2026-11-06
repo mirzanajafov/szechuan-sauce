@@ -137,6 +137,7 @@ class Replayer {
     const next = toReservation(change.columns)
     if (change.kind === 'INSERT') {
       if (previous) this.violate('stream', `reservation ${id} was inserted twice`)
+      if (next.status !== 'held') this.violate('I4', `reservation ${id} was inserted ${next.status}, not held`)
       this.checkSchedule(id, transaction.committedAt)
       this.reservations.set(id, next)
       if (isLive(next.status)) {
@@ -180,6 +181,8 @@ class Replayer {
     }
     if (next.expiresAt !== previous.expiresAt) this.violate('I4', `reservation ${next.id} had its deadline moved`)
     if (next.status === 'expired' && (next.releasedAt === null || next.releasedAt < previous.expiresAt)) this.violate('I4', `${moved} before its deadline`)
+    if (next.status === 'cancelled' && (next.releasedAt === null || next.releasedAt >= previous.expiresAt))
+      this.violate('I4', `${moved} at or after its deadline`)
     if (next.status === 'confirmed' && (next.confirmedAt === null || next.confirmedAt >= previous.expiresAt)) {
       this.violate('I4', `${moved} at or after its deadline`)
     }

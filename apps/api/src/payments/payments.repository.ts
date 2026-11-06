@@ -46,7 +46,10 @@ export class PaymentsRepository {
 
   async failStale(): Promise<void> {
     await this.db.pool.query(
-      "UPDATE payments SET status = 'failed', decided_at = clock_timestamp() WHERE status = 'pending' AND created_at < clock_timestamp() - make_interval(secs => $1)",
+      `WITH c AS (SELECT clock_timestamp() AS now)
+       UPDATE payments p SET status = 'failed', decided_at = c.now
+       FROM c
+       WHERE p.status = 'pending' AND p.created_at < c.now - make_interval(secs => $1)`,
       [stalePaymentMs / 1000],
     )
   }
