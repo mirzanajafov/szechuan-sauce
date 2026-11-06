@@ -38,8 +38,9 @@ export class QueueRepository {
     const {
       rows: [stock],
     } = await client.query<{ available: number; sold_out_from: string | null; early: boolean; over: boolean; hold_seconds: number }>(
-      `SELECT s.available, s.sold_out_from, clock_timestamp() < d.starts_at AS early, (clock_timestamp() >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds
-       FROM drop_stock s JOIN drops d ON d.id = s.drop_id
+      `WITH c AS (SELECT clock_timestamp() AS now)
+       SELECT s.available, s.sold_out_from, c.now < d.starts_at AS early, (c.now >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds
+       FROM drop_stock s JOIN drops d ON d.id = s.drop_id CROSS JOIN c
        WHERE s.drop_id = $1
        FOR UPDATE OF s`,
       [dropId],
@@ -101,13 +102,14 @@ export class QueueRepository {
   protected async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[], holdSeconds: number): Promise<number> {
     if (requests.length === 0) return 0
     const { rowCount } = await client.query(
-      `WITH chosen AS (
-         UPDATE purchase_requests SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = clock_timestamp()
-         WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'
-         RETURNING account_id, idempotency_key, reservation_id
+      `WITH c AS (SELECT clock_timestamp() AS now), chosen AS (
+         UPDATE purchase_requests p SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = c.now
+         FROM c
+         WHERE p.drop_id = $1 AND p.id = ANY($2::bigint[]) AND p.status = 'pending'
+         RETURNING p.account_id, p.idempotency_key, p.reservation_id, p.decided_at
        )
        INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at)
-       SELECT reservation_id, $1, account_id, idempotency_key, 'held', clock_timestamp() + make_interval(secs => $3::int)
+       SELECT reservation_id, $1, account_id, idempotency_key, 'held', decided_at + make_interval(secs => $3::int)
        FROM chosen`,
       [dropId, requests, holdSeconds],
     )
@@ -117,7 +119,10 @@ export class QueueRepository {
   private async sellOut(client: pg.ClientBase, dropId: number, requests: readonly number[]): Promise<number> {
     if (requests.length === 0) return 0
     const { rowCount } = await client.query(
-      "UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp() WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'",
+      `WITH c AS (SELECT clock_timestamp() AS now)
+       UPDATE purchase_requests p SET status = 'sold_out', decided_at = c.now
+       FROM c
+       WHERE p.drop_id = $1 AND p.id = ANY($2::bigint[]) AND p.status = 'pending'`,
       [dropId, requests],
     )
     return rowCount ?? 0

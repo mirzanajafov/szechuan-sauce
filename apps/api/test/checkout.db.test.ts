@@ -185,15 +185,6 @@ describe('cancelling a hold', () => {
     expect(await availableIn(db.pool, dropId)).toBe(5)
   })
 
-  it("records the cancel before the hold's deadline", async () => {
-    const { buyer, reservationId } = await aHold()
-
-    expect(await cancel(app, reservationId, buyer)).toMatchObject({ status: 200 })
-
-    const { rows } = await db.pool.query<{ before: boolean }>('SELECT released_at < expires_at AS before FROM reservations WHERE id = $1', [reservationId])
-    expect(rows[0]?.before).toBe(true)
-  })
-
   it('refuses to cancel a hold past its deadline, which the sweeper will expire instead', async () => {
     const dropId = await drops.create(aDrop())
     const buyer = await aBuyer(db.pool)

@@ -155,7 +155,7 @@ describe('the queue consumer', () => {
     const deciding = aClient(db).then((client) => queue.decideBatch(client, dropId))
     await until('the batch to wait on the counter row', async () => {
       const { rows } = await db.pool.query(
-        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'SELECT s.available%'",
+        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%SELECT s.available%'",
       )
       return rows.length > 0
     })

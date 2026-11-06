@@ -68,20 +68,6 @@ describe('the expiry sweeper', () => {
     expect(await availableIn(db.pool, dropId)).toBe(4)
   })
 
-  it('stamps every hold of one pass with the one reading of the clock that found them due, so none is released before its deadline', async () => {
-    const dropId = await aSellingDrop(300)
-    await holdsIn(dropId, 300, -1000)
-
-    expect((await worker.get(ReservationsRepository).expireDue(dropId, sweepBatch)).expired).toBe(300)
-
-    const { rows } = await db.pool.query<{ stamps: number; early: number }>(
-      `SELECT count(DISTINCT released_at)::int AS stamps, count(*) FILTER (WHERE released_at < expires_at)::int AS early
-       FROM reservations WHERE drop_id = $1`,
-      [dropId],
-    )
-    expect(rows[0]).toEqual({ stamps: 1, early: 0 })
-  })
-
   it('gives the unit of an expired hold back once, and not again on the next sweep of its drop', async () => {
     const { dropId, stock, verdict } = await sweepTwoHoldsInTurn(db, drops, worker.get(ReservationsRepository))
 

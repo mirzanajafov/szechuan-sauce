@@ -101,8 +101,9 @@ export class ReservationsRepository {
         return 'payment_gone'
       }
       const confirmed = await client.query(
-        `UPDATE reservations r SET status = 'confirmed', confirmed_at = c.now
-         FROM (SELECT clock_timestamp() AS now) c
+        `WITH c AS (SELECT clock_timestamp() AS now)
+         UPDATE reservations r SET status = 'confirmed', confirmed_at = c.now
+         FROM c
          WHERE r.id = $1 AND r.status = 'held' AND r.expires_at > c.now`,
         [id],
       )
@@ -117,9 +118,9 @@ export class ReservationsRepository {
 
   async cancel(id: string, accountId: string): Promise<Cancelled | undefined> {
     const { rows } = await this.db.pool.query<ReservationRow & { drop_id: string; slot: number | null }>(
-      `WITH cancelled AS (
+      `WITH c AS (SELECT clock_timestamp() AS now), cancelled AS (
          UPDATE reservations r SET status = 'cancelled', released_at = c.now
-         FROM (SELECT clock_timestamp() AS now) c
+         FROM c
          WHERE r.id = $1 AND r.account_id = $2 AND r.status = 'held' AND r.expires_at > c.now
          RETURNING r.id, r.drop_id, r.idempotency_key, r.status, r.slot, r.expires_at, r.confirmed_at
        ), given_back AS (
@@ -139,16 +140,14 @@ export class ReservationsRepository {
 
   async expireDue(dropId: number, limit: number): Promise<Expired> {
     const { rows } = await this.db.pool.query<Expired>(
-      `WITH c AS (
-         SELECT clock_timestamp() AS now
-       ), due AS (
-         SELECT r.id FROM reservations r CROSS JOIN c
+      `WITH c AS (SELECT clock_timestamp() AS now), due AS (
+         SELECT r.id, c.now FROM reservations r CROSS JOIN c
          WHERE r.drop_id = $1 AND r.status = 'held' AND r.expires_at <= c.now
          ORDER BY r.expires_at LIMIT $2
          FOR UPDATE OF r SKIP LOCKED
        ), expired AS (
-         UPDATE reservations r SET status = 'expired', released_at = c.now
-         FROM due CROSS JOIN c WHERE r.id = due.id
+         UPDATE reservations r SET status = 'expired', released_at = due.now
+         FROM due WHERE r.id = due.id
          RETURNING r.id, r.slot
        ), given_back AS (
          UPDATE drop_stock SET available = available + (SELECT count(*) FROM expired), version = version + 1
@@ -164,8 +163,9 @@ export class ReservationsRepository {
 
   async dropsToSweep(): Promise<number[]> {
     const { rows } = await this.db.pool.query<{ id: string }>(
-      `SELECT d.id FROM drops d
-       WHERE EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held' AND r.expires_at <= clock_timestamp())
+      `WITH c AS (SELECT clock_timestamp() AS now)
+       SELECT d.id FROM drops d CROSS JOIN c
+       WHERE EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held' AND r.expires_at <= c.now)
        ORDER BY d.id`,
     )
     return rows.map((row) => Number(row.id))
