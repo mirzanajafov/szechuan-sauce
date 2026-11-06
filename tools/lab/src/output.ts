@@ -1,21 +1,24 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { repo } from './repo.ts'
 
 const day = new Date().toISOString().slice(0, 10)
 
-function writeInto(directory: string, file: string, contents: string): void {
-  const path = join(repo, directory, day)
-  mkdirSync(path, { recursive: true })
-  writeFileSync(join(path, file), contents)
+function writeTo(path: string, contents: string): void {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, contents)
+}
+
+export function rawPath(experiment: string, name: string): string {
+  return join(repo, 'bench/raw', experiment, day, `${name}.json`)
 }
 
 export function writeRaw(experiment: string, name: string, measured: unknown): void {
-  writeInto(join('bench/raw', experiment), `${name}.json`, JSON.stringify(measured))
+  writeTo(rawPath(experiment, name), JSON.stringify(measured))
 }
 
 export function writeSummary(experiment: string, name: string, summary: unknown): void {
-  writeInto(join('bench/results', experiment), `${name}.json`, `${JSON.stringify(summary, null, 2)}\n`)
+  writeTo(join(repo, 'bench/results', experiment, day, `${name}.json`), `${JSON.stringify(summary, null, 2)}\n`)
 }
 
 export function progress(message: string): void {

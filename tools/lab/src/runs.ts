@@ -90,6 +90,12 @@ export async function clearRuns(admin: string): Promise<void> {
   for (const run of runs) await dropDatabase(admin, run.datname)
 }
 
+export async function dropRunDatabase(admin: string, experiment: string, database: string): Promise<void> {
+  if ((await dropDatabase(admin, database)) === 'forced') {
+    writeRaw(experiment, `${database}-forced-drop`, { database, reason: 'a connection was still open on the run database when it was dropped' })
+  }
+}
+
 export async function createDrop(url: string, setup: DropSettings): Promise<{ id: number; startsAt: number }> {
   const {
     rows: [drop],
@@ -320,6 +326,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     () => removeApps(host),
     () => host.docker(['rm', '-f', containers.clockSampler]),
     ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
+    () => dropRunDatabase(lab.admin, experiment, database),
     () => clearRuns(lab.admin),
   ])
 }
