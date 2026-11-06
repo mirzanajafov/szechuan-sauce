@@ -91,6 +91,12 @@ describe('the end state', () => {
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
 
+  it('passes a queue request decided in the microsecond it was created', () => {
+    const requests = [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1) }), aRequest(2, 'c', 'sold_out')]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
+  })
+
   it('passes a queue request reserved after a later one was told sold out, as one that arrived first but committed late is', () => {
     const requests = [aRequest(1, 'a', 'reserved', { decidedAtMicros: microsAt(9) }), aRequest(2, 'c', 'sold_out')]
 

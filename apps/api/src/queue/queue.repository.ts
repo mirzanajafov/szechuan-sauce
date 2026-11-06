@@ -68,11 +68,10 @@ export class QueueRepository {
     }
     const timing = await this.timing(client, dropId)
     if (timing.early) return { decided: 0, highestRead: undefined, more: false }
-    if (timing.over) waiting = 0
-    const available = timing.over ? 0 : stock.available
+    const [available, keptWaiting] = timing.over ? [0, 0] : [stock.available, waiting]
     const open = belowLine(pending)
     const toReserve = pending.slice(0, Math.min(available, open))
-    const toSellOut = pending.slice(Math.min(available + waiting, open))
+    const toSellOut = pending.slice(Math.min(available + keptWaiting, open))
     const reserved = await this.reserve(client, dropId, toReserve, timing.decidedAt, timing.holdSeconds)
     const soldOut = await this.sellOut(client, dropId, toSellOut, timing.decidedAt)
     const [lowestSoldOut] = toSellOut
