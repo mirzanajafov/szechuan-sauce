@@ -4,12 +4,13 @@ import { slotSampleScript } from '@szechuan/invariants'
 import { describe, expect, it } from 'vitest'
 import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
-import { slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
+import { clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
 import {
   clientCommand,
   cpuSplit,
   defaultDatabase,
   images,
+  labClockSampler,
   labSlotSampler,
   labVmSampler,
   runRedisSettings,
@@ -51,6 +52,16 @@ describe('the lab system', () => {
     expect(logDriver(clientCommand(laptop, '12', images.loadgen, ['node']))).toBe('none')
     expect(logDriver(vmSamplerCommand(labVmSampler, 5))).toBe('none')
     expect(logDriver(slotSamplerCommand(labSlotSampler, 7, '0-11'))).toBe('none')
+    expect(logDriver(clockSamplerCommand(labClockSampler, '0-11'))).toBe('none')
+  })
+
+  it("samples the VM's clocks from a lab container on the system's vCPUs", () => {
+    const command = clockSamplerCommand(labClockSampler, '0-11')
+
+    expect(runOption(command, '--label')).toBe('szechuan-lab')
+    expect(runOption(command, '--cgroup-parent')).toBe('/szechuan-lab')
+    expect(runOption(command, '--cpuset-cpus')).toBe('0-11')
+    expect(command.slice(command.indexOf(images.python), -1)).toEqual([images.python, 'python3', '-c'])
   })
 
   it("samples a redis drop's free set and pending claims from the lab network on the system's vCPUs, by Redis's clock", () => {

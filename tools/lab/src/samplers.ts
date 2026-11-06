@@ -286,3 +286,94 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
     firstRejected: () => firstRejected,
   }
 }
+
+export interface ClockReading {
+  at: number
+  offsetNs: number
+  readNs: number
+}
+
+export interface ClockStep {
+  at: number
+  byUs: number
+}
+
+export interface ClockRecord {
+  readings: number
+  longestGapMs: number | null
+  steps: ClockStep[]
+}
+
+interface ClockSamplerContainer {
+  name: string
+  label: string
+  image: string
+  cgroup: string
+}
+
+const clockSampleEveryMs = 10
+const clockStepNs = 100_000
+
+const clockScript = `import time
+read, wall, steady = time.clock_gettime_ns, time.CLOCK_REALTIME, time.CLOCK_MONOTONIC
+first = None
+while True:
+    before = read(steady)
+    now = read(wall)
+    after = read(steady)
+    offset = now - (before + after) // 2
+    first = offset if first is None else first
+    print(now // 1000, offset - first, after - before, flush=True)
+    time.sleep(${String(clockSampleEveryMs / 1000)})`
+
+export function clockSamplerCommand(container: ClockSamplerContainer, cpus: string): string[] {
+  return [
+    'run',
+    '--rm',
+    '--log-driver',
+    'none',
+    '--name',
+    container.name,
+    '--label',
+    container.label,
+    '--cgroup-parent',
+    container.cgroup,
+    '--cpuset-cpus',
+    cpus,
+    container.image,
+    'python3',
+    '-c',
+    clockScript,
+  ]
+}
+
+export function parseClockReading(line: string): ClockReading | undefined {
+  const values = line.trim().split(/\s+/).map(Number)
+  if (values.length !== 3 || !values.every(Number.isSafeInteger)) return undefined
+  const [wallUs = 0, offsetNs = 0, readNs = 0] = values
+  return { at: wallUs / 1000, offsetNs, readNs }
+}
+
+export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
+  return readings.slice(1).flatMap((next, index) => {
+    const previous = readings[index]
+    if (!previous) return []
+    const byNs = next.offsetNs - previous.offsetNs
+    return Math.abs(byNs) > clockStepNs + previous.readNs + next.readNs ? [{ at: next.at, byUs: byNs / 1000 }] : []
+  })
+}
+
+export function clockRecord(readings: readonly ClockReading[]): ClockRecord {
+  const times = readings.map(({ at }) => at)
+  const [first] = times
+  const last = times.at(-1)
+  return {
+    readings: readings.length,
+    longestGapMs: first === undefined || last === undefined ? null : longestGap(times, first, last),
+    steps: clockSteps(readings),
+  }
+}
+
+export function startClockSampler(container: ClockSamplerContainer, cpus: string): Sampler<ClockReading> {
+  return containerSampler('clock', clockSampleEveryMs / 1000, container.name, clockSamplerCommand(container, cpus), parseClockReading)
+}

@@ -3,7 +3,7 @@ import { laptop } from './host.ts'
 import { buildFromCommit, missingImages, pull, removeImages } from './images.ts'
 import { holdingLab } from './lock.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
-import { adminUrl, type CpuSplit, createNetwork, images, publicImages, removeSystem, requireLayout, startPostgres } from './system.ts'
+import { adminUrl, type CpuSplit, createNetwork, images, labImages, removeSystem, requireLayout, startPostgres } from './system.ts'
 
 export interface Lab {
   commit: string
@@ -18,7 +18,7 @@ export function withLab<T>(split: CpuSplit, work: (lab: Lab) => Promise<T>): Pro
     await removeSystem(laptop)
     return cleaningUp(async () => {
       await allSucceeded([
-        missingImages(laptop, publicImages).then((missing) => pull(laptop, missing)),
+        missingImages(laptop, labImages).then((missing) => pull(laptop, missing)),
         buildFromCommit('api', commit),
         buildFromCommit('loadgen', commit),
       ])

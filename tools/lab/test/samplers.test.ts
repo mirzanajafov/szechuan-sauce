@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { parseServerSnapshot, parseSlotSampleLine, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
+import {
+  clockRecord,
+  clockSteps,
+  parseClockReading,
+  parseServerSnapshot,
+  parseSlotSampleLine,
+  parseTypeperf,
+  parseVmReading,
+  vmSamples,
+} from '../src/samplers.ts'
+
+const aClockReading = (at: number, offsetNs: number, readNs = 200) => ({ at, offsetNs, readNs })
 
 const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0) => ({
   at,
@@ -79,5 +90,39 @@ describe('the slot sampler', () => {
     })
     expect(parseSlotSampleLine('"ERR Error running script"')).toBeUndefined()
     expect(parseSlotSampleLine('["1793636097"')).toBeUndefined()
+  })
+})
+
+describe('the clock sampler', () => {
+  it("reads the VM's wall clock in microseconds, its offset from the monotonic clock and how long the read took", () => {
+    expect(parseClockReading('1793920654138424 -242000 180')).toEqual({ at: 1793920654138.424, offsetNs: -242000, readNs: 180 })
+    expect(parseClockReading('1793920654138424 -242000')).toBeUndefined()
+    expect(parseClockReading('Traceback (most recent call last):')).toBeUndefined()
+  })
+
+  it('finds a step of the wall clock against the monotonic clock, back or forward, and its size', () => {
+    const readings = [aClockReading(0, 0), aClockReading(10, 1000), aClockReading(20, -241_000), aClockReading(30, -240_000), aClockReading(40, 60_000)]
+
+    expect(clockSteps(readings)).toEqual([
+      { at: 20, byUs: -242 },
+      { at: 40, byUs: 300 },
+    ])
+  })
+
+  it('takes neither a slew nor the time a read took for a step', () => {
+    const slewing = Array.from({ length: 100 }, (_, index) => aClockReading(index * 10, index * 5000))
+    const slowRead = [aClockReading(0, 0), aClockReading(10, 150_000, 60_000), aClockReading(20, 0)]
+
+    expect(clockSteps(slewing)).toEqual([])
+    expect(clockSteps(slowRead)).toEqual([])
+  })
+
+  it('records how many readings a run had, its longest gap between two and its steps', () => {
+    expect(clockRecord([aClockReading(0, 0), aClockReading(10, 0), aClockReading(240, -500_000)])).toEqual({
+      readings: 3,
+      longestGapMs: 230,
+      steps: [{ at: 240, byUs: -500 }],
+    })
+    expect(clockRecord([])).toEqual({ readings: 0, longestGapMs: null, steps: [] })
   })
 })

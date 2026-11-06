@@ -38,6 +38,7 @@ function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt 
     asExpected,
     verdict: reportedVerdict(aVerdict(!asExpected)),
     quiet: aQuietRun({ processorPerformanceMean: clock }),
+    clockSteps: [],
   }
 }
 
