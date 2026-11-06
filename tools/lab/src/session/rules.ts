@@ -20,7 +20,7 @@ export interface Attempt {
   asExpected: boolean
   verdict: ReportedVerdict
   quiet: QuietStats
-  clock: ClockRecord
+  wallClock: ClockRecord
 }
 
 export interface JudgedRun {

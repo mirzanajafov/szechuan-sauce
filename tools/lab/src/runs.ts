@@ -72,7 +72,7 @@ export interface Run {
   verdict: Verdict
   changes: string[]
   stopped: string[]
-  clock: ClockRecord
+  wallClock: ClockRecord
 }
 
 const apiInstances = 2
@@ -178,6 +178,10 @@ function stoppedOnce(stop: () => Promise<void>): () => Promise<string> {
     ))
 }
 
+function samplerEnd(stop: string, failure: string | undefined): string {
+  return failure === undefined ? stop : `failed: ${failure}`
+}
+
 function recorded(samples: readonly SlotSample[]) {
   return samples.map(({ at, free, pending }) => ({ at, free: [...free], pending: [...pending] }))
 }
@@ -244,14 +248,26 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const stopClock = stoppedOnce(() => clock.stop())
-    const clockOfRun = async (to: number) => {
-      const stop = await stopClock()
-      const failure = clock.failure()
-      return clockRecord(clock.readings, { from: drop.startsAt, to }, failure === undefined ? stop : `failed: ${failure}`)
-    }
+    let wallClock: Promise<ClockRecord> | undefined
+    const wallClockUntil = (end: () => Promise<number>) =>
+      (wallClock ??= (async () => {
+        const stop = await stopClock()
+        return clockRecord(clock.readings, { from: drop.startsAt, to: await end() }, samplerEnd(stop, clock.failure()))
+      })())
+    const lastReadingAt = () => clock.readings.at(-1)?.at ?? drop.startsAt
+    const vmTime = () =>
+      withClient(lab.admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).then(
+        ({ rows: [read] }) => read?.now.getTime() ?? lastReadingAt(),
+        lastReadingAt,
+      )
     const slotsRecord = async (freeSlots: number[] | string) => {
       const stop = await stopSampler()
-      return { freeSlots, samples: sampler && recorded(sampler.samples), sampler: stop, firstRejected: sampler?.firstRejected() }
+      return {
+        freeSlots,
+        samples: sampler && recorded(sampler.samples),
+        sampler: stop === undefined ? undefined : samplerEnd(stop, sampler?.failure()),
+        firstRejected: sampler?.firstRejected(),
+      }
     }
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
@@ -266,7 +282,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
-      const [, clockRun] = await Promise.all([stopSampler(), clockOfRun(settledAt)])
+      const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(() => Promise.resolve(settledAt))])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id) : undefined
       const verdict = await checkRun({
         databaseUrl: url,
@@ -288,12 +304,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         verdict,
         changes: await changes(),
         stopped: await stoppedContainers(host),
-        clock: clockRun,
+        wallClock: clockRun,
       }
       keep({ ...done, counters, ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
     } catch (error) {
-      const [, clockRun] = await Promise.all([stopSampler(), clockOfRun(Date.now())])
+      const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
       keep({
@@ -304,7 +320,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes().catch(unread),
         stopped,
         counters,
-        clock: clockRun,
+        wallClock: clockRun,
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         failure: String(error),
       })

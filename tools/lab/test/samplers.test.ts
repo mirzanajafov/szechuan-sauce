@@ -1,5 +1,8 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import {
+  childSampler,
   clockRecord,
   clockSteps,
   parseClockReading,
@@ -19,6 +22,40 @@ const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersI
   othersIoBytes,
   cpuSome: 0.5,
   ioSome: 1.5,
+})
+
+function aChildSampler(script: string) {
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const closed = once(child, 'close')
+  const sampler = childSampler(
+    'test',
+    1,
+    child,
+    (line, at) => (line === 'tick' ? { at } : undefined),
+    async () => {
+      child.kill()
+      await closed
+    },
+  )
+  return { sampler, closed }
+}
+
+describe('a sampler', () => {
+  it('reports no failure when it was stopped', async () => {
+    const { sampler } = aChildSampler("setInterval(() => console.log('tick'), 10)")
+
+    await sampler.stop()
+
+    expect(sampler.failure()).toBeUndefined()
+  })
+
+  it('reports a failure when its process exits on its own', async () => {
+    const { sampler, closed } = aChildSampler('process.exit(3)')
+
+    await closed
+
+    expect(sampler.failure()?.message).toBe('the process exited with 3')
+  })
 })
 
 describe('the Windows sampler', () => {
@@ -109,29 +146,41 @@ describe('the clock sampler', () => {
     ])
   })
 
-  it("takes a change within half of the two reads' times for the reads' own jitter, and a larger one on a slow read for a step", () => {
-    const jitter = [aClockReading(0, 0, 30_000), aClockReading(10, 20_000, 30_000)]
-    const stepOnASlowRead = [aClockReading(0, 0), aClockReading(10, 120_000, 60_000)]
-
-    expect(clockSteps(jitter)).toEqual([])
-    expect(clockSteps(stepOnASlowRead)).toEqual([{ from: 0, to: 10, byUs: 120 }])
+  it("allows a change of 10 µs plus half of the two reads' times for the reads' own jitter, and takes anything larger for a step", () => {
+    expect(clockSteps([aClockReading(0, 0, 30_000), aClockReading(10, 39_800, 30_000)])).toEqual([])
+    expect(clockSteps([aClockReading(0, 0, 30_000), aClockReading(10, 40_200, 30_000)])).toEqual([{ from: 0, to: 10, byUs: 40.2 }])
   })
 
-  it("records a run's readings, its longest gap within the run's window, its steps and how the sampler ended", () => {
-    expect(clockRecord([aClockReading(5, 0), aClockReading(10, 0), aClockReading(240, -500_000)], { from: 0, to: 300 }, 'stopped')).toEqual({
-      readings: 3,
+  it("records a run's readings, its longest gap and its steps within the run's window, and how the sampler ended", () => {
+    const readings = [
+      aClockReading(-200, 0),
+      aClockReading(-100, -900_000),
+      aClockReading(5, -900_000),
+      aClockReading(10, -900_000),
+      aClockReading(240, -1_400_000),
+    ]
+
+    expect(clockRecord(readings, { from: 0, to: 300 }, 'stopped')).toEqual({
+      readingCount: 3,
       longestGapMs: 230,
       steps: [{ from: 10, to: 240, byUs: -500 }],
       sampler: 'stopped',
     })
   })
 
-  it('shows a sampler that died at the start as a gap the length of the run', () => {
-    expect(clockRecord([aClockReading(3000, 0)], { from: 0, to: 140_000 }, 'failed: the process exited with 1')).toEqual({
-      readings: 1,
-      longestGapMs: 137_000,
+  it('shows a sampler that died 3 s into the run as a gap of the rest of it, and one that never read as a gap of all of it', () => {
+    const died = 'failed: the process exited with 1'
+
+    expect(clockRecord([aClockReading(3000, 0)], { from: 0, to: 140_000 }, died)).toEqual({ readingCount: 1, longestGapMs: 137_000, steps: [], sampler: died })
+    expect(clockRecord([], { from: 0, to: 140_000 }, died)).toEqual({ readingCount: 0, longestGapMs: 140_000, steps: [], sampler: died })
+  })
+
+  it('records no gap for a run that failed before its window opened', () => {
+    expect(clockRecord([aClockReading(-50, 0)], { from: 0, to: -20 }, 'stopped')).toEqual({
+      readingCount: 0,
+      longestGapMs: null,
       steps: [],
-      sampler: 'failed: the process exited with 1',
+      sampler: 'stopped',
     })
   })
 })
