@@ -37,17 +37,23 @@ export class QueueRepository {
   private async decide(client: pg.ClientBase, dropId: number): Promise<Batch> {
     const {
       rows: [stock],
-    } = await client.query<{ available: number; sold_out_from: string | null; early: boolean; over: boolean; hold_seconds: number }>(
-      `WITH c AS (SELECT clock_timestamp() AS now)
-       SELECT s.available, s.sold_out_from, c.now < d.starts_at AS early, (c.now >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds
-       FROM drop_stock s JOIN drops d ON d.id = s.drop_id CROSS JOIN c
-       WHERE s.drop_id = $1
-       FOR UPDATE OF s`,
+    } = await client.query<{ available: number; sold_out_from: string | null }>(
+      'SELECT available, sold_out_from FROM drop_stock WHERE drop_id = $1 FOR UPDATE',
       [dropId],
     )
     if (!stock) throw new Error(`drop ${String(dropId)} has no counter row`)
-    if (stock.early) return { decided: 0, highestRead: undefined, more: false }
-    const available = stock.over ? 0 : stock.available
+    const {
+      rows: [timing],
+    } = await client.query<{ early: boolean; over: boolean; hold_seconds: number }>(
+      `WITH c AS (SELECT clock_timestamp() AS now)
+       SELECT c.now < d.starts_at AS early, (c.now >= d.ends_at OR d.ended_at IS NOT NULL) AS over, d.hold_seconds
+       FROM drops d CROSS JOIN c
+       WHERE d.id = $1`,
+      [dropId],
+    )
+    if (!timing) throw new Error(`drop ${String(dropId)} disappeared while its batch held the counter row`)
+    if (timing.early) return { decided: 0, highestRead: undefined, more: false }
+    const available = timing.over ? 0 : stock.available
     const line = this.line(stock.sold_out_from)
     const belowLine = (ids: readonly number[]) => {
       const first = ids.findIndex((id) => id >= line)
@@ -56,7 +62,7 @@ export class QueueRepository {
     let pending = await this.pending(client, dropId, available + readAhead)
     let more = pending.length === available + readAhead
     let waiting = 0
-    if (!stock.over && belowLine(pending) > available) {
+    if (!timing.over && belowLine(pending) > available) {
       waiting = (await this.liveHolds(client, dropId)) + available
       const last = pending.at(-1)
       if (more && waiting > 0 && last !== undefined) {
@@ -68,7 +74,7 @@ export class QueueRepository {
     const open = belowLine(pending)
     const toReserve = pending.slice(0, Math.min(available, open))
     const toSellOut = pending.slice(Math.min(available + waiting, open))
-    const reserved = await this.reserve(client, dropId, toReserve, stock.hold_seconds)
+    const reserved = await this.reserve(client, dropId, toReserve, timing.hold_seconds)
     const soldOut = await this.sellOut(client, dropId, toSellOut)
     const [lowestSoldOut] = toSellOut
     if (reserved > 0 || (lowestSoldOut !== undefined && lowestSoldOut < line)) {

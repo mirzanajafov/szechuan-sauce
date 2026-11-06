@@ -46,6 +46,13 @@ function steppingBy(step: string): Database {
   return database
 }
 
+function expectOneRealReading(nows: readonly Date[]): void {
+  const readings = new Set(nows.map((now) => now.getTime()))
+  expect(nows.length).toBeGreaterThanOrEqual(2)
+  expect(readings.size).toBe(1)
+  expect(Math.abs((nows[0]?.getTime() ?? 0) - Date.now())).toBeLessThan(60_000)
+}
+
 async function decideWith(database: Database, dropId: number): Promise<void> {
   const client = await database.pool.connect()
   try {
@@ -56,7 +63,23 @@ async function decideWith(database: Database, dropId: number): Promise<void> {
 }
 
 describe('a statement that uses the clock, when the clock steps between two reads in the same statement', () => {
-  it('expires every due hold in one pass, none of them before its deadline', async () => {
+  it('steps the clock an hour between two reads in one statement, and starts every statement from the real clock', async () => {
+    const stepping = steppingBy(anHourBack)
+    const twoReads = async () => {
+      const {
+        rows: [reads],
+      } = await stepping.pool.query<{ first: Date; second: Date }>('SELECT clock_timestamp() AS first, clock_timestamp() AS second')
+      if (!reads) throw new Error('reading the clock twice returned no row')
+      return { stepMs: reads.second.getTime() - reads.first.getTime(), offRealMs: Math.abs(reads.first.getTime() - Date.now()) }
+    }
+
+    for (const reads of [await twoReads(), await twoReads()]) {
+      expect(reads.stepMs).toBeCloseTo(-3_600_000, -3)
+      expect(reads.offRealMs).toBeLessThan(60_000)
+    }
+  })
+
+  it('expires every due hold in one pass with one stamp, none of them before its deadline', async () => {
     const dropId = await drops.create(aDrop({ stock: 5 }))
     for (const { accountId } of await insertBuyers(db.pool, 3)) await insertHold(db.pool, dropId, accountId, -1000)
 
@@ -78,6 +101,18 @@ describe('a statement that uses the clock, when the clock steps between two read
     expect(await new ReservationsRepository(steppingBy(anHourOn)).cancel(hold.id, buyer.accountId)).toMatchObject({ status: 'cancelled' })
 
     const { rows } = await db.pool.query<{ before: boolean }>('SELECT released_at < expires_at AS before FROM reservations WHERE id = $1', [hold.id])
+    expect(rows[0]?.before).toBe(true)
+  })
+
+  it('records a confirm before the deadline that it was decided against', async () => {
+    const dropId = await drops.create(aDrop())
+    const buyer = await aBuyer(db.pool)
+    const hold = await insertHold(db.pool, dropId, buyer.accountId, 60_000)
+    const paymentId = await insertPendingPayment(db.pool, hold.id)
+
+    expect(await new ReservationsRepository(steppingBy(anHourOn)).confirmPaid(hold.id, paymentId)).toBe('confirmed')
+
+    const { rows } = await db.pool.query<{ before: boolean }>('SELECT confirmed_at < expires_at AS before FROM reservations WHERE id = $1', [hold.id])
     expect(rows[0]?.before).toBe(true)
   })
 
@@ -139,12 +174,17 @@ describe('a statement that uses the clock, when the clock steps between two read
     expect(await new ReservationsRepository(steppingBy(anHourBack)).dropsToSweep()).toEqual(expect.arrayContaining(due))
   })
 
-  it('gives every redis drop it keeps the same reading of the clock', async () => {
-    const kept = [await drops.create(aDrop({ approach: 'redis' })), await drops.create(aDrop({ approach: 'redis' }))]
+  it('gives every drop the drop job looks at the one real reading of the clock', async () => {
+    await drops.create(aDrop())
+    await drops.create(aDrop())
 
-    const nows = (await new DropsRepository(steppingBy(anHourBack)).redisDropsToKeep()).filter(({ id }) => kept.includes(id)).map(({ now }) => now.getTime())
+    expectOneRealReading((await new DropsRepository(steppingBy(anHourBack)).lifecycleFacts()).map(({ now }) => now))
+  })
 
-    expect(nows).toHaveLength(2)
-    expect(new Set(nows).size).toBe(1)
+  it('gives every redis drop it keeps the one real reading of the clock', async () => {
+    await drops.create(aDrop({ approach: 'redis' }))
+    await drops.create(aDrop({ approach: 'redis' }))
+
+    expectOneRealReading((await new DropsRepository(steppingBy(anHourBack)).redisDropsToKeep()).map(({ now }) => now))
   })
 })

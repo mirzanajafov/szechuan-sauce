@@ -37,6 +37,20 @@ async function aQueueDrop(drops: DropsRepository, stock: number): Promise<number
 
 const times = (count: number, status: string) => Array.from({ length: count }, () => status)
 
+async function aBatchWaitingOnTheCounterRow(queue: QueueRepository, dropId: number): Promise<{ deciding: Promise<unknown> }> {
+  const batch = await aClient(db)
+  const {
+    rows: [backend],
+  } = await batch.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+  if (!backend) throw new Error('reading the batch connection backend pid returned no row')
+  const deciding = queue.decideBatch(batch, dropId)
+  await until('the batch to wait on the counter row', async () => {
+    const { rows } = await db.pool.query("SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", [backend.pid])
+    return rows.length > 0
+  })
+  return { deciding }
+}
+
 async function liveHold(dropId: number, expiresInMs = 60_000) {
   return insertHold(db.pool, dropId, (await aBuyer(db.pool)).accountId, expiresInMs)
 }
@@ -152,18 +166,35 @@ describe('the queue consumer', () => {
       [dropId],
     )
     await other.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [dropId])
-    const deciding = aClient(db).then((client) => queue.decideBatch(client, dropId))
-    await until('the batch to wait on the counter row', async () => {
-      const { rows } = await db.pool.query(
-        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%SELECT s.available%'",
-      )
-      return rows.length > 0
-    })
+    const { deciding } = await aBatchWaitingOnTheCounterRow(queue, dropId)
 
     await other.query('COMMIT')
     await deciding
 
     expect(await requestStatuses(db.pool, dropId)).toEqual([...times(5, 'pending'), ...times(2, 'sold_out')])
+  })
+
+  it.each([
+    ['a batch that changed it', 'UPDATE drop_stock SET version = version + 1 WHERE drop_id = $1'],
+    ['a lock that left it as it was', undefined],
+  ])("sells out a batch that waited on the counter row past the drop's end, behind %s", async (_, change) => {
+    const { queue, drops } = await aWorker()
+    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, endsAt: new Date(Date.now() + 1500) }))
+    await insertRequests(db.pool, dropId, 2)
+    const other = await aClient(db)
+    await other.query('BEGIN')
+    await other.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
+    const { deciding } = await aBatchWaitingOnTheCounterRow(queue, dropId)
+    await until('the drop to be past its end', async () => {
+      const { rows } = await db.pool.query<{ over: boolean }>('SELECT clock_timestamp() >= ends_at AS over FROM drops WHERE id = $1', [dropId])
+      return rows[0]?.over === true
+    })
+
+    if (change) await other.query(change, [dropId])
+    await other.query('COMMIT')
+    await deciding
+
+    expect(await requestStatuses(db.pool, dropId)).toEqual(['sold_out', 'sold_out'])
   })
 
   it('decides every request exactly once, and the checker finds nothing, with two consumers deciding one drop at once and no lock between them', async () => {

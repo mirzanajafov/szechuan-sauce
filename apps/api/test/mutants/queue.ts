@@ -9,8 +9,10 @@ export class MarksBeforeItReserves extends QueueRepository {
   protected override async reserve(client: pg.ClientBase, dropId: number, requests: readonly number[]): Promise<number> {
     if (requests.length === 0) return 0
     const { rowCount } = await client.query(
-      `UPDATE purchase_requests SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = clock_timestamp()
-       WHERE drop_id = $1 AND id = ANY($2::bigint[]) AND status = 'pending'`,
+      `WITH c AS (SELECT clock_timestamp() AS now)
+       UPDATE purchase_requests p SET status = 'reserved', reservation_id = gen_random_uuid(), decided_at = c.now
+       FROM c
+       WHERE p.drop_id = $1 AND p.id = ANY($2::bigint[]) AND p.status = 'pending'`,
       [dropId, requests],
     )
     await client.query('UPDATE drop_stock SET available = available - $2, version = version + 1 WHERE drop_id = $1', [dropId, rowCount ?? 0])
