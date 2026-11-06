@@ -4,7 +4,6 @@ import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants
 import pg from 'pg'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { WorkerConfig } from '../src/config.ts'
-import { databaseNow } from '../src/database/database.ts'
 import { keeperName } from '../src/drops/drop-keepers.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { QueueConsumer } from '../src/queue/queue-consumer.ts'
@@ -185,16 +184,13 @@ describe('the queue consumer', () => {
     ['a lock that left it as it was', undefined],
   ])("sells out a batch that waited on the counter row past the drop's end, behind %s", async (_, change) => {
     const { queue, drops } = await aWorker()
-    const dropId = await drops.create(aDrop({ approach: 'queue', stock: 5, endsAt: new Date((await databaseNow(db.pool)).getTime() + 300) }))
+    const dropId = await aQueueDrop(drops, 5)
     await insertRequests(db.pool, dropId, 2)
     const other = await aClient(db)
     await other.query('BEGIN')
     await other.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
     const { deciding } = await aBatchWaitingOnTheCounterRow(queue, dropId)
-    await until('the drop to be past its end', async () => {
-      const { rows } = await db.pool.query<{ over: boolean }>('SELECT clock_timestamp() >= ends_at AS over FROM drops WHERE id = $1', [dropId])
-      return rows[0]?.over === true
-    })
+    await db.pool.query('UPDATE drops SET ends_at = clock_timestamp() WHERE id = $1', [dropId])
 
     if (change) await other.query(change, [dropId])
     await other.query('COMMIT')
