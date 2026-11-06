@@ -77,18 +77,32 @@ export async function createDatabase(adminUrl: string, name: string, template?: 
   await withClient(adminUrl, (admin) => admin.query(`CREATE DATABASE ${pg.escapeIdentifier(name)}${from}`))
 }
 
-export async function dropDatabase(adminUrl: string, name: string): Promise<boolean> {
+export async function dropDatabase(adminUrl: string, name: string): Promise<'dropped' | 'forced'> {
   const database = pg.escapeIdentifier(name)
   return withClient(adminUrl, async (admin) => {
     try {
       await admin.query(`DROP DATABASE IF EXISTS ${database}`)
-      return false
+      return 'dropped'
     } catch (error) {
       if (!(error instanceof pg.DatabaseError && error.code === objectInUse)) throw error
-      await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`)
-      return true
     }
+    const {
+      rows: [connected],
+    } = await admin.query<{ backends: number }>(
+      "SELECT count(*)::int AS backends FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'",
+      [name],
+    )
+    if (!connected || connected.backends === 0) {
+      await admin.query(`DROP DATABASE IF EXISTS ${database}`)
+      return 'dropped'
+    }
+    await admin.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`)
+    return 'forced'
   })
+}
+
+export async function dropTestDatabase(adminUrl: string, name: string): Promise<void> {
+  if ((await dropDatabase(adminUrl, name)) === 'forced') throw new Error(`a test left a connection open on its database ${name}`)
 }
 
 export function pointsAtLocalhost(adminUrl: string): boolean {
