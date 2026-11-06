@@ -1,5 +1,5 @@
-import { existsSync, rmdirSync, rmSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { existsSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import {
   createDatabase,
@@ -14,6 +14,7 @@ import {
 import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { rawPath } from '../src/output.ts'
+import { repo } from '../src/repo.ts'
 import { clearRuns, clientBackendsAt, createDrop, dropRunDatabase } from '../src/runs.ts'
 
 describe('clearing a finished run', () => {
@@ -48,9 +49,7 @@ describe("dropping a run's own database", () => {
     const [forced, clean] = [uniqueDatabaseName('szechuan_run'), uniqueDatabaseName('szechuan_run')]
     const files = [rawPath('lab-tests', `${forced}-forced-drop`), rawPath('lab-tests', `${clean}-forced-drop`)]
     onTestFinished(() => {
-      for (const file of files) rmSync(file, { force: true })
-      const day = dirname(rawPath('lab-tests', forced))
-      for (const directory of [day, dirname(day)]) rmdirSync(directory)
+      rmSync(join(repo, 'bench/raw/lab-tests'), { recursive: true, force: true })
     })
     for (const name of [forced, clean]) await createDatabase(admin, name)
     const connected = Promise.withResolvers<undefined>()

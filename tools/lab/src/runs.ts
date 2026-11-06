@@ -89,7 +89,7 @@ export async function clearRuns(admin: string): Promise<void> {
 
 export async function dropRunDatabase(admin: string, experiment: string, database: string): Promise<void> {
   if ((await dropDatabase(admin, database)) === 'forced') {
-    writeRaw(experiment, `${database}-forced-drop`, { database, reason: 'a connection was still open on the run database after its apps were removed' })
+    writeRaw(experiment, `${database}-forced-drop`, { database, reason: 'a connection was still open on the run database when it was dropped' })
   }
 }
 
