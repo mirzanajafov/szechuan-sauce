@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
+import { clockSteps } from '../src/clock-steps.ts'
 import {
   childSampler,
   clockRecord,
-  clockSteps,
   parseClockReading,
   parseServerSnapshot,
   parseSlotSampleLine,

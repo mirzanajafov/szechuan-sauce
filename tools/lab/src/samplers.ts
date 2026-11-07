@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { type ClockStep, clockSteps } from './clock-steps.ts'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -282,13 +283,6 @@ export interface ClockReading {
   readNs: number
 }
 
-export interface ClockStep {
-  from: number
-  to: number
-  byUs: number
-  thresholdUs: number
-}
-
 export interface ClockRecord {
   readingCount: number
   longestGapMs: number | null
@@ -306,7 +300,6 @@ interface ClockSampler {
 }
 
 const clockSampleEveryMs = 10
-const clockStepFloorNs = 10_000
 const tightReadNs = 5000
 const readTries = 10
 
@@ -338,16 +331,6 @@ export function parseClockReading(line: string): ClockReading | undefined {
   if (values.length !== 3 || !values.every(Number.isSafeInteger)) return undefined
   const [wallUs = 0, offsetNs = 0, readNs = 0] = values
   return { at: wallUs / 1000, offsetNs, readNs }
-}
-
-export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
-  return readings.slice(1).flatMap((next, index) => {
-    const previous = readings[index]
-    if (!previous) return []
-    const byNs = next.offsetNs - previous.offsetNs
-    const thresholdNs = clockStepFloorNs + (previous.readNs + next.readNs) / 2
-    return Math.abs(byNs) > thresholdNs ? [{ from: previous.at, to: next.at, byUs: byNs / 1000, thresholdUs: thresholdNs / 1000 }] : []
-  })
 }
 
 export function stopOutcome(stopping: Promise<void>): Promise<string> {

@@ -1,22 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import {
-  type Approach,
-  checkRun,
-  type ClockInversion,
-  type ClockOverrun,
-  createChangeSlot,
-  redisKeysOf,
-  type SlotSample,
-  type Verdict,
-  type Violation,
-} from '@szechuan/invariants'
+import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import { type ClockRecord, type ClockStep, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
+import { type ClockStep, explainedBySteps, stepsExplaining } from './clock-steps.ts'
+import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -375,52 +366,6 @@ export function databaseConnectionsOf(plan: Plan): number {
 }
 
 const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
-
-export interface ExplainedViolation {
-  violation: Violation
-  steps: ClockStep[]
-}
-
-export function stepsExplaining({ clock }: Violation, steps: readonly ClockStep[]): ClockStep[] {
-  if (!clock) return []
-  return clock.kind === 'inversion' ? stepBetween(clock, steps) : stepsWithin(clock, steps)
-}
-
-function stepBetween(inversion: ClockInversion, steps: readonly ClockStep[]): ClockStep[] {
-  const due = inversion.atMicros - inversion.byMicros
-  const low = Math.min(inversion.atMicros, due)
-  const high = Math.max(inversion.atMicros, due)
-  const between = steps.find((step) => {
-    const slackUs = Math.abs(step.byUs) + step.thresholdUs - Math.abs(inversion.byMicros)
-    return (
-      Math.sign(step.byUs) === Math.sign(inversion.byMicros) &&
-      slackUs >= 0 &&
-      Math.round(step.from * 1000) <= high + slackUs &&
-      Math.round(step.to * 1000) >= low - slackUs
-    )
-  })
-  return between ? [between] : []
-}
-
-function stepsWithin(overrun: ClockOverrun, steps: readonly ClockStep[]): ClockStep[] {
-  const within: ClockStep[] = []
-  let reachUs = 0
-  for (const step of steps.toReversed()) {
-    const earliestUs = overrun.atMicros - overrun.withinMs * 1000 - reachUs
-    if (step.byUs > 0 && Math.round(step.from * 1000) <= overrun.atMicros && Math.round(step.to * 1000) >= earliestUs) {
-      within.unshift(step)
-      reachUs += step.byUs + step.thresholdUs
-    }
-  }
-  return reachUs >= overrun.byMicros ? within : []
-}
-
-export function explainedBySteps({ violations }: Verdict, steps: readonly ClockStep[]): ExplainedViolation[] {
-  return violations.flatMap((violation) => {
-    const explaining = stepsExplaining(violation, steps)
-    return explaining.length > 0 ? [{ violation, steps: explaining }] : []
-  })
-}
 
 export function asExpected(plan: Plan, verdict: Verdict, steps: readonly ClockStep[]): boolean {
   const violations = verdict.violations.filter((violation) => stepsExplaining(violation, steps).length === 0)

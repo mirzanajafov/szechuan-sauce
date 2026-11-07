@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ClockStep } from '../src/samplers.ts'
-import { asExpected, capacityPlan, dropPlan, explainedBySteps, problems, stepsExplaining } from '../src/runs.ts'
+import { type ClockStep, explainedBySteps, stepsExplaining } from '../src/clock-steps.ts'
+import { asExpected, capacityPlan, dropPlan, problems } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
 import { aVerdict } from './builders.ts'
 
