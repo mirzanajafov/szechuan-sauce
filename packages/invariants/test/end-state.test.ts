@@ -153,7 +153,7 @@ describe('the end state', () => {
     const requests = [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1) + 500 }), aRequest(2, 'b', 'reserved')]
 
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
-      { invariant: 'I4', message: 'request 1 was decided before it was created', clock: { atMicros: microsAt(1), byMicros: -500 } },
+      { invariant: 'I4', message: 'request 1 was decided before it was created', clock: { kind: 'inversion', atMicros: microsAt(1), byMicros: -500 } },
     ])
   })
 })

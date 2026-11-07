@@ -1,6 +1,6 @@
 import { type ColumnValue, parseMicros, type RowChange, type Transaction } from './decoding.ts'
 import type { FinalState } from './end-state.ts'
-import { type ClockInversion, type DropFacts, isLive, longestPurchaseMs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
+import { type DropFacts, isLive, longestPurchaseMs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
 
 export interface SlotChange {
   slot: number
@@ -162,14 +162,23 @@ class Replayer {
   private checkSchedule(id: string, committedAtMicros: number): void {
     const startsAtMicros = this.drop.startsAt.getTime() * 1000
     if (committedAtMicros < startsAtMicros) {
-      this.violate('schedule', `reservation ${id} committed before the start`, { atMicros: committedAtMicros, byMicros: committedAtMicros - startsAtMicros })
-    }
-    const lastCommitMicros = (Math.min(this.drop.endsAt.getTime(), this.drop.endedAt?.getTime() ?? Infinity) + longestPurchaseMs) * 1000
-    if (committedAtMicros > lastCommitMicros) {
-      this.violate('schedule', `reservation ${id} committed after the drop ended, plus the longest a purchase may take`, {
+      this.violate('schedule', `reservation ${id} committed before the start`, {
+        kind: 'inversion',
         atMicros: committedAtMicros,
-        byMicros: committedAtMicros - lastCommitMicros,
+        byMicros: committedAtMicros - startsAtMicros,
       })
+    }
+    const endsAt = this.drop.endsAt.getTime()
+    const endedAt = this.drop.endedAt?.getTime() ?? Infinity
+    const lastCommitMicros = (Math.min(endsAt, endedAt) + longestPurchaseMs) * 1000
+    if (committedAtMicros > lastCommitMicros) {
+      this.violate(
+        'schedule',
+        `reservation ${id} committed after the drop ended, plus the longest a purchase may take`,
+        endedAt < endsAt
+          ? undefined
+          : { kind: 'overrun', atMicros: committedAtMicros, byMicros: committedAtMicros - lastCommitMicros, withinMs: longestPurchaseMs },
+      )
     }
   }
 
@@ -223,7 +232,7 @@ class Replayer {
     this.slotChanges.push({ slot: reservation.slot, at, live: false })
   }
 
-  private violate(invariant: Violation['invariant'], message: string, clock?: ClockInversion): void {
+  private violate(invariant: Violation['invariant'], message: string, clock?: Violation['clock']): void {
     this.violations.push({ invariant, message, ...(clock && { clock }) })
   }
 }

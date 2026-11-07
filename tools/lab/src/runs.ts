@@ -1,6 +1,16 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
-import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
+import {
+  type Approach,
+  checkRun,
+  type ClockInversion,
+  type ClockOverrun,
+  createChangeSlot,
+  redisKeysOf,
+  type SlotSample,
+  type Verdict,
+  type Violation,
+} from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
@@ -368,34 +378,52 @@ const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
 
 export interface ExplainedViolation {
   violation: Violation
-  step: ClockStep
+  steps: ClockStep[]
 }
 
-export function stepExplaining({ clock }: Violation, steps: readonly ClockStep[]): ClockStep | undefined {
-  if (!clock) return undefined
-  const due = clock.atMicros - clock.byMicros
-  const low = Math.min(clock.atMicros, due)
-  const high = Math.max(clock.atMicros, due)
-  return steps.find((step) => {
-    const slackUs = Math.abs(step.byUs) + step.thresholdUs - Math.abs(clock.byMicros)
+export function stepsExplaining({ clock }: Violation, steps: readonly ClockStep[]): ClockStep[] {
+  if (!clock) return []
+  return clock.kind === 'inversion' ? stepBetween(clock, steps) : stepsWithin(clock, steps)
+}
+
+function stepBetween(inversion: ClockInversion, steps: readonly ClockStep[]): ClockStep[] {
+  const due = inversion.atMicros - inversion.byMicros
+  const low = Math.min(inversion.atMicros, due)
+  const high = Math.max(inversion.atMicros, due)
+  const between = steps.find((step) => {
+    const slackUs = Math.abs(step.byUs) + step.thresholdUs - Math.abs(inversion.byMicros)
     return (
-      Math.sign(step.byUs) === Math.sign(clock.byMicros) &&
+      Math.sign(step.byUs) === Math.sign(inversion.byMicros) &&
       slackUs >= 0 &&
       Math.round(step.from * 1000) <= high + slackUs &&
       Math.round(step.to * 1000) >= low - slackUs
     )
   })
+  return between ? [between] : []
+}
+
+function stepsWithin(overrun: ClockOverrun, steps: readonly ClockStep[]): ClockStep[] {
+  const within: ClockStep[] = []
+  let reachUs = 0
+  for (const step of steps.toReversed()) {
+    const earliestUs = overrun.atMicros - overrun.withinMs * 1000 - reachUs
+    if (step.byUs > 0 && Math.round(step.from * 1000) <= overrun.atMicros && Math.round(step.to * 1000) >= earliestUs) {
+      within.unshift(step)
+      reachUs += step.byUs + step.thresholdUs
+    }
+  }
+  return reachUs >= overrun.byMicros ? within : []
 }
 
 export function explainedBySteps({ violations }: Verdict, steps: readonly ClockStep[]): ExplainedViolation[] {
   return violations.flatMap((violation) => {
-    const step = stepExplaining(violation, steps)
-    return step ? [{ violation, step }] : []
+    const explaining = stepsExplaining(violation, steps)
+    return explaining.length > 0 ? [{ violation, steps: explaining }] : []
   })
 }
 
 export function asExpected(plan: Plan, verdict: Verdict, steps: readonly ClockStep[]): boolean {
-  const violations = verdict.violations.filter((violation) => !stepExplaining(violation, steps))
+  const violations = verdict.violations.filter((violation) => stepsExplaining(violation, steps).length === 0)
   if (plan.approach !== 'naive') return violations.length === 0
   const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
   return racesOnly && (verdict.maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
@@ -409,9 +437,9 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
 
 export function problems(run: Pick<Run, 'stopped' | 'verdict'>, metrics: Signals, steps: readonly ClockStep[]): string[] {
   const { sparseSampling } = run.verdict
-  const explained = explainedBySteps(run.verdict, steps).map(
-    ({ violation, step }) =>
-      `${violation.invariant} "${violation.message}" coincides with a clock step of ${String(step.byUs)} µs at ${new Date(step.to).toISOString()}`,
-  )
+  const explained = explainedBySteps(run.verdict, steps).map(({ violation, steps: explaining }) => {
+    const coinciding = explaining.map((step) => `a clock step of ${String(step.byUs)} µs at ${new Date(step.to).toISOString()}`)
+    return `${violation.invariant} "${violation.message}" coincides with ${coinciding.join(' and ')}`
+  })
   return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : []), ...explained]
 }

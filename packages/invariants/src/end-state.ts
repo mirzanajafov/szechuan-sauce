@@ -116,7 +116,7 @@ function checkRequests(drop: DropFacts, requests: readonly QueuedRequest[], rese
       violations.push({
         invariant: 'I4',
         message: `request ${String(request.id)} was decided before it was created`,
-        clock: { atMicros: request.decidedAtMicros, byMicros: request.decidedAtMicros - request.createdAtMicros },
+        clock: { kind: 'inversion', atMicros: request.decidedAtMicros, byMicros: request.decidedAtMicros - request.createdAtMicros },
       })
     }
     if (request.status === 'reserved' && reservation?.id !== request.reservationId) {

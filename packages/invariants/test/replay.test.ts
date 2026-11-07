@@ -246,12 +246,24 @@ describe('replaying the stream in commit order', () => {
     ])
 
     expect(replayed.violations).toEqual([
-      { invariant: 'schedule', message: 'reservation a committed before the start', clock: { atMicros: microsAt(-1), byMicros: -1_000_000 } },
+      {
+        invariant: 'schedule',
+        message: 'reservation a committed before the start',
+        clock: { kind: 'inversion', atMicros: microsAt(-1), byMicros: -1_000_000 },
+      },
       {
         invariant: 'schedule',
         message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
-        clock: { atMicros: microsAt(128), byMicros: 1_000_000 },
+        clock: { kind: 'overrun', atMicros: microsAt(128), byMicros: 1_000_000, withinMs: 7000 },
       },
+    ])
+  })
+
+  it('reports a hold committed after an early end, plus the longest a purchase may take, with nothing for a clock step to explain', () => {
+    const replayed = replay(aDrop({ stock: 5, endedAt: at(60) }), [committed(68, counter(4), inserted(aReservation('a')))])
+
+    expect(replayed.violations).toEqual([
+      { invariant: 'schedule', message: 'reservation a committed after the drop ended, plus the longest a purchase may take' },
     ])
   })
 
