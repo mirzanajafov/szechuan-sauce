@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { refusedBy, refusedWrites, tickFailureLines, tickFailures } from '../src/container-logs.ts'
+import { parseRefusedWrites, parseTickFailures, refusedBy, tickFailureLines } from '../src/container-logs.ts'
 
 const worker = 'szechuan-lab-worker-1'
 const workerLog = [
@@ -18,7 +18,7 @@ const postgresLog = [
 
 describe("a worker's log", () => {
   it('gives each failed tick with its worker, time, task and failure, and the time its task worked again, ordering the two streams by their timestamps', () => {
-    expect(tickFailures(worker, workerLog)).toEqual([
+    expect(parseTickFailures(worker, workerLog)).toEqual([
       {
         worker,
         at: '2026-11-07T19:21:03.123456789Z',
@@ -32,12 +32,12 @@ describe("a worker's log", () => {
 
   it('gives nothing for a log with no failed tick', () => {
     expect(
-      tickFailures(worker, '2026-11-07T19:21:00.5Z [Nest] 1  - 11/07/2026, 7:21:00 PM     LOG [NestApplication] Nest application successfully started\n'),
+      parseTickFailures(worker, '2026-11-07T19:21:00.5Z [Nest] 1  - 11/07/2026, 7:21:00 PM     LOG [NestApplication] Nest application successfully started\n'),
     ).toEqual([])
   })
 
   it('names each worker, task and failure once, with how many times it failed', () => {
-    const [timeout, dropped] = tickFailures(worker, workerLog)
+    const [timeout, dropped] = parseTickFailures(worker, workerLog)
     if (!timeout || !dropped) throw new Error('the fixture lost a failure')
 
     expect(tickFailureLines([timeout, dropped, timeout])).toEqual([
@@ -49,11 +49,11 @@ describe("a worker's log", () => {
 
 describe("Postgres's log, as captured from a CHECK refusing a write", () => {
   it('gives each write a CHECK refused, with its relation and constraint and not the row, and skips the lines that follow and any other error', () => {
-    expect(refusedWrites(postgresLog)).toEqual([{ at: '2026-11-07T17:53:53.621095834Z', relation: 'refusal_probe', constraint: 'refusal_probe_positive' }])
+    expect(parseRefusedWrites(postgresLog)).toEqual([{ at: '2026-11-07T17:53:53.621095834Z', relation: 'refusal_probe', constraint: 'refusal_probe_positive' }])
   })
 
   it('names the constraints that refused writes, once each, and nothing when none did', () => {
-    const [refused] = refusedWrites(postgresLog)
+    const [refused] = parseRefusedWrites(postgresLog)
     if (!refused) throw new Error('the fixture lost its refusal')
 
     expect(refusedBy([refused, refused, { ...refused, constraint: 'reservations_cancelled_before_expiry' }])).toBe(

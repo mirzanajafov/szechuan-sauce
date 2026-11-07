@@ -18,8 +18,9 @@ import {
   startApis,
   startPostgres,
   startRedis,
+  postgresLog,
   startWorkers,
-  workerTickFailures,
+  workerLogs,
 } from '../src/system.ts'
 
 function recordingHost(): Host & { started: string[][] } {
@@ -132,8 +133,25 @@ describe('the lab system', () => {
       },
     }
 
-    await expect(workerTickFailures(host, 2)).rejects.toThrow('No such container: szechuan-lab-worker-2')
+    await expect(workerLogs(host, 2)).rejects.toThrow('No such container: szechuan-lab-worker-2')
     expect(read).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2'])
+  })
+
+  it("reads Postgres's log from the run's start, and fails on an empty slice, which can only mean the read is broken since every run's checkpoint is logged", async () => {
+    const asked: (string | undefined)[] = []
+    const logging = (log: string): Host => ({
+      local: true,
+      docker: () => Promise.resolve(''),
+      logs: (container, since) => {
+        asked.push(`${container} ${String(since)}`)
+        return Promise.resolve(log)
+      },
+    })
+    const since = '2026-11-07T19:21:00.000Z'
+
+    await expect(postgresLog(logging('2026-11-07T19:21:01Z LOG:  checkpoint starting: immediate force wait\n'), since)).resolves.toContain('checkpoint')
+    await expect(postgresLog(logging(''), since)).rejects.toThrow("Postgres logged nothing since 2026-11-07T19:21:00.000Z, not even the run's checkpoint")
+    expect(asked).toEqual([`szechuan-lab-postgres ${since}`, `szechuan-lab-postgres ${since}`])
   })
 
   it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {

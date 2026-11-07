@@ -3,7 +3,7 @@ import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClie
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
-import { refusedBy, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
+import { parseRefusedWrites, parseTickFailures, refusedBy, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
@@ -19,7 +19,7 @@ import {
   images,
   labClockSampler,
   labSlotSampler,
-  postgresRefusals,
+  postgresLog,
   removeApps,
   runRedisSettings,
   sessionKey,
@@ -29,7 +29,7 @@ import {
   startWorkers,
   stoppedContainers,
   untilRedisHas,
-  workerTickFailures,
+  workerLogs,
 } from './system.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
@@ -81,7 +81,9 @@ export interface Run {
   refusedWrites: RefusedWrite[]
 }
 
-type RunLogs = Pick<Run, 'tickFailures' | 'refusedWrites'>
+const linesIn = (log: string) => log.split('\n').filter(Boolean).length
+
+type RunLogs = Pick<Run, 'tickFailures' | 'refusedWrites'> & { linesRead: Record<string, number> }
 
 class FailedRun extends Error {}
 
@@ -260,10 +262,14 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
-  const runLogs = async (): Promise<RunLogs> => ({
-    tickFailures: await workerTickFailures(host, workers),
-    refusedWrites: await postgresRefusals(host, logsFrom),
-  })
+  const runLogs = async (): Promise<RunLogs> => {
+    const [read, postgres] = await Promise.all([workerLogs(host, workers), postgresLog(host, logsFrom)])
+    return {
+      tickFailures: read.flatMap(([worker, log]) => parseTickFailures(worker, log)),
+      refusedWrites: parseRefusedWrites(postgres),
+      linesRead: { ...Object.fromEntries(read.map(([worker, log]) => [worker, linesIn(log)])), [containers.postgres]: linesIn(postgres) },
+    }
+  }
   const body = async (): Promise<Run> => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
@@ -447,7 +453,7 @@ export interface ReportedLogs {
   firstRefusedWrites: RefusedWrite[]
 }
 
-export function reportedLogs({ tickFailures, refusedWrites }: RunLogs): ReportedLogs {
+export function reportedLogs({ tickFailures, refusedWrites }: Pick<Run, 'tickFailures' | 'refusedWrites'>): ReportedLogs {
   return {
     tickFailures: tickFailures.length,
     firstTickFailures: tickFailures.slice(0, firstReported),

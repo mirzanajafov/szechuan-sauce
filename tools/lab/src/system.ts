@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
-import { type RefusedWrite, refusedWrites, type TickFailure, tickFailures } from './container-logs.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { allSucceeded } from './settle.ts'
@@ -168,13 +167,15 @@ export function startWorkers(host: Host, count: number, database: string, cpus?:
   return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
 }
 
-export async function workerTickFailures(host: Host, count: number): Promise<TickFailure[]> {
+export function workerLogs(host: Host, count: number): Promise<[string, string][]> {
   const workers = Array.from({ length: count }, (_, index) => containers.worker(index + 1))
-  return (await Promise.all(workers.map(async (worker) => tickFailures(worker, await host.logs(worker))))).flat()
+  return Promise.all(workers.map(async (worker): Promise<[string, string]> => [worker, await host.logs(worker)]))
 }
 
-export async function postgresRefusals(host: Host, since: string): Promise<RefusedWrite[]> {
-  return refusedWrites(await host.logs(containers.postgres, since))
+export async function postgresLog(host: Host, since: string): Promise<string> {
+  const log = await host.logs(containers.postgres, since)
+  if (log.trim() === '') throw new Error(`Postgres logged nothing since ${since}, not even the run's checkpoint, so its refused writes can't be read`)
+  return log
 }
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {

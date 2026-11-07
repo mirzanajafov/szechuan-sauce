@@ -16,7 +16,7 @@ const tickFailedBetween = ' failed, and the same failure is retried quietly: '
 const tickRecoveredAtEnd = ' works again'
 const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check constraint "([^"]+)"/
 
-export function tickFailures(worker: string, log: string): TickFailure[] {
+export function parseTickFailures(worker: string, log: string): TickFailure[] {
   const failures: TickFailure[] = []
   for (const { at, message } of timestamped(log)) {
     const failedAt = message.indexOf(tickFailedBetween)
@@ -30,7 +30,7 @@ export function tickFailures(worker: string, log: string): TickFailure[] {
   return failures
 }
 
-export function refusedWrites(log: string): RefusedWrite[] {
+export function parseRefusedWrites(log: string): RefusedWrite[] {
   return timestamped(log).flatMap(({ at, message }) => {
     const [, relation, constraint] = checkRefusal.exec(message) ?? []
     return relation === undefined || constraint === undefined ? [] : [{ at, relation, constraint }]

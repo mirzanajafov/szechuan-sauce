@@ -1,6 +1,6 @@
 import { ConsoleLogger, Logger } from '@nestjs/common'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { tickFailures } from '../../../tools/lab/src/container-logs.ts'
+import { parseTickFailures } from '../../../tools/lab/src/container-logs.ts'
 import { Periodic } from '../src/periodic.ts'
 
 function capturedAsDocker(stream: NodeJS.WriteStream, lines: string[], clock: () => string): void {
@@ -31,7 +31,7 @@ describe("a periodic task's log, as the lab reads it from a worker container", (
     await periodic.step()
     await periodic.step()
 
-    expect(tickFailures('szechuan-lab-worker-1', lines.join('\n'))).toEqual([
+    expect(parseTickFailures('szechuan-lab-worker-1', lines.join('\n'))).toEqual([
       {
         worker: 'szechuan-lab-worker-1',
         at: '2026-11-07T19:21:01.000000001Z',
