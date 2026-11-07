@@ -82,14 +82,19 @@ export interface Run {
 
 class FailedRun extends Error {}
 
-function failedWithLogs(error: unknown, logs: LogsRead): FailedRun {
-  return new FailedRun(`the run failed, and ${logsSay(logs)}`, { cause: error })
+function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): FailedRun {
+  const after = verdict ? ` after the checker's verdict (violations: ${String(verdict.violations.length)})` : ''
+  return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause: error })
 }
 
 function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFailures' | 'refusedWrites'> & { linesRead: Record<string, number> } {
-  if (typeof workers === 'string' || typeof postgres === 'string')
-    throw new Error(`the run can't be judged without both logs, and ${logsSay({ workers, postgres })}`)
-  return { tickFailures: workers.tickFailures, refusedWrites: postgres.refusedWrites, linesRead: { ...workers.linesRead, ...postgres.linesRead } }
+  const read = Object.entries(workers).flatMap(([worker, part]) => (typeof part === 'string' ? [] : [{ worker, ...part }]))
+  if (typeof postgres === 'string' || read.length < Object.keys(workers).length) throw new Error("the run can't be judged without every container's log")
+  return {
+    tickFailures: read.flatMap(({ tickFailures }) => tickFailures),
+    refusedWrites: postgres.refusedWrites,
+    linesRead: { ...Object.fromEntries(read.map(({ worker, linesRead }) => [worker, linesRead])), [containers.postgres]: postgres.linesRead },
+  }
 }
 
 async function databaseNow(admin: string): Promise<Date> {
@@ -258,10 +263,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
-  const runLogs = () => readRunLogs(host, workers, logsFrom)
+  let checkpointed = false
+  const runLogs = () => readRunLogs(host, workers, { since: logsFrom, checkpointed })
   const body = async (): Promise<Run> => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
+    checkpointed = true
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
@@ -295,13 +302,15 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
     keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters })
+    let verdict: Verdict | undefined
+    let logs: LogsRead | undefined
     try {
       if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(() => Promise.resolve(settledAt))])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id) : undefined
-      const verdict = await checkRun({
+      verdict = await checkRun({
         databaseUrl: url,
         changeSlot: database,
         dropId: drop.id,
@@ -310,7 +319,8 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
           redis: { freeSlots, sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null, faults: false },
         }),
       })
-      const { linesRead, ...fromLogs } = readInFull(await runLogs())
+      logs = await runLogs()
+      const { linesRead, ...fromLogs } = readInFull(logs)
       const done = {
         database,
         dropId: drop.id,
@@ -337,12 +347,13 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
-      const logs = await runLogs()
+      logs ??= await runLogs()
       keep({
         dropId: drop.id,
         load,
         startsAt: drop.startsAt,
         records,
+        verdict,
         changes: await changes().catch(unread),
         stopped,
         logs,
@@ -352,7 +363,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         failure: String(error),
       })
-      throw failedWithLogs(error, logs)
+      throw failedWithLogs(error, logs, verdict)
     }
   }
   return cleaningUp(

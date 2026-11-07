@@ -12,18 +12,28 @@ export interface RefusedWrite {
   constraint: string
 }
 
+export interface WorkerRead {
+  tickFailures: TickFailure[]
+  linesRead: number
+}
+
+export interface PostgresRead {
+  refusedWrites: RefusedWrite[]
+  linesRead: number
+}
+
 export interface LogsRead {
-  workers: { tickFailures: TickFailure[]; linesRead: Record<string, number> } | string
-  postgres: { refusedWrites: RefusedWrite[]; linesRead: Record<string, number> } | string
+  workers: Record<string, WorkerRead | string>
+  postgres: PostgresRead | string
 }
 
 const tickFailedBetween = ' failed, and the same failure is retried quietly: '
 const tickRecoveredAtEnd = ' works again'
 const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check constraint "([^"]+)"/
 
-export function parseTickFailures(worker: string, log: string): TickFailure[] {
+export function parseTickFailures(worker: string, lines: readonly string[]): TickFailure[] {
   const failures: TickFailure[] = []
-  for (const { at, message } of timestamped(log)) {
+  for (const { at, message } of timestamped(lines)) {
     const failedAt = message.indexOf(tickFailedBetween)
     if (failedAt !== -1) {
       failures.push({ worker, at, task: taskEndingAt(message, failedAt), failure: message.slice(failedAt + tickFailedBetween.length), recoveredAt: null })
@@ -35,15 +45,9 @@ export function parseTickFailures(worker: string, log: string): TickFailure[] {
   return failures
 }
 
-export function parseRefusedWrites(log: string): RefusedWrite[] {
-  return timestamped(log).flatMap(({ at, message }) => {
-    const [, relation, constraint] = checkRefusal.exec(message) ?? []
-    return relation === undefined || constraint === undefined ? [] : [{ at, relation, constraint }]
-  })
-}
-
-export function linesIn(log: string): number {
-  return log.split('\n').filter(Boolean).length
+export function refusedWrite(line: string): RefusedWrite | undefined {
+  const [, relation, constraint] = checkRefusal.exec(line) ?? []
+  return relation === undefined || constraint === undefined ? undefined : { at: line.slice(0, line.indexOf(' ')), relation, constraint }
 }
 
 export function tickFailureLines(failures: readonly TickFailure[]): string[] {
@@ -66,23 +70,17 @@ export function refusedBy(constraints: readonly string[]): string | undefined {
 export function logsSay({ workers, postgres }: LogsRead): string {
   const said = [
     typeof postgres === 'string' ? `Postgres's log ${postgres}` : refusedBy(refusedConstraints(postgres.refusedWrites)),
-    ...(typeof workers === 'string' ? [`the workers' logs ${workers}`] : tickFailureLines(workers.tickFailures)),
+    ...Object.entries(workers).flatMap(([worker, read]) => (typeof read === 'string' ? [`${worker}'s log ${read}`] : tickFailureLines(read.tickFailures))),
   ].filter((line) => line !== undefined)
   return said.length === 0 ? "its containers' logs show no failed tick and no refused write" : `its containers' logs say: ${said.join('; ')}`
 }
 
-function timestamped(log: string): { at: string; message: string }[] {
-  return log
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => ({ at: sortableTimestamp(line.slice(0, line.indexOf(' '))), message: line.slice(line.indexOf(' ') + 1) }))
+function timestamped(lines: readonly string[]): { at: string; message: string }[] {
+  return lines
+    .map((line) => ({ at: line.slice(0, line.indexOf(' ')), message: line.slice(line.indexOf(' ') + 1) }))
     .sort((a, b) => (a.at < b.at ? -1 : Number(a.at > b.at)))
 }
 
 function taskEndingAt(message: string, end: number): string {
   return message.slice(message.lastIndexOf('] ', end) + 2, end)
-}
-
-function sortableTimestamp(rfc3339: string): string {
-  return rfc3339.replace(/(?:\.(\d+))?Z$/, (_, fraction: string | undefined) => `.${(fraction ?? '').padEnd(9, '0')}Z`)
 }

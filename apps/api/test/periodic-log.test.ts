@@ -31,7 +31,7 @@ describe("a periodic task's log, as the lab reads it from a worker container", (
     await periodic.step()
     await periodic.step()
 
-    expect(parseTickFailures('szechuan-lab-worker-1', lines.join('\n'))).toEqual([
+    expect(parseTickFailures('szechuan-lab-worker-1', lines)).toEqual([
       {
         worker: 'szechuan-lab-worker-1',
         at: '2026-11-07T19:21:01.000000001Z',

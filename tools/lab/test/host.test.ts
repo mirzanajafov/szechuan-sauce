@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pipe, quote, run, runWithCue } from '../src/host.ts'
+import { logLines, pipe, quote, run, runWithCue } from '../src/host.ts'
 
 describe('running commands', () => {
   it('quotes each argument for the remote shell, single quotes included', () => {
@@ -41,5 +41,33 @@ describe('running commands', () => {
 
   it('fails when the command ends before it prints the cue', async () => {
     await expect(runWithCue('node', ['-e', 'console.error("other")'], 'ready', () => Promise.resolve())).rejects.toThrow('ended before it printed ready')
+  })
+})
+
+describe('reading a log', () => {
+  const checkpoint = '2026-11-07T19:21:00.000000000Z LOG:  checkpoint starting: immediate force wait'
+  const failingRow = '2026-11-07T19:21:01.000000000Z DETAIL:  Failing row contains (7, account-a).'
+  const printing = (...statements: string[]) => ['-e', statements.join('; ')]
+
+  it('passes on every timestamped line from both streams, and nothing the command says of its own', async () => {
+    const lines: string[] = []
+
+    await logLines(
+      'node',
+      printing(`console.log(${JSON.stringify(checkpoint)})`, `console.error(${JSON.stringify(failingRow)})`, 'console.error("a warning")'),
+      (line) => lines.push(line),
+    )
+
+    expect(lines.sort()).toEqual([checkpoint, failingRow])
+  })
+
+  it('fails with the exit status and the last line the command said of its own, never with the log it read', async () => {
+    const reading = logLines(
+      'node',
+      printing(`console.error(${JSON.stringify(failingRow)})`, 'console.error("error from daemon in stream: unexpected EOF")', 'process.exitCode = 1'),
+      () => undefined,
+    )
+
+    await expect(reading).rejects.toThrow(/ failed with 1: error from daemon in stream: unexpected EOF$/)
   })
 })

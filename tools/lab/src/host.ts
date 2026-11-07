@@ -7,7 +7,7 @@ import { allSucceeded } from './settle.ts'
 export interface Host {
   local: boolean
   docker(args: readonly string[], input?: string): Promise<string>
-  logs(container: string, since?: string): Promise<string>
+  logs(container: string, onLine: (line: string) => void, since?: string): Promise<void>
 }
 
 export function quote(arg: string): string {
@@ -24,18 +24,31 @@ function exited(child: ChildProcess, command: readonly string[], stderr = () => 
   })
 }
 
-async function captured(program: string, args: readonly string[], input?: string): Promise<{ stdout: string; stderr: string }> {
+export async function run(program: string, args: readonly string[], input?: string): Promise<string> {
   const child = spawn(program, args)
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
   await allSucceeded([exited(child, [program, ...args], () => stderr), pipeline(Readable.from(input === undefined ? [] : [input]), child.stdin)])
-  return { stdout, stderr }
+  return stdout
 }
 
-export async function run(program: string, args: readonly string[], input?: string): Promise<string> {
-  return (await captured(program, args, input)).stdout
+const logLine = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z /
+
+export async function logLines(program: string, args: readonly string[], onLine: (line: string) => void): Promise<void> {
+  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  let said = ''
+  const read = (input: Readable) =>
+    new Promise<void>((resolve) => {
+      createInterface({ input })
+        .on('line', (line) => {
+          if (logLine.test(line)) onLine(line)
+          else said = line
+        })
+        .on('close', resolve)
+    })
+  await allSucceeded([exited(child, [program, ...args], () => said), read(child.stdout), read(child.stderr)])
 }
 
 export async function runWithCue(program: string, args: readonly string[], cue: string, onCue: () => Promise<void>): Promise<string> {
@@ -81,10 +94,7 @@ const logsCommand = (container: string, since?: string) => ['logs', '--timestamp
 export const laptop: Host = {
   local: true,
   docker: (args, input) => run('docker', args, input),
-  logs: async (container, since) => {
-    const { stdout, stderr } = await captured('docker', logsCommand(container, since))
-    return stdout + stderr
-  },
+  logs: (container, onLine, since) => logLines('docker', logsCommand(container, since), onLine),
 }
 
 export function overSsh(server: string): Host {
@@ -92,6 +102,6 @@ export function overSsh(server: string): Host {
   return {
     local: false,
     docker: (args, input) => run('ssh', remote(args), input),
-    logs: (container, since) => run('ssh', [server, `${['docker', ...logsCommand(container, since)].map(quote).join(' ')} 2>&1`]),
+    logs: (container, onLine, since) => logLines('ssh', remote(logsCommand(container, since)), onLine),
   }
 }
