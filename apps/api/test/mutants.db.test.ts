@@ -201,10 +201,12 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     await queue.decideBatch(client, dropId)
 
     expect(await requestStatuses(db.pool, dropId)).toEqual(['reserved', 'reserved', 'sold_out', 'reserved'])
-    expect((await check()).violations).toContainEqual({
-      invariant: 'I4',
-      message: `request ${String(later.id)} was reserved after request ${String(toldSoldOut.id)}, which came before it, was told sold out`,
-    })
+    expect((await check()).violations).toContainEqual(
+      expect.objectContaining({
+        invariant: 'I4',
+        message: `request ${String(later.id)} was reserved after request ${String(toldSoldOut.id)}, which came before it, was told sold out`,
+      }),
+    )
   })
 
   it('M3: a confirm that ignores the status reaches a hold its buyer cancelled, and the constraint on released holds refuses it', async () => {
