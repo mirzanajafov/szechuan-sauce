@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
 import { asExpected, capacityPlan, dropPlan, problems } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
-import { aClockRecord, aClockStep, aVerdict } from './builders.ts'
+import { aClockRecord, aClockStep, aVerdict, committedAfterTheEnd, committedBeforeTheStart, runStartMicros } from './builders.ts'
 
 const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
 
@@ -81,17 +81,9 @@ describe('a run that cannot be used', () => {
 })
 
 describe('a run whose violations coincide with steps of the clock', () => {
-  const start = 1_793_930_255_031_000
-  const committedEarly: Violation = {
-    invariant: 'schedule',
-    message: 'reservation a committed before the start',
-    clock: { kind: 'inversion', atMicros: start - 400, byMicros: -400 },
-  }
-  const committedLate: Violation = {
-    invariant: 'schedule',
-    message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
-    clock: { kind: 'overrun', atMicros: start, byMicros: 3000, withinMs: 7000 },
-  }
+  const start = runStartMicros
+  const committedEarly = committedBeforeTheStart(-400)
+  const committedLate = committedAfterTheEnd(3000)
 
   it('is unusable, so it is tried again, instead of passing or sending the session back', () => {
     const verdict = { ...aVerdict(false), violations: [committedEarly] }

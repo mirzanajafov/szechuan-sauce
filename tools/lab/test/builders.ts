@@ -1,9 +1,9 @@
-import type { Verdict } from '@szechuan/invariants'
+import type { Verdict, Violation } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
-import type { ClockStep } from '../src/clock-steps.ts'
+import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
-import type { ClockReading, ClockRecord } from '../src/samplers.ts'
+import type { ClockRecord } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
   return {
@@ -118,4 +118,23 @@ export const clockReadingGapUs = 10_200
 
 export function aClockStep(fromMicros: number, byUs: number, readingGapUs = clockReadingGapUs): ClockStep {
   return { from: fromMicros / 1000, to: (fromMicros + readingGapUs + byUs) / 1000, byUs, thresholdUs: stepThresholdUs }
+}
+
+export const runStartMicros = 1_793_930_255_031_000
+export const commitResolutionUs = 1
+
+export function committedBeforeTheStart(byMicros: number): Violation {
+  return {
+    invariant: 'schedule',
+    message: 'reservation a committed before the start',
+    clock: { kind: 'inversion', atMicros: runStartMicros + byMicros, byMicros, resolutionUs: commitResolutionUs },
+  }
+}
+
+export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros): Violation {
+  return {
+    invariant: 'schedule',
+    message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
+    clock: { kind: 'overrun', atMicros, byMicros, withinMs: 7000, resolutionUs: commitResolutionUs },
+  }
 }

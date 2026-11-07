@@ -1,5 +1,10 @@
 import type { ClockInversion, ClockOverrun, Verdict, Violation } from '@szechuan/invariants'
-import type { ClockReading } from './samplers.ts'
+
+export interface ClockReading {
+  at: number
+  offsetNs: number
+  readNs: number
+}
 
 export interface ClockStep {
   from: number
@@ -20,11 +25,6 @@ export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
   })
 }
 
-export function mayFallBetween(step: ClockStep, from: number, to: number): boolean {
-  const reachMs = (Math.abs(step.byUs) + step.thresholdUs) / 1000
-  return step.to + reachMs >= from && step.from - reachMs <= to
-}
-
 export interface ExplainedViolation {
   violation: Violation
   steps: ClockStep[]
@@ -35,26 +35,26 @@ export function stepsExplaining({ clock }: Violation, steps: readonly ClockStep[
   return clock.kind === 'inversion' ? stepBetween(clock, steps) : stepsWithin(clock, steps)
 }
 
-function stepBetween({ atMicros, byMicros }: ClockInversion, steps: readonly ClockStep[]): ClockStep[] {
+function stepBetween({ atMicros, byMicros, resolutionUs }: ClockInversion, steps: readonly ClockStep[]): ClockStep[] {
   const due = atMicros - byMicros
   const between = steps.find((step) => {
-    const slackUs = Math.abs(step.byUs) + step.thresholdUs - Math.abs(byMicros)
+    const slackUs = Math.abs(step.byUs) + step.thresholdUs + resolutionUs - Math.abs(byMicros)
     return step.byUs < 0 && slackUs >= 0 && Math.round(step.from * 1000) <= due + slackUs && Math.round(step.to * 1000) >= atMicros - slackUs
   })
   return between ? [between] : []
 }
 
-function stepsWithin(overrun: ClockOverrun, steps: readonly ClockStep[]): ClockStep[] {
+function stepsWithin({ atMicros, byMicros, withinMs, resolutionUs }: ClockOverrun, steps: readonly ClockStep[]): ClockStep[] {
   const within: ClockStep[] = []
   let reachUs = 0
   for (const step of steps.toReversed()) {
-    const earliestUs = overrun.atMicros - overrun.withinMs * 1000 - reachUs
-    if (step.byUs > 0 && Math.round(step.from * 1000) <= overrun.atMicros && Math.round(step.to * 1000) >= earliestUs) {
+    const earliestUs = atMicros - withinMs * 1000 - reachUs - resolutionUs
+    if (step.byUs > 0 && Math.round(step.from * 1000) <= atMicros + resolutionUs && Math.round(step.to * 1000) >= earliestUs) {
       within.unshift(step)
       reachUs += step.byUs + step.thresholdUs
     }
   }
-  return reachUs >= overrun.byMicros ? within : []
+  return reachUs + resolutionUs >= byMicros ? within : []
 }
 
 export function explainedBySteps({ violations }: Verdict, steps: readonly ClockStep[]): ExplainedViolation[] {

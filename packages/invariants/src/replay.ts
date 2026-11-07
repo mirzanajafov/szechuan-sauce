@@ -1,6 +1,6 @@
 import { type ColumnValue, parseMicros, type RowChange, type Transaction } from './decoding.ts'
 import type { FinalState } from './end-state.ts'
-import { type DropFacts, isLive, longestPurchaseMs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
+import { type DropFacts, isLive, longestPurchaseMs, microsecondStampUs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
 
 export interface SlotChange {
   slot: number
@@ -166,6 +166,7 @@ class Replayer {
         kind: 'inversion',
         atMicros: committedAtMicros,
         byMicros: committedAtMicros - startsAtMicros,
+        resolutionUs: microsecondStampUs,
       })
     }
     const endsAt = this.drop.endsAt.getTime()
@@ -177,7 +178,13 @@ class Replayer {
         `reservation ${id} committed after the drop ended, plus the longest a purchase may take`,
         endedAt < endsAt
           ? undefined
-          : { kind: 'overrun', atMicros: committedAtMicros, byMicros: committedAtMicros - lastCommitMicros, withinMs: longestPurchaseMs },
+          : {
+              kind: 'overrun',
+              atMicros: committedAtMicros,
+              byMicros: committedAtMicros - lastCommitMicros,
+              withinMs: longestPurchaseMs,
+              resolutionUs: microsecondStampUs,
+            },
       )
     }
   }

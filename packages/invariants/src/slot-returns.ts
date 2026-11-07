@@ -1,5 +1,5 @@
 import { longestGap } from './gaps.ts'
-import { type ClockInversion, type ClockOverrun, longestPurchaseMs, type Violation } from './model.ts'
+import { type ClockInversion, type ClockOverrun, longestPurchaseMs, millisecondStampUs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
 import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 
@@ -19,6 +19,7 @@ interface OutInterval {
   startedAt: number
   firstSeenAt: number
   samplesOut: number
+  olderClaimAt?: number
 }
 
 interface SlotTrack {
@@ -68,6 +69,7 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
         track.out = undefined
       }
       track.out ??= startOut(track, claimedAt, sample.at)
+      if (track.out.kind === 'release' && claimedAt !== undefined) track.out.olderClaimAt = claimedAt
       track.out.samplesOut += 1
     }
   }
@@ -109,10 +111,7 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
   }
   if (faults) return undefined
   if (out.kind === 'release' && out.samplesOut > 1) {
-    return {
-      message: `was still out of the set two samples after its release`,
-      ...(out.samplesOut === 2 && { clock: inversion(out.startedAt, out.firstSeenAt) }),
-    }
+    return { message: `was still out of the set two samples after its release`, ...releaseEvidence(out) }
   }
   if (out.kind === 'pop' && duration > longestPurchaseMs) {
     return { message: `was popped and not given back for ${seconds} s, longer than a purchase may take`, clock: overrun(endedAt, duration, longestPurchaseMs) }
@@ -123,12 +122,15 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
   return undefined
 }
 
-const millisecondStampUs = 1000
+function releaseEvidence({ startedAt, firstSeenAt, samplesOut, olderClaimAt }: OutInterval): { clock?: ClockInversion } {
+  if (olderClaimAt !== undefined) return { clock: inversion(olderClaimAt, startedAt) }
+  return samplesOut === 2 ? { clock: inversion(startedAt, firstSeenAt) } : {}
+}
 
 function inversion(laterReadingAt: number, earlierReadingAt: number): ClockInversion {
-  return { kind: 'inversion', atMicros: laterReadingAt * 1000, byMicros: (laterReadingAt - earlierReadingAt) * 1000 + millisecondStampUs }
+  return { kind: 'inversion', atMicros: laterReadingAt * 1000, byMicros: (laterReadingAt - earlierReadingAt) * 1000, resolutionUs: millisecondStampUs }
 }
 
 function overrun(endedAt: number, duration: number, boundMs: number): ClockOverrun {
-  return { kind: 'overrun', atMicros: endedAt * 1000, byMicros: (duration - boundMs) * 1000 - millisecondStampUs, withinMs: boundMs }
+  return { kind: 'overrun', atMicros: endedAt * 1000, byMicros: (duration - boundMs) * 1000, withinMs: boundMs, resolutionUs: millisecondStampUs }
 }

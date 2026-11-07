@@ -14,6 +14,7 @@ export interface ClockInversion {
   kind: 'inversion'
   atMicros: number
   byMicros: number
+  resolutionUs: number
 }
 
 export interface ClockOverrun {
@@ -21,7 +22,11 @@ export interface ClockOverrun {
   atMicros: number
   byMicros: number
   withinMs: number
+  resolutionUs: number
 }
+
+export const microsecondStampUs = 1
+export const millisecondStampUs = 1000
 
 export interface Violation {
   invariant: Invariant

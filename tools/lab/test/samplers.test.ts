@@ -136,7 +136,7 @@ describe('the clock sampler', () => {
     expect(parseClockReading('Traceback (most recent call last):')).toBeUndefined()
   })
 
-  it("records a run's readings, its longest gap and its steps within the run's window, and how the sampler ended", () => {
+  it("records a run's readings and its longest gap within the run's window, every step the sampler saw, and how the sampler ended", () => {
     const readings = [
       aClockReading(-200, 0),
       aClockReading(-100, -900_000),
@@ -149,7 +149,10 @@ describe('the clock sampler', () => {
       readingCount: 3,
       longestGapMs: 230,
       gapUnknown: null,
-      steps: [{ from: 10, to: 240, byUs: -500, thresholdUs: 10.2 }],
+      steps: [
+        { from: -200, to: -100, byUs: -900, thresholdUs: 10.2 },
+        { from: 10, to: 240, byUs: -500, thresholdUs: 10.2 },
+      ],
       sampler: 'stopped',
     })
   })
