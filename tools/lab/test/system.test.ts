@@ -13,6 +13,7 @@ import {
   labClockSampler,
   labSlotSampler,
   labVmSampler,
+  readRunLogs,
   runRedisSettings,
   seriesSplit,
   startApis,
@@ -30,6 +31,7 @@ function recordingHost(): Host & { started: string[][] } {
       if (args[0] === 'run') started.push([...args])
       return Promise.resolve('')
     },
+    logs: () => Promise.resolve(),
   }
 }
 
@@ -109,6 +111,64 @@ describe('the lab system', () => {
     await startWorkers(host, 2, defaultDatabase)
     expect(host.started).toHaveLength(6)
     expect(host.started.map(logDriver)).not.toContain('none')
+  })
+
+  it('starts the workers without colours, so their logs read as plain text', async () => {
+    const host = recordingHost()
+    await startApis(host, 1, defaultDatabase)
+    await startWorkers(host, 1, defaultDatabase)
+
+    expect(host.started.map((args) => args.filter((arg) => arg === 'NO_COLOR=1'))).toEqual([[], ['NO_COLOR=1']])
+  })
+
+  describe("a run's logs", () => {
+    const since = '2026-11-07T19:21:00.000Z'
+    const checkpoint = '2026-11-07T19:21:01.000000000Z 2026-11-07 19:21:01.000 UTC [27] LOG:  checkpoint starting: immediate force wait'
+    const refusal =
+      '2026-11-07T19:21:09.500000000Z 2026-11-07 19:21:09.500 UTC [54] ERROR:  new row for relation "reservations" violates check constraint "reservations_confirmed_before_expiry"'
+    const failingRow = '2026-11-07T19:21:09.500000000Z 2026-11-07 19:21:09.500 UTC [54] DETAIL:  Failing row contains (7, account-a, confirmed).'
+    const started = '2026-11-07T19:21:02.000000000Z [Nest] 1  - 11/07/2026, 7:21:02 PM     LOG [NestApplication] Nest application successfully started'
+    const quiet = { tickFailures: [], linesRead: 1 }
+
+    function logging(logs: Record<string, string[]>): Host & { asked: string[] } {
+      const asked: string[] = []
+      return {
+        local: true,
+        asked,
+        docker: () => Promise.resolve(''),
+        logs: (container, onLine, from) => {
+          asked.push(from === undefined ? container : `${container} since ${from}`)
+          const lines = logs[container]
+          if (lines === undefined) return Promise.reject(new Error(`No such container: ${container}`))
+          lines.forEach((line) => {
+            onLine(line)
+          })
+          return Promise.resolve()
+        },
+      }
+    }
+
+    it("reads every worker by its known name and Postgres from the run's start, so a missing worker fails only its own part, and keeps a refusal without its row", async () => {
+      const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-postgres': [checkpoint, refusal, failingRow] })
+
+      expect(await readRunLogs(host, 2, since)).toEqual({
+        workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': 'could not be read: Error: No such container: szechuan-lab-worker-2' },
+        postgres: {
+          refusedWrites: [{ at: '2026-11-07T19:21:09.500000000Z', relation: 'reservations', constraint: 'reservations_confirmed_before_expiry' }],
+          linesRead: 3,
+        },
+      })
+      expect(host.asked).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2', `szechuan-lab-postgres since ${since}`])
+    })
+
+    it('gives a container that logged nothing as 0 lines read, for the run to judge', async () => {
+      const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [], 'szechuan-lab-postgres': [] })
+
+      expect(await readRunLogs(host, 2, since)).toEqual({
+        workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } },
+        postgres: { refusedWrites: [], linesRead: 0 },
+      })
+    })
   })
 
   it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {

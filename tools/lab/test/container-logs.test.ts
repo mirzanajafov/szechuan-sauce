@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest'
+import { logsSay, parseTickFailures, refusedBy, refusedConstraints, refusedWrite, tickFailureLines } from '../src/container-logs.ts'
+
+const worker = 'szechuan-lab-worker-1'
+const workerStdout = [
+  '2026-11-07T19:21:00.500000000Z [Nest] 1  - 11/07/2026, 7:21:00 PM     LOG [NestApplication] Nest application successfully started',
+  '2026-11-07T19:21:03.950000000Z [Nest] 1  - 11/07/2026, 7:21:03 PM     LOG [ExpirySweeper] sweeping expired holds works again',
+]
+const workerStderr = [
+  '2026-11-07T19:21:03.900000000Z [Nest] 1  - 11/07/2026, 7:21:03 PM   ERROR [ExpirySweeper] sweeping expired holds failed, and the same failure is retried quietly: canceling statement due to statement timeout',
+  '2026-11-07T19:21:04.123456789Z [Nest] 1  - 11/07/2026, 7:21:04 PM   ERROR [DropJob] moving drops along failed, and the same failure is retried quietly: Connection terminated unexpectedly',
+]
+const workerLog = [...workerStdout, ...workerStderr]
+const postgresLog = [
+  '2026-11-07T17:53:53.621095834Z 2026-11-07 17:53:53.620 UTC [54] ERROR:  new row for relation "refusal_probe" violates check constraint "refusal_probe_positive"',
+  '2026-11-07T17:53:53.621157281Z 2026-11-07 17:53:53.620 UTC [54] DETAIL:  Failing row contains (-1).',
+  '2026-11-07T17:53:53.621170387Z 2026-11-07 17:53:53.620 UTC [54] STATEMENT:  CREATE TEMP TABLE refusal_probe (n int CONSTRAINT refusal_probe_positive CHECK (n > 0)); INSERT INTO refusal_probe VALUES (-1)',
+  '2026-11-07T17:53:54.100421390Z 2026-11-07 17:53:54.100 UTC [61] ERROR:  duplicate key value violates unique constraint "reservations_one_per_account"',
+  '2026-11-07T17:53:54.100436720Z 2026-11-07 17:53:54.100 UTC [61] DETAIL:  Key (drop_id, account_id)=(7, account-a) already exists.',
+]
+const refusals = postgresLog.flatMap((line) => refusedWrite(line) ?? [])
+
+describe("a worker's log", () => {
+  it('pairs a failed tick with the time its task worked again however the two streams arrive interleaved, here with the recovery on stdout first, by ordering them on their timestamps', () => {
+    expect(parseTickFailures(worker, workerLog)).toEqual([
+      {
+        worker,
+        at: '2026-11-07T19:21:03.900000000Z',
+        task: 'sweeping expired holds',
+        failure: 'canceling statement due to statement timeout',
+        recoveredAt: '2026-11-07T19:21:03.950000000Z',
+      },
+      { worker, at: '2026-11-07T19:21:04.123456789Z', task: 'moving drops along', failure: 'Connection terminated unexpectedly', recoveredAt: null },
+    ])
+  })
+
+  it('gives nothing for a log with no failed tick', () => {
+    expect(parseTickFailures(worker, workerStdout.slice(0, 1))).toEqual([])
+  })
+
+  it('names each worker, task and failure once, with how many times it failed', () => {
+    const [timeout, dropped] = parseTickFailures(worker, workerLog)
+    if (!timeout || !dropped) throw new Error('the fixture lost a failure')
+
+    expect(tickFailureLines([timeout, dropped, timeout])).toEqual([
+      'szechuan-lab-worker-1 failed sweeping expired holds: canceling statement due to statement timeout (2 times)',
+      'szechuan-lab-worker-1 failed moving drops along: Connection terminated unexpectedly',
+    ])
+  })
+})
+
+describe("Postgres's log, as captured from a CHECK refusing a write", () => {
+  it('gives each write a CHECK refused, with its relation and constraint and not the row, and skips the lines that follow and any other error', () => {
+    expect(refusals).toEqual([{ at: '2026-11-07T17:53:53.621095834Z', relation: 'refusal_probe', constraint: 'refusal_probe_positive' }])
+  })
+
+  it('names the constraints that refused writes, once each, and nothing when none did', () => {
+    const [refused] = refusals
+    if (!refused) throw new Error('the fixture lost its refusal')
+
+    expect(refusedConstraints([refused, refused, { ...refused, constraint: 'reservations_cancelled_before_expiry' }])).toEqual([
+      'refusal_probe_positive',
+      'reservations_cancelled_before_expiry',
+    ])
+    expect(refusedBy(['refusal_probe_positive', 'reservations_cancelled_before_expiry'])).toBe(
+      'a write was refused by refusal_probe_positive, reservations_cancelled_before_expiry',
+    )
+    expect(refusedBy([])).toBeUndefined()
+  })
+})
+
+describe("what a run's logs say when it fails", () => {
+  const postgres = { refusedWrites: refusals, linesRead: postgresLog.length }
+  const failing = { tickFailures: parseTickFailures(worker, workerLog), linesRead: workerLog.length }
+  const quiet = { tickFailures: [], linesRead: 1 }
+
+  it('gives the refused writes and the failed ticks', () => {
+    expect(logsSay({ workers: { [worker]: failing, 'szechuan-lab-worker-2': quiet }, postgres })).toBe(
+      "its containers' logs say: a write was refused by refusal_probe_positive; szechuan-lab-worker-1 failed sweeping expired holds: canceling statement due to statement timeout; szechuan-lab-worker-1 failed moving drops along: Connection terminated unexpectedly",
+    )
+  })
+
+  it('keeps what every other log shows when one could not be read', () => {
+    const missing = 'could not be read: Error: docker logs --timestamps szechuan-lab-worker-2 failed with 1: Error response from daemon: No such container'
+
+    expect(logsSay({ workers: { [worker]: failing, 'szechuan-lab-worker-2': missing }, postgres })).toBe(
+      `its containers' logs say: a write was refused by refusal_probe_positive; szechuan-lab-worker-1 failed sweeping expired holds: canceling statement due to statement timeout; szechuan-lab-worker-1 failed moving drops along: Connection terminated unexpectedly; szechuan-lab-worker-2's log ${missing}`,
+    )
+    expect(logsSay({ workers: { [worker]: quiet }, postgres: 'could not be read: Error: Postgres logged nothing' })).toBe(
+      "its containers' logs say: Postgres's log could not be read: Error: Postgres logged nothing",
+    )
+  })
+
+  it('names a worker that logged nothing, rather than saying it had no failed tick', () => {
+    expect(logsSay({ workers: { [worker]: quiet, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres })).toBe(
+      "its containers' logs say: a write was refused by refusal_probe_positive; szechuan-lab-worker-2 logged nothing",
+    )
+  })
+
+  it('says Postgres logged nothing for an empty slice, rather than that no write was refused', () => {
+    expect(logsSay({ workers: { [worker]: quiet }, postgres: { refusedWrites: [], linesRead: 0 } })).toBe("its containers' logs say: Postgres logged nothing")
+  })
+
+  it('says so when they show nothing', () => {
+    expect(logsSay({ workers: { [worker]: quiet }, postgres: { refusedWrites: [], linesRead: 2 } })).toBe(
+      "its containers' logs show no failed tick and no refused write",
+    )
+  })
+})

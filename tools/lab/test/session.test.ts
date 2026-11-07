@@ -17,8 +17,8 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
-import { asExpected, capacityPlan, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
-import { aQuietRun, aVerdict } from './builders.ts'
+import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, verdictAsExpected } from '../src/runs.ts'
+import { aJudgedRun, aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
   session,
@@ -31,22 +31,27 @@ const now: AnchorNumbers = { timeToSellOutMs: 1000 }
 const anchorPlan = dropPlan('update', 10_000, 1000)
 const naivePlan = dropPlan('naive', 20_000, 1000)
 
-function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt {
+function anAttempt(problems: string[], verdictAsExpected = true, clock = 136): Attempt {
   return {
     database: 'szechuan_run_1',
     problems,
-    asExpected,
-    verdict: reportedVerdict(aVerdict(!asExpected)),
+    verdictAsExpected,
+    refusedConstraints: [],
+    verdict: reportedVerdict(aVerdict(!verdictAsExpected)),
     quiet: aQuietRun({ processorPerformanceMean: clock }),
     wallClock: { readingCount: 12_000, longestGapMs: 11, gapUnknown: null, steps: [], sampler: 'stopped' },
     explained: 0,
     firstExplained: [],
+    tickFailures: 0,
+    firstTickFailures: [],
+    refusedWrites: 0,
+    firstRefusedWrites: [],
   }
 }
 
 const aRun = (plan: object, attempts: Attempt[], role?: string) => {
   const last = attempts.at(-1)
-  return { plan, role, attempts, used: last?.problems.length === 0, asExpected: last?.asExpected === true }
+  return { plan, role, attempts, used: last?.problems.length === 0 }
 }
 const noisyClock = ["the clock averaged 170% of base against 150% in this session's first clean run"]
 const usedAt = (clock: number) => [anAttempt([], true, clock)]
@@ -240,7 +245,7 @@ describe('why a run sends its session back', () => {
   it('is nothing for naive below the default pool that sold exactly its stock, and the wrong verdict for naive at the default pool that did, named or not', () => {
     const soldExactly = (plan: DropPlan) => {
       const verdict = aVerdict(false)
-      return aRun(plan, [{ ...anAttempt([]), asExpected: asExpected(plan, verdict, []), verdict: reportedVerdict(verdict) }])
+      return aRun(plan, [{ ...anAttempt([]), verdictAsExpected: verdictAsExpected(plan, aJudgedRun(verdict)), verdict: reportedVerdict(verdict) }])
     }
     const wrong = "it gave a verdict that isn't its approach's"
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 1)))).toBeUndefined()
@@ -250,6 +255,14 @@ describe('why a run sends its session back', () => {
 
   it('is the wrong verdict first, since that may be a bug rather than noise', () => {
     expect(whySentBack(aRun(naivePlan, [anAttempt(noisy, false)]))).toBe("it gave a verdict that isn't its approach's")
+  })
+
+  it("names the constraints that refused writes, and the checker's verdict too when that isn't the approach's either", () => {
+    const refusing = { refusedWrites: 2, refusedConstraints: ['reservations_confirmed_before_expiry', 'reservations_expired_at_or_after_expiry'] }
+    const refused = 'a write was refused by reservations_confirmed_before_expiry, reservations_expired_at_or_after_expiry'
+
+    expect(whySentBack(aRun(naivePlan, [{ ...anAttempt([]), ...refusing }]))).toBe(refused)
+    expect(whySentBack(aRun(naivePlan, [{ ...anAttempt([], false), ...refusing }]))).toBe(`${refused}; it gave a verdict that isn't its approach's`)
   })
 })
 
@@ -292,8 +305,9 @@ describe('the attempts at a run', () => {
     expect(tryAgain([anAttempt(noisy), anAttempt(noisy), anAttempt(noisy), anAttempt(noisy)], 3)).toBe(false)
   })
 
-  it("stop at a verdict that isn't its approach's, even when the run was noisy, so a retry can't hide a broken approach", () => {
+  it("stop at a verdict that isn't its approach's or a refused write, even when the run was noisy, so a retry can't hide a broken approach", () => {
     expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
+    expect(tryAgain([{ ...anAttempt(noisy), refusedWrites: 1, refusedConstraints: ['reservations_confirmed_before_expiry'] }], 3)).toBe(false)
   })
 })
 

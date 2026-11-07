@@ -1,8 +1,10 @@
 import type { Verdict, Violation } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
 import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
+import type { RefusedWrite, TickFailure } from '../src/container-logs.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
+import type { Run } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
@@ -137,4 +139,25 @@ export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros
     message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
     clockCauses: [{ kind: 'overrun', atMicros, byMicros, withinMs: 7000, resolutionUs: commitResolutionUs }],
   }
+}
+
+type JudgedRun = Pick<Run, 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped'>
+
+interface JudgedRunParts {
+  steps?: ClockStep[]
+  tickFailures?: TickFailure[]
+  refusedWrites?: RefusedWrite[]
+  stopped?: string[]
+}
+
+export function aJudgedRun(verdict: Verdict, { steps = [], tickFailures = [], refusedWrites = [], stopped = [] }: JudgedRunParts = {}): JudgedRun {
+  return { verdict, wallClock: aClockRecord(steps), tickFailures, refusedWrites, stopped }
+}
+
+export function aTickFailure(failure: string, worker = 'szechuan-lab-worker-1'): TickFailure {
+  return { worker, at: '2026-11-07T19:21:03.123456789Z', task: 'sweeping expired holds', failure, recoveredAt: null }
+}
+
+export function aRefusedWrite(constraint: string): RefusedWrite {
+  return { at: '2026-11-07T19:21:03.123456789Z', relation: 'reservations', constraint }
 }

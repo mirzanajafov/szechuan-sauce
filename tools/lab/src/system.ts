@@ -1,8 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
+import { type LogsRead, parseTickFailures, type PostgresRead, type RefusedWrite, refusedWrite, type WorkerRead } from './container-logs.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
+import { unread } from './output.ts'
 import { allSucceeded } from './settle.ts'
 
 export const label = 'szechuan-lab'
@@ -164,7 +166,37 @@ export function startApis(host: Host, count: number, database: string, cpus?: st
 }
 
 export function startWorkers(host: Host, count: number, database: string, cpus?: string): Promise<void> {
-  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl }, cpus)
+  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
+}
+
+async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
+  const lines: string[] = []
+  await host.logs(worker, (line) => lines.push(line))
+  return { tickFailures: parseTickFailures(worker, lines), linesRead: lines.length }
+}
+
+async function postgresLog(host: Host, since: string): Promise<PostgresRead> {
+  const refusedWrites: RefusedWrite[] = []
+  let linesRead = 0
+  await host.logs(
+    containers.postgres,
+    (line) => {
+      linesRead += 1
+      const refused = refusedWrite(line)
+      if (refused) refusedWrites.push(refused)
+    },
+    since,
+  )
+  return { refusedWrites, linesRead }
+}
+
+export async function readRunLogs(host: Host, workerCount: number, since: string): Promise<LogsRead> {
+  const names = Array.from({ length: workerCount }, (_, index) => containers.worker(index + 1))
+  const [workers, postgres] = await Promise.all([
+    Promise.all(names.map(async (worker): Promise<[string, WorkerRead | string]> => [worker, await workerLog(host, worker).catch(unread)])),
+    postgresLog(host, since).catch(unread),
+  ])
+  return { workers: Object.fromEntries(workers), postgres }
 }
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {
