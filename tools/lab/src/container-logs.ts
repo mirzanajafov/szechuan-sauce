@@ -70,7 +70,10 @@ export function refusedBy(constraints: readonly string[]): string | undefined {
 export function logsSay({ workers, postgres }: LogsRead): string {
   const said = [
     typeof postgres === 'string' ? `Postgres's log ${postgres}` : refusedBy(refusedConstraints(postgres.refusedWrites)),
-    ...Object.entries(workers).flatMap(([worker, read]) => (typeof read === 'string' ? [`${worker}'s log ${read}`] : tickFailureLines(read.tickFailures))),
+    ...Object.entries(workers).flatMap(([worker, read]) => {
+      if (typeof read === 'string') return [`${worker}'s log ${read}`]
+      return read.linesRead === 0 ? [`${worker} logged nothing`] : tickFailureLines(read.tickFailures)
+    }),
   ].filter((line) => line !== undefined)
   return said.length === 0 ? "its containers' logs show no failed tick and no refused write" : `its containers' logs say: ${said.join('; ')}`
 }

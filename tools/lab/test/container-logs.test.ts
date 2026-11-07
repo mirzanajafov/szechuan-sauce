@@ -91,6 +91,12 @@ describe("what a run's logs say when it fails", () => {
     )
   })
 
+  it('names a worker that logged nothing, rather than saying it had no failed tick', () => {
+    expect(logsSay({ workers: { [worker]: quiet, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres })).toBe(
+      "its containers' logs say: a write was refused by refusal_probe_positive; szechuan-lab-worker-2 logged nothing",
+    )
+  })
+
   it('says so when they show nothing', () => {
     expect(logsSay({ workers: { [worker]: quiet }, postgres: { refusedWrites: [], linesRead: 2 } })).toBe(
       "its containers' logs show no failed tick and no refused write",

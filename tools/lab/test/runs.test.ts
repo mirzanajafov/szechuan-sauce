@@ -219,5 +219,11 @@ describe("a run's container logs", () => {
         "the run can't be judged without every container's log",
       )
     })
+
+    it("can't judge it from a worker that logged nothing, since a finished run's workers passed their health check and a healthy worker has always logged its start", () => {
+      expect(() =>
+        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres }),
+      ).toThrow("the run can't be judged, since szechuan-lab-worker-2 logged nothing")
+    })
   })
 })

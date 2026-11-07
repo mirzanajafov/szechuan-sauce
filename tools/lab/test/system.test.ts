@@ -151,7 +151,7 @@ describe('the lab system', () => {
     it("reads every worker by its known name and Postgres from the run's start, so a missing worker fails only its own part, and keeps a refusal without its row", async () => {
       const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-postgres': [checkpoint, refusal, failingRow] })
 
-      expect(await readRunLogs(host, 2, { since, checkpointed: true, workersHealthy: true })).toEqual({
+      expect(await readRunLogs(host, 2, { since, checkpointed: true })).toEqual({
         workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': 'could not be read: Error: No such container: szechuan-lab-worker-2' },
         postgres: {
           refusedWrites: [{ at: '2026-11-07T19:21:09.500000000Z', relation: 'reservations', constraint: 'reservations_confirmed_before_expiry' }],
@@ -164,7 +164,7 @@ describe('the lab system', () => {
     it("fails Postgres's part on an empty slice once the run's checkpoint has run, which can only mean the read is broken, and keeps the workers' parts", async () => {
       const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [started], 'szechuan-lab-postgres': [] })
 
-      expect(await readRunLogs(host, 2, { since, checkpointed: true, workersHealthy: true })).toEqual({
+      expect(await readRunLogs(host, 2, { since, checkpointed: true })).toEqual({
         workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': quiet },
         postgres: `could not be read: Error: Postgres logged nothing since ${since}, not even the run's checkpoint, so its refused writes can't be read`,
       })
@@ -173,24 +173,15 @@ describe('the lab system', () => {
     it("takes an empty slice as nothing logged before the run's checkpoint, when the run failed before it", async () => {
       const host = logging({ 'szechuan-lab-postgres': [] })
 
-      expect((await readRunLogs(host, 2, { since, checkpointed: false, workersHealthy: false })).postgres).toEqual({ refusedWrites: [], linesRead: 0 })
+      expect((await readRunLogs(host, 2, { since, checkpointed: false })).postgres).toEqual({ refusedWrites: [], linesRead: 0 })
     })
 
-    it('fails the part of a worker that logged nothing once the workers passed their health check, since a healthy worker has always logged its start', async () => {
+    it('gives a worker that logged nothing as 0 lines read, for the run to judge', async () => {
       const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [], 'szechuan-lab-postgres': [checkpoint] })
 
-      expect((await readRunLogs(host, 2, { since, checkpointed: true, workersHealthy: true })).workers).toEqual({
+      expect((await readRunLogs(host, 2, { since, checkpointed: true })).workers).toEqual({
         'szechuan-lab-worker-1': quiet,
-        'szechuan-lab-worker-2': "could not be read: Error: szechuan-lab-worker-2 logged nothing, not even its start, so its failed ticks can't be read",
-      })
-    })
-
-    it('takes an empty worker log as nothing logged yet before the workers passed their health check, when the run failed while starting them', async () => {
-      const host = logging({ 'szechuan-lab-worker-1': [], 'szechuan-lab-postgres': [checkpoint] })
-
-      expect((await readRunLogs(host, 2, { since, checkpointed: true, workersHealthy: false })).workers).toEqual({
-        'szechuan-lab-worker-1': { tickFailures: [], linesRead: 0 },
-        'szechuan-lab-worker-2': 'could not be read: Error: No such container: szechuan-lab-worker-2',
+        'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 },
       })
     })
   })
