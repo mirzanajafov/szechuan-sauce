@@ -76,7 +76,18 @@ describe('a violation between two clock readings and a step of the clock', () =>
     const justBefore: ClockCause = { kind: 'inversion', atMicros: start - 400, byMicros: -400, resolutionUs: commitResolutionUs }
 
     expect(stepsExplaining({ ...committedEarly(-400), clockCauses: [tooFarBack, justBefore] }, [step])).toEqual([step])
+    expect(stepsExplaining({ ...committedEarly(-400), clockCauses: [justBefore, tooFarBack] }, [step])).toEqual([step])
     expect(stepsExplaining({ ...committedEarly(-400), clockCauses: [tooFarBack] }, [step])).toEqual([])
+  })
+
+  it('takes the steps of the first cause that is explained when two are, each by a different step', () => {
+    const early = aClockStep(start - 30_000_000, -1600)
+    const late = aClockStep(start, -1600)
+    const atEarly: ClockCause = { kind: 'inversion', atMicros: start - 30_000_400, byMicros: -400, resolutionUs: commitResolutionUs }
+    const atLate: ClockCause = { kind: 'inversion', atMicros: start - 400, byMicros: -400, resolutionUs: commitResolutionUs }
+
+    expect(stepsExplaining({ ...committedEarly(-400), clockCauses: [atLate, atEarly] }, [early, late])).toEqual([late])
+    expect(stepsExplaining({ ...committedEarly(-400), clockCauses: [atEarly, atLate] }, [early, late])).toEqual([early])
   })
 
   it("is explained by a step back from a run's record whose readings end before the window opened", () => {

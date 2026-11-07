@@ -119,8 +119,8 @@ describe('a run whose violations coincide with steps of the clock', () => {
       `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 25 violations, the first schedule "reservation 0 committed before the start"`,
     ])
     expect(reportedExplained(explainedBySteps(verdict, [step]))).toEqual({
-      explainedBySteps: 25,
-      firstExplainedBySteps: many.slice(0, 20).map((violation) => ({ violation, steps: [step] })),
+      explained: 25,
+      firstExplained: many.slice(0, 20).map((violation) => ({ violation, steps: [step] })),
     })
   })
 

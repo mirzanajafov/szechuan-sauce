@@ -383,12 +383,12 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
 }
 
 export interface ReportedExplained {
-  explainedBySteps: number
-  firstExplainedBySteps: ExplainedViolation[]
+  explained: number
+  firstExplained: ExplainedViolation[]
 }
 
 export function reportedExplained(explained: readonly ExplainedViolation[]): ReportedExplained {
-  return { explainedBySteps: explained.length, firstExplainedBySteps: explained.slice(0, firstReported) }
+  return { explained: explained.length, firstExplained: explained.slice(0, firstReported) }
 }
 
 export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'wallClock'>, metrics: Signals): string[] {
