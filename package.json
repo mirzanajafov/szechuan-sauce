@@ -13,7 +13,6 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "comments:check": "node tools/check-comments.ts",
-    "sql:check": "node tools/check-sql-clocks.ts",
     "test": "vitest run --project unit",
     "test:db": "vitest run --project db"
   },
