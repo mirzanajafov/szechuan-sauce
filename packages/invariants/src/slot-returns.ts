@@ -1,5 +1,5 @@
 import { longestGap } from './gaps.ts'
-import { type ClockCause, type ClockInversion, type ClockOverrun, inversion, longestPurchaseMs, millisecondStampUs, type Violation } from './model.ts'
+import { type ClockCause, type ClockInversion, inversion, longestPurchaseMs, millisecondStampUs, overrun, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
 import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 
@@ -116,7 +116,10 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
   const duration = endedAt - out.startedAt
   const seconds = (duration / 1000).toFixed(1)
   if (duration > anyRunBoundMs) {
-    return { message: `was out of the set for ${seconds} s, longer than the reconciler's bound`, clockCauses: [overrun(endedAt, duration, anyRunBoundMs)] }
+    return {
+      message: `was out of the set for ${seconds} s, longer than the reconciler's bound`,
+      clockCauses: [overrun(endedAt * 1000, (out.startedAt + anyRunBoundMs) * 1000, anyRunBoundMs, millisecondStampUs)],
+    }
   }
   if (faults) return undefined
   if (out.kind === 'release' && out.samplesOut > 1) {
@@ -125,7 +128,7 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
   if (out.kind === 'pop' && duration > longestPurchaseMs) {
     return {
       message: `was popped and not given back for ${seconds} s, longer than a purchase may take`,
-      clockCauses: [overrun(endedAt, duration, longestPurchaseMs)],
+      clockCauses: [overrun(endedAt * 1000, (out.startedAt + longestPurchaseMs) * 1000, longestPurchaseMs, millisecondStampUs)],
     }
   }
   if (out.kind === 'unexplained') {
@@ -144,8 +147,4 @@ function releaseCauses({ startedAt, firstSeenAt, lastSeenAt, samplesOut, olderCl
     ...(twoSamples ? [inversion(startedAt * 1000, firstSeenAt * 1000, millisecondStampUs)] : []),
     ...(twoSamples && inserted ? [inversion(lastSeenAt * 1000, endedAt * 1000, millisecondStampUs)] : []),
   ]
-}
-
-function overrun(endedAt: number, duration: number, boundMs: number): ClockOverrun {
-  return { kind: 'overrun', atMicros: endedAt * 1000, byMicros: (duration - boundMs) * 1000, withinMs: boundMs, resolutionUs: millisecondStampUs }
 }

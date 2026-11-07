@@ -7,6 +7,7 @@ import {
   isLive,
   longestPurchaseMs,
   microsecondStampUs,
+  overrun,
   reservationStatuses,
   type ReservationStatus,
   type Violation,
@@ -181,17 +182,7 @@ class Replayer {
       this.violate(
         'schedule',
         `reservation ${id} committed after the drop ended, plus the longest a purchase may take`,
-        endedAt < endsAt
-          ? undefined
-          : [
-              {
-                kind: 'overrun',
-                atMicros: committedAtMicros,
-                byMicros: committedAtMicros - lastCommitMicros,
-                withinMs: longestPurchaseMs,
-                resolutionUs: microsecondStampUs,
-              },
-            ],
+        endedAt < endsAt ? undefined : [overrun(committedAtMicros, lastCommitMicros, longestPurchaseMs, microsecondStampUs)],
       )
     }
   }

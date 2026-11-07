@@ -34,6 +34,10 @@ export function inversion(laterMicros: number, earlierMicros: number, resolution
   return { kind: 'inversion', atMicros: laterMicros, byMicros: laterMicros - earlierMicros, resolutionUs }
 }
 
+export function overrun(atMicros: number, limitMicros: number, withinMs: number, resolutionUs: number): ClockOverrun {
+  return { kind: 'overrun', atMicros, byMicros: atMicros - limitMicros, withinMs, resolutionUs }
+}
+
 export interface Violation {
   invariant: Invariant
   message: string
