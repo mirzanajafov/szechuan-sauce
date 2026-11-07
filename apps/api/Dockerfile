@@ -4,6 +4,7 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 
 FROM base AS migrate
+RUN apt-get update && apt-get install -y --no-install-recommends libssl3 && rm -rf /var/lib/apt/lists/*
 COPY packages/db/package.json packages/db/
 RUN pnpm install --frozen-lockfile --prod --filter @szechuan/db
 COPY packages/db packages/db
