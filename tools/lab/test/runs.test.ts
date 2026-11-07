@@ -124,6 +124,25 @@ describe('a run whose violations coincide with steps of the clock', () => {
     })
   })
 
+  it("stays a wrong verdict when a step explains the reconciler's bound but not the pop nobody gave back", () => {
+    const returnedAt = 1_793_930_267_500
+    const popNotGivenBack: Violation = {
+      invariant: 'I2',
+      message: 'slot 1 was popped and not given back for 12.0 s, longer than a purchase may take',
+      clockCauses: [{ kind: 'overrun', atMicros: returnedAt * 1000, byMicros: 5_010_000, withinMs: 7000, resolutionUs: 1000 }],
+    }
+    const pastTheReconciler: Violation = {
+      invariant: 'I2',
+      message: "slot 1 was out of the set for 12.0 s, longer than the reconciler's bound",
+      clockCauses: [{ kind: 'overrun', atMicros: returnedAt * 1000, byMicros: 10_000, withinMs: 12_000, resolutionUs: 1000 }],
+    }
+    const verdict = { ...aVerdict(false), violations: [popNotGivenBack, pastTheReconciler] }
+    const step = aClockStep(returnedAt * 1000 - 3_000_000, 9000)
+
+    expect(explainedBySteps(verdict, [step])).toEqual([{ violation: pastTheReconciler, steps: [step] }])
+    expect(asExpected(dropPlan('redis', 2500, 1000), verdict, [step])).toBe(false)
+  })
+
   it('leaves a violation that compares no clock readings to the verdict, whatever the steps', () => {
     const verdict = aVerdict(true)
     const steps = [aClockStep(start, -5000)]

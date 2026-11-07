@@ -172,7 +172,7 @@ describe('slots coming back to the set', () => {
     ])
   })
 
-  it("judges a pop nobody gave back in a run without faults by the purchase's bound, not by the reconciler's that returned it", () => {
+  it("reports a pop nobody gave back, out past the reconciler's bound in a run without faults, once for each bound it broke, each with its own cause", () => {
     const popped = t0 + 490
     const returns = checkSlotReturns(
       stock,
@@ -186,6 +186,32 @@ describe('slots coming back to the set', () => {
         invariant: 'I2',
         message: 'slot 1 was popped and not given back for 12.0 s, longer than a purchase may take',
         clockCauses: [{ kind: 'overrun', atMicros: (t0 + 12_500) * 1000, byMicros: 5_010_000, withinMs: 7000, resolutionUs: 1000 }],
+      },
+      {
+        invariant: 'I2',
+        message: "slot 1 was out of the set for 12.0 s, longer than the reconciler's bound",
+        clockCauses: [{ kind: 'overrun', atMicros: (t0 + 12_500) * 1000, byMicros: 10_000, withinMs: 12_000, resolutionUs: 1000 }],
+      },
+    ])
+  })
+
+  it("reports a re-pop that a step back stamped before the release, out past the reconciler's bound, by the release's rule and by the reconciler's", () => {
+    const returns = checkSlotReturns(
+      stock,
+      sampling(14, (at) => ({
+        free: at < t0 + 1000 || at >= t0 + 13_100 ? [1, 2] : [2],
+        pending: at >= t0 + 1100 && at < t0 + 13_100 ? [[1, claimedBeforeRelease]] : [],
+      })),
+      [change(1, 0, true), change(1, 1, false)],
+      false,
+    )
+
+    expect(returns.violations).toEqual([
+      { invariant: 'I2', message: outTwoSamples, clockCauses: [inversionBetween(999, 1000)] },
+      {
+        invariant: 'I2',
+        message: "slot 1 was out of the set for 12.1 s, longer than the reconciler's bound",
+        clockCauses: [{ kind: 'overrun', atMicros: (t0 + 13_100) * 1000, byMicros: 100_000, withinMs: 12_000, resolutionUs: 1000 }],
       },
     ])
   })
@@ -316,20 +342,21 @@ describe('slots coming back to the set', () => {
   })
 
   it('holds every run, faults or not, to the reconciler bound', () => {
-    const returns = checkSlotReturns(
-      stock,
-      sampling(15, (at) => ({ free: at < t0 + 13_500 ? [2] : [1, 2] })),
-      [change(1, 0, true), change(1, 0.5, false)],
-      true,
-    )
+    const outFor13s = (faults: boolean) =>
+      checkSlotReturns(
+        stock,
+        sampling(15, (at) => ({ free: at < t0 + 13_500 ? [2] : [1, 2] })),
+        [change(1, 0, true), change(1, 0.5, false)],
+        faults,
+      )
+    const reconciler = {
+      invariant: 'I2',
+      message: "slot 1 was out of the set for 13.0 s, longer than the reconciler's bound",
+      clockCauses: [{ kind: 'overrun', atMicros: (t0 + 13_500) * 1000, byMicros: 1_000_000, withinMs: 12_000, resolutionUs: 1000 }],
+    }
 
-    expect(returns.violations).toEqual([
-      {
-        invariant: 'I2',
-        message: "slot 1 was out of the set for 13.0 s, longer than the reconciler's bound",
-        clockCauses: [{ kind: 'overrun', atMicros: (t0 + 13_500) * 1000, byMicros: 1_000_000, withinMs: 12_000, resolutionUs: 1000 }],
-      },
-    ])
+    expect(outFor13s(true).violations).toEqual([reconciler])
+    expect(outFor13s(false).violations).toEqual([{ invariant: 'I2', message: outTwoSamples }, reconciler])
   })
 })
 

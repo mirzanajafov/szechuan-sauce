@@ -42,13 +42,13 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
   let longestOutMs = 0
   const close = (slot: number, out: OutInterval, endedAt: number, inserted = false) => {
     longestOutMs = Math.max(longestOutMs, endedAt - out.startedAt)
-    const broken = boundBroken(out, endedAt, inserted, faults)
-    if (broken)
+    for (const broken of boundsBroken(out, endedAt, inserted, faults)) {
       violations.push({
         invariant: 'I2',
         message: `slot ${String(slot)} ${broken.message}`,
         ...(broken.clockCauses.length > 0 && { clockCauses: broken.clockCauses }),
       })
+    }
   }
 
   const ordered = [...samples].sort((a, b) => a.at - b.at)
@@ -112,33 +112,37 @@ interface BrokenBound {
   clockCauses: ClockCause[]
 }
 
-function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, faults: boolean): BrokenBound | undefined {
-  const duration = endedAt - out.startedAt
-  const seconds = (duration / 1000).toFixed(1)
-  if (!faults) {
-    if (out.kind === 'release' && out.samplesOut > 1) {
-      return { message: `was still out of the set two samples after its release`, clockCauses: releaseCauses(out, endedAt, inserted) }
-    }
-    if (out.kind === 'pop' && duration > longestPurchaseMs) {
-      return {
-        message: `was popped and not given back for ${seconds} s, longer than a purchase may take`,
-        clockCauses: [overrun(endedAt * 1000, (out.startedAt + longestPurchaseMs) * 1000, longestPurchaseMs, millisecondStampUs)],
-      }
-    }
-    if (out.kind === 'unexplained') {
-      return {
-        message: `left the set with no release and no claim in a run without faults`,
-        clockCauses: inserted ? [inversion(out.startedAt * 1000, endedAt * 1000, millisecondStampUs)] : [],
-      }
+function boundsBroken(out: OutInterval, endedAt: number, inserted: boolean, faults: boolean): BrokenBound[] {
+  return [faults ? undefined : kindBoundBroken(out, endedAt, inserted), reconcilerBoundBroken(out, endedAt)].filter((broken) => broken !== undefined)
+}
+
+const secondsOut = (out: OutInterval, endedAt: number) => ((endedAt - out.startedAt) / 1000).toFixed(1)
+
+function kindBoundBroken(out: OutInterval, endedAt: number, inserted: boolean): BrokenBound | undefined {
+  if (out.kind === 'release' && out.samplesOut > 1) {
+    return { message: `was still out of the set two samples after its release`, clockCauses: releaseCauses(out, endedAt, inserted) }
+  }
+  if (out.kind === 'pop' && endedAt - out.startedAt > longestPurchaseMs) {
+    return {
+      message: `was popped and not given back for ${secondsOut(out, endedAt)} s, longer than a purchase may take`,
+      clockCauses: [overrun(endedAt * 1000, (out.startedAt + longestPurchaseMs) * 1000, longestPurchaseMs, millisecondStampUs)],
     }
   }
-  if (duration > anyRunBoundMs) {
+  if (out.kind === 'unexplained') {
     return {
-      message: `was out of the set for ${seconds} s, longer than the reconciler's bound`,
-      clockCauses: [overrun(endedAt * 1000, (out.startedAt + anyRunBoundMs) * 1000, anyRunBoundMs, millisecondStampUs)],
+      message: `left the set with no release and no claim in a run without faults`,
+      clockCauses: inserted ? [inversion(out.startedAt * 1000, endedAt * 1000, millisecondStampUs)] : [],
     }
   }
   return undefined
+}
+
+function reconcilerBoundBroken(out: OutInterval, endedAt: number): BrokenBound | undefined {
+  if (endedAt - out.startedAt <= anyRunBoundMs) return undefined
+  return {
+    message: `was out of the set for ${secondsOut(out, endedAt)} s, longer than the reconciler's bound`,
+    clockCauses: [overrun(endedAt * 1000, (out.startedAt + anyRunBoundMs) * 1000, anyRunBoundMs, millisecondStampUs)],
+  }
 }
 
 function releaseCauses({ startedAt, firstSeenAt, lastSeenAt, samplesOut, olderClaim }: OutInterval, endedAt: number, inserted: boolean): ClockInversion[] {
