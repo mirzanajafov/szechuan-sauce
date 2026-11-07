@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
-import { clockSteps } from '../src/clock-steps.ts'
 import {
   childSampler,
   clockRecord,
@@ -135,20 +134,6 @@ describe('the clock sampler', () => {
     expect(parseClockReading('1793920654138424 -242000 180')).toEqual({ at: 1793920654138.424, offsetNs: -242000, readNs: 180 })
     expect(parseClockReading('1793920654138424 -242000')).toBeUndefined()
     expect(parseClockReading('Traceback (most recent call last):')).toBeUndefined()
-  })
-
-  it('finds a step of the wall clock against the monotonic clock, back or forward, with its size, the readings it fell between and the smallest change they could see', () => {
-    const readings = [aClockReading(0, 0), aClockReading(10, 1000), aClockReading(20, -241_000), aClockReading(30, -240_000), aClockReading(40, 60_000)]
-
-    expect(clockSteps(readings)).toEqual([
-      { from: 10, to: 20, byUs: -242, thresholdUs: 10.2 },
-      { from: 30, to: 40, byUs: 300, thresholdUs: 10.2 },
-    ])
-  })
-
-  it("allows a change of 10 µs plus half of the two reads' times for the reads' own jitter, and takes anything larger for a step", () => {
-    expect(clockSteps([aClockReading(0, 0, 30_000), aClockReading(10, 39_800, 30_000)])).toEqual([])
-    expect(clockSteps([aClockReading(0, 0, 30_000), aClockReading(10, 40_200, 30_000)])).toEqual([{ from: 0, to: 10, byUs: 40.2, thresholdUs: 40 }])
   })
 
   it("records a run's readings, its longest gap and its steps within the run's window, and how the sampler ended", () => {

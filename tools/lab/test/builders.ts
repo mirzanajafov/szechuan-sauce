@@ -112,3 +112,10 @@ export function aClockReading(at: number, offsetNs: number, readNs = 200): Clock
 export function aClockRecord(steps: ClockStep[] = []): ClockRecord {
   return { readingCount: 1000, longestGapMs: 12, gapUnknown: null, steps, sampler: 'stopped' }
 }
+
+export const stepThresholdUs = 12
+export const clockReadingGapUs = 10_200
+
+export function aClockStep(fromMicros: number, byUs: number, readingGapUs = clockReadingGapUs): ClockStep {
+  return { from: fromMicros / 1000, to: (fromMicros + readingGapUs + byUs) / 1000, byUs, thresholdUs: stepThresholdUs }
+}

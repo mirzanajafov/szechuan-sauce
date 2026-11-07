@@ -219,12 +219,6 @@ describe('replaying the stream in commit order', () => {
     ])
   })
 
-  it('reports a hold committed after a drop that ended early, by sell-out, had ended', () => {
-    const replayed = replay(aDrop({ stock: 5, endedAt: at(30) }), [committed(38, counter(4), inserted(aReservation('a')))])
-
-    expect(invariantsOf(replayed)).toEqual(['schedule'])
-  })
-
   it('catches a truncated reservations table', () => {
     expect(invariantsOf(replay(aDrop(), [committed(1, { table: 'reservations', kind: 'TRUNCATE', columns: new Map() })]))).toEqual(['stream'])
   })
@@ -259,7 +253,7 @@ describe('replaying the stream in commit order', () => {
     ])
   })
 
-  it('reports a hold committed after an early end, plus the longest a purchase may take, with nothing for a clock step to explain', () => {
+  it('reports a hold committed after a drop that ended early, by sell-out, plus the longest a purchase may take, with nothing for a clock step to explain', () => {
     const replayed = replay(aDrop({ stock: 5, endedAt: at(60) }), [committed(68, counter(4), inserted(aReservation('a')))])
 
     expect(replayed.violations).toEqual([
