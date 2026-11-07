@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { asExpected, capacityPlan, dropPlan, problems } from '../src/runs.ts'
+import { asExpected, capacityPlan, dropPlan, problems, reportedExplained } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
 import { aClockRecord, aClockStep, aVerdict, committedAfterTheEnd, committedBeforeTheStart, runStartMicros } from './builders.ts'
 
@@ -91,20 +91,33 @@ describe('a run whose violations coincide with steps of the clock', () => {
 
     expect(asExpected(dropPlan('update', 2500, 1000), verdict, [step])).toBe(true)
     expect(problems({ stopped: [], verdict, wallClock: aClockRecord([step]) }, fine)).toEqual([
-      `schedule "reservation a committed before the start" coincides with a clock step of -1600 µs at ${new Date(step.to).toISOString()}`,
+      `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 1 violation, the first schedule "reservation a committed before the start"`,
     ])
     expect(asExpected(dropPlan('update', 2500, 1000), verdict, [])).toBe(false)
     expect(problems({ stopped: [], verdict, wallClock: aClockRecord() }, fine)).toEqual([])
   })
 
-  it('names every step that adds up to explain an overrun', () => {
+  it('names every step that adds up to explain an overrun, one line each', () => {
     const verdict = { ...aVerdict(false), violations: [committedLate] }
     const steps = [aClockStep(start - 5_000_000, 1500), aClockStep(start - 1_000_000, 1500)]
-    const coinciding = steps.map((step) => `a clock step of 1500 µs at ${new Date(step.to).toISOString()}`)
 
-    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(steps) }, fine)).toEqual([
-      `schedule "${committedLate.message}" coincides with ${coinciding.join(' and ')}`,
+    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(steps) }, fine)).toEqual(
+      steps.map((step) => `a clock step of 1500 µs at ${new Date(step.to).toISOString()} explains 1 violation, the first schedule "${committedLate.message}"`),
+    )
+  })
+
+  it('gives one line to a step that explains many violations, and keeps the first 20 of them with their count', () => {
+    const many = Array.from({ length: 25 }, (_, index) => committedBeforeTheStart(-400 - index))
+    const verdict = { ...aVerdict(false), violations: many }
+    const step = aClockStep(start, -1600)
+
+    expect(problems({ stopped: [], verdict, wallClock: aClockRecord([step]) }, fine)).toEqual([
+      `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 25 violations, the first schedule "reservation a committed before the start"`,
     ])
+    expect(reportedExplained(explainedBySteps(verdict, [step]))).toEqual({
+      explainedBySteps: 25,
+      firstExplainedBySteps: many.slice(0, 20).map((violation) => ({ violation, steps: [step] })),
+    })
   })
 
   it('leaves a violation that compares no clock readings to the verdict, whatever the steps', () => {

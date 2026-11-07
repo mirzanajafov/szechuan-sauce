@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
-import { type ClockStep, explainedBySteps, stepsExplaining } from './clock-steps.ts'
+import { type ClockStep, coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
@@ -374,17 +374,25 @@ export function asExpected(plan: Plan, verdict: Verdict, steps: readonly ClockSt
   return racesOnly && (verdict.maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
 }
 
+const firstReported = 20
+
 export type ReportedVerdict = Omit<Verdict, 'violations'> & { violations: number; firstViolations: Verdict['violations'] }
 
 export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVerdict {
-  return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
+  return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, firstReported) }
+}
+
+export interface ReportedExplained {
+  explainedBySteps: number
+  firstExplainedBySteps: ExplainedViolation[]
+}
+
+export function reportedExplained(explained: readonly ExplainedViolation[]): ReportedExplained {
+  return { explainedBySteps: explained.length, firstExplainedBySteps: explained.slice(0, firstReported) }
 }
 
 export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'wallClock'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
-  const explained = explainedBySteps(run.verdict, run.wallClock.steps).map(({ violation, steps: explaining }) => {
-    const coinciding = explaining.map((step) => `a clock step of ${String(step.byUs)} µs at ${new Date(step.to).toISOString()}`)
-    return `${violation.invariant} "${violation.message}" coincides with ${coinciding.join(' and ')}`
-  })
+  const explained = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : []), ...explained]
 }

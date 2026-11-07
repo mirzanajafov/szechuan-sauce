@@ -39,7 +39,8 @@ function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt 
     verdict: reportedVerdict(aVerdict(!asExpected)),
     quiet: aQuietRun({ processorPerformanceMean: clock }),
     wallClock: { readingCount: 12_000, longestGapMs: 11, gapUnknown: null, steps: [], sampler: 'stopped' },
-    explainedBySteps: [],
+    explainedBySteps: 0,
+    firstExplainedBySteps: [],
   }
 }
 

@@ -1,4 +1,4 @@
-import { checkSlotReturns, type SlotChange, type Violation } from '@szechuan/invariants'
+import type { Violation } from '@szechuan/invariants'
 import { describe, expect, it } from 'vitest'
 import { clockSteps, stepsExplaining } from '../src/clock-steps.ts'
 import { clockRecord } from '../src/samplers.ts'
@@ -116,39 +116,28 @@ describe('a commit after the end, plus the longest a purchase may take, and forw
 
 describe("a slot's whole-millisecond stamps and the steps that explain them", () => {
   const t0 = 1_793_930_255_000
-  const samples = Array.from({ length: 6 }, (_, index) => ({
-    at: t0 + index * 100,
-    free: new Set(index === 1 || index === 2 ? [2] : [1, 2]),
-    pending: new Map<number, number>(),
-  }))
-  const changes: SlotChange[] = [
-    { slot: 1, at: new Date(t0), live: true },
-    { slot: 1, at: new Date(t0 + 98), live: false },
-  ]
 
   it("is explained by a step back whose before-reading falls inside the floored release's millisecond", () => {
-    const [violation] = checkSlotReturns(2, { from: t0, to: t0 + 500, samples }, changes, false).violations
-    if (!violation) throw new Error('the release out for two samples was not caught')
+    const releasedEarly: Violation = {
+      invariant: 'I2',
+      message: 'slot 1 was still out of the set two samples after its release',
+      clock: { kind: 'inversion', atMicros: (t0 + 98) * 1000, byMicros: -2000, resolutionUs: 1000 },
+    }
     const slackUs = 1700 + stepThresholdUs + 1000 - 2000
 
-    expect(violation.clock).toEqual({ kind: 'inversion', atMicros: (t0 + 98) * 1000, byMicros: -2000, resolutionUs: 1000 })
-    expect(stepsExplaining(violation, [aClockStep((t0 + 100) * 1000 + slackUs, -1700)])).toHaveLength(1)
-    expect(stepsExplaining(violation, [aClockStep((t0 + 100) * 1000 + slackUs + 1, -1700)])).toEqual([])
+    expect(stepsExplaining(releasedEarly, [aClockStep((t0 + 100) * 1000 + slackUs, -1700)])).toHaveLength(1)
+    expect(stepsExplaining(releasedEarly, [aClockStep((t0 + 100) * 1000 + slackUs + 1, -1700)])).toEqual([])
   })
 
   it("is explained by a forward step whose before-reading falls inside the floored give-back's millisecond", () => {
-    const popped = t0 + 500
-    const reclaimed = popped + 7001
-    const popSamples = Array.from({ length: 80 }, (_, index) => {
-      const at = t0 + index * 100
-      const pending = at >= reclaimed ? [[1, reclaimed] as const] : at >= popped ? [[1, popped] as const] : []
-      return { at, free: new Set(at >= popped ? [2] : [1, 2]), pending: new Map(pending) }
-    })
-    const [violation] = checkSlotReturns(2, { from: t0, to: t0 + 8000, samples: popSamples }, [], false).violations
-    if (!violation) throw new Error('the pop over 7 s was not caught')
+    const reclaimed = t0 + 7501
+    const poppedTooLong: Violation = {
+      invariant: 'I2',
+      message: 'slot 1 was popped and not given back for 7.0 s, longer than a purchase may take',
+      clock: { kind: 'overrun', atMicros: reclaimed * 1000, byMicros: 1000, withinMs: 7000, resolutionUs: 1000 },
+    }
 
-    expect(violation.clock).toEqual({ kind: 'overrun', atMicros: reclaimed * 1000, byMicros: 1000, withinMs: 7000, resolutionUs: 1000 })
-    expect(stepsExplaining(violation, [aClockStep(reclaimed * 1000 + 500, 600)])).toHaveLength(1)
-    expect(stepsExplaining(violation, [aClockStep(reclaimed * 1000 + 1001, 600)])).toEqual([])
+    expect(stepsExplaining(poppedTooLong, [aClockStep(reclaimed * 1000 + 500, 600)])).toHaveLength(1)
+    expect(stepsExplaining(poppedTooLong, [aClockStep(reclaimed * 1000 + 1001, 600)])).toEqual([])
   })
 })

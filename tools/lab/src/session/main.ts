@@ -6,7 +6,7 @@ import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { asExpected, type Plan, problems, reportedVerdict, runPlan } from '../runs.ts'
+import { asExpected, type Plan, problems, reportedExplained, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -79,7 +79,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         verdict,
         quiet,
         wallClock: run.wallClock,
-        explainedBySteps: explainedBySteps(run.verdict, run.wallClock.steps),
+        ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })

@@ -57,6 +57,20 @@ function stepsWithin({ atMicros, byMicros, withinMs, resolutionUs }: ClockOverru
   return reachUs + resolutionUs >= byMicros ? within : []
 }
 
+export function coincidences(explained: readonly ExplainedViolation[]): string[] {
+  const byStep = new Map<ClockStep, { first: Violation; count: number }>()
+  for (const { violation, steps } of explained) {
+    for (const step of steps) {
+      const seen = byStep.get(step)
+      byStep.set(step, seen ? { first: seen.first, count: seen.count + 1 } : { first: violation, count: 1 })
+    }
+  }
+  return [...byStep].map(
+    ([step, { first, count }]) =>
+      `a clock step of ${String(step.byUs)} µs at ${new Date(step.to).toISOString()} explains ${String(count)} ${count === 1 ? 'violation' : 'violations'}, the first ${first.invariant} "${first.message}"`,
+  )
+}
+
 export function explainedBySteps({ violations }: Verdict, steps: readonly ClockStep[]): ExplainedViolation[] {
   return violations.flatMap((violation) => {
     const explaining = stepsExplaining(violation, steps)

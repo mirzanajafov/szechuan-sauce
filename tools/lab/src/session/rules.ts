@@ -1,9 +1,8 @@
 import { fields } from '@szechuan/loadgen'
-import type { ExplainedViolation } from '../clock-steps.ts'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import type { CapacityMetrics } from '../metrics.ts'
 import type { ClockRecord } from '../samplers.ts'
-import { databaseConnectionsOf, type LabApproach, type Measured, type Plan, type ReportedVerdict } from '../runs.ts'
+import { databaseConnectionsOf, type LabApproach, type Measured, type Plan, type ReportedExplained, type ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
 
@@ -15,14 +14,13 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
     : { achieved: measured.metrics.achieved }
 }
 
-export interface Attempt {
+export interface Attempt extends ReportedExplained {
   database: string
   problems: string[]
   asExpected: boolean
   verdict: ReportedVerdict
   quiet: QuietStats
   wallClock: ClockRecord
-  explainedBySteps: ExplainedViolation[]
 }
 
 export interface JudgedRun {
