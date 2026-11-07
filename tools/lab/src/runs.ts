@@ -2,11 +2,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
-import { type ClockStep, coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
+import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
+import { breaksAConstraint, type TickFailure } from './worker-log.ts'
 import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
@@ -26,6 +27,7 @@ import {
   startRedis,
   startWorkers,
   stoppedContainers,
+  workerTickFailures,
   untilRedisHas,
 } from './system.ts'
 import { labTemplate } from './template.ts'
@@ -74,6 +76,7 @@ export interface Run {
   changes: string[]
   stopped: string[]
   wallClock: ClockRecord
+  tickFailures: TickFailure[]
 }
 
 const apiInstances = 2
@@ -301,6 +304,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes(),
         stopped: await stoppedContainers(host),
         wallClock: clockRun,
+        tickFailures: await workerTickFailures(host),
       }
       keep({ ...done, counters, wallClockReadings: rawClockReadings(clock.readings), ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
@@ -308,6 +312,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
+      const failedTicks = await workerTickFailures(host).catch(unread)
       keep({
         dropId: drop.id,
         load,
@@ -315,6 +320,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         records,
         changes: await changes().catch(unread),
         stopped,
+        tickFailures: failedTicks,
         counters,
         wallClock: clockRun,
         wallClockReadings: rawClockReadings(clock.readings),
@@ -367,8 +373,9 @@ export function databaseConnectionsOf(plan: Plan): number {
 
 const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
 
-export function asExpected(plan: Plan, verdict: Verdict, steps: readonly ClockStep[]): boolean {
-  const violations = verdict.violations.filter((violation) => stepsExplaining(violation, steps).length === 0)
+export function asExpected(plan: Plan, { verdict, wallClock, tickFailures }: Pick<Run, 'verdict' | 'wallClock' | 'tickFailures'>): boolean {
+  if (tickFailures.some(breaksAConstraint)) return false
+  const violations = verdict.violations.filter((violation) => stepsExplaining(violation, wallClock.steps).length === 0)
   if (plan.approach !== 'naive') return violations.length === 0
   const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
   return racesOnly && (verdict.maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
@@ -391,8 +398,26 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
   return { explained: explained.length, firstExplained: explained.slice(0, firstReported) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'wallClock'>, metrics: Signals): string[] {
+export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
   const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
-  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : []), ...coincidenceLines]
+  const failedTicks = run.tickFailures
+    .filter((failure) => !breaksAConstraint(failure))
+    .map(({ worker, task, failure }) => `${worker} failed ${task}: ${failure}`)
+  return [
+    ...invalidity(metrics),
+    ...run.stopped.map((state) => `container ${state}`),
+    ...(sparseSampling ? [sparseSampling] : []),
+    ...coincidenceLines,
+    ...failedTicks,
+  ]
+}
+
+export interface ReportedTickFailures {
+  tickFailures: number
+  firstTickFailures: TickFailure[]
+}
+
+export function reportedTickFailures(failures: readonly TickFailure[]): ReportedTickFailures {
+  return { tickFailures: failures.length, firstTickFailures: failures.slice(0, firstReported) }
 }

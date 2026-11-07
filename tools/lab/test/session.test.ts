@@ -18,7 +18,7 @@ import {
   whySentBack,
 } from '../src/session/rules.ts'
 import { asExpected, capacityPlan, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
-import { aQuietRun, aVerdict } from './builders.ts'
+import { aJudgedRun, aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
   session,
@@ -41,6 +41,8 @@ function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt 
     wallClock: { readingCount: 12_000, longestGapMs: 11, gapUnknown: null, steps: [], sampler: 'stopped' },
     explained: 0,
     firstExplained: [],
+    tickFailures: 0,
+    firstTickFailures: [],
   }
 }
 
@@ -240,7 +242,7 @@ describe('why a run sends its session back', () => {
   it('is nothing for naive below the default pool that sold exactly its stock, and the wrong verdict for naive at the default pool that did, named or not', () => {
     const soldExactly = (plan: DropPlan) => {
       const verdict = aVerdict(false)
-      return aRun(plan, [{ ...anAttempt([]), asExpected: asExpected(plan, verdict, []), verdict: reportedVerdict(verdict) }])
+      return aRun(plan, [{ ...anAttempt([]), asExpected: asExpected(plan, aJudgedRun(verdict)), verdict: reportedVerdict(verdict) }])
     }
     const wrong = "it gave a verdict that isn't its approach's"
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 1)))).toBeUndefined()

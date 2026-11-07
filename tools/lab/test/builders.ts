@@ -3,7 +3,9 @@ import type { RequestRecord } from '@szechuan/loadgen'
 import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
+import type { Run } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
+import type { TickFailure } from '../src/worker-log.ts'
 
 export function aHold(buyer: number) {
   return {
@@ -137,4 +139,12 @@ export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros
     message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
     clockCauses: [{ kind: 'overrun', atMicros, byMicros, withinMs: 7000, resolutionUs: commitResolutionUs }],
   }
+}
+
+export function aJudgedRun(verdict: Verdict, steps: ClockStep[] = [], tickFailures: TickFailure[] = []): Pick<Run, 'verdict' | 'wallClock' | 'tickFailures'> {
+  return { verdict, wallClock: aClockRecord(steps), tickFailures }
+}
+
+export function aTickFailure(failure: string): TickFailure {
+  return { worker: 'szechuan-lab-worker-1', at: '2026-11-07T19:21:03.123456789Z', task: 'sweeping expired holds', failure, recoveredAt: null }
 }

@@ -11,6 +11,7 @@
     "spike": "node src/spike/main.ts"
   },
   "dependencies": {
+    "@szechuan/contracts": "workspace:*",
     "@szechuan/db": "workspace:*",
     "@szechuan/invariants": "workspace:*",
     "@szechuan/loadgen": "workspace:*"

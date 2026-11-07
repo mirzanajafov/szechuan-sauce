@@ -6,7 +6,7 @@ import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { asExpected, type Plan, problems, reportedExplained, reportedVerdict, runPlan } from '../runs.ts'
+import { asExpected, type Plan, problems, reportedExplained, reportedTickFailures, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -71,7 +71,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
-      const expected = asExpected(plan, run.verdict, run.wallClock.steps)
+      const expected = asExpected(plan, run)
       const judged = {
         database: run.database,
         problems: found,
@@ -80,6 +80,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         quiet,
         wallClock: run.wallClock,
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
+        ...reportedTickFailures(run.tickFailures),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })

@@ -4,6 +4,7 @@ import { redisKeysOf } from '@szechuan/invariants'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { allSucceeded } from './settle.ts'
+import { type TickFailure, tickFailures } from './worker-log.ts'
 
 export const label = 'szechuan-lab'
 export const images = {
@@ -145,7 +146,7 @@ async function startApps(host: Host, app: keyof typeof apps, count: number, envi
   const health = `fetch('http://127.0.0.1:${String(port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   const names = Array.from({ length: count }, (_, index) => containers[app](index + 1))
   await allSucceeded(
-    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...settings, images.api, ...command])),
+    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', `${appLabel}=${app}`, ...settings, images.api, ...command])),
   )
   await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
 }
@@ -164,7 +165,12 @@ export function startApis(host: Host, count: number, database: string, cpus?: st
 }
 
 export function startWorkers(host: Host, count: number, database: string, cpus?: string): Promise<void> {
-  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl }, cpus)
+  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
+}
+
+export async function workerTickFailures(host: Host): Promise<TickFailure[]> {
+  const workers = (await host.docker(['ps', '-a', '--filter', `label=${appLabel}=worker`, '--format', '{{.Names}}'])).split('\n').filter(Boolean)
+  return (await Promise.all(workers.map(async (worker) => tickFailures(worker, await host.logs(worker))))).flat()
 }
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {

@@ -149,6 +149,9 @@ importers:
 
   tools/lab:
     dependencies:
+      '@szechuan/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@szechuan/db':
         specifier: workspace:*
         version: link:../../packages/db

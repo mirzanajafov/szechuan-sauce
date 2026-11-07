@@ -30,6 +30,7 @@ function recordingHost(): Host & { started: string[][] } {
       if (args[0] === 'run') started.push([...args])
       return Promise.resolve('')
     },
+    logs: () => Promise.resolve(''),
   }
 }
 
@@ -109,6 +110,18 @@ describe('the lab system', () => {
     await startWorkers(host, 2, defaultDatabase)
     expect(host.started).toHaveLength(6)
     expect(host.started.map(logDriver)).not.toContain('none')
+  })
+
+  it('labels each app with its kind and starts the workers without colours, so their logs read as plain text', async () => {
+    const host = recordingHost()
+    await startApis(host, 1, defaultDatabase)
+    await startWorkers(host, 1, defaultDatabase)
+
+    expect(host.started.map((args) => runOption(args, '--label'))).toEqual(['szechuan-lab', 'szechuan-lab'])
+    expect(host.started.map((args) => args.filter((arg) => arg.startsWith('szechuan-lab.app=') || arg === 'NO_COLOR=1'))).toEqual([
+      ['szechuan-lab.app=api'],
+      ['szechuan-lab.app=worker', 'NO_COLOR=1'],
+    ])
   })
 
   it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {

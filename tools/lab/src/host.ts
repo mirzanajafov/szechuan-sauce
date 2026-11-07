@@ -7,6 +7,7 @@ import { allSucceeded } from './settle.ts'
 export interface Host {
   local: boolean
   docker(args: readonly string[], input?: string): Promise<string>
+  logs(container: string): Promise<string>
 }
 
 export function quote(arg: string): string {
@@ -23,14 +24,18 @@ function exited(child: ChildProcess, command: readonly string[], stderr = () => 
   })
 }
 
-export async function run(program: string, args: readonly string[], input?: string): Promise<string> {
+async function captured(program: string, args: readonly string[], input?: string): Promise<{ stdout: string; stderr: string }> {
   const child = spawn(program, args)
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
   await allSucceeded([exited(child, [program, ...args], () => stderr), pipeline(Readable.from(input === undefined ? [] : [input]), child.stdin)])
-  return stdout
+  return { stdout, stderr }
+}
+
+export async function run(program: string, args: readonly string[], input?: string): Promise<string> {
+  return (await captured(program, args, input)).stdout
 }
 
 export async function runWithCue(program: string, args: readonly string[], cue: string, onCue: () => Promise<void>): Promise<string> {
@@ -71,9 +76,15 @@ export async function pipe(source: Command, sink: Command): Promise<void> {
   await allSucceeded([exited(from, source), exited(to, sink), pipeline(from.stdout, to.stdin)])
 }
 
+const logsCommand = (container: string) => ['logs', '--timestamps', container]
+
 export const laptop: Host = {
   local: true,
   docker: (args, input) => run('docker', args, input),
+  logs: async (container) => {
+    const { stdout, stderr } = await captured('docker', logsCommand(container))
+    return stdout + stderr
+  },
 }
 
 export function overSsh(server: string): Host {
@@ -81,5 +92,6 @@ export function overSsh(server: string): Host {
   return {
     local: false,
     docker: (args, input) => run('ssh', remote(args), input),
+    logs: (container) => run('ssh', [server, `${['docker', ...logsCommand(container)].map(quote).join(' ')} 2>&1`]),
   }
 }
