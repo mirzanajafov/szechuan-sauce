@@ -122,7 +122,7 @@ migrated=$(timeout --foreground -k 10 300 docker run --rm --init --label szechua
 }
 committed=$(git ls-tree -d --name-only "$commit" packages/db/prisma/migrations/ | sed 's|.*/||' | LC_ALL=C sort)
 applied=$(docker exec "$run-postgres" psql -U szechuan -d images -tAc \
-  'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY 1 COLLATE "C"')
+  'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name COLLATE "C"')
 if [ -z "$committed" ] || [ "$applied" != "$committed" ]; then
   printf 'the migrate image applied:\n%s\nbut the commit has:\n%s\n' "$applied" "$committed"
   exit 1
