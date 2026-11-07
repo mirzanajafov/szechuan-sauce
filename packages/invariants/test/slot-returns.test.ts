@@ -20,6 +20,19 @@ function sampling(seconds: number, state: (at: number) => { free: number[]; pend
 const change = (slot: number, seconds: number, live: boolean): SlotChange => ({ slot, at: new Date(t0 + seconds * 1000), live })
 
 describe('slots coming back to the set', () => {
+  const outTwoSamples = 'slot 1 was still out of the set two samples after its release'
+  const claimedBeforeRelease = t0 + 999
+  const claimedFrom = (ms: number, insertedAt: number) =>
+    checkSlotReturns(
+      stock,
+      sampling(3, (at) => ({
+        free: at < t0 + 1000 || at >= t0 + 1400 ? [1, 2] : [2],
+        pending: at >= t0 + ms && at < t0 + 1400 ? [[1, claimedBeforeRelease]] : [],
+      })),
+      [change(1, 0, true), change(1, 1, false), change(1, insertedAt, true)],
+      false,
+    )
+
   it('passes a release whose slot is back by the next sample', () => {
     const returns = checkSlotReturns(
       stock,
@@ -83,38 +96,36 @@ describe('slots coming back to the set', () => {
   })
 
   it('gives a release whose slot was already claimed, with a stamp before the release, when it went out that claim and the release, for a step back to explain, ahead of the two samples', () => {
-    const claimedBeforeRelease = t0 + 999
-    const claimedFrom = (ms: number, insertedAt: number) =>
-      checkSlotReturns(
-        stock,
-        sampling(3, (at) => ({
-          free: at < t0 + 1000 || at >= t0 + 1400 ? [1, 2] : [2],
-          pending: at >= t0 + ms && at < t0 + 1400 ? [[1, claimedBeforeRelease]] : [],
-        })),
-        [change(1, 0, true), change(1, 1, false), change(1, insertedAt, true)],
-        false,
-      )
-    const message = 'slot 1 was still out of the set two samples after its release'
     const claimAndRelease = { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: -1000, resolutionUs: 1000 }
 
-    expect(claimedFrom(1100, 1.35).violations).toEqual([{ invariant: 'I2', message, clock: claimAndRelease }])
-    expect(claimedFrom(1100, 1.25).violations).toEqual([{ invariant: 'I2', message, clock: claimAndRelease }])
+    expect(claimedFrom(1100, 1.35).violations).toEqual([{ invariant: 'I2', message: outTwoSamples, clock: claimAndRelease }])
+    expect(claimedFrom(1100, 1.25).violations).toEqual([{ invariant: 'I2', message: outTwoSamples, clock: claimAndRelease }])
   })
 
-  it('gives a release whose claim, stamped before the release, showed up only at a later sample that claim and the last sample that saw the slot out without it', () => {
-    const claimedBeforeRelease = t0 + 999
+  it('gives a release whose early claim showed up at its second sample that claim and the first sample, and gives a claim first seen at the third nothing', () => {
+    expect(claimedFrom(1200, 1.35).violations).toEqual([
+      {
+        invariant: 'I2',
+        message: outTwoSamples,
+        clock: { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: (999 - 1100) * 1000, resolutionUs: 1000 },
+      },
+    ])
+    expect(claimedFrom(1300, 1.35).violations).toEqual([{ invariant: 'I2', message: outTwoSamples }])
+  })
+
+  it('keeps the first early claim it saw when another early claim shows up at the second sample', () => {
     const returns = checkSlotReturns(
       stock,
       sampling(3, (at) => ({
         free: at < t0 + 1000 || at >= t0 + 1400 ? [1, 2] : [2],
-        pending: at >= t0 + 1300 && at < t0 + 1400 ? [[1, claimedBeforeRelease]] : [],
+        pending: at >= t0 + 1100 && at < t0 + 1400 ? [[1, at < t0 + 1200 ? claimedBeforeRelease : t0 + 995]] : [],
       })),
       [change(1, 0, true), change(1, 1, false), change(1, 1.35, true)],
       false,
     )
 
     expect(returns.violations.map((violation) => violation.clock)).toEqual([
-      { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: (999 - 1200) * 1000, resolutionUs: 1000 },
+      { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: -1000, resolutionUs: 1000 },
     ])
   })
 

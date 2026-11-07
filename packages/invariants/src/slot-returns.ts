@@ -70,7 +70,7 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
         track.out = undefined
       }
       track.out ??= startOut(track, claimedAt, sample.at)
-      if (track.out.kind === 'release') noteClaim(track.out, claimedAt, sample.at)
+      if (track.out.kind === 'release' && track.out.samplesOut < 2) noteClaim(track.out, claimedAt, sample.at)
       track.out.samplesOut += 1
     }
   }
@@ -125,7 +125,7 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
 
 function noteClaim(out: OutInterval, claimedAt: number | undefined, seenAt: number): void {
   if (claimedAt === undefined) out.unclaimedSeenAt = seenAt
-  else out.olderClaim = { claimedAt, earlierAt: out.unclaimedSeenAt ?? out.startedAt }
+  else out.olderClaim ??= { claimedAt, earlierAt: out.unclaimedSeenAt ?? out.startedAt }
 }
 
 function releaseEvidence({ startedAt, firstSeenAt, samplesOut, olderClaim }: OutInterval): { clock?: ClockInversion } {
