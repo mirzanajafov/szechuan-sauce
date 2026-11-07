@@ -129,7 +129,7 @@ describe("a slot's whole-millisecond stamps and the steps that explain them", ()
     expect(stepsExplaining(releasedEarly, [aClockStep((t0 + 100) * 1000 + slackUs + 1, -1700)])).toEqual([])
   })
 
-  it("is explained by a forward step whose before-reading falls inside the floored give-back's millisecond", () => {
+  it("is explained by a forward step whose before-reading falls inside the floored give-back's millisecond, up to its edge", () => {
     const reclaimed = t0 + 7501
     const poppedTooLong: Violation = {
       invariant: 'I2',
@@ -137,7 +137,7 @@ describe("a slot's whole-millisecond stamps and the steps that explain them", ()
       clock: { kind: 'overrun', atMicros: reclaimed * 1000, byMicros: 1000, withinMs: 7000, resolutionUs: 1000 },
     }
 
-    expect(stepsExplaining(poppedTooLong, [aClockStep(reclaimed * 1000 + 500, 600)])).toHaveLength(1)
+    expect(stepsExplaining(poppedTooLong, [aClockStep(reclaimed * 1000 + 1000, 600)])).toHaveLength(1)
     expect(stepsExplaining(poppedTooLong, [aClockStep(reclaimed * 1000 + 1001, 600)])).toEqual([])
   })
 })

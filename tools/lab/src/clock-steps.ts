@@ -58,17 +58,16 @@ function stepsWithin({ atMicros, byMicros, withinMs, resolutionUs }: ClockOverru
 }
 
 export function coincidences(explained: readonly ExplainedViolation[]): string[] {
-  const byStep = new Map<ClockStep, { first: Violation; count: number }>()
+  const bySteps = new Map<string, { steps: ClockStep[]; first: Violation; count: number }>()
   for (const { violation, steps } of explained) {
-    for (const step of steps) {
-      const seen = byStep.get(step)
-      byStep.set(step, seen ? { first: seen.first, count: seen.count + 1 } : { first: violation, count: 1 })
-    }
+    const described = steps.map((step) => `${String(step.byUs)} µs at ${new Date(step.to).toISOString()}`).join(' and ')
+    const seen = bySteps.get(described)
+    bySteps.set(described, seen ? { ...seen, count: seen.count + 1 } : { steps, first: violation, count: 1 })
   }
-  return [...byStep].map(
-    ([step, { first, count }]) =>
-      `a clock step of ${String(step.byUs)} µs at ${new Date(step.to).toISOString()} explains ${String(count)} ${count === 1 ? 'violation' : 'violations'}, the first ${first.invariant} "${first.message}"`,
-  )
+  return [...bySteps].map(([described, { steps, first, count }]) => {
+    const subject = steps.length === 1 ? `a clock step of ${described} explains` : `clock steps of ${described} explain`
+    return `${subject} ${String(count)} ${count === 1 ? 'violation' : 'violations'}, the first ${first.invariant} "${first.message}"`
+  })
 }
 
 export function explainedBySteps({ violations }: Verdict, steps: readonly ClockStep[]): ExplainedViolation[] {

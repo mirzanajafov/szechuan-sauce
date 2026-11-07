@@ -97,22 +97,26 @@ describe('a run whose violations coincide with steps of the clock', () => {
     expect(problems({ stopped: [], verdict, wallClock: aClockRecord() }, fine)).toEqual([])
   })
 
-  it('names every step that adds up to explain an overrun, one line each', () => {
+  it('names the steps that explain an overrun only together in one line', () => {
     const verdict = { ...aVerdict(false), violations: [committedLate] }
     const steps = [aClockStep(start - 5_000_000, 1500), aClockStep(start - 1_000_000, 1500)]
+    const described = steps.map((step) => `1500 µs at ${new Date(step.to).toISOString()}`).join(' and ')
 
-    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(steps) }, fine)).toEqual(
-      steps.map((step) => `a clock step of 1500 µs at ${new Date(step.to).toISOString()} explains 1 violation, the first schedule "${committedLate.message}"`),
-    )
+    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(steps) }, fine)).toEqual([
+      `clock steps of ${described} explain 1 violation, the first schedule "${committedLate.message}"`,
+    ])
   })
 
   it('gives one line to a step that explains many violations, and keeps the first 20 of them with their count', () => {
-    const many = Array.from({ length: 25 }, (_, index) => committedBeforeTheStart(-400 - index))
+    const many = Array.from({ length: 25 }, (_, index) => ({
+      ...committedBeforeTheStart(-400 - index),
+      message: `reservation ${String(index)} committed before the start`,
+    }))
     const verdict = { ...aVerdict(false), violations: many }
     const step = aClockStep(start, -1600)
 
     expect(problems({ stopped: [], verdict, wallClock: aClockRecord([step]) }, fine)).toEqual([
-      `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 25 violations, the first schedule "reservation a committed before the start"`,
+      `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 25 violations, the first schedule "reservation 0 committed before the start"`,
     ])
     expect(reportedExplained(explainedBySteps(verdict, [step]))).toEqual({
       explainedBySteps: 25,
