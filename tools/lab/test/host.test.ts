@@ -101,6 +101,13 @@ describe('reading a log', () => {
     },
   )
 
+  it('names the reason from stderr, where the command gives it, and not a cut line on stdout that comes after it', async () => {
+    const cut = 'setTimeout(() => { process.stdout.write("2026-11-07T19:2"); process.exitCode = 1 }, 100)'
+    const reading = logLines('node', printing('process.stderr.write("error from daemon in stream: unexpected EOF\\n")', cut), () => undefined)
+
+    await expect(reading).rejects.toThrow(/ failed with 1: error from daemon in stream: unexpected EOF$/)
+  })
+
   it('takes a carriage return before a newline as part of the line ending, the way ssh ends its own lines', async () => {
     const lines: string[] = []
     const reading = logLines(

@@ -264,14 +264,20 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
   let checkpointed = false
-  const runLogs = () => readRunLogs(host, workers, { since: logsFrom, checkpointed })
+  let workersHealthy = false
+  const runLogs = () => readRunLogs(host, workers, { since: logsFrom, checkpointed, workersHealthy })
   const body = async (): Promise<Run> => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     checkpointed = true
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
-    await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
+    await allSucceeded([
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections),
+      startWorkers(host, workers, database, cpusets.system).then(() => {
+        workersHealthy = true
+      }),
+    ])
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)

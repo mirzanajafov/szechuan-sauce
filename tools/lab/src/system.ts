@@ -169,19 +169,20 @@ export function startWorkers(host: Host, count: number, database: string, cpus?:
   return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
 }
 
-interface RunLogSlice {
+interface RunSoFar {
   since: string
   checkpointed: boolean
+  workersHealthy: boolean
 }
 
-async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
+async function workerLog(host: Host, worker: string, { workersHealthy }: RunSoFar): Promise<WorkerRead> {
   const lines: string[] = []
   await host.logs(worker, (line) => lines.push(line))
-  if (lines.length === 0) throw new Error(`${worker} logged nothing, not even its start, so its failed ticks can't be read`)
+  if (lines.length === 0 && workersHealthy) throw new Error(`${worker} logged nothing, not even its start, so its failed ticks can't be read`)
   return { tickFailures: parseTickFailures(worker, lines), linesRead: lines.length }
 }
 
-async function postgresLog(host: Host, { since, checkpointed }: RunLogSlice): Promise<PostgresRead> {
+async function postgresLog(host: Host, { since, checkpointed }: RunSoFar): Promise<PostgresRead> {
   const refusedWrites: RefusedWrite[] = []
   let linesRead = 0
   await host.logs(
@@ -198,11 +199,11 @@ async function postgresLog(host: Host, { since, checkpointed }: RunLogSlice): Pr
   return { refusedWrites, linesRead }
 }
 
-export async function readRunLogs(host: Host, workerCount: number, slice: RunLogSlice): Promise<LogsRead> {
+export async function readRunLogs(host: Host, workerCount: number, soFar: RunSoFar): Promise<LogsRead> {
   const names = Array.from({ length: workerCount }, (_, index) => containers.worker(index + 1))
   const [workers, postgres] = await Promise.all([
-    Promise.all(names.map(async (worker): Promise<[string, WorkerRead | string]> => [worker, await workerLog(host, worker).catch(unread)])),
-    postgresLog(host, slice).catch(unread),
+    Promise.all(names.map(async (worker): Promise<[string, WorkerRead | string]> => [worker, await workerLog(host, worker, soFar).catch(unread)])),
+    postgresLog(host, soFar).catch(unread),
   ])
   return { workers: Object.fromEntries(workers), postgres }
 }

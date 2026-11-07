@@ -14,13 +14,20 @@ export function quote(arg: string): string {
   return `'${arg.replaceAll("'", `'\\''`)}'`
 }
 
-function exited(child: ChildProcess, command: readonly string[], stderr = () => ''): Promise<void> {
+function exitStatus(child: ChildProcess): Promise<number | null> {
   return new Promise((resolve, reject) => {
     child.on('error', reject)
-    child.on('close', (status) => {
-      if (status === 0) resolve()
-      else reject(new Error(`${command.join(' ')} failed with ${String(status)}: ${stderr()}`))
-    })
+    child.on('close', resolve)
+  })
+}
+
+function failed(command: readonly string[], status: number | null, said: string): Error {
+  return new Error(`${command.join(' ')} failed with ${String(status)}: ${said}`)
+}
+
+function exited(child: ChildProcess, command: readonly string[], stderr = () => ''): Promise<void> {
+  return exitStatus(child).then((status) => {
+    if (status !== 0) throw failed(command, status, stderr())
   })
 }
 
@@ -39,11 +46,12 @@ const logLine = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z /
 export async function logLines(program: string, args: readonly string[], onLine: (line: string) => void): Promise<void> {
   const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
   let said = ''
-  const take = (line: string) => {
-    if (logLine.test(line)) onLine(line)
-    else if (line !== '') said = line
+  const logged = (line: string): boolean => {
+    if (!logLine.test(line)) return false
+    onLine(line)
+    return true
   }
-  const read = (input: Readable) =>
+  const read = (input: Readable, take: (line: string) => unknown) =>
     new Promise<void>((resolve) => {
       let partial = ''
       input.setEncoding('utf8')
@@ -57,7 +65,14 @@ export async function logLines(program: string, args: readonly string[], onLine:
       })
       input.on('close', resolve)
     })
-  await allSucceeded([exited(child, [program, ...args], () => said), read(child.stdout), read(child.stderr)])
+  const [status] = await Promise.all([
+    exitStatus(child),
+    read(child.stdout, logged),
+    read(child.stderr, (line) => {
+      if (!logged(line) && line !== '') said = line
+    }),
+  ])
+  if (status !== 0) throw failed([program, ...args], status, said)
 }
 
 export async function runWithCue(program: string, args: readonly string[], cue: string, onCue: () => Promise<void>): Promise<string> {
