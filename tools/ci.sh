@@ -8,7 +8,7 @@ redis_image=$(docker compose config --images | grep '^redis:')
 run="szechuan-ci-$(date +%s)-$$"
 cleanup() {
   trap '' INT TERM HUP
-  docker rm -f "$run-checks" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
+  docker rm -f "$run-checks" "$run-api" "$run-worker" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
   docker network rm "$run" > /dev/null 2>&1 || true
   docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-loadgen:"$run" > /dev/null 2>&1 || true
 }
@@ -61,3 +61,48 @@ build apps/api/Dockerfile --tag szechuan-api:"$run"
 build apps/api/Dockerfile --target migrate --tag szechuan-migrate:"$run"
 build tools/loadgen/Dockerfile --tag szechuan-loadgen:"$run"
 echo "the images build"
+
+images_url="postgresql://szechuan:szechuan@$run-postgres:5432/images"
+ci_only_session_key='ci:Y2ktb25seS1zZXNzaW9uLWtleS1ub3QtYS1zZWNyZXQh'
+
+start() {
+  name=$1
+  memory=$2
+  shift 2
+  docker run -d --init --label szechuan-ci --name "$name" --network "$run" --memory "$memory" \
+    -e DATABASE_URL="$images_url" -e REDIS_URL="redis://$run-redis:6379" "$@" > /dev/null
+}
+
+healthy() {
+  name=$1
+  port=$2
+  tries=0
+  until docker exec "$name" node -e "fetch('http://127.0.0.1:$port/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" > /dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 60 ] || [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
+      echo "$name did not answer /health"
+      docker logs --tail 40 "$name" 2>&1
+      exit 1
+    fi
+    sleep 1
+  done
+}
+
+docker exec "$run-postgres" createdb -U szechuan images
+docker run --rm --label szechuan-ci --network "$run" -e DATABASE_URL="$images_url" szechuan-migrate:"$run" > /dev/null
+start "$run-api" 256m -e SESSION_KEYS="$ci_only_session_key" szechuan-api:"$run"
+start "$run-worker" 192m szechuan-api:"$run" node dist/worker.js
+healthy "$run-api" 3150
+healthy "$run-worker" 3151
+for script in drop capacity; do
+  said=$(docker run --rm --label szechuan-ci szechuan-loadgen:"$run" node "src/$script.ts" 2>&1 || true)
+  case $said in
+    *"usage: $script.ts"*) ;;
+    *)
+      echo "loadgen's $script.ts stopped before its usage line:"
+      echo "$said" | tail -20
+      exit 1
+      ;;
+  esac
+done
+echo "the images start"
