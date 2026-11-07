@@ -115,26 +115,27 @@ interface BrokenBound {
 function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, faults: boolean): BrokenBound | undefined {
   const duration = endedAt - out.startedAt
   const seconds = (duration / 1000).toFixed(1)
+  if (!faults) {
+    if (out.kind === 'release' && out.samplesOut > 1) {
+      return { message: `was still out of the set two samples after its release`, clockCauses: releaseCauses(out, endedAt, inserted) }
+    }
+    if (out.kind === 'pop' && duration > longestPurchaseMs) {
+      return {
+        message: `was popped and not given back for ${seconds} s, longer than a purchase may take`,
+        clockCauses: [overrun(endedAt * 1000, (out.startedAt + longestPurchaseMs) * 1000, longestPurchaseMs, millisecondStampUs)],
+      }
+    }
+    if (out.kind === 'unexplained') {
+      return {
+        message: `left the set with no release and no claim in a run without faults`,
+        clockCauses: inserted ? [inversion(out.startedAt * 1000, endedAt * 1000, millisecondStampUs)] : [],
+      }
+    }
+  }
   if (duration > anyRunBoundMs) {
     return {
       message: `was out of the set for ${seconds} s, longer than the reconciler's bound`,
       clockCauses: [overrun(endedAt * 1000, (out.startedAt + anyRunBoundMs) * 1000, anyRunBoundMs, millisecondStampUs)],
-    }
-  }
-  if (faults) return undefined
-  if (out.kind === 'release' && out.samplesOut > 1) {
-    return { message: `was still out of the set two samples after its release`, clockCauses: releaseCauses(out, endedAt, inserted) }
-  }
-  if (out.kind === 'pop' && duration > longestPurchaseMs) {
-    return {
-      message: `was popped and not given back for ${seconds} s, longer than a purchase may take`,
-      clockCauses: [overrun(endedAt * 1000, (out.startedAt + longestPurchaseMs) * 1000, longestPurchaseMs, millisecondStampUs)],
-    }
-  }
-  if (out.kind === 'unexplained') {
-    return {
-      message: `left the set with no release and no claim in a run without faults`,
-      clockCauses: inserted ? [inversion(out.startedAt * 1000, endedAt * 1000, millisecondStampUs)] : [],
     }
   }
   return undefined

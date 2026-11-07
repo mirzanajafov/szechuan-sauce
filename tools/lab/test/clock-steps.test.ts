@@ -149,6 +149,23 @@ describe("a slot's whole-millisecond stamps and the steps that explain them", ()
     expect(stepsExplaining(releasedEarly, [aClockStep((t0 + 100) * 1000 + slackUs + 1, -1700)])).toEqual([])
   })
 
+  it("is not explained, as a pop nobody gave back, by a step that would explain the reconciler's bound it came back at", () => {
+    const returnedAt = t0 + 12_500
+    const poppedTooLong: Violation = {
+      invariant: 'I2',
+      message: 'slot 1 was popped and not given back for 12.0 s, longer than a purchase may take',
+      clockCauses: [{ kind: 'overrun', atMicros: returnedAt * 1000, byMicros: 5_010_000, withinMs: 7000, resolutionUs: 1000 }],
+    }
+    const pastTheReconciler: Violation = {
+      ...poppedTooLong,
+      clockCauses: [{ kind: 'overrun', atMicros: returnedAt * 1000, byMicros: 10_000, withinMs: 12_000, resolutionUs: 1000 }],
+    }
+    const step = aClockStep(returnedAt * 1000 - 3_000_000, 9000)
+
+    expect(stepsExplaining(pastTheReconciler, [step])).toEqual([step])
+    expect(stepsExplaining(poppedTooLong, [step])).toEqual([])
+  })
+
   it("is explained by a forward step whose before-reading falls inside the floored give-back's millisecond, up to its edge", () => {
     const reclaimed = t0 + 7501
     const poppedTooLong: Violation = {

@@ -172,6 +172,24 @@ describe('slots coming back to the set', () => {
     ])
   })
 
+  it("judges a pop nobody gave back in a run without faults by the purchase's bound, not by the reconciler's that returned it", () => {
+    const popped = t0 + 490
+    const returns = checkSlotReturns(
+      stock,
+      sampling(13, (at) => (at >= popped && at < t0 + 12_500 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
+      [],
+      false,
+    )
+
+    expect(returns.violations).toEqual([
+      {
+        invariant: 'I2',
+        message: 'slot 1 was popped and not given back for 12.0 s, longer than a purchase may take',
+        clockCauses: [{ kind: 'overrun', atMicros: (t0 + 12_500) * 1000, byMicros: 5_010_000, withinMs: 7000, resolutionUs: 1000 }],
+      },
+    ])
+  })
+
   it('ignores a pop whose insert committed, however long the insert took', () => {
     const popped = t0 + 500
     const returns = checkSlotReturns(
