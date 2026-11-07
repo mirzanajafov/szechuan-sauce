@@ -155,7 +155,7 @@ describe('the end state', () => {
       {
         invariant: 'I4',
         message: `request ${String(reserved)} was reserved after request ${String(toldSoldOut)}, which came before it, was told sold out`,
-        clock: { kind: 'inversion', atMicros: decidedAt(toldSoldOut), byMicros: decidedAt(toldSoldOut) - decidedAt(reserved), resolutionUs: 1 },
+        clockCauses: [{ kind: 'inversion', atMicros: decidedAt(toldSoldOut), byMicros: decidedAt(toldSoldOut) - decidedAt(reserved), resolutionUs: 1 }],
       },
     ])
   })
@@ -167,7 +167,7 @@ describe('the end state', () => {
       {
         invariant: 'I4',
         message: 'request 1 was decided before it was created',
-        clock: { kind: 'inversion', atMicros: microsAt(1), byMicros: -500, resolutionUs: 1 },
+        clockCauses: [{ kind: 'inversion', atMicros: microsAt(1), byMicros: -500, resolutionUs: 1 }],
       },
     ])
   })

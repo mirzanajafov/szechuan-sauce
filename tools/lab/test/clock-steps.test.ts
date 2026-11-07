@@ -1,4 +1,4 @@
-import type { Violation } from '@szechuan/invariants'
+import type { ClockCause, Violation } from '@szechuan/invariants'
 import { describe, expect, it } from 'vitest'
 import { clockSteps, stepsExplaining } from '../src/clock-steps.ts'
 import { clockRecord } from '../src/samplers.ts'
@@ -63,11 +63,20 @@ describe('a violation between two clock readings and a step of the clock', () =>
     const decidedEarly: Violation = {
       invariant: 'I4',
       message: 'request 7 was decided before it was created',
-      clock: { kind: 'inversion', atMicros: start + 978_500, byMicros: -1500, resolutionUs: commitResolutionUs },
+      clockCauses: [{ kind: 'inversion', atMicros: start + 978_500, byMicros: -1500, resolutionUs: commitResolutionUs }],
     }
     const step = aClockStep(start + 995_000, -22_500, 10_000)
 
     expect(stepsExplaining(decidedEarly, [step])).toEqual([step])
+  })
+
+  it('is explained when any one of its causes is, and by the steps of that cause', () => {
+    const step = aClockStep(start, -1600)
+    const tooFarBack: ClockCause = { kind: 'inversion', atMicros: start - 50_000, byMicros: -50_000, resolutionUs: commitResolutionUs }
+    const justBefore: ClockCause = { kind: 'inversion', atMicros: start - 400, byMicros: -400, resolutionUs: commitResolutionUs }
+
+    expect(stepsExplaining({ ...committedEarly(-400), clockCauses: [tooFarBack, justBefore] }, [step])).toEqual([step])
+    expect(stepsExplaining({ ...committedEarly(-400), clockCauses: [tooFarBack] }, [step])).toEqual([])
   })
 
   it("is explained by a step back from a run's record whose readings end before the window opened", () => {
@@ -121,7 +130,7 @@ describe("a slot's whole-millisecond stamps and the steps that explain them", ()
     const releasedEarly: Violation = {
       invariant: 'I2',
       message: 'slot 1 was still out of the set two samples after its release',
-      clock: { kind: 'inversion', atMicros: (t0 + 98) * 1000, byMicros: -2000, resolutionUs: 1000 },
+      clockCauses: [{ kind: 'inversion', atMicros: (t0 + 98) * 1000, byMicros: -2000, resolutionUs: 1000 }],
     }
     const slackUs = 1700 + stepThresholdUs + 1000 - 2000
 
@@ -134,7 +143,7 @@ describe("a slot's whole-millisecond stamps and the steps that explain them", ()
     const poppedTooLong: Violation = {
       invariant: 'I2',
       message: 'slot 1 was popped and not given back for 7.0 s, longer than a purchase may take',
-      clock: { kind: 'overrun', atMicros: reclaimed * 1000, byMicros: 1000, withinMs: 7000, resolutionUs: 1000 },
+      clockCauses: [{ kind: 'overrun', atMicros: reclaimed * 1000, byMicros: 1000, withinMs: 7000, resolutionUs: 1000 }],
     }
 
     expect(stepsExplaining(poppedTooLong, [aClockStep(reclaimed * 1000 + 1000, 600)])).toHaveLength(1)

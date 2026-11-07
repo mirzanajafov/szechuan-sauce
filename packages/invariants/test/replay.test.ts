@@ -243,12 +243,12 @@ describe('replaying the stream in commit order', () => {
       {
         invariant: 'schedule',
         message: 'reservation a committed before the start',
-        clock: { kind: 'inversion', atMicros: microsAt(-1), byMicros: -1_000_000, resolutionUs: 1 },
+        clockCauses: [{ kind: 'inversion', atMicros: microsAt(-1), byMicros: -1_000_000, resolutionUs: 1 }],
       },
       {
         invariant: 'schedule',
         message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
-        clock: { kind: 'overrun', atMicros: microsAt(128), byMicros: 1_000_000, withinMs: 7000, resolutionUs: 1 },
+        clockCauses: [{ kind: 'overrun', atMicros: microsAt(128), byMicros: 1_000_000, withinMs: 7000, resolutionUs: 1 }],
       },
     ])
   })
@@ -259,8 +259,8 @@ describe('replaying the stream in commit order', () => {
   ])('gives a hold committed after a drop that ended %s its end time the overrun for a clock step to explain', (_, endedAtSeconds) => {
     const replayed = replay(aDrop({ stock: 5, endedAt: at(endedAtSeconds) }), [committed(128, counter(4), inserted(aReservation('a')))])
 
-    expect(replayed.violations.map((violation) => violation.clock)).toEqual([
-      { kind: 'overrun', atMicros: microsAt(128), byMicros: 1_000_000, withinMs: 7000, resolutionUs: 1 },
+    expect(replayed.violations.map((violation) => violation.clockCauses)).toEqual([
+      [{ kind: 'overrun', atMicros: microsAt(128), byMicros: 1_000_000, withinMs: 7000, resolutionUs: 1 }],
     ])
   })
 

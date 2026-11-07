@@ -1,5 +1,5 @@
 import { longestGap } from './gaps.ts'
-import { type ClockInversion, type ClockOverrun, longestPurchaseMs, millisecondStampUs, type Violation } from './model.ts'
+import { type ClockCause, type ClockInversion, type ClockOverrun, longestPurchaseMs, millisecondStampUs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
 import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 
@@ -18,8 +18,8 @@ interface OutInterval {
   kind: OutKind
   startedAt: number
   firstSeenAt: number
+  lastSeenAt: number
   samplesOut: number
-  unclaimedSeenAt?: number
   olderClaim?: { claimedAt: number; earlierAt: number }
 }
 
@@ -43,7 +43,12 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
   const close = (slot: number, out: OutInterval, endedAt: number, inserted = false) => {
     longestOutMs = Math.max(longestOutMs, endedAt - out.startedAt)
     const broken = boundBroken(out, endedAt, inserted, faults)
-    if (broken) violations.push({ invariant: 'I2', message: `slot ${String(slot)} ${broken.message}`, ...(broken.clock && { clock: broken.clock }) })
+    if (broken)
+      violations.push({
+        invariant: 'I2',
+        message: `slot ${String(slot)} ${broken.message}`,
+        ...(broken.clockCauses.length > 0 && { clockCauses: broken.clockCauses }),
+      })
   }
 
   const ordered = [...samples].sort((a, b) => a.at - b.at)
@@ -70,8 +75,11 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
         track.out = undefined
       }
       track.out ??= startOut(track, claimedAt, sample.at)
-      if (track.out.kind === 'release' && track.out.samplesOut < 2) noteClaim(track.out, claimedAt, sample.at)
+      if (track.out.kind === 'release' && track.out.samplesOut < 2 && claimedAt !== undefined) {
+        track.out.olderClaim ??= { claimedAt, earlierAt: track.out.samplesOut === 0 ? track.out.startedAt : track.out.firstSeenAt }
+      }
       track.out.samplesOut += 1
+      track.out.lastSeenAt = sample.at
     }
   }
 
@@ -93,44 +101,46 @@ function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number;
 
 function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
   if (claimedAt !== undefined && (track.releasedAt === null || claimedAt >= track.releasedAt)) {
-    return { kind: 'pop', startedAt: claimedAt, firstSeenAt: seenAt, samplesOut: 0 }
+    return { kind: 'pop', startedAt: claimedAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
   }
-  if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, firstSeenAt: seenAt, samplesOut: 0 }
-  return { kind: 'unexplained', startedAt: seenAt, firstSeenAt: seenAt, samplesOut: 0 }
+  if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
+  return { kind: 'unexplained', startedAt: seenAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
 }
 
 interface BrokenBound {
   message: string
-  clock?: ClockInversion | ClockOverrun
+  clockCauses: ClockCause[]
 }
 
 function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, faults: boolean): BrokenBound | undefined {
   const duration = endedAt - out.startedAt
   const seconds = (duration / 1000).toFixed(1)
   if (duration > anyRunBoundMs) {
-    return { message: `was out of the set for ${seconds} s, longer than the reconciler's bound`, clock: overrun(endedAt, duration, anyRunBoundMs) }
+    return { message: `was out of the set for ${seconds} s, longer than the reconciler's bound`, clockCauses: [overrun(endedAt, duration, anyRunBoundMs)] }
   }
   if (faults) return undefined
   if (out.kind === 'release' && out.samplesOut > 1) {
-    return { message: `was still out of the set two samples after its release`, ...releaseEvidence(out) }
+    return { message: `was still out of the set two samples after its release`, clockCauses: releaseCauses(out, endedAt, inserted) }
   }
   if (out.kind === 'pop' && duration > longestPurchaseMs) {
-    return { message: `was popped and not given back for ${seconds} s, longer than a purchase may take`, clock: overrun(endedAt, duration, longestPurchaseMs) }
+    return {
+      message: `was popped and not given back for ${seconds} s, longer than a purchase may take`,
+      clockCauses: [overrun(endedAt, duration, longestPurchaseMs)],
+    }
   }
   if (out.kind === 'unexplained') {
-    return { message: `left the set with no release and no claim in a run without faults`, ...(inserted && { clock: inversion(out.startedAt, endedAt) }) }
+    return { message: `left the set with no release and no claim in a run without faults`, clockCauses: inserted ? [inversion(out.startedAt, endedAt)] : [] }
   }
   return undefined
 }
 
-function noteClaim(out: OutInterval, claimedAt: number | undefined, seenAt: number): void {
-  if (claimedAt === undefined) out.unclaimedSeenAt = seenAt
-  else out.olderClaim ??= { claimedAt, earlierAt: out.unclaimedSeenAt ?? out.startedAt }
-}
-
-function releaseEvidence({ startedAt, firstSeenAt, samplesOut, olderClaim }: OutInterval): { clock?: ClockInversion } {
-  if (olderClaim) return { clock: inversion(olderClaim.claimedAt, olderClaim.earlierAt) }
-  return samplesOut === 2 ? { clock: inversion(startedAt, firstSeenAt) } : {}
+function releaseCauses({ startedAt, firstSeenAt, lastSeenAt, samplesOut, olderClaim }: OutInterval, endedAt: number, inserted: boolean): ClockInversion[] {
+  const twoSamples = samplesOut === 2
+  return [
+    ...(olderClaim ? [inversion(olderClaim.claimedAt, olderClaim.earlierAt)] : []),
+    ...(twoSamples ? [inversion(startedAt, firstSeenAt)] : []),
+    ...(twoSamples && inserted ? [inversion(lastSeenAt, endedAt)] : []),
+  ]
 }
 
 function inversion(laterReadingAt: number, earlierReadingAt: number): ClockInversion {

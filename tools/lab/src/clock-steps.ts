@@ -30,9 +30,9 @@ export interface ExplainedViolation {
   steps: ClockStep[]
 }
 
-export function stepsExplaining({ clock }: Violation, steps: readonly ClockStep[]): ClockStep[] {
-  if (!clock) return []
-  return clock.kind === 'inversion' ? stepBetween(clock, steps) : stepsWithin(clock, steps)
+export function stepsExplaining({ clockCauses = [] }: Violation, steps: readonly ClockStep[]): ClockStep[] {
+  const explaining = clockCauses.map((cause) => (cause.kind === 'inversion' ? stepBetween(cause, steps) : stepsWithin(cause, steps)))
+  return explaining.find((found) => found.length > 0) ?? []
 }
 
 function stepBetween({ atMicros, byMicros, resolutionUs }: ClockInversion, steps: readonly ClockStep[]): ClockStep[] {

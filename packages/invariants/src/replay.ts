@@ -1,6 +1,15 @@
 import { type ColumnValue, parseMicros, type RowChange, type Transaction } from './decoding.ts'
 import type { FinalState } from './end-state.ts'
-import { type DropFacts, isLive, longestPurchaseMs, microsecondStampUs, reservationStatuses, type ReservationStatus, type Violation } from './model.ts'
+import {
+  type ClockCause,
+  type DropFacts,
+  isLive,
+  longestPurchaseMs,
+  microsecondStampUs,
+  reservationStatuses,
+  type ReservationStatus,
+  type Violation,
+} from './model.ts'
 
 export interface SlotChange {
   slot: number
@@ -162,12 +171,14 @@ class Replayer {
   private checkSchedule(id: string, committedAtMicros: number): void {
     const startsAtMicros = this.drop.startsAt.getTime() * 1000
     if (committedAtMicros < startsAtMicros) {
-      this.violate('schedule', `reservation ${id} committed before the start`, {
-        kind: 'inversion',
-        atMicros: committedAtMicros,
-        byMicros: committedAtMicros - startsAtMicros,
-        resolutionUs: microsecondStampUs,
-      })
+      this.violate('schedule', `reservation ${id} committed before the start`, [
+        {
+          kind: 'inversion',
+          atMicros: committedAtMicros,
+          byMicros: committedAtMicros - startsAtMicros,
+          resolutionUs: microsecondStampUs,
+        },
+      ])
     }
     const endsAt = this.drop.endsAt.getTime()
     const endedAt = this.drop.endedAt?.getTime() ?? Infinity
@@ -178,13 +189,15 @@ class Replayer {
         `reservation ${id} committed after the drop ended, plus the longest a purchase may take`,
         endedAt < endsAt
           ? undefined
-          : {
-              kind: 'overrun',
-              atMicros: committedAtMicros,
-              byMicros: committedAtMicros - lastCommitMicros,
-              withinMs: longestPurchaseMs,
-              resolutionUs: microsecondStampUs,
-            },
+          : [
+              {
+                kind: 'overrun',
+                atMicros: committedAtMicros,
+                byMicros: committedAtMicros - lastCommitMicros,
+                withinMs: longestPurchaseMs,
+                resolutionUs: microsecondStampUs,
+              },
+            ],
       )
     }
   }
@@ -239,8 +252,8 @@ class Replayer {
     this.slotChanges.push({ slot: reservation.slot, at, live: false })
   }
 
-  private violate(invariant: Violation['invariant'], message: string, clock?: Violation['clock']): void {
-    this.violations.push({ invariant, message, ...(clock && { clock }) })
+  private violate(invariant: Violation['invariant'], message: string, clockCauses?: ClockCause[]): void {
+    this.violations.push({ invariant, message, ...(clockCauses && { clockCauses }) })
   }
 }
 

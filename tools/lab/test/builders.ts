@@ -127,7 +127,7 @@ export function committedBeforeTheStart(byMicros: number): Violation {
   return {
     invariant: 'schedule',
     message: 'reservation a committed before the start',
-    clock: { kind: 'inversion', atMicros: runStartMicros + byMicros, byMicros, resolutionUs: commitResolutionUs },
+    clockCauses: [{ kind: 'inversion', atMicros: runStartMicros + byMicros, byMicros, resolutionUs: commitResolutionUs }],
   }
 }
 
@@ -135,6 +135,6 @@ export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros
   return {
     invariant: 'schedule',
     message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
-    clock: { kind: 'overrun', atMicros, byMicros, withinMs: 7000, resolutionUs: commitResolutionUs },
+    clockCauses: [{ kind: 'overrun', atMicros, byMicros, withinMs: 7000, resolutionUs: commitResolutionUs }],
   }
 }

@@ -28,10 +28,12 @@ export interface ClockOverrun {
 export const microsecondStampUs = 1
 export const millisecondStampUs = 1000
 
+export type ClockCause = ClockInversion | ClockOverrun
+
 export interface Violation {
   invariant: Invariant
   message: string
-  clock?: ClockInversion | ClockOverrun
+  clockCauses?: ClockCause[]
 }
 
 export interface DropFacts {
