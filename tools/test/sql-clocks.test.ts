@@ -4,7 +4,7 @@ import { sqlClocks } from '../sql-clocks.ts'
 
 const linter = new Linter({ configType: 'flat' })
 const checked: Linter.Config[] = [{ plugins: { repo: { rules: { 'sql-clocks': sqlClocks } } }, rules: { 'repo/sql-clocks': 'error' } }]
-const twoReadings = 'line 1: 2 wall-clock readings in one statement, which can differ, so read clock_timestamp() once through c'
+const twoReadings = 'line 1: 2 clock_timestamp() readings in one statement, which can differ, so read it once through c'
 
 function problems(code: string): string[] {
   return linter.verify(code, checked).map(({ line, message }) => `line ${String(line)}: ${message}`)
@@ -15,7 +15,6 @@ describe('the SQL clock rule', () => {
     "query('SELECT now()')",
     "query('INSERT INTO holds (at) VALUES (NOW())')",
     'query(`SELECT now()`)',
-    "query('SELECT pg_catalog.now()')",
     "query('SELECT current_timestamp')",
     "query('SELECT current_time')",
     "query('SELECT current_date')",
@@ -23,19 +22,46 @@ describe('the SQL clock rule', () => {
     "query('SELECT statement_timestamp()')",
     "query('SELECT localtimestamp')",
     "query('SELECT localtime')",
-    `query("SELECT 'now'::timestamptz")`,
-    `query("SELECT timestamptz 'now'")`,
   ])('finds a clock that reads the start of the transaction or the statement: %s', (code) => {
     expect(problems(code)).toHaveLength(1)
+  })
+
+  it.each([
+    `query("SELECT 'now'::timestamptz")`,
+    `query("SELECT timestamptz 'now'")`,
+    `query("SELECT timestamptz'now'")`,
+    `query("SELECT E'now'::timestamptz")`,
+    `query("SELECT ' now '::timestamptz")`,
+    `query("SELECT 'NOW'::timestamptz")`,
+    `query("SELECT 'today'::date")`,
+    `query("SELECT 'tomorrow'::date")`,
+    `query("SELECT 'yesterday'::date")`,
+  ])('finds a quoted time input fixed from the start of the transaction: %s', (code) => {
+    expect(problems(code)).toHaveLength(1)
+  })
+
+  it('names the quoted time input it found', () => {
+    expect(problems(`query("SELECT 'today'::date")`)).toEqual([
+      "line 1: 'today' is fixed from the start of the transaction when the statement is read, so read clock_timestamp() once",
+    ])
+  })
+
+  it('finds a schema-qualified clock, which reads past the stepped tests even alone in its statement', () => {
+    expect(problems("query('SELECT pg_catalog.clock_timestamp()')")).toEqual([
+      'line 1: pg_catalog.clock_timestamp() is schema-qualified, so the stepped tests cannot shadow it: call clock_timestamp() unqualified',
+    ])
+    expect(problems("query('SELECT pg_catalog.now()')")).toHaveLength(1)
+  })
+
+  it('finds timeofday() even alone in its statement, since the stepped tests cannot shadow it', () => {
+    expect(problems("query('SELECT timeofday()')")).toEqual(['line 1: timeofday() is a wall reading the stepped tests cannot shadow, so use clock_timestamp()'])
   })
 
   it.each([
     "query('UPDATE r SET at = clock_timestamp() WHERE due < clock_timestamp()')",
     'query(`SELECT clock_timestamp(), clock_timestamp()`)',
     'query(`UPDATE r SET at = clock_timestamp()\nWHERE id = ${id} AND due < clock_timestamp()`)',
-    "query('SELECT pg_catalog.clock_timestamp(), clock_timestamp()')",
-    "query('SELECT timeofday(), clock_timestamp()')",
-  ])('finds two wall-clock readings in one statement, a string, a template with or without substitutions, schema-qualified or timeofday(): %s', (code) => {
+  ])('finds two clock_timestamp() readings in one statement, a string or a template with or without substitutions: %s', (code) => {
     expect(problems(code)).toEqual([twoReadings])
   })
 
@@ -46,6 +72,7 @@ describe('the SQL clock rule', () => {
     "query('SELECT snow() FROM storms')",
     "query('SELECT my_now() FROM settings')",
     "query('SHOW current_timezone')",
+    `query("SELECT 'nowhere' AS place")`,
   ])('passes one reading per statement and words that only look like a clock: %s', (code) => {
     expect(problems(code)).toEqual([])
   })
