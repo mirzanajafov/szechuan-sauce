@@ -33,7 +33,7 @@ interface SlotTrack {
 export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampling, changes: readonly SlotChange[], faults: boolean): SlotReturns {
   const tracks = new Map<number, SlotTrack>()
   for (let slot = 1; slot <= stock; slot += 1) tracks.set(slot, { changes: [], next: 0, live: false, releasedAt: null, out: undefined })
-  for (const change of [...changes].sort((a, b) => a.at.getTime() - b.at.getTime())) {
+  for (const change of changes) {
     tracks.get(change.slot)?.changes.push({ at: change.at.getTime(), live: change.live })
   }
 

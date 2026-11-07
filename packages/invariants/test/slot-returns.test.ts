@@ -57,16 +57,41 @@ describe('slots coming back to the set', () => {
     expect(outUntil(1350).violations.map((violation) => violation.clock)).toEqual([undefined])
   })
 
-  it('gives a release whose slot was claimed with a stamp before the release that claim and the release, for a step back to explain, whether the claim came first or later', () => {
+  it('gives a release floored a few milliseconds before the sample that first saw it the two whole-millisecond stamps', () => {
+    const returns = checkSlotReturns(
+      stock,
+      sampling(1, (at) => ({ free: at === t0 + 100 || at === t0 + 200 ? [2] : [1, 2] })),
+      [change(1, 0, true), change(1, 0.098, false)],
+      false,
+    )
+
+    expect(returns.violations.map((violation) => violation.clock)).toEqual([
+      { kind: 'inversion', atMicros: (t0 + 98) * 1000, byMicros: -2000, resolutionUs: 1000 },
+    ])
+  })
+
+  it("follows a slot's changes in commit order, so a release and an insert a step back stamped before it are applied together", () => {
+    const returns = checkSlotReturns(
+      stock,
+      sampling(3, () => ({ free: [2] })),
+      [change(1, 0, true), change(1, 1, false), change(1, 0.984, true)],
+      false,
+    )
+
+    expect(returns.violations).toEqual([])
+    expect(returns.longestOutMs).toBe(0)
+  })
+
+  it('gives a release whose slot was claimed with a stamp before the release that claim and the release, for a step back to explain, whether the claim came first or later, and ahead of the two samples', () => {
     const claimedBeforeRelease = t0 + 999
-    const claimedFrom = (ms: number) =>
+    const claimedFrom = (ms: number, insertedAt = 1.35) =>
       checkSlotReturns(
         stock,
         sampling(3, (at) => ({
           free: at < t0 + 1000 || at >= t0 + 1400 ? [1, 2] : [2],
           pending: at >= t0 + ms && at < t0 + 1400 ? [[1, claimedBeforeRelease]] : [],
         })),
-        [change(1, 0, true), change(1, 1, false), change(1, 1.35, true)],
+        [change(1, 0, true), change(1, 1, false), change(1, insertedAt, true)],
         false,
       )
     const evidence = { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: -1000, resolutionUs: 1000 }
@@ -75,6 +100,9 @@ describe('slots coming back to the set', () => {
       { invariant: 'I2', message: 'slot 1 was still out of the set two samples after its release', clock: evidence },
     ])
     expect(claimedFrom(1200).violations).toEqual([
+      { invariant: 'I2', message: 'slot 1 was still out of the set two samples after its release', clock: evidence },
+    ])
+    expect(claimedFrom(1100, 1.25).violations).toEqual([
       { invariant: 'I2', message: 'slot 1 was still out of the set two samples after its release', clock: evidence },
     ])
   })
@@ -107,6 +135,21 @@ describe('slots coming back to the set', () => {
         message: 'slot 1 was popped and not given back for 8.0 s, longer than a purchase may take',
         clock: { kind: 'overrun', atMicros: (t0 + 8500) * 1000, byMicros: 1_000_000, withinMs: 7000, resolutionUs: 1000 },
       },
+    ])
+  })
+
+  it('gives a pop claimed again a millisecond past the longest a purchase may take the whole-millisecond overrun', () => {
+    const popped = t0 + 500
+    const reclaimed = popped + 7001
+    const returns = checkSlotReturns(
+      stock,
+      sampling(8, (at) => ({ free: at >= popped ? [2] : [1, 2], pending: at >= reclaimed ? [[1, reclaimed]] : at >= popped ? [[1, popped]] : [] })),
+      [],
+      false,
+    )
+
+    expect(returns.violations.map((violation) => violation.clock)).toEqual([
+      { kind: 'overrun', atMicros: reclaimed * 1000, byMicros: 1000, withinMs: 7000, resolutionUs: 1000 },
     ])
   })
 
