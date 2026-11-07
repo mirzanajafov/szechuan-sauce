@@ -53,6 +53,7 @@ export function aRequest(id: number, account: string, status: QueuedRequestStatu
     accountId: `account-${account}`,
     status,
     reservationId: status === 'reserved' ? account : null,
+    createdAtMicros: microsAt(0),
     decidedAtMicros: status === 'pending' ? null : microsAt(id),
     ...overrides,
   }
@@ -85,5 +86,5 @@ let xid = 1000
 
 export function committed(seconds: number, ...changes: RowChange[]): Transaction {
   xid += 1
-  return { xid: String(xid), committedAt: at(seconds), changes }
+  return { xid: String(xid), committedAtMicros: microsAt(seconds), changes }
 }

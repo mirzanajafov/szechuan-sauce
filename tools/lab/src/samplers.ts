@@ -3,11 +3,13 @@ import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { type ClockReading, type ClockStep, clockSteps } from './clock-steps.ts'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
   samples: T[]
   checkSince(time: number): void
+  failure(): Error | undefined
   stop(): Promise<void>
 }
 
@@ -48,7 +50,7 @@ const windowsCounters = [
   String.raw`\Process(vmmemWSL)\% Processor Time`,
 ]
 
-function sampler<T extends { at: number }>(
+export function childSampler<T extends { at: number }>(
   name: string,
   intervalSeconds: number,
   child: ChildProcessByStdio<null, Readable, null>,
@@ -57,11 +59,12 @@ function sampler<T extends { at: number }>(
 ): Sampler<T> {
   const samples: T[] = []
   let failure: Error | undefined
+  let stopping = false
   child.on('error', (error) => {
-    failure = error
+    if (!stopping) failure = error
   })
   child.on('exit', (status, signal) => {
-    failure ??= new Error(`the process exited with ${String(status ?? signal)}`)
+    if (!stopping) failure ??= new Error(`the process exited with ${String(status ?? signal)}`)
   })
   createInterface({ input: child.stdout }).on('line', (line) => {
     const parsed = parse(line, Date.now())
@@ -69,6 +72,7 @@ function sampler<T extends { at: number }>(
   })
   return {
     samples,
+    failure: () => failure,
     checkSince: (time) => {
       if (failure) throw new Error(`the ${name} sampler failed`, { cause: failure })
       const gap = longestGap(
@@ -79,7 +83,10 @@ function sampler<T extends { at: number }>(
       if (gap > 3 * intervalSeconds * 1000)
         throw new Error(`the ${name} sampler went ${String(Math.round(gap / 1000))} s without a reading since ${new Date(time).toISOString()}`)
     },
-    stop,
+    stop: () => {
+      stopping = true
+      return stop()
+    },
   }
 }
 
@@ -93,7 +100,7 @@ export function parseTypeperf(line: string, at: number, logicalProcessors: numbe
 export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSample> {
   const logicalProcessors = availableParallelism()
   const typeperf = spawn('typeperf', [...windowsCounters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
-  return sampler(
+  return childSampler(
     'Windows',
     intervalSeconds,
     typeperf,
@@ -136,14 +143,14 @@ export function vmSamples(readings: readonly VmReading[]): VmSample[] {
   })
 }
 
-interface VmSamplerContainer {
+interface SamplerContainer {
   name: string
   label: string
   image: string
   cgroup: string
 }
 
-export function vmSamplerCommand(container: VmSamplerContainer, intervalSeconds: number): string[] {
+function samplerRun(container: SamplerContainer, options: readonly string[]): string[] {
   return [
     'run',
     '--rm',
@@ -155,14 +162,13 @@ export function vmSamplerCommand(container: VmSamplerContainer, intervalSeconds:
     container.label,
     '--cgroup-parent',
     container.cgroup,
-    '--cgroupns=host',
-    '-v',
-    '/sys/fs/cgroup:/cg:ro',
+    ...options,
     container.image,
-    'sh',
-    '-c',
-    vmScript(container.cgroup, intervalSeconds),
   ]
+}
+
+export function vmSamplerCommand(container: SamplerContainer, intervalSeconds: number): string[] {
+  return [...samplerRun(container, ['--cgroupns=host', '-v', '/sys/fs/cgroup:/cg:ro']), 'sh', '-c', vmScript(container.cgroup, intervalSeconds)]
 }
 
 function containerSampler<T extends { at: number }>(
@@ -178,7 +184,7 @@ function containerSampler<T extends { at: number }>(
       resolve()
     })
   })
-  return sampler(name, intervalSeconds, docker, parse, async () => {
+  return childSampler(name, intervalSeconds, docker, parse, async () => {
     try {
       await run('docker', ['rm', '-f', container])
     } finally {
@@ -188,7 +194,7 @@ function containerSampler<T extends { at: number }>(
   })
 }
 
-export function startVmSampler(container: VmSamplerContainer, intervalSeconds: number): Sampler<VmReading> {
+export function startVmSampler(container: SamplerContainer, intervalSeconds: number): Sampler<VmReading> {
   return containerSampler('VM', intervalSeconds, container.name, vmSamplerCommand(container, intervalSeconds), parseVmReading)
 }
 
@@ -212,11 +218,7 @@ export async function serverSnapshot(server: string, ours: (container: string) =
   return parseServerSnapshot(await run('ssh', [server, snapshotScript]), Date.now(), ours)
 }
 
-interface SlotSamplerContainer {
-  name: string
-  label: string
-  image: string
-  cgroup: string
+interface SlotSamplerContainer extends SamplerContainer {
   network: string
   redis: string
 }
@@ -224,21 +226,7 @@ interface SlotSamplerContainer {
 export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
   const { free, pending } = redisKeysOf(dropId)
   return [
-    'run',
-    '--rm',
-    '--log-driver',
-    'none',
-    '--name',
-    container.name,
-    '--label',
-    container.label,
-    '--cgroup-parent',
-    container.cgroup,
-    '--network',
-    container.network,
-    '--cpuset-cpus',
-    cpus,
-    container.image,
+    ...samplerRun(container, ['--network', container.network, '--cpuset-cpus', cpus]),
     'redis-cli',
     '-h',
     container.redis,
@@ -266,6 +254,7 @@ export function parseSlotSampleLine(line: string): SlotSample | undefined {
 interface SlotSampler {
   samples: readonly SlotSample[]
   stop(): Promise<void>
+  failure(): string | undefined
   firstRejected(): string | undefined
 }
 
@@ -283,6 +272,108 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
       stopping = true
       return sampler.stop()
     },
+    failure: () => sampler.failure()?.message,
     firstRejected: () => firstRejected,
   }
+}
+
+export interface ClockRecord {
+  readingCount: number
+  longestGapMs: number | null
+  gapUnknown: string | null
+  steps: ClockStep[]
+  sampler: string
+}
+
+export type WindowEnd = { at: number } | { unread: string }
+
+interface ClockSampler {
+  readings: readonly ClockReading[]
+  stop(): Promise<void>
+  failure(): string | undefined
+}
+
+const clockSampleEveryMs = 10
+const tightReadNs = 5000
+const readTries = 10
+
+const clockScript = `import time
+read, wall, steady = time.clock_gettime_ns, time.CLOCK_REALTIME, time.CLOCK_MONOTONIC
+first = None
+while True:
+    tightest = None
+    for _ in range(${String(readTries)}):
+        before = read(steady)
+        now = read(wall)
+        after = read(steady)
+        if tightest is None or after - before < tightest[2] - tightest[0]:
+            tightest = (before, now, after)
+        if after - before < ${String(tightReadNs)}:
+            break
+    before, now, after = tightest
+    offset = now - (before + after) // 2
+    first = offset if first is None else first
+    print(now // 1000, offset - first, after - before, flush=True)
+    time.sleep(${String(clockSampleEveryMs / 1000)})`
+
+export function clockSamplerCommand(container: SamplerContainer, cpus: string): string[] {
+  return [...samplerRun(container, ['--cpuset-cpus', cpus]), 'python3', '-c', clockScript]
+}
+
+export function parseClockReading(line: string): ClockReading | undefined {
+  const values = line.trim().split(/\s+/).map(Number)
+  if (values.length !== 3 || !values.every(Number.isSafeInteger)) return undefined
+  const [wallUs = 0, offsetNs = 0, readNs = 0] = values
+  return { at: wallUs / 1000, offsetNs, readNs }
+}
+
+export function stopOutcome(stopping: Promise<void>): Promise<string> {
+  return stopping.then(
+    () => 'stopped',
+    (reason: unknown) => `could not be stopped: ${String(reason)}`,
+  )
+}
+
+export function samplerEnd(stop: string, failure: string | undefined): string {
+  return failure === undefined ? stop : `failed: ${failure}`
+}
+
+export function clockRecord(readings: readonly ClockReading[], from: number, end: WindowEnd, sampler: string): ClockRecord {
+  if ('at' in end && end.at <= from) return { readingCount: 0, longestGapMs: null, gapUnknown: 'the run ended before its window opened', steps: [], sampler }
+  const to = 'at' in end ? end.at : Math.max(from, readings.at(-1)?.at ?? from)
+  const inWindow = readings.filter(({ at }) => at >= from && at <= to)
+  return {
+    readingCount: inWindow.length,
+    longestGapMs: longestGap(
+      inWindow.map(({ at }) => at),
+      from,
+      to,
+    ),
+    gapUnknown: 'unread' in end ? `${end.unread}, so the gap only runs to the last reading` : null,
+    steps: clockSteps(readings),
+    sampler,
+  }
+}
+
+export function wallClockOnce(sampler: ClockSampler, from: number): (end: () => Promise<number>) => Promise<ClockRecord> {
+  let record: Promise<ClockRecord> | undefined
+  return (end) =>
+    (record ??= (async () => {
+      const windowEnd = await end().then(
+        (at): WindowEnd => ({ at }),
+        (reason: unknown): WindowEnd => ({ unread: `the VM's clock could not be read: ${String(reason)}` }),
+      )
+      const readings = [...sampler.readings]
+      const stop = await stopOutcome(sampler.stop())
+      return clockRecord(readings, from, windowEnd, samplerEnd(stop, sampler.failure()))
+    })())
+}
+
+export function rawClockReadings(readings: readonly ClockReading[]): [number, number, number][] {
+  return readings.map(({ at, offsetNs, readNs }) => [Math.round(at * 1000), offsetNs, readNs])
+}
+
+export function startClockSampler(container: SamplerContainer, cpus: string): ClockSampler {
+  const sampler = containerSampler('clock', clockSampleEveryMs / 1000, container.name, clockSamplerCommand(container, cpus), parseClockReading)
+  return { readings: sampler.samples, stop: () => sampler.stop(), failure: () => sampler.failure()?.message }
 }

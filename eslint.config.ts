@@ -2,6 +2,7 @@ import js from '@eslint/js'
 import type { Rule } from 'eslint'
 import { defineConfig } from 'eslint/config'
 import tseslint from 'typescript-eslint'
+import { sqlClocks } from './tools/sql-clocks.ts'
 
 const noComments: Rule.RuleModule = {
   meta: {
@@ -28,10 +29,14 @@ export default defineConfig(
   {
     linterOptions: { noInlineConfig: true },
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
-    plugins: { repo: { rules: { 'no-comments': noComments } } },
+    plugins: { repo: { rules: { 'no-comments': noComments, 'sql-clocks': sqlClocks } } },
     rules: {
       'repo/no-comments': 'error',
       '@typescript-eslint/no-extraneous-class': ['error', { allowWithDecorator: true }],
     },
+  },
+  {
+    files: ['apps/*/src/**/*.ts', 'packages/*/src/**/*.ts', 'tools/*/src/**/*.ts'],
+    rules: { 'repo/sql-clocks': 'error' },
   },
 )

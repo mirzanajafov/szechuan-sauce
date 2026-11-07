@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { decodeTransactions, parseTimestamp } from '../src/decoding.ts'
+import { decodeTransactions, parseMicros } from '../src/decoding.ts'
 
 const stream = [
   'BEGIN 901',
   "table public.reservations: INSERT: id[uuid]:'6f1c' drop_id[bigint]:7 idempotency_key[text]:'it''s a key' slot[integer]:null expires_at[timestamp with time zone]:'2026-10-28 12:00:10.123456+00'",
   'table public.drop_stock: UPDATE: drop_id[bigint]:7 available[integer]:999 version[bigint]:0',
-  'COMMIT 901 (at 2026-10-28 12:00:00.5+00)',
+  'COMMIT 901 (at 2026-10-28 12:00:00.500123+00)',
   'BEGIN 902',
   "table public.reservations: UPDATE: old-key: id[uuid]:'6f1c' new-tuple: id[uuid]:'6f1d' status[reservation_status]:'expired'",
   "table public.payments: DELETE: id[uuid]:'aa'",
@@ -13,11 +13,11 @@ const stream = [
 ]
 
 describe('decoding the change stream', () => {
-  it('reads transactions in commit order with their commit times and every column', () => {
+  it('reads transactions in commit order with their commit times to the microsecond and every column', () => {
     const [first, second] = decodeTransactions(stream)
 
     expect(first?.xid).toBe('901')
-    expect(first?.committedAt).toEqual(new Date('2026-10-28T12:00:00.500Z'))
+    expect(first?.committedAtMicros).toBe(Date.parse('2026-10-28T12:00:00.500Z') * 1000 + 123)
     expect(Object.fromEntries(first?.changes[0]?.columns ?? [])).toEqual({
       id: '6f1c',
       drop_id: '7',
@@ -80,10 +80,10 @@ describe('decoding the change stream', () => {
   })
 
   it.each([
-    ['2026-10-28 12:00:10.123456+00', '2026-10-28T12:00:10.123Z'],
-    ['2026-10-28 14:00:10+02', '2026-10-28T12:00:10.000Z'],
-    ['2026-10-28 06:30:10.5-05:30', '2026-10-28T12:00:10.500Z'],
-  ])('reads the timestamp %s', (text, iso) => {
-    expect(parseTimestamp(text).toISOString()).toBe(iso)
+    ['2026-10-28 12:00:10.123456+00', '2026-10-28T12:00:10.123Z', 456],
+    ['2026-10-28 14:00:10+02', '2026-10-28T12:00:10.000Z', 0],
+    ['2026-10-28 06:30:10.5-05:30', '2026-10-28T12:00:10.500Z', 0],
+  ])('reads the timestamp %s to the microsecond', (text, iso, micros) => {
+    expect(parseMicros(text)).toBe(Date.parse(iso) * 1000 + micros)
   })
 })

@@ -5,6 +5,7 @@ import {
   databaseUrl,
   dropDatabase,
   dropLeftoverTestDatabases,
+  dropTestDatabase,
   testAdminUrl,
   testDatabaseName,
   uniqueDatabaseName,
@@ -16,7 +17,7 @@ const fiftyNineMinutesMs = 59 * 60_000
 
 async function aDatabase(name: string): Promise<string> {
   await createDatabase(testAdminUrl, name)
-  onTestFinished(() => dropDatabase(testAdminUrl, name))
+  onTestFinished(() => dropTestDatabase(testAdminUrl, name))
   return name
 }
 
@@ -57,5 +58,35 @@ describe('dropping leftover test databases', () => {
     const ours = [leftover, shadowLeftover, live, busy, unstamped, otherKind]
     expect(dropped.filter((name) => ours.includes(name)).sort()).toEqual([leftover, shadowLeftover].sort())
     expect(await present(ours)).toEqual({ databases: [busy, live, unstamped, otherKind].sort(), slots: [busy, live].sort() })
+  })
+})
+
+describe('dropping a database', () => {
+  it('lets a connection that has asked to close finish its statement and leave, instead of terminating it', async () => {
+    const name = await aDatabase(testDatabaseName('szechuan_test'))
+    const closing = new pg.Client(databaseUrl(testAdminUrl, name))
+    const errors: unknown[] = []
+    closing.on('error', (error: unknown) => errors.push(error))
+    await closing.connect()
+    closing.connection.query('DO $$ BEGIN PERFORM pg_sleep(0.5); END $$')
+    closing.connection.end()
+
+    expect(await dropDatabase(testAdminUrl, name)).toBe('dropped')
+
+    expect(errors).toContainEqual(expect.objectContaining({ message: 'Received unexpected commandComplete message from backend.' }))
+    expect(errors).not.toContainEqual(expect.objectContaining({ code: '57P01' }))
+    expect((await present([name])).databases).toEqual([])
+  })
+
+  it('forces the drop when a connection stays open, says it had to, and the connection learns why it ended', async () => {
+    const name = await aDatabase(testDatabaseName('szechuan_test'))
+    const open = new pg.Client(databaseUrl(testAdminUrl, name))
+    const ended = new Promise<unknown>((resolve) => open.on('error', resolve))
+    await open.connect()
+
+    expect(await dropDatabase(testAdminUrl, name)).toBe('forced')
+
+    expect(await ended).toMatchObject({ code: '57P01' })
+    expect((await present([name])).databases).toEqual([])
   })
 })

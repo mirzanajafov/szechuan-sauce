@@ -8,7 +8,7 @@ export interface RowChange {
 
 export interface Transaction {
   xid: string
-  committedAt: Date
+  committedAtMicros: number
   changes: RowChange[]
 }
 
@@ -28,7 +28,7 @@ export function decodeTransactions(lines: readonly string[]): Transaction[] {
     const commit = commitLine.exec(line)
     if (commit) {
       if (!open || commit[1] !== open.xid || commit[2] === undefined) throw new Error(`a commit without its transaction: ${line}`)
-      transactions.push({ xid: open.xid, committedAt: parseTimestamp(commit[2]), changes: open.changes })
+      transactions.push({ xid: open.xid, committedAtMicros: parseMicros(commit[2]), changes: open.changes })
       open = undefined
       continue
     }
@@ -44,10 +44,6 @@ export function parseMicros(text: string): number {
   const [, date, time, fraction = '', hours, minutes = '00'] = timestamp.exec(text) ?? []
   if (date === undefined || time === undefined || hours === undefined) throw new Error(`not a timestamp: ${text}`)
   return Date.parse(`${date}T${time}${hours}:${minutes}`) * 1000 + Number(`${fraction.slice(1)}000000`.slice(0, 6))
-}
-
-export function parseTimestamp(text: string): Date {
-  return new Date(Math.floor(parseMicros(text) / 1000))
 }
 
 function parseChanges(line: string): RowChange[] {

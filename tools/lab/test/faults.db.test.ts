@@ -1,4 +1,4 @@
-import { type Client, createDatabase, databaseUrl, dropDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
+import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine } from '../src/engine.ts'
@@ -7,7 +7,7 @@ import { inject, lockHolder } from '../src/faults.ts'
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
   const name = testDatabaseName('szechuan_test')
   await createDatabase(admin, name)
-  onTestFinished(() => dropDatabase(admin, name))
+  onTestFinished(() => dropTestDatabase(admin, name))
   return { name, as: (applicationName) => `${databaseUrl(admin, name)}?application_name=${encodeURIComponent(applicationName)}` }
 }
 

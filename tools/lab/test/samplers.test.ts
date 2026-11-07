@@ -1,5 +1,18 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
-import { parseServerSnapshot, parseSlotSampleLine, parseTypeperf, parseVmReading, vmSamples } from '../src/samplers.ts'
+import {
+  childSampler,
+  clockRecord,
+  parseClockReading,
+  parseServerSnapshot,
+  parseSlotSampleLine,
+  parseTypeperf,
+  parseVmReading,
+  vmSamples,
+  wallClockOnce,
+} from '../src/samplers.ts'
+import { aClockReading } from './builders.ts'
 
 const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0) => ({
   at,
@@ -8,6 +21,40 @@ const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersI
   othersIoBytes,
   cpuSome: 0.5,
   ioSome: 1.5,
+})
+
+function aChildSampler(script: string) {
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const closed = once(child, 'close')
+  const sampler = childSampler(
+    'test',
+    1,
+    child,
+    (line, at) => (line === 'tick' ? { at } : undefined),
+    async () => {
+      child.kill()
+      await closed
+    },
+  )
+  return { sampler, closed }
+}
+
+describe('a sampler', () => {
+  it('reports no failure when it was stopped', async () => {
+    const { sampler } = aChildSampler("setInterval(() => console.log('tick'), 10)")
+
+    await sampler.stop()
+
+    expect(sampler.failure()).toBeUndefined()
+  })
+
+  it('reports a failure when its process exits on its own', async () => {
+    const { sampler, closed } = aChildSampler('process.exit(3)')
+
+    await closed
+
+    expect(sampler.failure()?.message).toBe('the process exited with 3')
+  })
 })
 
 describe('the Windows sampler', () => {
@@ -79,5 +126,125 @@ describe('the slot sampler', () => {
     })
     expect(parseSlotSampleLine('"ERR Error running script"')).toBeUndefined()
     expect(parseSlotSampleLine('["1793636097"')).toBeUndefined()
+  })
+})
+
+describe('the clock sampler', () => {
+  it("reads the VM's wall clock in microseconds, its offset from the monotonic clock and how long the read took", () => {
+    expect(parseClockReading('1793920654138424 -242000 180')).toEqual({ at: 1793920654138.424, offsetNs: -242000, readNs: 180 })
+    expect(parseClockReading('1793920654138424 -242000')).toBeUndefined()
+    expect(parseClockReading('Traceback (most recent call last):')).toBeUndefined()
+  })
+
+  it("records a run's readings and its longest gap within the run's window, every step the sampler saw, and how the sampler ended", () => {
+    const readings = [
+      aClockReading(-200, 0),
+      aClockReading(-100, -900_000),
+      aClockReading(5, -900_000),
+      aClockReading(10, -900_000),
+      aClockReading(240, -1_400_000),
+    ]
+
+    expect(clockRecord(readings, 0, { at: 300 }, 'stopped')).toEqual({
+      readingCount: 3,
+      longestGapMs: 230,
+      gapUnknown: null,
+      steps: [
+        { from: -200, to: -100, byUs: -900, thresholdUs: 10.2 },
+        { from: 10, to: 240, byUs: -500, thresholdUs: 10.2 },
+      ],
+      sampler: 'stopped',
+    })
+  })
+
+  it('shows a sampler that died 3 s into the run as a gap of the rest of it, and one that never read as a gap of all of it', () => {
+    const died = 'failed: the process exited with 1'
+
+    expect(clockRecord([aClockReading(3000, 0)], 0, { at: 140_000 }, died)).toEqual({
+      readingCount: 1,
+      longestGapMs: 137_000,
+      gapUnknown: null,
+      steps: [],
+      sampler: died,
+    })
+    expect(clockRecord([], 0, { at: 140_000 }, died)).toEqual({ readingCount: 0, longestGapMs: 140_000, gapUnknown: null, steps: [], sampler: died })
+  })
+
+  it('records no gap, and says why, for a run that ended before or as its window opened', () => {
+    const neverOpened = { readingCount: 0, longestGapMs: null, gapUnknown: 'the run ended before its window opened', steps: [], sampler: 'stopped' }
+
+    expect(clockRecord([aClockReading(-50, 0)], 0, { at: -20 }, 'stopped')).toEqual(neverOpened)
+    expect(clockRecord([aClockReading(-50, 0)], 0, { at: 0 }, 'stopped')).toEqual(neverOpened)
+  })
+
+  it("keeps the gap it knows, to the last reading, when the window's end couldn't be read, and says so", () => {
+    const readings = [aClockReading(-100, 0), aClockReading(5, 0), aClockReading(15, -300_000)]
+
+    expect(clockRecord(readings, 0, { unread: 'the database did not answer' }, 'stopped')).toEqual({
+      readingCount: 2,
+      longestGapMs: 10,
+      gapUnknown: 'the database did not answer, so the gap only runs to the last reading',
+      steps: [{ from: 5, to: 15, byUs: -300, thresholdUs: 10.2 }],
+      sampler: 'stopped',
+    })
+  })
+})
+
+describe("a run's wall clock record", () => {
+  function aClockSampler(events: string[]) {
+    const readings = [aClockReading(5, 0), aClockReading(15, 0)]
+    return {
+      readings,
+      stop: () => {
+        events.push('stop')
+        readings.push(aClockReading(400, -2_000_000))
+        return Promise.resolve()
+      },
+      failure: () => undefined,
+    }
+  }
+
+  const later = <T>(value: T) =>
+    new Promise<T>((resolve) => {
+      setTimeout(() => {
+        resolve(value)
+      }, 5)
+    })
+
+  it('reads the end of the window before it starts to stop the sampler, so the stop adds no gap', async () => {
+    const events: string[] = []
+    const record = wallClockOnce(aClockSampler(events), 0)
+
+    await record(async () => {
+      const end = await later(20)
+      events.push('end')
+      return end
+    })
+
+    expect(events).toEqual(['end', 'stop'])
+  })
+
+  it('is taken once, so a later failure in the run cannot take it again with another end', async () => {
+    const events: string[] = []
+    const record = wallClockOnce(aClockSampler(events), 0)
+
+    const first = await record(() => later(20))
+    const second = await record(() => later(900))
+
+    expect(second).toBe(first)
+    expect(first.longestGapMs).toBe(10)
+    expect(events).toEqual(['stop'])
+  })
+
+  it("keeps the readings it had when the VM's clock couldn't be read, so readings taken while stopping don't count", async () => {
+    const record = await wallClockOnce(aClockSampler([]), 0)(() => Promise.reject(new Error('connection refused')))
+
+    expect(record).toEqual({
+      readingCount: 2,
+      longestGapMs: 10,
+      gapUnknown: "the VM's clock could not be read: Error: connection refused, so the gap only runs to the last reading",
+      steps: [],
+      sampler: 'stopped',
+    })
   })
 })

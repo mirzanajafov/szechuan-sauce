@@ -91,6 +91,12 @@ describe('the end state', () => {
     expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
   })
 
+  it('passes a queue request decided in the microsecond it was created', () => {
+    const requests = [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1) }), aRequest(2, 'c', 'sold_out')]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), reservations: [aReservation('a')], available: 1, requests })).violations).toEqual([])
+  })
+
   it('passes a queue request reserved after a later one was told sold out, as one that arrived first but committed late is', () => {
     const requests = [aRequest(1, 'a', 'reserved', { decidedAtMicros: microsAt(9) }), aRequest(2, 'c', 'sold_out')]
 
@@ -117,29 +123,52 @@ describe('the end state', () => {
       [aRequest(1, 'a', 'reserved'), aRequest(3, 'b', 'sold_out')],
       ['reservation b is named by no reserved request', 'request 3 told account account-b sold out, but it has reservation b'],
     ],
+  ])('catches a queue request that %s', (_, requests, messages) => {
+    const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
+
+    expect(endState.violations).toEqual(messages.map((message) => ({ invariant: 'I4', message })))
+  })
+
+  it.each<[string, QueuedRequest[], number, number]>([
+    ['a request before it was told sold out', [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved')], 3, 2],
     [
-      'is reserved after a request before it was told sold out',
-      [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved')],
-      ['request 3 was reserved after request 2, which came before it, was told sold out'],
-    ],
-    [
-      'is reserved half a millisecond after a request before it was told sold out',
+      'half a millisecond after a request before it was told sold out',
       [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved', { decidedAtMicros: microsAt(2.0005) })],
-      ['request 3 was reserved after request 2, which came before it, was told sold out'],
+      3,
+      2,
     ],
     [
-      'is reserved after a request before it was told sold out, though a request lower still was told later',
+      'a request before it was told sold out, though a request lower still was told later',
       [
         aRequest(1, 'a', 'reserved'),
         aRequest(2, 'c', 'sold_out', { decidedAtMicros: microsAt(9) }),
         aRequest(3, 'd', 'sold_out'),
         aRequest(4, 'b', 'reserved'),
       ],
-      ['request 4 was reserved after request 3, which came before it, was told sold out'],
+      4,
+      3,
     ],
-  ])('catches a queue request that %s', (_, requests, messages) => {
-    const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
+  ])('catches a queue request reserved after %s, with both decisions for a clock step to explain', (_, requests, reserved, toldSoldOut) => {
+    const decidedAt = (id: number) => requests.find((request) => request.id === id)?.decidedAtMicros ?? Number.NaN
 
-    expect(endState.violations).toEqual(messages.map((message) => ({ invariant: 'I4', message })))
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
+      {
+        invariant: 'I4',
+        message: `request ${String(reserved)} was reserved after request ${String(toldSoldOut)}, which came before it, was told sold out`,
+        clockCauses: [{ kind: 'inversion', atMicros: decidedAt(toldSoldOut), byMicros: decidedAt(toldSoldOut) - decidedAt(reserved), resolutionUs: 1 }],
+      },
+    ])
+  })
+
+  it('catches a queue request decided before it was created, with when and by how much, for a clock step to explain', () => {
+    const requests = [aRequest(1, 'a', 'reserved', { createdAtMicros: microsAt(1) + 500 }), aRequest(2, 'b', 'reserved')]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
+      {
+        invariant: 'I4',
+        message: 'request 1 was decided before it was created',
+        clockCauses: [{ kind: 'inversion', atMicros: microsAt(1), byMicros: -500, resolutionUs: 1 }],
+      },
+    ])
   })
 })

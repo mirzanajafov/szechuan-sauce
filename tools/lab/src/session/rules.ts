@@ -1,7 +1,18 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import type { CapacityMetrics } from '../metrics.ts'
-import { databaseConnectionsOf, type LabApproach, type Measured, type Plan, type ReportedVerdict } from '../runs.ts'
+import type { ClockRecord } from '../samplers.ts'
+import {
+  databaseConnectionsOf,
+  type JudgedVerdict,
+  type LabApproach,
+  type Measured,
+  type Plan,
+  type ReportedExplained,
+  type ReportedLogs,
+  type ReportedVerdict,
+  wrongBecause,
+} from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
 
@@ -13,23 +24,22 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
     : { achieved: measured.metrics.achieved }
 }
 
-export interface Attempt {
+export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict {
   database: string
   problems: string[]
-  asExpected: boolean
   verdict: ReportedVerdict
   quiet: QuietStats
+  wallClock: ClockRecord
 }
 
 export interface JudgedRun {
   used: boolean
-  asExpected: boolean
   attempts: readonly Attempt[]
 }
 
 export function tryAgain(attempts: readonly Attempt[], retries: number): boolean {
   const last = attempts.at(-1)
-  return last !== undefined && last.problems.length > 0 && last.asExpected && attempts.length <= retries
+  return last !== undefined && last.problems.length > 0 && wrongBecause(last).length === 0 && attempts.length <= retries
 }
 
 export type RunRole = 'anchor' | 'cell' | 'closing anchor'
@@ -99,17 +109,18 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
-  const tonight = sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
-  if (role !== 'cell') return tonight
+  if (role !== 'cell') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
-  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : tonight
+  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : null
 }
 
-export function whySentBack(run: JudgedRun): string | undefined {
-  if (!run.asExpected) return "it gave a verdict that isn't its approach's"
-  return run.used ? undefined : `it stayed unusable after its retries: ${run.attempts.at(-1)?.problems.join('; ') ?? ''}`
+export function whySentBack({ used, attempts }: JudgedRun): string | undefined {
+  const last = attempts.at(-1)
+  const wrong = last ? wrongBecause(last) : []
+  if (wrong.length > 0) return wrong.join('; ')
+  return used ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
 }
 
 export async function cellsUntilSentBack<T extends JudgedRun>(

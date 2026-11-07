@@ -69,9 +69,17 @@ describe('the schema', () => {
         definition: "CHECK (((status = 'reserved'::purchase_request_status) = (reservation_id IS NOT NULL)))",
       },
       {
+        name: 'reservations_cancelled_before_expiry',
+        definition: "CHECK (((status <> 'cancelled'::reservation_status) OR (released_at < expires_at)))",
+      },
+      {
         name: 'reservations_confirmed_before_expiry',
         definition:
           "CHECK ((((status = 'confirmed'::reservation_status) = (confirmed_at IS NOT NULL)) AND ((confirmed_at IS NULL) OR (confirmed_at < expires_at))))",
+      },
+      {
+        name: 'reservations_expired_at_or_after_expiry',
+        definition: "CHECK (((status <> 'expired'::reservation_status) OR (released_at >= expires_at)))",
       },
       {
         name: 'reservations_released_when_ended',
@@ -170,6 +178,24 @@ describe('the constraints', () => {
     const id = await insertReservation(db.pool, { dropId, slot: 1 })
 
     await expect(db.pool.query(`UPDATE reservations SET status = 'expired' WHERE id = $1`, [id])).rejects.toThrow(/reservations_released_when_ended/)
+  })
+
+  it('refuse an expiry before the deadline', async () => {
+    const dropId = await redisDrop()
+    const id = await insertReservation(db.pool, { dropId, slot: 1 })
+
+    await expect(
+      db.pool.query(`UPDATE reservations SET status = 'expired', released_at = expires_at - interval '1 millisecond' WHERE id = $1`, [id]),
+    ).rejects.toThrow(/reservations_expired_at_or_after_expiry/)
+  })
+
+  it('refuse a cancel at or after the deadline', async () => {
+    const dropId = await redisDrop()
+    const id = await insertReservation(db.pool, { dropId, slot: 1 })
+
+    await expect(db.pool.query(`UPDATE reservations SET status = 'cancelled', released_at = expires_at WHERE id = $1`, [id])).rejects.toThrow(
+      /reservations_cancelled_before_expiry/,
+    )
   })
 
   it('refuse a negative counter', async () => {

@@ -1,8 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
+import { type LogsRead, parseTickFailures, type PostgresRead, type RefusedWrite, refusedWrite, type WorkerRead } from './container-logs.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
+import { unread } from './output.ts'
 import { allSucceeded } from './settle.ts'
 
 export const label = 'szechuan-lab'
@@ -10,10 +12,12 @@ export const images = {
   postgres: 'postgres:17.10-alpine',
   redis: 'redis:8.10.2-alpine',
   k6: 'grafana/k6:1.8.2',
+  python: 'python:3.14.9-alpine',
   api: `${label}-api`,
   loadgen: `${label}-loadgen`,
 }
 export const publicImages = [images.postgres, images.redis, images.k6]
+export const labImages = [...publicImages, images.python]
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 export const redisSettings = { appendonly: 'yes', appendfsync: 'everysec' }
 export const runRedisSettings = { ...redisSettings, 'auto-aof-rewrite-percentage': '0' }
@@ -36,6 +40,7 @@ export const containers = {
   worker: (index: number) => `${label}-worker-${String(index)}`,
   sampler: `${label}-sampler`,
   slotSampler: `${label}-slot-sampler`,
+  clockSampler: `${label}-clock-sampler`,
 }
 export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
@@ -44,6 +49,7 @@ const network = label
 const labCgroup = `/${label}`
 export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
+export const labClockSampler = { name: containers.clockSampler, label, image: images.python, cgroup: labCgroup }
 const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
@@ -160,7 +166,37 @@ export function startApis(host: Host, count: number, database: string, cpus?: st
 }
 
 export function startWorkers(host: Host, count: number, database: string, cpus?: string): Promise<void> {
-  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl }, cpus)
+  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
+}
+
+async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
+  const lines: string[] = []
+  await host.logs(worker, (line) => lines.push(line))
+  return { tickFailures: parseTickFailures(worker, lines), linesRead: lines.length }
+}
+
+async function postgresLog(host: Host, since: string): Promise<PostgresRead> {
+  const refusedWrites: RefusedWrite[] = []
+  let linesRead = 0
+  await host.logs(
+    containers.postgres,
+    (line) => {
+      linesRead += 1
+      const refused = refusedWrite(line)
+      if (refused) refusedWrites.push(refused)
+    },
+    since,
+  )
+  return { refusedWrites, linesRead }
+}
+
+export async function readRunLogs(host: Host, workerCount: number, since: string): Promise<LogsRead> {
+  const names = Array.from({ length: workerCount }, (_, index) => containers.worker(index + 1))
+  const [workers, postgres] = await Promise.all([
+    Promise.all(names.map(async (worker): Promise<[string, WorkerRead | string]> => [worker, await workerLog(host, worker).catch(unread)])),
+    postgresLog(host, since).catch(unread),
+  ])
+  return { workers: Object.fromEntries(workers), postgres }
 }
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {
