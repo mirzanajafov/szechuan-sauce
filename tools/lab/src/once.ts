@@ -1,9 +1,8 @@
 import { positive } from '@szechuan/loadgen'
-import { refusedBy } from './container-logs.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
 import { progress } from './output.ts'
-import { approaches, asExpected, capacityPlan, dropPlan, type LabApproach, type Outcome, problems, reportedVerdict, runPlan } from './runs.ts'
+import { approaches, capacityPlan, dropPlan, judgedVerdict, type LabApproach, type Outcome, problems, reportedVerdict, runPlan, wrongBecause } from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
 
 const eightClientsFlag = '--eight-client-vcpus'
@@ -20,6 +19,7 @@ const plan = asDrop ? dropPlan(approach, size, positive(stockArg, usage)) : capa
 function report(lab: Lab, outcome: Outcome): void {
   const { run, metrics } = outcome
   const invalid = problems(run, metrics)
+  const wrong = wrongBecause(judgedVerdict(plan, run))
   console.log(
     JSON.stringify(
       {
@@ -29,7 +29,7 @@ function report(lab: Lab, outcome: Outcome): void {
         database: run.database,
         startsAt: new Date(run.startsAt).toISOString(),
         invalid,
-        refused: refusedBy(run.refusedWrites),
+        wrong,
         verdict: reportedVerdict(run.verdict),
         metrics,
       },
@@ -37,7 +37,7 @@ function report(lab: Lab, outcome: Outcome): void {
       2,
     ),
   )
-  process.exitCode = invalid.length === 0 && asExpected(plan, run) ? 0 : 1
+  process.exitCode = invalid.length === 0 && wrong.length === 0 ? 0 : 1
 }
 
 await withLab(split, async (lab) => {

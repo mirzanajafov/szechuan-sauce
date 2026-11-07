@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { asExpected, capacityPlan, dropPlan, problems, reportedExplained, reportedLogs } from '../src/runs.ts'
+import { capacityPlan, dropPlan, judgedVerdict, problems, reportedExplained, reportedLogs, verdictAsExpected, wrongBecause } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
 import { aClockStep, aJudgedRun, aRefusedWrite, aTickFailure, aVerdict, committedAfterTheEnd, committedBeforeTheStart, runStartMicros } from './builders.ts'
 
@@ -24,7 +24,7 @@ describe('a saturated capacity cell', () => {
   it('is used, since timeouts and errors past the plateau are its result, and only the generator, the API refusing requests or a stopped container make it unusable', () => {
     const saturated = { scheduleLagP99Ms: 13.2, requests: { count: 207_000, errorShare: 0.979, busyShare: 0, rejected: 0 } }
     expect(problems(aJudgedRun(aVerdict(false)), saturated)).toEqual([])
-    expect(asExpected(capacityPlan('update', 3200), aJudgedRun(aVerdict(false)))).toBe(true)
+    expect(verdictAsExpected(capacityPlan('update', 3200), aJudgedRun(aVerdict(false)))).toBe(true)
     expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
     expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, requests: { ...saturated.requests, rejected: 1 } })).toHaveLength(1)
     expect(problems(aJudgedRun(aVerdict(false), { stopped: ['szechuan-lab-api-1 exited'] }), saturated)).toHaveLength(1)
@@ -33,18 +33,18 @@ describe('a saturated capacity cell', () => {
 
 describe("a run's verdict", () => {
   it("is as expected when naive at the lab's default pool of 20 oversells, since a harness that sees no oversell there proves nothing", () => {
-    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(true)))).toBe(true)
-    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(false)))).toBe(false)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(true)))).toBe(true)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(false)))).toBe(false)
   })
 
   it('takes any verdict from naive below the default pool, since whether it oversells there is the result', () => {
-    expect(asExpected(dropPlan('naive', 2500, 1000, 1), aJudgedRun(aVerdict(false)))).toBe(true)
-    expect(asExpected(dropPlan('naive', 2500, 1000, 4), aJudgedRun(aVerdict(true)))).toBe(true)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 1), aJudgedRun(aVerdict(false)))).toBe(true)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 4), aJudgedRun(aVerdict(true)))).toBe(true)
   })
 
   it("still wants naive at the default pool to oversell when its plan names it, so e1b-naive's 20 is the session's own control", () => {
-    expect(asExpected(dropPlan('naive', 2500, 1000, 20), aJudgedRun(aVerdict(false)))).toBe(false)
-    expect(asExpected(dropPlan('naive', 2500, 1000, 20), aJudgedRun(aVerdict(true)))).toBe(true)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 20), aJudgedRun(aVerdict(false)))).toBe(false)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 20), aJudgedRun(aVerdict(true)))).toBe(true)
   })
 
   it("lets naive break only what its race breaks, oversell and the counter's lost updates, so any other violation is a bug at any pool, and reads the oversell from maxOversell", () => {
@@ -53,18 +53,18 @@ describe("a run's verdict", () => {
       maxOversell,
       violations: invariants.map((invariant) => ({ invariant, message: `${invariant} broke` })),
     })
-    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(breaking(312, 'I1', 'I2')))).toBe(true)
-    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(breaking(0, 'I2')))).toBe(false)
-    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(breaking(312, 'I1', 'I4')))).toBe(false)
-    expect(asExpected(dropPlan('naive', 2500, 1000, 1), aJudgedRun(breaking(0, 'I2')))).toBe(true)
-    expect(asExpected(dropPlan('naive', 2500, 1000, 1), aJudgedRun(breaking(0, 'I3')))).toBe(false)
-    expect(asExpected(dropPlan('naive', 2500, 1000, 4), aJudgedRun(breaking(12, 'I1', 'stream')))).toBe(false)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000), aJudgedRun(breaking(312, 'I1', 'I2')))).toBe(true)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000), aJudgedRun(breaking(0, 'I2')))).toBe(false)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000), aJudgedRun(breaking(312, 'I1', 'I4')))).toBe(false)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 1), aJudgedRun(breaking(0, 'I2')))).toBe(true)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 1), aJudgedRun(breaking(0, 'I3')))).toBe(false)
+    expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 4), aJudgedRun(breaking(12, 'I1', 'stream')))).toBe(false)
   })
 
   it('is as expected when every other approach passes the check, whatever its database connections', () => {
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false)))).toBe(true)
-    expect(asExpected(dropPlan('optimistic', 2500, 1000), aJudgedRun(aVerdict(true)))).toBe(false)
-    expect(asExpected(dropPlan('update', 2500, 1000, 4), aJudgedRun(aVerdict(true)))).toBe(false)
+    expect(verdictAsExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false)))).toBe(true)
+    expect(verdictAsExpected(dropPlan('optimistic', 2500, 1000), aJudgedRun(aVerdict(true)))).toBe(false)
+    expect(verdictAsExpected(dropPlan('update', 2500, 1000, 4), aJudgedRun(aVerdict(true)))).toBe(false)
   })
 })
 
@@ -87,11 +87,11 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const verdict = { ...aVerdict(false), violations: [committedEarly] }
     const step = aClockStep(start, -1600)
 
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, { steps: [step] }))).toBe(true)
+    expect(verdictAsExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, { steps: [step] }))).toBe(true)
     expect(problems(aJudgedRun(verdict, { steps: [step] }), fine)).toEqual([
       `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 1 violation, the first schedule "reservation a committed before the start"`,
     ])
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict))).toBe(false)
+    expect(verdictAsExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict))).toBe(false)
     expect(problems(aJudgedRun(verdict), fine)).toEqual([])
   })
 
@@ -138,7 +138,7 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const step = aClockStep(returnedAt * 1000 - 3_000_000, 9000)
 
     expect(explainedBySteps(verdict, [step])).toEqual([{ violation: pastTheReconciler, steps: [step] }])
-    expect(asExpected(dropPlan('redis', 2500, 1000), aJudgedRun(verdict, { steps: [step] }))).toBe(false)
+    expect(verdictAsExpected(dropPlan('redis', 2500, 1000), aJudgedRun(verdict, { steps: [step] }))).toBe(false)
   })
 
   it('leaves a violation that compares no clock readings to the verdict, whatever the steps', () => {
@@ -146,7 +146,7 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const steps = [aClockStep(start, -5000)]
 
     expect(explainedBySteps(verdict, steps)).toEqual([])
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, { steps: steps }))).toBe(false)
+    expect(verdictAsExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, { steps: steps }))).toBe(false)
   })
 })
 
@@ -155,9 +155,25 @@ describe("a run's container logs", () => {
   const timedOut = aTickFailure('canceling statement due to statement timeout')
 
   it('make the verdict wrong for every approach, naive too, when Postgres refused a write, since only code can trip a CHECK', () => {
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), { refusedWrites: [refusal] }))).toBe(false)
-    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(true), { refusedWrites: [refusal] }))).toBe(false)
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), { tickFailures: [timedOut] }))).toBe(true)
+    const refused = ['a write was refused by reservations_expired_at_or_after_expiry']
+
+    expect(wrongBecause(judgedVerdict(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), { refusedWrites: [refusal] })))).toEqual(refused)
+    expect(wrongBecause(judgedVerdict(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(true), { refusedWrites: [refusal] })))).toEqual(refused)
+    expect(wrongBecause(judgedVerdict(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), { tickFailures: [timedOut] })))).toEqual([])
+  })
+
+  it("name both causes when Postgres refused writes and the checker's verdict isn't the approach's, with every refusing constraint once, past the 20 writes the report keeps too", () => {
+    const refusals = [...Array.from({ length: 21 }, () => refusal), aRefusedWrite('reservations_confirmed_before_expiry')]
+    const judged = judgedVerdict(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(true), { refusedWrites: refusals }))
+
+    expect(judged).toEqual({
+      verdictAsExpected: false,
+      refusedConstraints: ['reservations_expired_at_or_after_expiry', 'reservations_confirmed_before_expiry'],
+    })
+    expect(wrongBecause(judged)).toEqual([
+      'a write was refused by reservations_expired_at_or_after_expiry, reservations_confirmed_before_expiry',
+      "it gave a verdict that isn't its approach's",
+    ])
   })
 
   it('make the run unusable for a failed tick, one line for each worker, task and failure with its count', () => {

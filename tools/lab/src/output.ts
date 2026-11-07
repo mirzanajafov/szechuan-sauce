@@ -17,6 +17,10 @@ export function writeRaw(experiment: string, name: string, measured: unknown): v
   writeTo(rawPath(experiment, name), JSON.stringify(measured))
 }
 
+export function unread(reason: unknown): string {
+  return `could not be read: ${String(reason)}`
+}
+
 export function writeSummary(experiment: string, name: string, summary: unknown): void {
   writeTo(join(repo, 'bench/results', experiment, day, `${name}.json`), `${JSON.stringify(summary, null, 2)}\n`)
 }

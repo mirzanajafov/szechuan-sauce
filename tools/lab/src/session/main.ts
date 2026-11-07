@@ -1,13 +1,12 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { explainedBySteps } from '../clock-steps.ts'
-import { refusedBy } from '../container-logs.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { asExpected, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan } from '../runs.ts'
+import { judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -72,11 +71,10 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
-      const expected = asExpected(plan, run)
       const judged = {
         database: run.database,
         problems: found,
-        asExpected: expected,
+        ...judgedVerdict(plan, run),
         verdict,
         quiet,
         wallClock: run.wallClock,
@@ -86,10 +84,11 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)
-      if (found.length === 0 && expected) sessionClock ??= quiet.processorPerformanceMean
-      const reasons = [...found, ...(expected ? [] : [refusedBy(run.refusedWrites) ?? "the verdict isn't what this approach gives"])]
+      const wrong = wrongBecause(judged)
+      if (found.length === 0 && wrong.length === 0) sessionClock ??= quiet.processorPerformanceMean
+      const reasons = [...found, ...wrong]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
-      if (!tryAgain(attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, asExpected: expected, measured }
+      if (!tryAgain(attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, measured }
       await sleep(settleMs)
     }
   }

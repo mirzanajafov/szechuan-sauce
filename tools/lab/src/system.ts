@@ -1,8 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
+import { linesIn, type LogsRead, parseRefusedWrites, parseTickFailures } from './container-logs.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
+import { unread } from './output.ts'
 import { allSucceeded } from './settle.ts'
 
 export const label = 'szechuan-lab'
@@ -167,15 +169,32 @@ export function startWorkers(host: Host, count: number, database: string, cpus?:
   return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
 }
 
-export function workerLogs(host: Host, count: number): Promise<[string, string][]> {
+function workerLogs(host: Host, count: number): Promise<[string, string][]> {
   const workers = Array.from({ length: count }, (_, index) => containers.worker(index + 1))
   return Promise.all(workers.map(async (worker): Promise<[string, string]> => [worker, await host.logs(worker)]))
 }
 
-export async function postgresLog(host: Host, since: string): Promise<string> {
+async function postgresLog(host: Host, since: string): Promise<string> {
   const log = await host.logs(containers.postgres, since)
   if (log.trim() === '') throw new Error(`Postgres logged nothing since ${since}, not even the run's checkpoint, so its refused writes can't be read`)
   return log
+}
+
+export async function readRunLogs(host: Host, workerCount: number, since: string): Promise<LogsRead> {
+  const [workers, postgres] = await Promise.allSettled([workerLogs(host, workerCount), postgresLog(host, since)])
+  return {
+    workers:
+      workers.status === 'fulfilled'
+        ? {
+            tickFailures: workers.value.flatMap(([worker, log]) => parseTickFailures(worker, log)),
+            linesRead: Object.fromEntries(workers.value.map(([worker, log]) => [worker, linesIn(log)])),
+          }
+        : unread(workers.reason),
+    postgres:
+      postgres.status === 'fulfilled'
+        ? { refusedWrites: parseRefusedWrites(postgres.value), linesRead: { [containers.postgres]: linesIn(postgres.value) } }
+        : unread(postgres.reason),
+  }
 }
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {

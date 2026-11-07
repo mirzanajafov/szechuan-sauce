@@ -12,6 +12,11 @@ export interface RefusedWrite {
   constraint: string
 }
 
+export interface LogsRead {
+  workers: { tickFailures: TickFailure[]; linesRead: Record<string, number> } | string
+  postgres: { refusedWrites: RefusedWrite[]; linesRead: Record<string, number> } | string
+}
+
 const tickFailedBetween = ' failed, and the same failure is retried quietly: '
 const tickRecoveredAtEnd = ' works again'
 const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check constraint "([^"]+)"/
@@ -37,6 +42,10 @@ export function parseRefusedWrites(log: string): RefusedWrite[] {
   })
 }
 
+export function linesIn(log: string): number {
+  return log.split('\n').filter(Boolean).length
+}
+
 export function tickFailureLines(failures: readonly TickFailure[]): string[] {
   const counted = new Map<string, number>()
   for (const { worker, task, failure } of failures) {
@@ -46,9 +55,20 @@ export function tickFailureLines(failures: readonly TickFailure[]): string[] {
   return [...counted].map(([line, count]) => (count === 1 ? line : `${line} (${String(count)} times)`))
 }
 
-export function refusedBy(refused: readonly RefusedWrite[]): string | undefined {
-  if (refused.length === 0) return undefined
-  return `a write was refused by ${[...new Set(refused.map(({ constraint }) => constraint))].join(', ')}`
+export function refusedConstraints(refused: readonly RefusedWrite[]): string[] {
+  return [...new Set(refused.map(({ constraint }) => constraint))]
+}
+
+export function refusedBy(constraints: readonly string[]): string | undefined {
+  return constraints.length === 0 ? undefined : `a write was refused by ${constraints.join(', ')}`
+}
+
+export function logsSay({ workers, postgres }: LogsRead): string {
+  const said = [
+    typeof postgres === 'string' ? `Postgres's log ${postgres}` : refusedBy(refusedConstraints(postgres.refusedWrites)),
+    ...(typeof workers === 'string' ? [`the workers' logs ${workers}`] : tickFailureLines(workers.tickFailures)),
+  ].filter((line) => line !== undefined)
+  return said.length === 0 ? "its containers' logs show no failed tick and no refused write" : `its containers' logs say: ${said.join('; ')}`
 }
 
 function timestamped(log: string): { at: string; message: string }[] {

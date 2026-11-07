@@ -13,14 +13,13 @@ import {
   labClockSampler,
   labSlotSampler,
   labVmSampler,
+  readRunLogs,
   runRedisSettings,
   seriesSplit,
   startApis,
   startPostgres,
   startRedis,
-  postgresLog,
   startWorkers,
-  workerLogs,
 } from '../src/system.ts'
 
 function recordingHost(): Host & { started: string[][] } {
@@ -122,36 +121,48 @@ describe('the lab system', () => {
     expect(host.started.map((args) => args.filter((arg) => arg === 'NO_COLOR=1'))).toEqual([[], ['NO_COLOR=1']])
   })
 
-  it("reads each worker's log by its known name, so a worker that is missing fails the read instead of counting as no failures", async () => {
-    const read: string[] = []
-    const host: Host = {
-      local: true,
-      docker: () => Promise.resolve(''),
-      logs: (container) => {
-        read.push(container)
-        return container.endsWith('-2') ? Promise.reject(new Error(`No such container: ${container}`)) : Promise.resolve('')
-      },
+  describe("a run's logs", () => {
+    const since = '2026-11-07T19:21:00.000Z'
+    const checkpoint = '2026-11-07T19:21:01Z 2026-11-07 19:21:01.000 UTC [27] LOG:  checkpoint starting: immediate force wait'
+    const refusal =
+      '2026-11-07T19:21:09.5Z 2026-11-07 19:21:09.500 UTC [54] ERROR:  new row for relation "reservations" violates check constraint "reservations_confirmed_before_expiry"'
+    const started = '2026-11-07T19:21:02Z [Nest] 1  - 11/07/2026, 7:21:02 PM     LOG [NestApplication] Nest application successfully started'
+
+    function logging(logs: Record<string, string>): Host & { asked: string[] } {
+      const asked: string[] = []
+      return {
+        local: true,
+        asked,
+        docker: () => Promise.resolve(''),
+        logs: (container, from) => {
+          asked.push(from === undefined ? container : `${container} since ${from}`)
+          const log = logs[container]
+          return log === undefined ? Promise.reject(new Error(`No such container: ${container}`)) : Promise.resolve(log)
+        },
+      }
     }
 
-    await expect(workerLogs(host, 2)).rejects.toThrow('No such container: szechuan-lab-worker-2')
-    expect(read).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2'])
-  })
+    it("reads each worker by its known name and Postgres from the run's start, so a missing worker fails the workers' part and Postgres's refusal still comes through", async () => {
+      const host = logging({ 'szechuan-lab-worker-1': started, 'szechuan-lab-postgres': [checkpoint, refusal].join('\n') })
 
-  it("reads Postgres's log from the run's start, and fails on an empty slice, which can only mean the read is broken since every run's checkpoint is logged", async () => {
-    const asked: (string | undefined)[] = []
-    const logging = (log: string): Host => ({
-      local: true,
-      docker: () => Promise.resolve(''),
-      logs: (container, since) => {
-        asked.push(`${container} ${String(since)}`)
-        return Promise.resolve(log)
-      },
+      expect(await readRunLogs(host, 2, since)).toEqual({
+        workers: 'could not be read: Error: No such container: szechuan-lab-worker-2',
+        postgres: {
+          refusedWrites: [{ at: '2026-11-07T19:21:09.500000000Z', relation: 'reservations', constraint: 'reservations_confirmed_before_expiry' }],
+          linesRead: { 'szechuan-lab-postgres': 2 },
+        },
+      })
+      expect(host.asked).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2', `szechuan-lab-postgres since ${since}`])
     })
-    const since = '2026-11-07T19:21:00.000Z'
 
-    await expect(postgresLog(logging('2026-11-07T19:21:01Z LOG:  checkpoint starting: immediate force wait\n'), since)).resolves.toContain('checkpoint')
-    await expect(postgresLog(logging(''), since)).rejects.toThrow("Postgres logged nothing since 2026-11-07T19:21:00.000Z, not even the run's checkpoint")
-    expect(asked).toEqual([`szechuan-lab-postgres ${since}`, `szechuan-lab-postgres ${since}`])
+    it("fails Postgres's part on an empty slice, which can only mean the read is broken since every run's checkpoint is logged, and keeps the workers' part", async () => {
+      const host = logging({ 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': started, 'szechuan-lab-postgres': '' })
+
+      expect(await readRunLogs(host, 2, since)).toEqual({
+        workers: { tickFailures: [], linesRead: { 'szechuan-lab-worker-1': 1, 'szechuan-lab-worker-2': 1 } },
+        postgres: `could not be read: Error: Postgres logged nothing since ${since}, not even the run's checkpoint, so its refused writes can't be read`,
+      })
+    })
   })
 
   it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {
