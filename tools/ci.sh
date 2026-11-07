@@ -89,7 +89,11 @@ healthy() {
 }
 
 docker exec "$run-postgres" createdb -U szechuan images
-docker run --rm --label szechuan-ci --network "$run" -e DATABASE_URL="$images_url" szechuan-migrate:"$run" > /dev/null
+migrated=$(docker run --rm --label szechuan-ci --network "$run" -e DATABASE_URL="$images_url" szechuan-migrate:"$run" 2>&1) || {
+  echo "the migrate image failed:"
+  echo "$migrated" | tail -20
+  exit 1
+}
 start "$run-api" 256m -e SESSION_KEYS="$ci_only_session_key" szechuan-api:"$run"
 start "$run-worker" 192m szechuan-api:"$run" node dist/worker.js
 healthy "$run-api" 3150
