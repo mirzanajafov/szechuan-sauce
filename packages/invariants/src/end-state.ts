@@ -144,6 +144,7 @@ function reservedPastTheLine(requests: readonly QueuedRequest[]): Violation[] {
       violations.push({
         invariant: 'I4',
         message: `request ${String(id)} was reserved after request ${String(firstToldSoldOut.id)}, which came before it, was told sold out`,
+        clock: { kind: 'inversion', atMicros: firstToldSoldOut.at, byMicros: firstToldSoldOut.at - decidedAtMicros },
       })
     }
     if (status === 'sold_out' && (!firstToldSoldOut || decidedAtMicros < firstToldSoldOut.at)) firstToldSoldOut = { id, at: decidedAtMicros }

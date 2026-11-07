@@ -1,5 +1,5 @@
 import { longestGap } from './gaps.ts'
-import { longestPurchaseMs, type Violation } from './model.ts'
+import { type ClockInversion, type ClockOverrun, longestPurchaseMs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
 import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 
@@ -17,6 +17,7 @@ type OutKind = 'release' | 'pop' | 'unexplained'
 interface OutInterval {
   kind: OutKind
   startedAt: number
+  firstSeenAt: number
   samplesOut: number
 }
 
@@ -37,11 +38,10 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
 
   const violations: Violation[] = []
   let longestOutMs = 0
-  const close = (slot: number, out: OutInterval, endedAt: number) => {
-    const duration = endedAt - out.startedAt
-    longestOutMs = Math.max(longestOutMs, duration)
-    const problem = boundBroken(out, duration, faults)
-    if (problem) violations.push({ invariant: 'I2', message: `slot ${String(slot)} ${problem}` })
+  const close = (slot: number, out: OutInterval, endedAt: number, inserted = false) => {
+    longestOutMs = Math.max(longestOutMs, endedAt - out.startedAt)
+    const broken = boundBroken(out, endedAt, inserted, faults)
+    if (broken) violations.push({ invariant: 'I2', message: `slot ${String(slot)} ${broken.message}`, ...(broken.clock && { clock: broken.clock }) })
   }
 
   const ordered = [...samples].sort((a, b) => a.at - b.at)
@@ -49,7 +49,7 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
     for (const [slot, track] of tracks) {
       for (const change of changesUntil(track, sample.at)) {
         if (change.live && track.out) {
-          if (track.out.kind !== 'pop') close(slot, track.out, change.at)
+          if (track.out.kind !== 'pop') close(slot, track.out, change.at, true)
           track.out = undefined
         }
         track.live = change.live
@@ -89,17 +89,46 @@ function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number;
 }
 
 function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
-  if (claimedAt !== undefined && (track.releasedAt === null || claimedAt >= track.releasedAt)) return { kind: 'pop', startedAt: claimedAt, samplesOut: 0 }
-  if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, samplesOut: 0 }
-  return { kind: 'unexplained', startedAt: seenAt, samplesOut: 0 }
+  if (claimedAt !== undefined && (track.releasedAt === null || claimedAt >= track.releasedAt)) {
+    return { kind: 'pop', startedAt: claimedAt, firstSeenAt: seenAt, samplesOut: 0 }
+  }
+  if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, firstSeenAt: seenAt, samplesOut: 0 }
+  return { kind: 'unexplained', startedAt: seenAt, firstSeenAt: seenAt, samplesOut: 0 }
 }
 
-function boundBroken(out: OutInterval, duration: number, faults: boolean): string | undefined {
+interface BrokenBound {
+  message: string
+  clock?: ClockInversion | ClockOverrun
+}
+
+function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, faults: boolean): BrokenBound | undefined {
+  const duration = endedAt - out.startedAt
   const seconds = (duration / 1000).toFixed(1)
-  if (duration > anyRunBoundMs) return `was out of the set for ${seconds} s, longer than the reconciler's bound`
+  if (duration > anyRunBoundMs) {
+    return { message: `was out of the set for ${seconds} s, longer than the reconciler's bound`, clock: overrun(endedAt, duration, anyRunBoundMs) }
+  }
   if (faults) return undefined
-  if (out.kind === 'release' && out.samplesOut > 1) return `was still out of the set two samples after its release`
-  if (out.kind === 'pop' && duration > longestPurchaseMs) return `was popped and not given back for ${seconds} s, longer than a purchase may take`
-  if (out.kind === 'unexplained') return `left the set with no release and no claim in a run without faults`
+  if (out.kind === 'release' && out.samplesOut > 1) {
+    return {
+      message: `was still out of the set two samples after its release`,
+      ...(out.samplesOut === 2 && { clock: inversion(out.startedAt, out.firstSeenAt) }),
+    }
+  }
+  if (out.kind === 'pop' && duration > longestPurchaseMs) {
+    return { message: `was popped and not given back for ${seconds} s, longer than a purchase may take`, clock: overrun(endedAt, duration, longestPurchaseMs) }
+  }
+  if (out.kind === 'unexplained') {
+    return { message: `left the set with no release and no claim in a run without faults`, ...(inserted && { clock: inversion(out.startedAt, endedAt) }) }
+  }
   return undefined
+}
+
+const millisecondStampUs = 1000
+
+function inversion(laterReadingAt: number, earlierReadingAt: number): ClockInversion {
+  return { kind: 'inversion', atMicros: laterReadingAt * 1000, byMicros: (laterReadingAt - earlierReadingAt) * 1000 + millisecondStampUs }
+}
+
+function overrun(endedAt: number, duration: number, boundMs: number): ClockOverrun {
+  return { kind: 'overrun', atMicros: endedAt * 1000, byMicros: (duration - boundMs) * 1000 - millisecondStampUs, withinMs: boundMs }
 }

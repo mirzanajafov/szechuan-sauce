@@ -146,7 +146,19 @@ describe('the end state', () => {
   ])('catches a queue request that %s', (_, requests, messages) => {
     const endState = checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests }))
 
-    expect(endState.violations).toEqual(messages.map((message) => ({ invariant: 'I4', message })))
+    expect(endState.violations.map(({ invariant, message }) => ({ invariant, message }))).toEqual(messages.map((message) => ({ invariant: 'I4', message })))
+  })
+
+  it('gives a request reserved after an earlier one was told sold out the two decisions, for a clock step to explain', () => {
+    const requests = [aRequest(1, 'a', 'reserved'), aRequest(2, 'c', 'sold_out'), aRequest(3, 'b', 'reserved', { decidedAtMicros: microsAt(2) + 500 })]
+
+    expect(checkEndState(finalState({ drop: aDrop({ approach: 'queue' }), requests })).violations).toEqual([
+      {
+        invariant: 'I4',
+        message: 'request 3 was reserved after request 2, which came before it, was told sold out',
+        clock: { kind: 'inversion', atMicros: microsAt(2), byMicros: -500 },
+      },
+    ])
   })
 
   it('catches a queue request decided before it was created, with when and by how much, for a clock step to explain', () => {
