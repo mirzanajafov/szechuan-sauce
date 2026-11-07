@@ -393,6 +393,6 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
 
 export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'wallClock'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
-  const explained = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
-  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : []), ...explained]
+  const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
+  return [...invalidity(metrics), ...run.stopped.map((state) => `container ${state}`), ...(sparseSampling ? [sparseSampling] : []), ...coincidenceLines]
 }
