@@ -13,8 +13,7 @@ import {
   vmSamples,
   wallClockOnce,
 } from '../src/samplers.ts'
-
-const aClockReading = (at: number, offsetNs: number, readNs = 200) => ({ at, offsetNs, readNs })
+import { aClockReading } from './builders.ts'
 
 const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0) => ({
   at,

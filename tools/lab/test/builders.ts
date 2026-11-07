@@ -2,6 +2,7 @@ import type { Verdict } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
+import type { ClockReading } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
   return {
@@ -101,4 +102,8 @@ export function aVerdict(violated: boolean): Verdict {
 
 export function aGeneratorStep(overrides: Partial<GeneratorStep> = {}): GeneratorStep {
   return { vcpus: 4, rate: 8000, worstScheduleLagP99Ms: 5, worstDispatchP50Ms: 0.3, worstQueueWaitP99Ms: 0.02, failures: 0, ...overrides }
+}
+
+export function aClockReading(at: number, offsetNs: number, readNs = 200): ClockReading {
+  return { at, offsetNs, readNs }
 }

@@ -20,6 +20,11 @@ export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
   })
 }
 
+export function mayFallBetween(step: ClockStep, from: number, to: number): boolean {
+  const reachMs = (Math.abs(step.byUs) + step.thresholdUs) / 1000
+  return step.to + reachMs >= from && step.from - reachMs <= to
+}
+
 export interface ExplainedViolation {
   violation: Violation
   steps: ClockStep[]

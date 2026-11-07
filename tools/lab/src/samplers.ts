@@ -3,7 +3,7 @@ import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
-import { type ClockStep, clockSteps } from './clock-steps.ts'
+import { type ClockStep, clockSteps, mayFallBetween } from './clock-steps.ts'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -356,7 +356,7 @@ export function clockRecord(readings: readonly ClockReading[], from: number, end
       to,
     ),
     gapUnknown: 'unread' in end ? `${end.unread}, so the gap only runs to the last reading` : null,
-    steps: clockSteps(readings).filter((step) => step.to > from && step.from < to),
+    steps: clockSteps(readings).filter((step) => mayFallBetween(step, from, to)),
     sampler,
   }
 }
