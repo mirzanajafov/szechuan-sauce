@@ -177,6 +177,7 @@ interface RunLogSlice {
 async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
   const lines: string[] = []
   await host.logs(worker, (line) => lines.push(line))
+  if (lines.length === 0) throw new Error(`${worker} logged nothing, not even its start, so its failed ticks can't be read`)
   return { tickFailures: parseTickFailures(worker, lines), linesRead: lines.length }
 }
 

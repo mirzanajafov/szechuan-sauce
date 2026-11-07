@@ -83,4 +83,37 @@ describe('reading a log', () => {
     await expect(reading).rejects.toThrow(/ failed with 1: error from daemon in stream: unexpected EOF$/)
     expect(lines).toEqual([withReturn])
   })
+
+  it("names the command's last line even when it ends without a newline", async () => {
+    const reading = logLines('node', printing('process.stderr.write("error from daemon in stream: unexpected EOF")', 'process.exitCode = 1'), () => undefined)
+
+    await expect(reading).rejects.toThrow(/ failed with 1: error from daemon in stream: unexpected EOF$/)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'names that last line when it only arrives after the command has exited, from a process still holding stderr open, which Linux keeps and Windows closes',
+    async () => {
+      const late = 'setTimeout(() => process.stderr.write("error from daemon in stream: unexpected EOF"), 200)'
+      const holding = `require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(late)}], { stdio: ["ignore", "ignore", "inherit"] }).unref()`
+      const reading = logLines('node', printing(holding, 'process.exitCode = 1'), () => undefined)
+
+      await expect(reading).rejects.toThrow(/ failed with 1: error from daemon in stream: unexpected EOF$/)
+    },
+  )
+
+  it('takes a carriage return before a newline as part of the line ending, the way ssh ends its own lines', async () => {
+    const lines: string[] = []
+    const reading = logLines(
+      'node',
+      printing(
+        `process.stdout.write(${JSON.stringify(`${checkpoint}\r\n`)})`,
+        'process.stderr.write("Connection to conserver closed.\\r\\n")',
+        'process.exitCode = 255',
+      ),
+      (line) => lines.push(line),
+    )
+
+    await expect(reading).rejects.toThrow(/ failed with 255: Connection to conserver closed\.$/)
+    expect(lines).toEqual([checkpoint])
+  })
 })

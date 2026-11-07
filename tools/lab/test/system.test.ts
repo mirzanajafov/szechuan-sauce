@@ -175,6 +175,15 @@ describe('the lab system', () => {
 
       expect((await readRunLogs(host, 2, { since, checkpointed: false })).postgres).toEqual({ refusedWrites: [], linesRead: 0 })
     })
+
+    it('fails the part of a worker that logged nothing, since a started worker has always logged its start, so its empty read reads as broken on every path', async () => {
+      const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [], 'szechuan-lab-postgres': [checkpoint] })
+
+      expect((await readRunLogs(host, 2, { since, checkpointed: true })).workers).toEqual({
+        'szechuan-lab-worker-1': quiet,
+        'szechuan-lab-worker-2': "could not be read: Error: szechuan-lab-worker-2 logged nothing, not even its start, so its failed ticks can't be read",
+      })
+    })
   })
 
   it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {

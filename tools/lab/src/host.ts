@@ -48,14 +48,14 @@ export async function logLines(program: string, args: readonly string[], onLine:
       let partial = ''
       input.setEncoding('utf8')
       input.on('data', (chunk: string) => {
-        const lines = (partial + chunk).split('\n')
+        const lines = (partial + chunk).split(/\r?\n/)
         partial = lines.pop() ?? ''
         lines.forEach(take)
       })
-      input.on('close', () => {
+      input.on('end', () => {
         take(partial)
-        resolve()
       })
+      input.on('close', resolve)
     })
   await allSucceeded([exited(child, [program, ...args], () => said), read(child.stdout), read(child.stderr)])
 }
