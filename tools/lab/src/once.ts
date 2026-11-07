@@ -1,4 +1,5 @@
 import { positive } from '@szechuan/loadgen'
+import { refusedBy } from './container-logs.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
 import { progress } from './output.ts'
@@ -28,6 +29,7 @@ function report(lab: Lab, outcome: Outcome): void {
         database: run.database,
         startsAt: new Date(run.startsAt).toISOString(),
         invalid,
+        refused: refusedBy(run.refusedWrites),
         verdict: reportedVerdict(run.verdict),
         metrics,
       },

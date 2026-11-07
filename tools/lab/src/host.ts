@@ -7,7 +7,7 @@ import { allSucceeded } from './settle.ts'
 export interface Host {
   local: boolean
   docker(args: readonly string[], input?: string): Promise<string>
-  logs(container: string): Promise<string>
+  logs(container: string, since?: string): Promise<string>
 }
 
 export function quote(arg: string): string {
@@ -76,13 +76,13 @@ export async function pipe(source: Command, sink: Command): Promise<void> {
   await allSucceeded([exited(from, source), exited(to, sink), pipeline(from.stdout, to.stdin)])
 }
 
-const logsCommand = (container: string) => ['logs', '--timestamps', container]
+const logsCommand = (container: string, since?: string) => ['logs', '--timestamps', ...(since === undefined ? [] : ['--since', since]), container]
 
 export const laptop: Host = {
   local: true,
   docker: (args, input) => run('docker', args, input),
-  logs: async (container) => {
-    const { stdout, stderr } = await captured('docker', logsCommand(container))
+  logs: async (container, since) => {
+    const { stdout, stderr } = await captured('docker', logsCommand(container, since))
     return stdout + stderr
   },
 }
@@ -92,6 +92,6 @@ export function overSsh(server: string): Host {
   return {
     local: false,
     docker: (args, input) => run('ssh', remote(args), input),
-    logs: (container) => run('ssh', [server, `${['docker', ...logsCommand(container)].map(quote).join(' ')} 2>&1`]),
+    logs: (container, since) => run('ssh', [server, `${['docker', ...logsCommand(container, since)].map(quote).join(' ')} 2>&1`]),
   }
 }

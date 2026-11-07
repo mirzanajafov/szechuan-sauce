@@ -18,7 +18,7 @@ import {
   whySentBack,
 } from '../src/session/rules.ts'
 import { asExpected, capacityPlan, type DropPlan, dropPlan, reportedVerdict } from '../src/runs.ts'
-import { aJudgedRun, aQuietRun, aVerdict } from './builders.ts'
+import { aJudgedRun, aQuietRun, aRefusedWrite, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
   session,
@@ -43,6 +43,8 @@ function anAttempt(problems: string[], asExpected = true, clock = 136): Attempt 
     firstExplained: [],
     tickFailures: 0,
     firstTickFailures: [],
+    refusedWrites: 0,
+    firstRefusedWrites: [],
   }
 }
 
@@ -252,6 +254,12 @@ describe('why a run sends its session back', () => {
 
   it('is the wrong verdict first, since that may be a bug rather than noise', () => {
     expect(whySentBack(aRun(naivePlan, [anAttempt(noisy, false)]))).toBe("it gave a verdict that isn't its approach's")
+  })
+
+  it('names the constraint that refused a write, when that is what made the verdict wrong', () => {
+    const refused = { ...anAttempt([], false), refusedWrites: 1, firstRefusedWrites: [aRefusedWrite('reservations_confirmed_before_expiry')] }
+
+    expect(whySentBack(aRun(naivePlan, [refused]))).toBe('a write was refused by reservations_confirmed_before_expiry')
   })
 })
 

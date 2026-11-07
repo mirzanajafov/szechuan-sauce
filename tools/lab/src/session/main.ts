@@ -1,12 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { explainedBySteps } from '../clock-steps.ts'
+import { refusedBy } from '../container-logs.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { asExpected, type Plan, problems, reportedExplained, reportedTickFailures, reportedVerdict, runPlan } from '../runs.ts'
+import { asExpected, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -80,13 +81,13 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         quiet,
         wallClock: run.wallClock,
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
-        ...reportedTickFailures(run.tickFailures),
+        ...reportedLogs(run),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
       refuseNoise('the laptop changed during the session', setup, rehearsal)
       if (found.length === 0 && expected) sessionClock ??= quiet.processorPerformanceMean
-      const reasons = [...found, ...(expected ? [] : ["the verdict isn't what this approach gives"])]
+      const reasons = [...found, ...(expected ? [] : [refusedBy(run.refusedWrites) ?? "the verdict isn't what this approach gives"])]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
       if (!tryAgain(attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, asExpected: expected, measured }
       await sleep(settleMs)

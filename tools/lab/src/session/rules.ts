@@ -1,16 +1,9 @@
 import { fields } from '@szechuan/loadgen'
+import { refusedBy } from '../container-logs.ts'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import type { CapacityMetrics } from '../metrics.ts'
 import type { ClockRecord } from '../samplers.ts'
-import {
-  databaseConnectionsOf,
-  type LabApproach,
-  type Measured,
-  type Plan,
-  type ReportedExplained,
-  type ReportedTickFailures,
-  type ReportedVerdict,
-} from '../runs.ts'
+import { databaseConnectionsOf, type LabApproach, type Measured, type Plan, type ReportedExplained, type ReportedLogs, type ReportedVerdict } from '../runs.ts'
 
 export type AnchorNumbers = Record<string, number | null>
 
@@ -22,7 +15,7 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
     : { achieved: measured.metrics.achieved }
 }
 
-export interface Attempt extends ReportedExplained, ReportedTickFailures {
+export interface Attempt extends ReportedExplained, ReportedLogs {
   database: string
   problems: string[]
   asExpected: boolean
@@ -117,7 +110,7 @@ export function clockReference(past: readonly PastSession[], role: RunRole, plan
 }
 
 export function whySentBack(run: JudgedRun): string | undefined {
-  if (!run.asExpected) return "it gave a verdict that isn't its approach's"
+  if (!run.asExpected) return refusedBy(run.attempts.at(-1)?.firstRefusedWrites ?? []) ?? "it gave a verdict that isn't its approach's"
   return run.used ? undefined : `it stayed unusable after its retries: ${run.attempts.at(-1)?.problems.join('; ') ?? ''}`
 }
 

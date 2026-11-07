@@ -19,6 +19,7 @@ import {
   startPostgres,
   startRedis,
   startWorkers,
+  workerTickFailures,
 } from '../src/system.ts'
 
 function recordingHost(): Host & { started: string[][] } {
@@ -112,16 +113,27 @@ describe('the lab system', () => {
     expect(host.started.map(logDriver)).not.toContain('none')
   })
 
-  it('labels each app with its kind and starts the workers without colours, so their logs read as plain text', async () => {
+  it('starts the workers without colours, so their logs read as plain text', async () => {
     const host = recordingHost()
     await startApis(host, 1, defaultDatabase)
     await startWorkers(host, 1, defaultDatabase)
 
-    expect(host.started.map((args) => runOption(args, '--label'))).toEqual(['szechuan-lab', 'szechuan-lab'])
-    expect(host.started.map((args) => args.filter((arg) => arg.startsWith('szechuan-lab.app=') || arg === 'NO_COLOR=1'))).toEqual([
-      ['szechuan-lab.app=api'],
-      ['szechuan-lab.app=worker', 'NO_COLOR=1'],
-    ])
+    expect(host.started.map((args) => args.filter((arg) => arg === 'NO_COLOR=1'))).toEqual([[], ['NO_COLOR=1']])
+  })
+
+  it("reads each worker's log by its known name, so a worker that is missing fails the read instead of counting as no failures", async () => {
+    const read: string[] = []
+    const host: Host = {
+      local: true,
+      docker: () => Promise.resolve(''),
+      logs: (container) => {
+        read.push(container)
+        return container.endsWith('-2') ? Promise.reject(new Error(`No such container: ${container}`)) : Promise.resolve('')
+      },
+    }
+
+    await expect(workerTickFailures(host, 2)).rejects.toThrow('No such container: szechuan-lab-worker-2')
+    expect(read).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2'])
   })
 
   it("gives the APIs the database connections a plan asks for, and 20 otherwise, so a change to the API's own default can't move a series", async () => {

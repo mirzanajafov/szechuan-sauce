@@ -3,11 +3,11 @@ import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClie
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
+import { refusedBy, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import { breaksAConstraint, type TickFailure } from './worker-log.ts'
 import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
@@ -19,6 +19,7 @@ import {
   images,
   labClockSampler,
   labSlotSampler,
+  postgresRefusals,
   removeApps,
   runRedisSettings,
   sessionKey,
@@ -27,8 +28,8 @@ import {
   startRedis,
   startWorkers,
   stoppedContainers,
-  workerTickFailures,
   untilRedisHas,
+  workerTickFailures,
 } from './system.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
@@ -77,6 +78,26 @@ export interface Run {
   stopped: string[]
   wallClock: ClockRecord
   tickFailures: TickFailure[]
+  refusedWrites: RefusedWrite[]
+}
+
+type RunLogs = Pick<Run, 'tickFailures' | 'refusedWrites'>
+
+class FailedRun extends Error {}
+
+function failedWithLogs(error: unknown, logs: RunLogs | string): FailedRun {
+  if (typeof logs === 'string') return new FailedRun(`the run failed, and its containers' logs ${logs}`, { cause: error })
+  const found = [refusedBy(logs.refusedWrites), ...tickFailureLines(logs.tickFailures)].filter((line) => line !== undefined)
+  const said = found.length === 0 ? 'show no failed tick and no refused write' : `say: ${found.join('; ')}`
+  return new FailedRun(`the run failed, and its containers' logs ${said}`, { cause: error })
+}
+
+async function databaseNow(admin: string): Promise<Date> {
+  const {
+    rows: [read],
+  } = await withClient(admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
+  if (!read) throw new Error('reading the database clock returned no row')
+  return read.now
 }
 
 const apiInstances = 2
@@ -238,7 +259,12 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   }
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
-  return cleaningUp(async () => {
+  const logsFrom = (await databaseNow(lab.admin)).toISOString()
+  const runLogs = async (): Promise<RunLogs> => ({
+    tickFailures: await workerTickFailures(host, workers),
+    refusedWrites: await postgresRefusals(host, logsFrom),
+  })
+  const body = async (): Promise<Run> => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
@@ -253,10 +279,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
     const wallClockUntil = wallClockOnce(clock, drop.startsAt)
     const vmTime = () =>
       Promise.race([
-        withClient(lab.admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now')).then(({ rows: [read] }) => {
-          if (!read) throw new Error('reading the database clock returned no row')
-          return read.now.getTime()
-        }),
+        databaseNow(lab.admin).then((now) => now.getTime()),
         sleep(vmTimeLimitMs).then(() => Promise.reject(new Error(`the database did not answer within ${String(vmTimeLimitMs)} ms`))),
       ])
     const slotsRecord = async (freeSlots: number[] | string) => {
@@ -304,7 +327,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         changes: await changes(),
         stopped: await stoppedContainers(host),
         wallClock: clockRun,
-        tickFailures: await workerTickFailures(host),
+        ...(await runLogs()),
       }
       keep({ ...done, counters, wallClockReadings: rawClockReadings(clock.readings), ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }) })
       return done
@@ -312,7 +335,7 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id).catch(unread) : undefined
       const stopped = await stoppedContainers(host).catch(unread)
-      const failedTicks = await workerTickFailures(host).catch(unread)
+      const logs = await runLogs().catch(unread)
       keep({
         dropId: drop.id,
         load,
@@ -320,22 +343,29 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
         records,
         changes: await changes().catch(unread),
         stopped,
-        tickFailures: failedTicks,
+        ...(typeof logs === 'string' ? { logs } : logs),
         counters,
         wallClock: clockRun,
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         failure: String(error),
       })
-      throw error
+      throw failedWithLogs(error, logs)
     }
-  }, [
-    () => removeApps(host),
-    () => host.docker(['rm', '-f', containers.clockSampler]),
-    ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
-    () => dropRunDatabase(lab.admin, experiment, database),
-    () => clearRuns(lab.admin),
-  ])
+  }
+  return cleaningUp(
+    () =>
+      body().catch(async (error: unknown) => {
+        throw error instanceof FailedRun ? error : failedWithLogs(error, await runLogs().catch(unread))
+      }),
+    [
+      () => removeApps(host),
+      () => host.docker(['rm', '-f', containers.clockSampler]),
+      ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
+      () => dropRunDatabase(lab.admin, experiment, database),
+      () => clearRuns(lab.admin),
+    ],
+  )
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
@@ -373,8 +403,8 @@ export function databaseConnectionsOf(plan: Plan): number {
 
 const naiveRaces: readonly Violation['invariant'][] = ['I1', 'I2']
 
-export function asExpected(plan: Plan, { verdict, wallClock, tickFailures }: Pick<Run, 'verdict' | 'wallClock' | 'tickFailures'>): boolean {
-  if (tickFailures.some(breaksAConstraint)) return false
+export function asExpected(plan: Plan, { verdict, wallClock, refusedWrites }: Pick<Run, 'verdict' | 'wallClock' | 'refusedWrites'>): boolean {
+  if (refusedWrites.length > 0) return false
   const violations = verdict.violations.filter((violation) => stepsExplaining(violation, wallClock.steps).length === 0)
   if (plan.approach !== 'naive') return violations.length === 0
   const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
@@ -401,23 +431,27 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
 export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
   const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
-  const failedTicks = run.tickFailures
-    .filter((failure) => !breaksAConstraint(failure))
-    .map(({ worker, task, failure }) => `${worker} failed ${task}: ${failure}`)
   return [
     ...invalidity(metrics),
     ...run.stopped.map((state) => `container ${state}`),
     ...(sparseSampling ? [sparseSampling] : []),
     ...coincidenceLines,
-    ...failedTicks,
+    ...tickFailureLines(run.tickFailures),
   ]
 }
 
-export interface ReportedTickFailures {
+export interface ReportedLogs {
   tickFailures: number
   firstTickFailures: TickFailure[]
+  refusedWrites: number
+  firstRefusedWrites: RefusedWrite[]
 }
 
-export function reportedTickFailures(failures: readonly TickFailure[]): ReportedTickFailures {
-  return { tickFailures: failures.length, firstTickFailures: failures.slice(0, firstReported) }
+export function reportedLogs({ tickFailures, refusedWrites }: RunLogs): ReportedLogs {
+  return {
+    tickFailures: tickFailures.length,
+    firstTickFailures: tickFailures.slice(0, firstReported),
+    refusedWrites: refusedWrites.length,
+    firstRefusedWrites: refusedWrites.slice(0, firstReported),
+  }
 }

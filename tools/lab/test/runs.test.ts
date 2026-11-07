@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { asExpected, capacityPlan, dropPlan, problems, reportedExplained, reportedTickFailures } from '../src/runs.ts'
+import { asExpected, capacityPlan, dropPlan, problems, reportedExplained, reportedLogs } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
-import { aClockRecord, aClockStep, aJudgedRun, aTickFailure, aVerdict, committedAfterTheEnd, committedBeforeTheStart, runStartMicros } from './builders.ts'
+import { aClockStep, aJudgedRun, aRefusedWrite, aTickFailure, aVerdict, committedAfterTheEnd, committedBeforeTheStart, runStartMicros } from './builders.ts'
 
 const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
 
@@ -23,20 +23,11 @@ describe('a capacity plan', () => {
 describe('a saturated capacity cell', () => {
   it('is used, since timeouts and errors past the plateau are its result, and only the generator, the API refusing requests or a stopped container make it unusable', () => {
     const saturated = { scheduleLagP99Ms: 13.2, requests: { count: 207_000, errorShare: 0.979, busyShare: 0, rejected: 0 } }
-    expect(problems({ stopped: [], verdict: aVerdict(false), wallClock: aClockRecord(), tickFailures: [] }, saturated)).toEqual([])
+    expect(problems(aJudgedRun(aVerdict(false)), saturated)).toEqual([])
     expect(asExpected(capacityPlan('update', 3200), aJudgedRun(aVerdict(false)))).toBe(true)
-    expect(
-      problems({ stopped: [], verdict: aVerdict(false), wallClock: aClockRecord(), tickFailures: [] }, { ...saturated, scheduleLagP99Ms: 25 }),
-    ).toHaveLength(1)
-    expect(
-      problems(
-        { stopped: [], verdict: aVerdict(false), wallClock: aClockRecord(), tickFailures: [] },
-        { ...saturated, requests: { ...saturated.requests, rejected: 1 } },
-      ),
-    ).toHaveLength(1)
-    expect(problems({ stopped: ['szechuan-lab-api-1 exited'], verdict: aVerdict(false), wallClock: aClockRecord(), tickFailures: [] }, saturated)).toHaveLength(
-      1,
-    )
+    expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
+    expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, requests: { ...saturated.requests, rejected: 1 } })).toHaveLength(1)
+    expect(problems(aJudgedRun(aVerdict(false), { stopped: ['szechuan-lab-api-1 exited'] }), saturated)).toHaveLength(1)
   })
 })
 
@@ -82,8 +73,8 @@ describe('a run that cannot be used', () => {
     const sparse = 'the slot sampler went 450 ms without a sample, more than the one missed sample the release bound allows'
     const verdict = { ...aVerdict(false), longestSlotOutMs: 90, longestSlotSampleGapMs: 450, sparseSampling: sparse }
 
-    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(), tickFailures: [] }, fine)).toEqual([sparse])
-    expect(problems({ stopped: [], verdict: aVerdict(false), wallClock: aClockRecord(), tickFailures: [] }, fine)).toEqual([])
+    expect(problems(aJudgedRun(verdict), fine)).toEqual([sparse])
+    expect(problems(aJudgedRun(aVerdict(false)), fine)).toEqual([])
   })
 })
 
@@ -96,12 +87,12 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const verdict = { ...aVerdict(false), violations: [committedEarly] }
     const step = aClockStep(start, -1600)
 
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, [step]))).toBe(true)
-    expect(problems({ stopped: [], verdict, wallClock: aClockRecord([step]), tickFailures: [] }, fine)).toEqual([
+    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, { steps: [step] }))).toBe(true)
+    expect(problems(aJudgedRun(verdict, { steps: [step] }), fine)).toEqual([
       `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 1 violation, the first schedule "reservation a committed before the start"`,
     ])
     expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict))).toBe(false)
-    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(), tickFailures: [] }, fine)).toEqual([])
+    expect(problems(aJudgedRun(verdict), fine)).toEqual([])
   })
 
   it('names the steps that explain an overrun only together in one line', () => {
@@ -109,7 +100,7 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const steps = [aClockStep(start - 5_000_000, 1500), aClockStep(start - 1_000_000, 1500)]
     const described = steps.map((step) => `1500 µs at ${new Date(step.to).toISOString()}`).join(' and ')
 
-    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(steps), tickFailures: [] }, fine)).toEqual([
+    expect(problems(aJudgedRun(verdict, { steps: steps }), fine)).toEqual([
       `clock steps of ${described} explain 1 violation, the first schedule "${committedLate.message}"`,
     ])
   })
@@ -122,7 +113,7 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const verdict = { ...aVerdict(false), violations: many }
     const step = aClockStep(start, -1600)
 
-    expect(problems({ stopped: [], verdict, wallClock: aClockRecord([step]), tickFailures: [] }, fine)).toEqual([
+    expect(problems(aJudgedRun(verdict, { steps: [step] }), fine)).toEqual([
       `a clock step of -1600 µs at ${new Date(step.to).toISOString()} explains 25 violations, the first schedule "reservation 0 committed before the start"`,
     ])
     expect(reportedExplained(explainedBySteps(verdict, [step]))).toEqual({
@@ -147,7 +138,7 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const step = aClockStep(returnedAt * 1000 - 3_000_000, 9000)
 
     expect(explainedBySteps(verdict, [step])).toEqual([{ violation: pastTheReconciler, steps: [step] }])
-    expect(asExpected(dropPlan('redis', 2500, 1000), aJudgedRun(verdict, [step]))).toBe(false)
+    expect(asExpected(dropPlan('redis', 2500, 1000), aJudgedRun(verdict, { steps: [step] }))).toBe(false)
   })
 
   it('leaves a violation that compares no clock readings to the verdict, whatever the steps', () => {
@@ -155,29 +146,38 @@ describe('a run whose violations coincide with steps of the clock', () => {
     const steps = [aClockStep(start, -5000)]
 
     expect(explainedBySteps(verdict, steps)).toEqual([])
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, steps))).toBe(false)
+    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(verdict, { steps: steps }))).toBe(false)
   })
 })
 
-describe("a run's failed worker ticks", () => {
-  const refused = aTickFailure('new row for relation "reservations" violates check constraint "reservations_expired_at_or_after_expiry"')
+describe("a run's container logs", () => {
+  const refusal = aRefusedWrite('reservations_expired_at_or_after_expiry')
   const timedOut = aTickFailure('canceling statement due to statement timeout')
 
-  it('make the verdict wrong for every approach, naive too, when the schema refused a write, since only code can trip a CHECK', () => {
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), [], [refused]))).toBe(false)
-    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(true), [], [refused]))).toBe(false)
-    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), [], [timedOut]))).toBe(true)
+  it('make the verdict wrong for every approach, naive too, when Postgres refused a write, since only code can trip a CHECK', () => {
+    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), { refusedWrites: [refusal] }))).toBe(false)
+    expect(asExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(true), { refusedWrites: [refusal] }))).toBe(false)
+    expect(asExpected(dropPlan('update', 2500, 1000), aJudgedRun(aVerdict(false), { tickFailures: [timedOut] }))).toBe(true)
   })
 
-  it('make the run unusable for any other failure, named with its worker and task, and leave a refused write to the verdict', () => {
-    const run = { stopped: [], verdict: aVerdict(false), wallClock: aClockRecord(), tickFailures: [refused, timedOut] }
+  it('make the run unusable for a failed tick, one line for each worker, task and failure with its count', () => {
+    const run = aJudgedRun(aVerdict(false), { tickFailures: [timedOut, timedOut, aTickFailure('Connection terminated unexpectedly', 'szechuan-lab-worker-2')] })
 
-    expect(problems(run, fine)).toEqual(['szechuan-lab-worker-1 failed sweeping expired holds: canceling statement due to statement timeout'])
+    expect(problems(run, fine)).toEqual([
+      'szechuan-lab-worker-1 failed sweeping expired holds: canceling statement due to statement timeout (2 times)',
+      'szechuan-lab-worker-2 failed sweeping expired holds: Connection terminated unexpectedly',
+    ])
   })
 
-  it('are reported with their count and the first 20', () => {
-    const many = Array.from({ length: 25 }, (_, index) => aTickFailure(`failure ${String(index)}`))
+  it('are reported with their counts and the first 20 of each', () => {
+    const failures = Array.from({ length: 25 }, (_, index) => aTickFailure(`failure ${String(index)}`))
+    const refusals = Array.from({ length: 21 }, () => refusal)
 
-    expect(reportedTickFailures(many)).toEqual({ tickFailures: 25, firstTickFailures: many.slice(0, 20) })
+    expect(reportedLogs({ tickFailures: failures, refusedWrites: refusals })).toEqual({
+      tickFailures: 25,
+      firstTickFailures: failures.slice(0, 20),
+      refusedWrites: 21,
+      firstRefusedWrites: refusals.slice(0, 20),
+    })
   })
 })

@@ -1,8 +1,4 @@
 import { Logger } from '@nestjs/common'
-import type { TickFailedPhrase, TickRecoveredPhrase } from '@szechuan/contracts'
-
-const failedPhrase: TickFailedPhrase = 'failed, and the same failure is retried quietly:'
-const recoveredPhrase: TickRecoveredPhrase = 'works again'
 
 export class Periodic {
   private readonly logger: Logger
@@ -30,11 +26,11 @@ export class Periodic {
   async step(): Promise<void> {
     try {
       await this.work()
-      if (this.lastFailure !== undefined) this.logger.log(`${this.task} ${recoveredPhrase}`)
+      if (this.lastFailure !== undefined) this.logger.log(`${this.task} works again`)
       this.lastFailure = undefined
     } catch (error) {
       const failure = messageOf(error)
-      if (failure !== this.lastFailure) this.logger.error(`${this.task} ${failedPhrase} ${failure}`)
+      if (failure !== this.lastFailure) this.logger.error(`${this.task} failed, and the same failure is retried quietly: ${failure}`)
       this.lastFailure = failure
     }
   }

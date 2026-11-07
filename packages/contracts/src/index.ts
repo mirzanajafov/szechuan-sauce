@@ -33,8 +33,3 @@ export type CancelAnswer =
   | { outcome: 'cancelled'; reservation: ReservationView }
   | { outcome: 'already_ended'; reservation: ReservationView }
   | { outcome: 'busy'; retryAfterMs: number }
-
-export const tickFailedPhrase = 'failed, and the same failure is retried quietly:'
-export const tickRecoveredPhrase = 'works again'
-export type TickFailedPhrase = typeof tickFailedPhrase
-export type TickRecoveredPhrase = typeof tickRecoveredPhrase
