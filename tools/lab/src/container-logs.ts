@@ -68,14 +68,18 @@ export function refusedBy(constraints: readonly string[]): string | undefined {
 }
 
 export function logsSay({ workers, postgres }: LogsRead): string {
-  const said = [
-    typeof postgres === 'string' ? `Postgres's log ${postgres}` : refusedBy(refusedConstraints(postgres.refusedWrites)),
-    ...Object.entries(workers).flatMap(([worker, read]) => {
-      if (typeof read === 'string') return [`${worker}'s log ${read}`]
-      return read.linesRead === 0 ? [`${worker} logged nothing`] : tickFailureLines(read.tickFailures)
-    }),
-  ].filter((line) => line !== undefined)
+  const said = [postgresSays(postgres), ...Object.entries(workers).flatMap(workerSays)].filter((line) => line !== undefined)
   return said.length === 0 ? "its containers' logs show no failed tick and no refused write" : `its containers' logs say: ${said.join('; ')}`
+}
+
+function postgresSays(read: PostgresRead | string): string | undefined {
+  if (typeof read === 'string') return `Postgres's log ${read}`
+  return read.linesRead === 0 ? 'Postgres logged nothing' : refusedBy(refusedConstraints(read.refusedWrites))
+}
+
+function workerSays([worker, read]: [string, WorkerRead | string]): string[] {
+  if (typeof read === 'string') return [`${worker}'s log ${read}`]
+  return read.linesRead === 0 ? [`${worker} logged nothing`] : tickFailureLines(read.tickFailures)
 }
 
 function timestamped(lines: readonly string[]): { at: string; message: string }[] {

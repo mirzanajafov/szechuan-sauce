@@ -151,7 +151,7 @@ describe('the lab system', () => {
     it("reads every worker by its known name and Postgres from the run's start, so a missing worker fails only its own part, and keeps a refusal without its row", async () => {
       const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-postgres': [checkpoint, refusal, failingRow] })
 
-      expect(await readRunLogs(host, 2, { since, checkpointed: true })).toEqual({
+      expect(await readRunLogs(host, 2, since)).toEqual({
         workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': 'could not be read: Error: No such container: szechuan-lab-worker-2' },
         postgres: {
           refusedWrites: [{ at: '2026-11-07T19:21:09.500000000Z', relation: 'reservations', constraint: 'reservations_confirmed_before_expiry' }],
@@ -161,27 +161,12 @@ describe('the lab system', () => {
       expect(host.asked).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2', `szechuan-lab-postgres since ${since}`])
     })
 
-    it("fails Postgres's part on an empty slice once the run's checkpoint has run, which can only mean the read is broken, and keeps the workers' parts", async () => {
-      const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [started], 'szechuan-lab-postgres': [] })
+    it('gives a container that logged nothing as 0 lines read, for the run to judge', async () => {
+      const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [], 'szechuan-lab-postgres': [] })
 
-      expect(await readRunLogs(host, 2, { since, checkpointed: true })).toEqual({
-        workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': quiet },
-        postgres: `could not be read: Error: Postgres logged nothing since ${since}, not even the run's checkpoint, so its refused writes can't be read`,
-      })
-    })
-
-    it("takes an empty slice as nothing logged before the run's checkpoint, when the run failed before it", async () => {
-      const host = logging({ 'szechuan-lab-postgres': [] })
-
-      expect((await readRunLogs(host, 2, { since, checkpointed: false })).postgres).toEqual({ refusedWrites: [], linesRead: 0 })
-    })
-
-    it('gives a worker that logged nothing as 0 lines read, for the run to judge', async () => {
-      const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [], 'szechuan-lab-postgres': [checkpoint] })
-
-      expect((await readRunLogs(host, 2, { since, checkpointed: true })).workers).toEqual({
-        'szechuan-lab-worker-1': quiet,
-        'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 },
+      expect(await readRunLogs(host, 2, since)).toEqual({
+        workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } },
+        postgres: { refusedWrites: [], linesRead: 0 },
       })
     })
   })

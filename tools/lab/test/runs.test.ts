@@ -215,7 +215,7 @@ describe("a run's container logs", () => {
       expect(() =>
         readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': 'could not be read: Error: No such container' }, postgres }),
       ).toThrow("the run can't be judged without every container's log")
-      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: 'could not be read: Error: Postgres logged nothing' })).toThrow(
+      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: 'could not be read: Error: No such container' })).toThrow(
         "the run can't be judged without every container's log",
       )
     })
@@ -224,6 +224,12 @@ describe("a run's container logs", () => {
       expect(() =>
         readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres }),
       ).toThrow("the run can't be judged, since szechuan-lab-worker-2 logged nothing")
+    })
+
+    it("can't judge it from an empty Postgres slice, since every run's checkpoint is logged, so a read that got nothing can't pass for nothing refused", () => {
+      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: { refusedWrites: [], linesRead: 0 } })).toThrow(
+        "the run can't be judged, since szechuan-lab-postgres logged nothing",
+      )
     })
   })
 })

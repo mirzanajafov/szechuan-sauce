@@ -169,18 +169,13 @@ export function startWorkers(host: Host, count: number, database: string, cpus?:
   return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
 }
 
-interface RunSoFar {
-  since: string
-  checkpointed: boolean
-}
-
 async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
   const lines: string[] = []
   await host.logs(worker, (line) => lines.push(line))
   return { tickFailures: parseTickFailures(worker, lines), linesRead: lines.length }
 }
 
-async function postgresLog(host: Host, { since, checkpointed }: RunSoFar): Promise<PostgresRead> {
+async function postgresLog(host: Host, since: string): Promise<PostgresRead> {
   const refusedWrites: RefusedWrite[] = []
   let linesRead = 0
   await host.logs(
@@ -192,16 +187,14 @@ async function postgresLog(host: Host, { since, checkpointed }: RunSoFar): Promi
     },
     since,
   )
-  if (linesRead === 0 && checkpointed)
-    throw new Error(`Postgres logged nothing since ${since}, not even the run's checkpoint, so its refused writes can't be read`)
   return { refusedWrites, linesRead }
 }
 
-export async function readRunLogs(host: Host, workerCount: number, soFar: RunSoFar): Promise<LogsRead> {
+export async function readRunLogs(host: Host, workerCount: number, since: string): Promise<LogsRead> {
   const names = Array.from({ length: workerCount }, (_, index) => containers.worker(index + 1))
   const [workers, postgres] = await Promise.all([
     Promise.all(names.map(async (worker): Promise<[string, WorkerRead | string]> => [worker, await workerLog(host, worker).catch(unread)])),
-    postgresLog(host, soFar).catch(unread),
+    postgresLog(host, since).catch(unread),
   ])
   return { workers: Object.fromEntries(workers), postgres }
 }

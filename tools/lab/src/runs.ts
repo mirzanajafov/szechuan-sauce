@@ -90,14 +90,13 @@ function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): Fail
 export function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFailures' | 'refusedWrites'> & { linesRead: Record<string, number> } {
   const read = Object.entries(workers).flatMap(([worker, part]) => (typeof part === 'string' ? [] : [{ worker, ...part }]))
   if (typeof postgres === 'string' || read.length < Object.keys(workers).length) throw new Error("the run can't be judged without every container's log")
-  const silent = read.filter(({ linesRead }) => linesRead === 0).map(({ worker }) => worker)
+  const lines = { ...Object.fromEntries(read.map(({ worker, linesRead }) => [worker, linesRead])), [containers.postgres]: postgres.linesRead }
+  const silent = Object.entries(lines).flatMap(([container, count]) => (count === 0 ? [container] : []))
   if (silent.length > 0)
-    throw new Error(`the run can't be judged, since ${silent.join(', ')} logged nothing, and a worker that passed its health check has always logged its start`)
-  return {
-    tickFailures: read.flatMap(({ tickFailures }) => tickFailures),
-    refusedWrites: postgres.refusedWrites,
-    linesRead: { ...Object.fromEntries(read.map(({ worker, linesRead }) => [worker, linesRead])), [containers.postgres]: postgres.linesRead },
-  }
+    throw new Error(
+      `the run can't be judged, since ${silent.join(', ')} logged nothing, though a finished run's workers have always logged their start and Postgres the run's checkpoint`,
+    )
+  return { tickFailures: read.flatMap(({ tickFailures }) => tickFailures), refusedWrites: postgres.refusedWrites, linesRead: lines }
 }
 
 async function databaseNow(admin: string): Promise<Date> {
@@ -266,12 +265,10 @@ async function run(host: Host, lab: Lab, experiment: string, setup: DropSettings
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
-  let checkpointed = false
-  const runLogs = () => readRunLogs(host, workers, { since: logsFrom, checkpointed })
+  const runLogs = () => readRunLogs(host, workers, logsFrom)
   const body = async (): Promise<Run> => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
-    checkpointed = true
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
     await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
