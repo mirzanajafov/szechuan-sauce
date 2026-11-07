@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { type ClockStep, explainedBySteps, stepsExplaining } from '../src/clock-steps.ts'
 import { asExpected, capacityPlan, dropPlan, problems } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
-import { aVerdict } from './builders.ts'
+import { aClockRecord, aVerdict } from './builders.ts'
 
 describe('a drop plan', () => {
   it("names its database connections only when it asks for some, so a plan at the lab's default pool keeps the shape of the committed ones", () => {
@@ -21,11 +21,13 @@ describe('a capacity plan', () => {
 describe('a saturated capacity cell', () => {
   it('is used, since timeouts and errors past the plateau are its result, and only the generator, the API refusing requests or a stopped container make it unusable', () => {
     const saturated = { scheduleLagP99Ms: 13.2, requests: { count: 207_000, errorShare: 0.979, busyShare: 0, rejected: 0 } }
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, saturated, [])).toEqual([])
+    expect(problems({ stopped: [], verdict: aVerdict(false), wallClock: aClockRecord() }, saturated)).toEqual([])
     expect(asExpected(capacityPlan('update', 3200), aVerdict(false), [])).toBe(true)
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, { ...saturated, scheduleLagP99Ms: 25 }, [])).toHaveLength(1)
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, { ...saturated, requests: { ...saturated.requests, rejected: 1 } }, [])).toHaveLength(1)
-    expect(problems({ stopped: ['szechuan-lab-api-1 exited'], verdict: aVerdict(false) }, saturated, [])).toHaveLength(1)
+    expect(problems({ stopped: [], verdict: aVerdict(false), wallClock: aClockRecord() }, { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
+    expect(
+      problems({ stopped: [], verdict: aVerdict(false), wallClock: aClockRecord() }, { ...saturated, requests: { ...saturated.requests, rejected: 1 } }),
+    ).toHaveLength(1)
+    expect(problems({ stopped: ['szechuan-lab-api-1 exited'], verdict: aVerdict(false), wallClock: aClockRecord() }, saturated)).toHaveLength(1)
   })
 })
 
@@ -73,8 +75,8 @@ describe('a run that cannot be used', () => {
     const sparse = 'the slot sampler went 450 ms without a sample, more than the one missed sample the release bound allows'
     const verdict = { ...aVerdict(false), longestSlotOutMs: 90, longestSlotSampleGapMs: 450, sparseSampling: sparse }
 
-    expect(problems({ stopped: [], verdict }, fine, [])).toEqual([sparse])
-    expect(problems({ stopped: [], verdict: aVerdict(false) }, fine, [])).toEqual([])
+    expect(problems({ stopped: [], verdict, wallClock: aClockRecord() }, fine)).toEqual([sparse])
+    expect(problems({ stopped: [], verdict: aVerdict(false), wallClock: aClockRecord() }, fine)).toEqual([])
   })
 })
 
@@ -137,11 +139,11 @@ describe('a violation between two clock readings and a step of the clock', () =>
     const steps = [stepFrom(start, -1600)]
 
     expect(asExpected(dropPlan('update', 2500, 1000), verdict, steps)).toBe(true)
-    expect(problems({ stopped: [], verdict }, fine, steps)).toEqual([
+    expect(problems({ stopped: [], verdict, wallClock: aClockRecord(steps) }, fine)).toEqual([
       `schedule "reservation a committed before the start" coincides with a clock step of -1600 µs at ${new Date((start + 8600) / 1000).toISOString()}`,
     ])
     expect(asExpected(dropPlan('update', 2500, 1000), verdict, [])).toBe(false)
-    expect(problems({ stopped: [], verdict }, fine, [])).toEqual([])
+    expect(problems({ stopped: [], verdict, wallClock: aClockRecord() }, fine)).toEqual([])
   })
 
   it('leaves a violation that compares no clock readings to the verdict, whatever the steps', () => {
@@ -190,7 +192,7 @@ describe('a commit after the end, plus the longest a purchase may take, and forw
     expect(stepsExplaining(committedLate(3000), [earlier, back, later])).toEqual([earlier, later])
     expect(stepsExplaining(committedLate(3000), [aStep(committedAt - 7_013_213, committedAt - 7_001_513, 1500), later])).toEqual([])
     expect(stepsExplaining(committedLate(3000), [back])).toEqual([])
-    expect(problems({ stopped: [], verdict }, fine, [earlier, later])).toEqual([
+    expect(problems({ stopped: [], verdict, wallClock: aClockRecord([earlier, later]) }, fine)).toEqual([
       `schedule "reservation b committed after the drop ended, plus the longest a purchase may take" coincides with a clock step of 1500 µs at ${new Date((committedAt - 7_001_512) / 1000).toISOString()} and a clock step of 1500 µs at ${new Date((committedAt - 1_000_000) / 1000).toISOString()}`,
     ])
   })

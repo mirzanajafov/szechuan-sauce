@@ -117,7 +117,7 @@ class Replayer {
       )
     }
     this.lastGap = gap
-    if (this.soldOutAt === null && this.taken >= stock) this.soldOutAt = transaction.committedAt
+    if (this.soldOutAt === null && this.taken >= stock) this.soldOutAt = committedAt(transaction)
   }
 
   private applyStock(change: RowChange): void {
@@ -130,7 +130,7 @@ class Replayer {
     const previous = this.reservations.get(id)
     if (change.kind === 'DELETE') {
       this.violate('stream', `reservation ${id} was deleted`)
-      if (previous && isLive(previous.status)) this.leaveLive(previous, transaction.committedAt)
+      if (previous && isLive(previous.status)) this.leaveLive(previous, committedAt(transaction))
       this.reservations.delete(id)
       return
     }
@@ -142,7 +142,7 @@ class Replayer {
       this.reservations.set(id, next)
       if (isLive(next.status)) {
         this.handedOut += 1
-        this.enterLive(next, transaction.committedAt)
+        this.enterLive(next, committedAt(transaction))
       }
       return
     }
@@ -153,9 +153,9 @@ class Replayer {
     this.checkTransition(previous, next)
     const movedSlot = isLive(previous.status) && isLive(next.status) && previous.slot !== next.slot
     if (movedSlot) this.violate('I1', `reservation ${id} moved from slot ${String(previous.slot)} to ${String(next.slot)} while it was live`)
-    if (isLive(previous.status) && (!isLive(next.status) || movedSlot)) this.leaveLive(previous, transaction.committedAt)
+    if (isLive(previous.status) && (!isLive(next.status) || movedSlot)) this.leaveLive(previous, committedAt(transaction))
     if (isLive(next.status) && !isLive(previous.status)) this.handedOut += 1
-    if (isLive(next.status) && (!isLive(previous.status) || movedSlot)) this.enterLive(next, transaction.committedAt)
+    if (isLive(next.status) && (!isLive(previous.status) || movedSlot)) this.enterLive(next, committedAt(transaction))
     this.reservations.set(id, next)
   }
 
@@ -235,6 +235,10 @@ class Replayer {
   private violate(invariant: Violation['invariant'], message: string, clock?: Violation['clock']): void {
     this.violations.push({ invariant, message, ...(clock && { clock }) })
   }
+}
+
+function committedAt({ committedAtMicros }: Transaction): Date {
+  return new Date(Math.floor(committedAtMicros / 1000))
 }
 
 function toReservation(columns: ReadonlyMap<string, ColumnValue>): StreamReservation {

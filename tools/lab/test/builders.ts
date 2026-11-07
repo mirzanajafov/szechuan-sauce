@@ -1,8 +1,9 @@
 import type { Verdict } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
+import type { ClockStep } from '../src/clock-steps.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
-import type { ClockReading } from '../src/samplers.ts'
+import type { ClockReading, ClockRecord } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
   return {
@@ -106,4 +107,8 @@ export function aGeneratorStep(overrides: Partial<GeneratorStep> = {}): Generato
 
 export function aClockReading(at: number, offsetNs: number, readNs = 200): ClockReading {
   return { at, offsetNs, readNs }
+}
+
+export function aClockRecord(steps: ClockStep[] = []): ClockRecord {
+  return { readingCount: 1000, longestGapMs: 12, gapUnknown: null, steps, sampler: 'stopped' }
 }

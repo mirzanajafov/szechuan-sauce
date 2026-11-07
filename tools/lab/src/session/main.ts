@@ -69,7 +69,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     for (;;) {
       const { run, ...measured } = await runPlan(laptop, lab, name, plan)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
-      const found = [...problems(run, measured.metrics, run.wallClock.steps), ...noise]
+      const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
       const expected = asExpected(plan, run.verdict, run.wallClock.steps)
       const judged = {

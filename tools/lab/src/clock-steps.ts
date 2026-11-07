@@ -35,18 +35,11 @@ export function stepsExplaining({ clock }: Violation, steps: readonly ClockStep[
   return clock.kind === 'inversion' ? stepBetween(clock, steps) : stepsWithin(clock, steps)
 }
 
-function stepBetween(inversion: ClockInversion, steps: readonly ClockStep[]): ClockStep[] {
-  const due = inversion.atMicros - inversion.byMicros
-  const low = Math.min(inversion.atMicros, due)
-  const high = Math.max(inversion.atMicros, due)
+function stepBetween({ atMicros, byMicros }: ClockInversion, steps: readonly ClockStep[]): ClockStep[] {
+  const due = atMicros - byMicros
   const between = steps.find((step) => {
-    const slackUs = Math.abs(step.byUs) + step.thresholdUs - Math.abs(inversion.byMicros)
-    return (
-      Math.sign(step.byUs) === Math.sign(inversion.byMicros) &&
-      slackUs >= 0 &&
-      Math.round(step.from * 1000) <= high + slackUs &&
-      Math.round(step.to * 1000) >= low - slackUs
-    )
+    const slackUs = Math.abs(step.byUs) + step.thresholdUs - Math.abs(byMicros)
+    return step.byUs < 0 && slackUs >= 0 && Math.round(step.from * 1000) <= due + slackUs && Math.round(step.to * 1000) >= atMicros - slackUs
   })
   return between ? [between] : []
 }

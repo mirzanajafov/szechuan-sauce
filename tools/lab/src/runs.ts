@@ -380,9 +380,9 @@ export function reportedVerdict({ violations, ...verdict }: Verdict): ReportedVe
   return { ...verdict, violations: violations.length, firstViolations: violations.slice(0, 20) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'verdict'>, metrics: Signals, steps: readonly ClockStep[]): string[] {
+export function problems(run: Pick<Run, 'stopped' | 'verdict' | 'wallClock'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
-  const explained = explainedBySteps(run.verdict, steps).map(({ violation, steps: explaining }) => {
+  const explained = explainedBySteps(run.verdict, run.wallClock.steps).map(({ violation, steps: explaining }) => {
     const coinciding = explaining.map((step) => `a clock step of ${String(step.byUs)} µs at ${new Date(step.to).toISOString()}`)
     return `${violation.invariant} "${violation.message}" coincides with ${coinciding.join(' and ')}`
   })
