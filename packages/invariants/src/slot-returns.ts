@@ -1,5 +1,5 @@
 import { longestGap } from './gaps.ts'
-import { type ClockCause, type ClockInversion, type ClockOverrun, longestPurchaseMs, millisecondStampUs, type Violation } from './model.ts'
+import { type ClockCause, type ClockInversion, type ClockOverrun, inversion, longestPurchaseMs, millisecondStampUs, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
 import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
 
@@ -129,7 +129,10 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
     }
   }
   if (out.kind === 'unexplained') {
-    return { message: `left the set with no release and no claim in a run without faults`, clockCauses: inserted ? [inversion(out.startedAt, endedAt)] : [] }
+    return {
+      message: `left the set with no release and no claim in a run without faults`,
+      clockCauses: inserted ? [inversion(out.startedAt * 1000, endedAt * 1000, millisecondStampUs)] : [],
+    }
   }
   return undefined
 }
@@ -137,14 +140,10 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
 function releaseCauses({ startedAt, firstSeenAt, lastSeenAt, samplesOut, olderClaim }: OutInterval, endedAt: number, inserted: boolean): ClockInversion[] {
   const twoSamples = samplesOut === 2
   return [
-    ...(olderClaim ? [inversion(olderClaim.claimedAt, olderClaim.earlierAt)] : []),
-    ...(twoSamples ? [inversion(startedAt, firstSeenAt)] : []),
-    ...(twoSamples && inserted ? [inversion(lastSeenAt, endedAt)] : []),
+    ...(olderClaim ? [inversion(olderClaim.claimedAt * 1000, olderClaim.earlierAt * 1000, millisecondStampUs)] : []),
+    ...(twoSamples ? [inversion(startedAt * 1000, firstSeenAt * 1000, millisecondStampUs)] : []),
+    ...(twoSamples && inserted ? [inversion(lastSeenAt * 1000, endedAt * 1000, millisecondStampUs)] : []),
   ]
-}
-
-function inversion(laterReadingAt: number, earlierReadingAt: number): ClockInversion {
-  return { kind: 'inversion', atMicros: laterReadingAt * 1000, byMicros: (laterReadingAt - earlierReadingAt) * 1000, resolutionUs: millisecondStampUs }
 }
 
 function overrun(endedAt: number, duration: number, boundMs: number): ClockOverrun {

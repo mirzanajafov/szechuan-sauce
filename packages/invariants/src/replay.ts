@@ -3,6 +3,7 @@ import type { FinalState } from './end-state.ts'
 import {
   type ClockCause,
   type DropFacts,
+  inversion,
   isLive,
   longestPurchaseMs,
   microsecondStampUs,
@@ -171,14 +172,7 @@ class Replayer {
   private checkSchedule(id: string, committedAtMicros: number): void {
     const startsAtMicros = this.drop.startsAt.getTime() * 1000
     if (committedAtMicros < startsAtMicros) {
-      this.violate('schedule', `reservation ${id} committed before the start`, [
-        {
-          kind: 'inversion',
-          atMicros: committedAtMicros,
-          byMicros: committedAtMicros - startsAtMicros,
-          resolutionUs: microsecondStampUs,
-        },
-      ])
+      this.violate('schedule', `reservation ${id} committed before the start`, [inversion(committedAtMicros, startsAtMicros, microsecondStampUs)])
     }
     const endsAt = this.drop.endsAt.getTime()
     const endedAt = this.drop.endedAt?.getTime() ?? Infinity

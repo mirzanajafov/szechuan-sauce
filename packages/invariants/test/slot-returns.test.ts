@@ -33,7 +33,7 @@ describe('slots coming back to the set', () => {
       [change(1, 0, true), change(1, 1, false), change(1, insertedAt, true)],
       false,
     )
-  const releaseAt = (laterMs: number, earlierMs: number) => ({
+  const inversionBetween = (laterMs: number, earlierMs: number) => ({
     kind: 'inversion',
     atMicros: (t0 + laterMs) * 1000,
     byMicros: (laterMs - earlierMs) * 1000,
@@ -103,26 +103,26 @@ describe('slots coming back to the set', () => {
   })
 
   it('gives a release whose slot was already claimed, with a stamp before the release, when it went out that claim and the release, for a step back to explain', () => {
-    expect(claimedFrom(claimFrom(1100)).violations).toEqual([{ invariant: 'I2', message: outTwoSamples, clockCauses: [releaseAt(999, 1000)] }])
+    expect(claimedFrom(claimFrom(1100)).violations).toEqual([{ invariant: 'I2', message: outTwoSamples, clockCauses: [inversionBetween(999, 1000)] }])
   })
 
   it('gives a release whose early claim showed up at its second sample that claim and the first sample, and gives a claim first seen at the third nothing', () => {
-    expect(claimedFrom(claimFrom(1200)).violations).toEqual([{ invariant: 'I2', message: outTwoSamples, clockCauses: [releaseAt(999, 1100)] }])
+    expect(claimedFrom(claimFrom(1200)).violations).toEqual([{ invariant: 'I2', message: outTwoSamples, clockCauses: [inversionBetween(999, 1100)] }])
     expect(claimedFrom(claimFrom(1300)).violations).toEqual([{ invariant: 'I2', message: outTwoSamples }])
   })
 
   it('keeps the first early claim it saw when another early claim shows up at the second sample', () => {
     const changingClaim = (at: number) => (at >= t0 + 1200 ? t0 + 995 : at >= t0 + 1100 ? claimedBeforeRelease : undefined)
 
-    expect(claimedFrom(changingClaim).violations.map((violation) => violation.clockCauses)).toEqual([[releaseAt(999, 1000)]])
+    expect(claimedFrom(changingClaim).violations.map((violation) => violation.clockCauses)).toEqual([[inversionBetween(999, 1000)]])
   })
 
-  it('lists every single step that could explain a release out for exactly two samples and closed by its insert: the early claim, the first sample, and the second sample against the insert', () => {
+  it('lists every cause one step could have produced for a release out exactly two samples and closed by its insert: the early claim, the first sample, and the second sample against the insert', () => {
     expect(claimedFrom(claimFrom(1100), 1.25).violations).toEqual([
-      { invariant: 'I2', message: outTwoSamples, clockCauses: [releaseAt(999, 1000), releaseAt(1000, 1100), releaseAt(1200, 1250)] },
+      { invariant: 'I2', message: outTwoSamples, clockCauses: [inversionBetween(999, 1000), inversionBetween(1000, 1100), inversionBetween(1200, 1250)] },
     ])
     expect(claimedFrom(() => undefined, 1.25).violations).toEqual([
-      { invariant: 'I2', message: outTwoSamples, clockCauses: [releaseAt(1000, 1100), releaseAt(1200, 1250)] },
+      { invariant: 'I2', message: outTwoSamples, clockCauses: [inversionBetween(1000, 1100), inversionBetween(1200, 1250)] },
     ])
   })
 

@@ -1,4 +1,4 @@
-import { type DropFacts, isLive, microsecondStampUs, type PaymentStatus, type QueuedRequest, type Reservation, type Violation } from './model.ts'
+import { type DropFacts, inversion, isLive, microsecondStampUs, type PaymentStatus, type QueuedRequest, type Reservation, type Violation } from './model.ts'
 
 export interface Payment {
   reservationId: string
@@ -116,14 +116,7 @@ function checkRequests(drop: DropFacts, requests: readonly QueuedRequest[], rese
       violations.push({
         invariant: 'I4',
         message: `request ${String(request.id)} was decided before it was created`,
-        clockCauses: [
-          {
-            kind: 'inversion',
-            atMicros: request.decidedAtMicros,
-            byMicros: request.decidedAtMicros - request.createdAtMicros,
-            resolutionUs: microsecondStampUs,
-          },
-        ],
+        clockCauses: [inversion(request.decidedAtMicros, request.createdAtMicros, microsecondStampUs)],
       })
     }
     if (request.status === 'reserved' && reservation?.id !== request.reservationId) {
@@ -151,7 +144,7 @@ function reservedPastTheLine(requests: readonly QueuedRequest[]): Violation[] {
       violations.push({
         invariant: 'I4',
         message: `request ${String(id)} was reserved after request ${String(firstToldSoldOut.id)}, which came before it, was told sold out`,
-        clockCauses: [{ kind: 'inversion', atMicros: firstToldSoldOut.at, byMicros: firstToldSoldOut.at - decidedAtMicros, resolutionUs: microsecondStampUs }],
+        clockCauses: [inversion(firstToldSoldOut.at, decidedAtMicros, microsecondStampUs)],
       })
     }
     if (status === 'sold_out' && (!firstToldSoldOut || decidedAtMicros < firstToldSoldOut.at)) firstToldSoldOut = { id, at: decidedAtMicros }

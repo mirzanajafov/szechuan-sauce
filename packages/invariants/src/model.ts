@@ -30,6 +30,10 @@ export const millisecondStampUs = 1000
 
 export type ClockCause = ClockInversion | ClockOverrun
 
+export function inversion(laterMicros: number, earlierMicros: number, resolutionUs: number): ClockInversion {
+  return { kind: 'inversion', atMicros: laterMicros, byMicros: laterMicros - earlierMicros, resolutionUs }
+}
+
 export interface Violation {
   invariant: Invariant
   message: string
