@@ -1,7 +1,9 @@
-import type { Verdict } from '@szechuan/invariants'
+import type { Verdict, Violation } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
+import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
+import type { ClockRecord } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
   return {
@@ -101,4 +103,38 @@ export function aVerdict(violated: boolean): Verdict {
 
 export function aGeneratorStep(overrides: Partial<GeneratorStep> = {}): GeneratorStep {
   return { vcpus: 4, rate: 8000, worstScheduleLagP99Ms: 5, worstDispatchP50Ms: 0.3, worstQueueWaitP99Ms: 0.02, failures: 0, ...overrides }
+}
+
+export function aClockReading(at: number, offsetNs: number, readNs = 200): ClockReading {
+  return { at, offsetNs, readNs }
+}
+
+export function aClockRecord(steps: ClockStep[] = []): ClockRecord {
+  return { readingCount: 1000, longestGapMs: 12, gapUnknown: null, steps, sampler: 'stopped' }
+}
+
+export const stepThresholdUs = 12
+export const clockReadingGapUs = 10_200
+
+export function aClockStep(fromMicros: number, byUs: number, readingGapUs = clockReadingGapUs): ClockStep {
+  return { from: fromMicros / 1000, to: (fromMicros + readingGapUs + byUs) / 1000, byUs, thresholdUs: stepThresholdUs }
+}
+
+export const runStartMicros = 1_793_930_255_031_000
+export const commitResolutionUs = 1
+
+export function committedBeforeTheStart(byMicros: number): Violation {
+  return {
+    invariant: 'schedule',
+    message: 'reservation a committed before the start',
+    clockCauses: [{ kind: 'inversion', atMicros: runStartMicros + byMicros, byMicros, resolutionUs: commitResolutionUs }],
+  }
+}
+
+export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros): Violation {
+  return {
+    invariant: 'schedule',
+    message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
+    clockCauses: [{ kind: 'overrun', atMicros, byMicros, withinMs: 7000, resolutionUs: commitResolutionUs }],
+  }
 }

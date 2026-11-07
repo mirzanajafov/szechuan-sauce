@@ -10,9 +10,38 @@ export type QueuedRequestStatus = 'pending' | 'reserved' | 'sold_out'
 
 export type Invariant = 'I1' | 'I2' | 'I3' | 'I4' | 'schedule' | 'stream'
 
+export interface ClockInversion {
+  kind: 'inversion'
+  atMicros: number
+  byMicros: number
+  resolutionUs: number
+}
+
+export interface ClockOverrun {
+  kind: 'overrun'
+  atMicros: number
+  byMicros: number
+  withinMs: number
+  resolutionUs: number
+}
+
+export const microsecondStampUs = 1
+export const millisecondStampUs = 1000
+
+export type ClockCause = ClockInversion | ClockOverrun
+
+export function inversion(laterMicros: number, earlierMicros: number, resolutionUs: number): ClockInversion {
+  return { kind: 'inversion', atMicros: laterMicros, byMicros: laterMicros - earlierMicros, resolutionUs }
+}
+
+export function overrun(atMicros: number, limitMicros: number, withinMs: number, resolutionUs: number): ClockOverrun {
+  return { kind: 'overrun', atMicros, byMicros: atMicros - limitMicros, withinMs, resolutionUs }
+}
+
 export interface Violation {
   invariant: Invariant
   message: string
+  clockCauses?: ClockCause[]
 }
 
 export interface DropFacts {

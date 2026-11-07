@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { type ClockReading, type ClockStep, clockSteps } from './clock-steps.ts'
 import { run } from './host.ts'
 
 export interface Sampler<T> {
@@ -276,18 +277,6 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
   }
 }
 
-export interface ClockReading {
-  at: number
-  offsetNs: number
-  readNs: number
-}
-
-export interface ClockStep {
-  from: number
-  to: number
-  byUs: number
-}
-
 export interface ClockRecord {
   readingCount: number
   longestGapMs: number | null
@@ -305,7 +294,6 @@ interface ClockSampler {
 }
 
 const clockSampleEveryMs = 10
-const clockStepFloorNs = 10_000
 const tightReadNs = 5000
 const readTries = 10
 
@@ -339,15 +327,6 @@ export function parseClockReading(line: string): ClockReading | undefined {
   return { at: wallUs / 1000, offsetNs, readNs }
 }
 
-export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
-  return readings.slice(1).flatMap((next, index) => {
-    const previous = readings[index]
-    if (!previous) return []
-    const byNs = next.offsetNs - previous.offsetNs
-    return Math.abs(byNs) > clockStepFloorNs + (previous.readNs + next.readNs) / 2 ? [{ from: previous.at, to: next.at, byUs: byNs / 1000 }] : []
-  })
-}
-
 export function stopOutcome(stopping: Promise<void>): Promise<string> {
   return stopping.then(
     () => 'stopped',
@@ -371,7 +350,7 @@ export function clockRecord(readings: readonly ClockReading[], from: number, end
       to,
     ),
     gapUnknown: 'unread' in end ? `${end.unread}, so the gap only runs to the last reading` : null,
-    steps: clockSteps(readings).filter((step) => step.to > from && step.from < to),
+    steps: clockSteps(readings),
     sampler,
   }
 }

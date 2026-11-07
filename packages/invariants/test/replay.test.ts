@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { checkStreamAgainstEnd, replay } from '../src/replay.ts'
-import { aDrop, aReservation, at, committed, counter, inserted, updated, withColumns } from './stream.ts'
+import { aDrop, aReservation, at, committed, counter, inserted, microsAt, updated, withColumns } from './stream.ts'
 
 const invariantsOf = (replayed: ReturnType<typeof replay>) => replayed.violations.map((violation) => violation.invariant)
 
@@ -219,12 +219,6 @@ describe('replaying the stream in commit order', () => {
     ])
   })
 
-  it('reports a hold committed after a drop that ended early, by sell-out, had ended', () => {
-    const replayed = replay(aDrop({ stock: 5, endedAt: at(30) }), [committed(38, counter(4), inserted(aReservation('a')))])
-
-    expect(invariantsOf(replayed)).toEqual(['schedule'])
-  })
-
   it('catches a truncated reservations table', () => {
     expect(invariantsOf(replay(aDrop(), [committed(1, { table: 'reservations', kind: 'TRUNCATE', columns: new Map() })]))).toEqual(['stream'])
   })
@@ -239,13 +233,43 @@ describe('replaying the stream in commit order', () => {
     expect(replayed.violations.map((violation) => violation.message)).toEqual(['reservation a moved from slot 1 to 2 while it was live'])
   })
 
-  it('reports holds committed before the start or after the end', () => {
+  it('reports holds committed before the start or after the end, with when and by how much, for a clock step to explain', () => {
     const replayed = replay(aDrop({ stock: 5 }), [
       committed(-1, counter(4), inserted(aReservation('a'))),
       committed(128, counter(3), inserted(aReservation('b'))),
     ])
 
-    expect(invariantsOf(replayed)).toEqual(['schedule', 'schedule'])
+    expect(replayed.violations).toEqual([
+      {
+        invariant: 'schedule',
+        message: 'reservation a committed before the start',
+        clockCauses: [{ kind: 'inversion', atMicros: microsAt(-1), byMicros: -1_000_000, resolutionUs: 1 }],
+      },
+      {
+        invariant: 'schedule',
+        message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
+        clockCauses: [{ kind: 'overrun', atMicros: microsAt(128), byMicros: 1_000_000, withinMs: 7000, resolutionUs: 1 }],
+      },
+    ])
+  })
+
+  it.each([
+    ['after', 121],
+    ['as', 120],
+  ])('gives a hold committed after a drop that ended %s its end time the overrun for a clock step to explain', (_, endedAtSeconds) => {
+    const replayed = replay(aDrop({ stock: 5, endedAt: at(endedAtSeconds) }), [committed(128, counter(4), inserted(aReservation('a')))])
+
+    expect(replayed.violations.map((violation) => violation.clockCauses)).toEqual([
+      [{ kind: 'overrun', atMicros: microsAt(128), byMicros: 1_000_000, withinMs: 7000, resolutionUs: 1 }],
+    ])
+  })
+
+  it('reports a hold committed after a drop that ended early, by sell-out, plus the longest a purchase may take, with nothing for a clock step to explain', () => {
+    const replayed = replay(aDrop({ stock: 5, endedAt: at(60) }), [committed(68, counter(4), inserted(aReservation('a')))])
+
+    expect(replayed.violations).toEqual([
+      { invariant: 'schedule', message: 'reservation a committed after the drop ended, plus the longest a purchase may take' },
+    ])
   })
 
   it('agrees with an end state that the stream leads to', () => {
