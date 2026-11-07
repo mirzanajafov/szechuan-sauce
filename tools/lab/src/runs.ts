@@ -6,17 +6,7 @@ import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { writeRaw } from './output.ts'
-import {
-  type ClockRecord,
-  type ClockStep,
-  clockSampleEveryMs,
-  rawClockReadings,
-  samplerEnd,
-  startClockSampler,
-  startSlotSampler,
-  stopOutcome,
-  wallClockOnce,
-} from './samplers.ts'
+import { type ClockRecord, type ClockStep, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -383,13 +373,18 @@ export interface ExplainedViolation {
 
 export function stepExplaining({ clock }: Violation, steps: readonly ClockStep[]): ClockStep | undefined {
   if (!clock) return undefined
-  const stamped = clock.atMicros / 1000
-  const due = stamped - clock.byMicros / 1000
-  const from = Math.min(stamped, due) - clockSampleEveryMs
-  const to = Math.max(stamped, due) + clockSampleEveryMs
-  return steps.find(
-    (step) => Math.sign(step.byUs) === Math.sign(clock.byMicros) && Math.abs(step.byUs) >= Math.abs(clock.byMicros) && step.to >= from && step.from <= to,
-  )
+  const due = clock.atMicros - clock.byMicros
+  const low = Math.min(clock.atMicros, due)
+  const high = Math.max(clock.atMicros, due)
+  return steps.find((step) => {
+    const slackUs = Math.abs(step.byUs) + step.thresholdUs - Math.abs(clock.byMicros)
+    return (
+      Math.sign(step.byUs) === Math.sign(clock.byMicros) &&
+      slackUs >= 0 &&
+      Math.round(step.from * 1000) <= high + slackUs &&
+      Math.round(step.to * 1000) >= low - slackUs
+    )
+  })
 }
 
 export function explainedBySteps({ violations }: Verdict, steps: readonly ClockStep[]): ExplainedViolation[] {

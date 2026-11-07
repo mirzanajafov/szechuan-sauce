@@ -80,37 +80,65 @@ describe('a run that cannot be used', () => {
 
 describe('a violation between two clock readings and a step of the clock', () => {
   const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
-  const startMs = 1_793_930_255_031
-  const committedEarly: Violation = {
+  const start = 1_793_930_255_031_000
+  const readingGapUs = 10_200
+  const thresholdUs = 12
+  const stepFrom = (fromMicros: number, byUs: number): ClockStep => ({
+    from: fromMicros / 1000,
+    to: (fromMicros + readingGapUs + byUs) / 1000,
+    byUs,
+    thresholdUs,
+  })
+  const stepTo = (toMicros: number, byUs: number): ClockStep => stepFrom(toMicros - readingGapUs - byUs, byUs)
+  const committedEarly = (byMicros: number): Violation => ({
     invariant: 'schedule',
     message: 'reservation a committed before the start',
-    clock: { atMicros: (startMs - 0.4) * 1000, byMicros: -400 },
-  }
-  const committedLate: Violation = {
-    invariant: 'schedule',
-    message: 'reservation b committed after the drop ended, plus the longest a purchase may take',
-    clock: { atMicros: (startMs + 0.3) * 1000, byMicros: 300 },
-  }
-  const aStep = (from: number, byUs: number): ClockStep => ({ from, to: from + 10, byUs })
-
-  it('is explained by a step in its direction, at least as large, within a reading of it', () => {
-    expect(stepExplaining(committedEarly, [aStep(startMs - 15, -1600)])).toEqual(aStep(startMs - 15, -1600))
-    expect(stepExplaining(committedLate, [aStep(startMs - 5, 2600)])).toEqual(aStep(startMs - 5, 2600))
+    clock: { atMicros: start + byMicros, byMicros },
   })
 
-  it('is not explained by a step the other way, a smaller one, or one more than a reading away', () => {
-    expect(stepExplaining(committedEarly, [aStep(startMs - 5, 1600)])).toBeUndefined()
-    expect(stepExplaining(committedEarly, [aStep(startMs - 5, -300)])).toBeUndefined()
-    expect(stepExplaining(committedEarly, [aStep(startMs - 25, -1600), aStep(startMs + 11, -1600)])).toBeUndefined()
+  it('is explained by a step in its direction whose readings lie within the step, less the inversion, of the two stamps', () => {
+    const early = committedEarly(-400)
+
+    expect(stepExplaining(early, [stepFrom(start + 1212, -1600)])).toEqual(stepFrom(start + 1212, -1600))
+    expect(stepExplaining(early, [stepTo(start - 1612, -1600)])).toEqual(stepTo(start - 1612, -1600))
+  })
+
+  it("is not explained by a step whose readings are a microsecond further, on either side, than the step's threshold allows", () => {
+    const early = committedEarly(-400)
+
+    expect(stepExplaining(early, [stepFrom(start + 1213, -1600)])).toBeUndefined()
+    expect(stepExplaining(early, [stepTo(start - 1613, -1600)])).toBeUndefined()
+  })
+
+  it('is not explained by a step smaller than the inversion, even where its readings would pass both checks', () => {
+    expect(stepExplaining(committedEarly(-1712), [stepFrom(start - 5000, -1700)])).toEqual(stepFrom(start - 5000, -1700))
+    expect(stepExplaining(committedEarly(-1713), [stepFrom(start - 5000, -1700)])).toBeUndefined()
+    expect(stepExplaining(committedEarly(-5000), [stepFrom(start - 5000, -1700)])).toBeUndefined()
+  })
+
+  it('is not explained by a step the other way, or by one whose readings ended before any admission at the start could have been read', () => {
+    expect(stepExplaining(committedEarly(-400), [stepFrom(start, 1600)])).toBeUndefined()
+    expect(stepExplaining(committedEarly(-400), [stepTo(start - 5000, -1600)])).toBeUndefined()
+  })
+
+  it('is explained by a step far larger than the gap between readings, with readings further from the stamps than one reading', () => {
+    const decidedEarly: Violation = {
+      invariant: 'I4',
+      message: 'request 7 was decided before it was created',
+      clock: { atMicros: start + 978_500, byMicros: -1500 },
+    }
+    const step: ClockStep = { from: (start + 995_000) / 1000, to: (start + 982_500) / 1000, byUs: -22_500, thresholdUs }
+
+    expect(stepExplaining(decidedEarly, [step])).toEqual(step)
   })
 
   it('makes the run unusable, so it is tried again, instead of passing it or sending the session back', () => {
-    const verdict = { ...aVerdict(false), violations: [committedEarly] }
-    const steps = [aStep(startMs - 5, -1600)]
+    const verdict = { ...aVerdict(false), violations: [committedEarly(-400)] }
+    const steps = [stepFrom(start, -1600)]
 
     expect(asExpected(dropPlan('update', 2500, 1000), verdict, steps)).toBe(true)
     expect(problems({ stopped: [], verdict }, fine, steps)).toEqual([
-      `schedule "reservation a committed before the start" coincides with a clock step of -1600 µs at ${new Date(startMs + 5).toISOString()}`,
+      `schedule "reservation a committed before the start" coincides with a clock step of -1600 µs at ${new Date((start + 8600) / 1000).toISOString()}`,
     ])
     expect(asExpected(dropPlan('update', 2500, 1000), verdict, [])).toBe(false)
     expect(problems({ stopped: [], verdict }, fine, [])).toEqual([])
@@ -118,8 +146,9 @@ describe('a violation between two clock readings and a step of the clock', () =>
 
   it('leaves a violation that compares no clock readings to the verdict, whatever the steps', () => {
     const verdict = aVerdict(true)
+    const steps = [stepFrom(start, -5000)]
 
-    expect(explainedBySteps(verdict, [aStep(startMs, -5000)])).toEqual([])
-    expect(asExpected(dropPlan('update', 2500, 1000), verdict, [aStep(startMs, -5000)])).toBe(false)
+    expect(explainedBySteps(verdict, steps)).toEqual([])
+    expect(asExpected(dropPlan('update', 2500, 1000), verdict, steps)).toBe(false)
   })
 })

@@ -138,18 +138,18 @@ describe('the clock sampler', () => {
     expect(parseClockReading('Traceback (most recent call last):')).toBeUndefined()
   })
 
-  it('finds a step of the wall clock against the monotonic clock, back or forward, with its size and the readings it fell between', () => {
+  it('finds a step of the wall clock against the monotonic clock, back or forward, with its size, the readings it fell between and the smallest change they could see', () => {
     const readings = [aClockReading(0, 0), aClockReading(10, 1000), aClockReading(20, -241_000), aClockReading(30, -240_000), aClockReading(40, 60_000)]
 
     expect(clockSteps(readings)).toEqual([
-      { from: 10, to: 20, byUs: -242 },
-      { from: 30, to: 40, byUs: 300 },
+      { from: 10, to: 20, byUs: -242, thresholdUs: 10.2 },
+      { from: 30, to: 40, byUs: 300, thresholdUs: 10.2 },
     ])
   })
 
   it("allows a change of 10 µs plus half of the two reads' times for the reads' own jitter, and takes anything larger for a step", () => {
     expect(clockSteps([aClockReading(0, 0, 30_000), aClockReading(10, 39_800, 30_000)])).toEqual([])
-    expect(clockSteps([aClockReading(0, 0, 30_000), aClockReading(10, 40_200, 30_000)])).toEqual([{ from: 0, to: 10, byUs: 40.2 }])
+    expect(clockSteps([aClockReading(0, 0, 30_000), aClockReading(10, 40_200, 30_000)])).toEqual([{ from: 0, to: 10, byUs: 40.2, thresholdUs: 40 }])
   })
 
   it("records a run's readings, its longest gap and its steps within the run's window, and how the sampler ended", () => {
@@ -165,7 +165,7 @@ describe('the clock sampler', () => {
       readingCount: 3,
       longestGapMs: 230,
       gapUnknown: null,
-      steps: [{ from: 10, to: 240, byUs: -500 }],
+      steps: [{ from: 10, to: 240, byUs: -500, thresholdUs: 10.2 }],
       sampler: 'stopped',
     })
   })
@@ -197,7 +197,7 @@ describe('the clock sampler', () => {
       readingCount: 2,
       longestGapMs: 10,
       gapUnknown: 'the database did not answer, so the gap only runs to the last reading',
-      steps: [{ from: 5, to: 15, byUs: -300 }],
+      steps: [{ from: 5, to: 15, byUs: -300, thresholdUs: 10.2 }],
       sampler: 'stopped',
     })
   })

@@ -286,6 +286,7 @@ export interface ClockStep {
   from: number
   to: number
   byUs: number
+  thresholdUs: number
 }
 
 export interface ClockRecord {
@@ -304,7 +305,7 @@ interface ClockSampler {
   failure(): string | undefined
 }
 
-export const clockSampleEveryMs = 10
+const clockSampleEveryMs = 10
 const clockStepFloorNs = 10_000
 const tightReadNs = 5000
 const readTries = 10
@@ -344,7 +345,8 @@ export function clockSteps(readings: readonly ClockReading[]): ClockStep[] {
     const previous = readings[index]
     if (!previous) return []
     const byNs = next.offsetNs - previous.offsetNs
-    return Math.abs(byNs) > clockStepFloorNs + (previous.readNs + next.readNs) / 2 ? [{ from: previous.at, to: next.at, byUs: byNs / 1000 }] : []
+    const thresholdNs = clockStepFloorNs + (previous.readNs + next.readNs) / 2
+    return Math.abs(byNs) > thresholdNs ? [{ from: previous.at, to: next.at, byUs: byNs / 1000, thresholdUs: thresholdNs / 1000 }] : []
   })
 }
 
