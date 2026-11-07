@@ -19,7 +19,8 @@ interface OutInterval {
   startedAt: number
   firstSeenAt: number
   samplesOut: number
-  olderClaimAt?: number
+  unclaimedSeenAt?: number
+  olderClaim?: { claimedAt: number; earlierAt: number }
 }
 
 interface SlotTrack {
@@ -69,7 +70,7 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
         track.out = undefined
       }
       track.out ??= startOut(track, claimedAt, sample.at)
-      if (track.out.kind === 'release' && claimedAt !== undefined) track.out.olderClaimAt = claimedAt
+      if (track.out.kind === 'release') noteClaim(track.out, claimedAt, sample.at)
       track.out.samplesOut += 1
     }
   }
@@ -122,8 +123,13 @@ function boundBroken(out: OutInterval, endedAt: number, inserted: boolean, fault
   return undefined
 }
 
-function releaseEvidence({ startedAt, firstSeenAt, samplesOut, olderClaimAt }: OutInterval): { clock?: ClockInversion } {
-  if (olderClaimAt !== undefined) return { clock: inversion(olderClaimAt, startedAt) }
+function noteClaim(out: OutInterval, claimedAt: number | undefined, seenAt: number): void {
+  if (claimedAt === undefined) out.unclaimedSeenAt = seenAt
+  else out.olderClaim = { claimedAt, earlierAt: out.unclaimedSeenAt ?? out.startedAt }
+}
+
+function releaseEvidence({ startedAt, firstSeenAt, samplesOut, olderClaim }: OutInterval): { clock?: ClockInversion } {
+  if (olderClaim) return { clock: inversion(olderClaim.claimedAt, olderClaim.earlierAt) }
   return samplesOut === 2 ? { clock: inversion(startedAt, firstSeenAt) } : {}
 }
 

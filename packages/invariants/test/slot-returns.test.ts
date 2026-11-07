@@ -82,9 +82,9 @@ describe('slots coming back to the set', () => {
     expect(returns.longestOutMs).toBe(0)
   })
 
-  it('gives a release whose slot was claimed with a stamp before the release that claim and the release, for a step back to explain, whether the claim came first or later, and ahead of the two samples', () => {
+  it('gives a release whose slot was already claimed, with a stamp before the release, when it went out that claim and the release, for a step back to explain, ahead of the two samples', () => {
     const claimedBeforeRelease = t0 + 999
-    const claimedFrom = (ms: number, insertedAt = 1.35) =>
+    const claimedFrom = (ms: number, insertedAt: number) =>
       checkSlotReturns(
         stock,
         sampling(3, (at) => ({
@@ -94,16 +94,27 @@ describe('slots coming back to the set', () => {
         [change(1, 0, true), change(1, 1, false), change(1, insertedAt, true)],
         false,
       )
-    const evidence = { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: -1000, resolutionUs: 1000 }
+    const message = 'slot 1 was still out of the set two samples after its release'
+    const claimAndRelease = { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: -1000, resolutionUs: 1000 }
 
-    expect(claimedFrom(1100).violations).toEqual([
-      { invariant: 'I2', message: 'slot 1 was still out of the set two samples after its release', clock: evidence },
-    ])
-    expect(claimedFrom(1200).violations).toEqual([
-      { invariant: 'I2', message: 'slot 1 was still out of the set two samples after its release', clock: evidence },
-    ])
-    expect(claimedFrom(1100, 1.25).violations).toEqual([
-      { invariant: 'I2', message: 'slot 1 was still out of the set two samples after its release', clock: evidence },
+    expect(claimedFrom(1100, 1.35).violations).toEqual([{ invariant: 'I2', message, clock: claimAndRelease }])
+    expect(claimedFrom(1100, 1.25).violations).toEqual([{ invariant: 'I2', message, clock: claimAndRelease }])
+  })
+
+  it('gives a release whose claim, stamped before the release, showed up only at a later sample that claim and the last sample that saw the slot out without it', () => {
+    const claimedBeforeRelease = t0 + 999
+    const returns = checkSlotReturns(
+      stock,
+      sampling(3, (at) => ({
+        free: at < t0 + 1000 || at >= t0 + 1400 ? [1, 2] : [2],
+        pending: at >= t0 + 1300 && at < t0 + 1400 ? [[1, claimedBeforeRelease]] : [],
+      })),
+      [change(1, 0, true), change(1, 1, false), change(1, 1.35, true)],
+      false,
+    )
+
+    expect(returns.violations.map((violation) => violation.clock)).toEqual([
+      { kind: 'inversion', atMicros: claimedBeforeRelease * 1000, byMicros: (999 - 1200) * 1000, resolutionUs: 1000 },
     ])
   })
 
