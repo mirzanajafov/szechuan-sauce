@@ -6,9 +6,11 @@ cd "$(dirname "$0")/.."
 postgres_image=$(docker compose config --images | grep '^postgres:')
 redis_image=$(docker compose config --images | grep '^redis:')
 run="szechuan-ci-$(date +%s)-$$"
+commit=$(git rev-parse HEAD)
 cleanup() {
   trap '' INT TERM HUP
-  docker rm -f "$run-checks" "$run-api" "$run-worker" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
+  docker rm -f "$run-checks" "$run-migrate" "$run-api" "$run-worker" "$run-loadgen-drop" "$run-loadgen-capacity" "$run-loadgen-rate" \
+    "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
   docker network rm "$run" > /dev/null 2>&1 || true
   docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-loadgen:"$run" > /dev/null 2>&1 || true
 }
@@ -27,7 +29,7 @@ until docker exec "$run-postgres" pg_isready -h 127.0.0.1 -U szechuan > /dev/nul
   sleep 1
 done
 
-git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --init --label szechuan-ci --name "$run-checks" --memory 3g --network "$run" \
+git -c core.autocrlf=false archive --format=tar "$commit" | docker run -i --rm --init --label szechuan-ci --name "$run-checks" --memory 3g --network "$run" \
   -e TEST_DATABASE_ADMIN_URL="postgresql://szechuan:szechuan@$run-postgres:5432/postgres" \
   -e TEST_REDIS_URL="redis://$run-redis:6379" \
   node:24.21.0-slim sh -c '
@@ -55,7 +57,7 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --init
 build() {
   dockerfile=$1
   shift
-  git -c core.autocrlf=false archive --format=tar HEAD | timeout 900 docker build --quiet --label szechuan-ci "$@" --file "$dockerfile" - > /dev/null
+  git -c core.autocrlf=false archive --format=tar "$commit" | timeout 900 docker build --quiet --label szechuan-ci "$@" --file "$dockerfile" - > /dev/null
 }
 build apps/api/Dockerfile --tag szechuan-api:"$run"
 build apps/api/Dockerfile --target migrate --tag szechuan-migrate:"$run"
@@ -77,15 +79,27 @@ running() {
   [ "$(docker inspect -f '{{.State.Running}}' "$1")" = true ]
 }
 
+answers() {
+  name=$1
+  port=$2
+  path=$3
+  status=$4
+  timeout 5 docker exec "$name" node -e "fetch('http://127.0.0.1:$port$path', { signal: AbortSignal.timeout(2000) }).then((r) => process.exit(r.status === $status ? 0 : 1), () => process.exit(1))" > /dev/null 2>&1
+}
+
+failed() {
+  echo "$1"
+  docker logs --tail 40 "$2" 2>&1
+  exit 1
+}
+
 healthy() {
   name=$1
   port=$2
   deadline=$(($(date +%s) + 60))
-  until docker exec "$name" node -e "fetch('http://127.0.0.1:$port/health', { signal: AbortSignal.timeout(2000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))" > /dev/null 2>&1; do
+  until answers "$name" "$port" /health 200; do
     if [ "$(date +%s)" -ge "$deadline" ] || ! running "$name"; then
-      echo "$name did not answer /health within 60 s"
-      docker logs --tail 40 "$name" 2>&1
-      exit 1
+      failed "$name did not answer /health within 60 s" "$name"
     fi
     sleep 1
   done
@@ -93,23 +107,24 @@ healthy() {
 
 settled() {
   name=$1
-  if ! running "$name" || docker logs "$name" 2>&1 | grep -qF ' ERROR ['; then
-    echo "$name stopped or logged an error once it was healthy"
-    docker logs --tail 40 "$name" 2>&1
-    exit 1
+  logs=$(docker logs "$name" 2>&1) || failed "could not read $name's log" "$name"
+  if ! running "$name" || printf '%s\n' "$logs" | grep -qF ' ERROR ['; then
+    failed "$name stopped or logged an error once it was healthy" "$name"
   fi
 }
 
 docker exec "$run-postgres" createdb -U szechuan images
-migrated=$(timeout 300 docker run --rm --init --label szechuan-ci --network "$run" -e DATABASE_URL="$images_url" szechuan-migrate:"$run" 2>&1) || {
+migrated=$(timeout --foreground -k 10 300 docker run --rm --init --label szechuan-ci --name "$run-migrate" --network "$run" -e DATABASE_URL="$images_url" \
+  szechuan-migrate:"$run" 2>&1) || {
   echo "the migrate image failed:"
   echo "$migrated" | tail -20
   exit 1
 }
-committed=$(git ls-tree -d --name-only HEAD packages/db/prisma/migrations/ | wc -l)
-applied=$(docker exec "$run-postgres" psql -U szechuan -d images -tAc 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')
-if [ "$committed" -eq 0 ] || [ "$applied" -ne "$committed" ]; then
-  echo "the migrate image applied $applied of the commit's $committed migrations"
+committed=$(git ls-tree -d --name-only "$commit" packages/db/prisma/migrations/ | sed 's|.*/||' | LC_ALL=C sort)
+applied=$(docker exec "$run-postgres" psql -U szechuan -d images -tAc \
+  'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY 1 COLLATE "C"')
+if [ -z "$committed" ] || [ "$applied" != "$committed" ]; then
+  printf 'the migrate image applied:\n%s\nbut the commit has:\n%s\n' "$applied" "$committed"
   exit 1
 fi
 start "$run-api" 256m -e SESSION_KEYS="$ci_only_session_key" szechuan-api:"$run"
@@ -119,8 +134,10 @@ healthy "$run-worker" 3151
 sleep 5
 settled "$run-api"
 settled "$run-worker"
+answers "$run-api" 3150 /drops/1 404 || failed "$run-api did not answer 404 for a drop the empty database doesn't have" "$run-api"
 for script in drop capacity rate; do
-  said=$(timeout 60 docker run --rm --init --label szechuan-ci szechuan-loadgen:"$run" node "src/$script.ts" 2>&1 || true)
+  said=$(timeout --foreground -k 10 60 docker run --rm --init --label szechuan-ci --name "$run-loadgen-$script" szechuan-loadgen:"$run" \
+    node "src/$script.ts" 2>&1 || true)
   case $said in
     *"Error: usage: $script.ts"*) ;;
     *)
