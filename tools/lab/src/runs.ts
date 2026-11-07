@@ -87,9 +87,12 @@ function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): Fail
   return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause: error })
 }
 
-function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFailures' | 'refusedWrites'> & { linesRead: Record<string, number> } {
+export function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFailures' | 'refusedWrites'> & { linesRead: Record<string, number> } {
   const read = Object.entries(workers).flatMap(([worker, part]) => (typeof part === 'string' ? [] : [{ worker, ...part }]))
   if (typeof postgres === 'string' || read.length < Object.keys(workers).length) throw new Error("the run can't be judged without every container's log")
+  const silent = read.filter(({ linesRead }) => linesRead === 0).map(({ worker }) => worker)
+  if (silent.length > 0)
+    throw new Error(`the run can't be judged, since ${silent.join(', ')} logged nothing, and a worker that passed its health check has always logged its start`)
   return {
     tickFailures: read.flatMap(({ tickFailures }) => tickFailures),
     refusedWrites: postgres.refusedWrites,

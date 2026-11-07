@@ -21,7 +21,7 @@ const postgresLog = [
 const refusals = postgresLog.flatMap((line) => refusedWrite(line) ?? [])
 
 describe("a worker's log", () => {
-  it('pairs a failed tick with the time its task worked again although stdout, read first, holds the recovery, by ordering the two streams on their timestamps', () => {
+  it('pairs a failed tick with the time its task worked again however the two streams arrive interleaved, here with the recovery on stdout first, by ordering them on their timestamps', () => {
     expect(parseTickFailures(worker, workerLog)).toEqual([
       {
         worker,

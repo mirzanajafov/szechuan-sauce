@@ -39,14 +39,23 @@ const logLine = /^\d{4}-\d{2}-\d{2}T[\d:.]+Z /
 export async function logLines(program: string, args: readonly string[], onLine: (line: string) => void): Promise<void> {
   const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'] })
   let said = ''
+  const take = (line: string) => {
+    if (logLine.test(line)) onLine(line)
+    else if (line !== '') said = line
+  }
   const read = (input: Readable) =>
     new Promise<void>((resolve) => {
-      createInterface({ input })
-        .on('line', (line) => {
-          if (logLine.test(line)) onLine(line)
-          else said = line
-        })
-        .on('close', resolve)
+      let partial = ''
+      input.setEncoding('utf8')
+      input.on('data', (chunk: string) => {
+        const lines = (partial + chunk).split('\n')
+        partial = lines.pop() ?? ''
+        lines.forEach(take)
+      })
+      input.on('close', () => {
+        take(partial)
+        resolve()
+      })
     })
   await allSucceeded([exited(child, [program, ...args], () => said), read(child.stdout), read(child.stderr)])
 }

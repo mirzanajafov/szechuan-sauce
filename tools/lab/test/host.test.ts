@@ -70,4 +70,17 @@ describe('reading a log', () => {
 
     await expect(reading).rejects.toThrow(/ failed with 1: error from daemon in stream: unexpected EOF$/)
   })
+
+  it('ends a line only at a newline, so a carriage return inside a failing row keeps the row in its log line and out of the error', async () => {
+    const withReturn = '2026-11-07T19:21:01.000000000Z DETAIL:  Failing row contains (a\rsecret).'
+    const lines: string[] = []
+    const reading = logLines(
+      'node',
+      printing('console.error("error from daemon in stream: unexpected EOF")', `console.error(${JSON.stringify(withReturn)})`, 'process.exitCode = 1'),
+      (line) => lines.push(line),
+    )
+
+    await expect(reading).rejects.toThrow(/ failed with 1: error from daemon in stream: unexpected EOF$/)
+    expect(lines).toEqual([withReturn])
+  })
 })

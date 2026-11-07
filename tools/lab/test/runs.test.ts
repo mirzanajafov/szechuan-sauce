@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { capacityPlan, dropPlan, judgedVerdict, problems, reportedExplained, reportedLogs, verdictAsExpected, wrongBecause } from '../src/runs.ts'
+import { capacityPlan, dropPlan, judgedVerdict, problems, readInFull, reportedExplained, reportedLogs, verdictAsExpected, wrongBecause } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
 import { aClockStep, aJudgedRun, aRefusedWrite, aTickFailure, aVerdict, committedAfterTheEnd, committedBeforeTheStart, runStartMicros } from './builders.ts'
 
@@ -194,6 +194,36 @@ describe("a run's container logs", () => {
       firstTickFailures: failures.slice(0, 20),
       refusedWrites: 21,
       firstRefusedWrites: refusals.slice(0, 20),
+    })
+  })
+
+  describe('of a finished run', () => {
+    const started = { tickFailures: [], linesRead: 16 }
+    const postgres = { refusedWrites: [refusal], linesRead: 141 }
+
+    it('judge it from every container, with how many lines each gave', () => {
+      expect(
+        readInFull({ workers: { 'szechuan-lab-worker-1': { tickFailures: [timedOut], linesRead: 18 }, 'szechuan-lab-worker-2': started }, postgres }),
+      ).toEqual({
+        tickFailures: [timedOut],
+        refusedWrites: [refusal],
+        linesRead: { 'szechuan-lab-worker-1': 18, 'szechuan-lab-worker-2': 16, 'szechuan-lab-postgres': 141 },
+      })
+    })
+
+    it("can't judge it when a log could not be read", () => {
+      expect(() =>
+        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': 'could not be read: Error: No such container' }, postgres }),
+      ).toThrow("the run can't be judged without every container's log")
+      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: 'could not be read: Error: Postgres logged nothing' })).toThrow(
+        "the run can't be judged without every container's log",
+      )
+    })
+
+    it("can't judge it from a worker that logged nothing, since a worker that passed its health check has always logged its start, so an empty read is a broken one", () => {
+      expect(() =>
+        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres }),
+      ).toThrow("the run can't be judged, since szechuan-lab-worker-2 logged nothing")
     })
   })
 })
