@@ -22,7 +22,8 @@ describe('the SQL clock rule', () => {
     "query('SELECT statement_timestamp()')",
     "query('SELECT localtimestamp')",
     "query('SELECT localtime')",
-  ])('finds a clock that reads the start of the transaction or the statement: %s', (code) => {
+    "query('SELECT now ( )')",
+  ])('finds a clock that reads the start of the transaction or the statement, spaced or not: %s', (code) => {
     expect(problems(code)).toHaveLength(1)
   })
 
@@ -57,13 +58,24 @@ describe('the SQL clock rule', () => {
     expect(problems("query('SELECT pg_catalog.clock_timestamp()')")).toEqual([
       'line 1: pg_catalog.clock_timestamp() is schema-qualified, so the stepped tests cannot shadow it: call clock_timestamp() unqualified',
     ])
-    expect(problems("query('SELECT pg_catalog.now()')")).toHaveLength(1)
   })
 
-  it('reads a qualifier the same however it is spaced, so a spaced one is reported once as qualified and never counted as a reading', () => {
-    expect(problems("query('SELECT pg_catalog. now()')")).toEqual([
-      'line 1: pg_catalog.now() is schema-qualified, so the stepped tests cannot shadow it: call clock_timestamp() unqualified',
+  it.each(['now', 'timeofday', 'transaction_timestamp', 'statement_timestamp'])('finds a schema-qualified %s() once, as qualified', (clock) => {
+    expect(problems(`query('SELECT pg_catalog.${clock}()')`)).toEqual([
+      `line 1: pg_catalog.${clock}() is schema-qualified, so the stepped tests cannot shadow it: call clock_timestamp() unqualified`,
     ])
+  })
+
+  it.each(["query('SELECT pg_catalog. now()')", "query('SELECT pg_catalog .now()')", "query('SELECT d.id, pg_catalog. now() FROM drops d')"])(
+    'reads a qualifier the same however its dot is spaced, after any earlier dot in the statement too: %s',
+    (code) => {
+      expect(problems(code)).toEqual([
+        'line 1: pg_catalog.now() is schema-qualified, so the stepped tests cannot shadow it: call clock_timestamp() unqualified',
+      ])
+    },
+  )
+
+  it('never counts a spaced qualified call as a reading', () => {
     expect(problems("query('SELECT pg_catalog. clock_timestamp(), clock_timestamp()')")).toEqual([
       'line 1: pg_catalog.clock_timestamp() is schema-qualified, so the stepped tests cannot shadow it: call clock_timestamp() unqualified',
     ])
@@ -84,7 +96,8 @@ describe('the SQL clock rule', () => {
     "query('UPDATE r SET at = clock_timestamp() WHERE due < clock_timestamp()')",
     'query(`SELECT clock_timestamp(), clock_timestamp()`)',
     'query(`UPDATE r SET at = clock_timestamp()\nWHERE id = ${id} AND due < clock_timestamp()`)',
-  ])('finds two clock_timestamp() readings in one statement, a string or a template with or without substitutions: %s', (code) => {
+    "query('SELECT clock_timestamp (), clock_timestamp ()')",
+  ])('finds two clock_timestamp() readings in one statement, a string or a template with or without substitutions, spaced or not: %s', (code) => {
     expect(problems(code)).toEqual([twoReadings])
   })
 
@@ -97,6 +110,9 @@ describe('the SQL clock rule', () => {
     "query('SHOW current_timezone')",
     `query("SELECT 'nowhere' AS place")`,
     "query('SELECT transaction_timestamp FROM audit')",
+    "query('SELECT statement_timestamp FROM audit')",
+    "query('SELECT my_timeofday() FROM settings')",
+    `query("SELECT 'snow', 'know'")`,
     `query("UPDATE r SET status = 'held', at = c.now WHERE kind = 'paid'")`,
   ])('passes one reading per statement and words that only look like a clock, outside any quoted literal included: %s', (code) => {
     expect(problems(code)).toEqual([])
