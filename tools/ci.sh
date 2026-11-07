@@ -43,6 +43,7 @@ git -c core.autocrlf=false archive --format=tar HEAD | docker run -i --rm --init
     [ "$status" -ne 124 ] || echo "pnpm install took over 10 minutes"
     exit 1
   }
+  pnpm sql:check
   pnpm format:check
   pnpm typecheck
   pnpm lint
