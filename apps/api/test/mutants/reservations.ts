@@ -20,8 +20,8 @@ export class ExpiresWithoutGivingBack extends Releases {
 }
 
 export class SweepsByDeadlineAlone extends ReservationsRepository {
-  protected override dueCondition(): string {
-    return 'r.expires_at <= c.now'
+  protected override dueStatus(): string {
+    return 'true'
   }
 }
 
