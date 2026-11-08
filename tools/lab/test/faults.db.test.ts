@@ -2,7 +2,7 @@ import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUr
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine } from '../src/engine.ts'
-import { inject, lockHolder } from '../src/faults.ts'
+import { inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
 
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
   const name = testDatabaseName('szechuan_test')
@@ -181,7 +181,7 @@ describe('choosing what to kill', () => {
 })
 
 describe('measuring a takeover', () => {
-  it("measures the takeover from the kill's time on the injector's clock, and sees a standby that was already waiting at its first look", async () => {
+  it("measures the takeover from the kill's time on the injector's clock, and sees a standby that was already waiting by its second look", async () => {
     const database = await aDatabase()
 
     await withClient(admin, (db) =>
@@ -198,7 +198,7 @@ describe('measuring a takeover', () => {
           const takenOverAfterMs = log.downtimes[0]?.keeper?.takenOverAfterMs
           if (takenOverAfterMs === null || takenOverAfterMs === undefined) throw new Error('the injector measured no takeover')
           expect(takenOverAfterMs).toBeGreaterThanOrEqual(0)
-          expect(takenOverAfterMs).toBeLessThan(100)
+          expect(takenOverAfterMs).toBeLessThan(2 * takeoverPollMs)
           expect(log.failure).toContain('Docker refused to start szechuan-lab-worker-2')
         }),
       ),

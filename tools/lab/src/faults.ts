@@ -11,7 +11,7 @@ export type Fault = (typeof faults)[number]
 
 const landingLimitMs = 100
 const restartAfterMs = 5000
-const takeoverPollMs = 100
+export const takeoverPollMs = 100
 const clockReads = 20
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
