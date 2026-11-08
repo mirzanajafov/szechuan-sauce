@@ -102,6 +102,7 @@ export function aVerdict(violated: boolean): Verdict {
     longestSlotOutMs: null,
     longestSlotSampleGapMs: null,
     sparseSampling: null,
+    recoveries: [],
   }
 }
 

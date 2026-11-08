@@ -36,7 +36,7 @@ export async function pendingSlots(redis: Redis, dropId: number): Promise<number
 }
 
 export async function slotsAtTheEnd(redis: Redis, dropId: number, sampling: SlotSampling | null) {
-  return { freeSlots: await freeSlots(redis, dropId), sampling, faults: false }
+  return { freeSlots: await freeSlots(redis, dropId), sampling, faults: false, outages: [] }
 }
 
 interface SlotSampler {

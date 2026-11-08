@@ -363,6 +363,7 @@ async function run(
             freeSlots,
             sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null,
             faults: faultLog?.downtimes.some((downtime) => downtime.killedAt !== null) ?? false,
+            outages: [],
           },
         }),
       })

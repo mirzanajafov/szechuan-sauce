@@ -32,6 +32,7 @@ describe('slots coming back to the set', () => {
       }),
       [change(1, 0, true), change(1, 1, false), change(1, insertedAt, true)],
       false,
+      [],
     )
   const inversionBetween = (laterMs: number, earlierMs: number) => ({
     kind: 'inversion',
@@ -46,6 +47,7 @@ describe('slots coming back to the set', () => {
       sampling(3, (at) => ({ free: at < t0 + 1050 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 1, false)],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -57,6 +59,7 @@ describe('slots coming back to the set', () => {
       sampling(3, (at) => ({ free: at < t0 + 1250 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 1, false)],
       false,
+      [],
     )
 
     expect(returns.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
@@ -69,6 +72,7 @@ describe('slots coming back to the set', () => {
         sampling(3, (at) => ({ free: at < t0 + ms ? [2] : [1, 2] })),
         [change(1, 0, true), change(1, 1, false)],
         false,
+        [],
       )
 
     expect(outUntil(1250).violations.map((violation) => violation.clockCauses)).toEqual([
@@ -83,6 +87,7 @@ describe('slots coming back to the set', () => {
       sampling(1, (at) => ({ free: at === t0 + 100 || at === t0 + 200 ? [2] : [1, 2] })),
       [change(1, 0, true), change(1, 0.098, false)],
       false,
+      [],
     )
 
     expect(returns.violations.map((violation) => violation.clockCauses)).toEqual([
@@ -96,6 +101,7 @@ describe('slots coming back to the set', () => {
       sampling(3, () => ({ free: [2] })),
       [change(1, 0, true), change(1, 1, false), change(1, 0.984, true)],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -133,6 +139,7 @@ describe('slots coming back to the set', () => {
       sampling(7, (at) => (at >= popped && at < popped + 5000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -146,6 +153,7 @@ describe('slots coming back to the set', () => {
       sampling(10, (at) => (at >= popped && at < popped + 8000 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([
@@ -165,6 +173,7 @@ describe('slots coming back to the set', () => {
       sampling(8, (at) => ({ free: at >= popped ? [2] : [1, 2], pending: at >= reclaimed ? [[1, reclaimed]] : at >= popped ? [[1, popped]] : [] })),
       [],
       false,
+      [],
     )
 
     expect(returns.violations.map((violation) => violation.clockCauses)).toEqual([
@@ -179,6 +188,7 @@ describe('slots coming back to the set', () => {
       sampling(13, (at) => (at >= popped && at < t0 + 12_500 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([
@@ -204,6 +214,7 @@ describe('slots coming back to the set', () => {
       })),
       [change(1, 0, true), change(1, 1, false)],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([
@@ -223,6 +234,7 @@ describe('slots coming back to the set', () => {
       sampling(8, (at) => (at < popped ? { free: [1, 2] } : at < t0 + 6500 ? { free: [2], pending: [[1, popped]] } : { free: [2] })),
       [change(1, 6.5, true)],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -231,10 +243,10 @@ describe('slots coming back to the set', () => {
   it('catches a slot that leaves the set with no release and no claim, unless faults were injected', () => {
     const state = (at: number) => ({ free: at >= t0 + 1000 && at < t0 + 2000 ? [2] : [1, 2] })
 
-    expect(checkSlotReturns(stock, sampling(3, state), [], false).violations).toEqual([
+    expect(checkSlotReturns(stock, sampling(3, state), [], false, []).violations).toEqual([
       { invariant: 'I2', message: 'slot 1 left the set with no release and no claim in a run without faults' },
     ])
-    expect(checkSlotReturns(stock, sampling(3, state), [], true).violations).toEqual([])
+    expect(checkSlotReturns(stock, sampling(3, state), [], true, []).violations).toEqual([])
   })
 
   it('gives a slot seen out with no claim just before its insert committed the two readings, for a step back to explain', () => {
@@ -243,6 +255,7 @@ describe('slots coming back to the set', () => {
       sampling(3, (at) => ({ free: at >= t0 + 1000 ? [2] : [1, 2] })),
       [change(1, 1.05, true)],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([
@@ -261,6 +274,7 @@ describe('slots coming back to the set', () => {
       sampling(3, (at) => (at < t0 + 1050 ? { free: [2], pending: [[1, popped]] } : { free: [1, 2] })),
       [change(1, 0.2, true), change(1, 1, false)],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -275,6 +289,7 @@ describe('slots coming back to the set', () => {
       ),
       [change(1, 0.52, true), change(1, 0.54, false)],
       false,
+      [],
     )
 
     expect(returns.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
@@ -294,6 +309,7 @@ describe('slots coming back to the set', () => {
       ),
       [],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -306,6 +322,7 @@ describe('slots coming back to the set', () => {
       sampling(15, (at) => (at < t0 + 12_100 ? { free: [2] } : at < t0 + 12_400 ? { free: [2], pending: [[1, t0 + 12_020]] } : { free: [1, 2] })),
       [change(1, 0, true), change(1, 0.05, false)],
       true,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -318,12 +335,14 @@ describe('slots coming back to the set', () => {
       sampling(3, (at) => ({ free: at >= t0 + 1000 && at < t0 + 1150 ? [2] : [1, 2] })),
       [change(1, 0.05, true), change(1, 1, false)],
       false,
+      [],
     )
     const heldOnASample = checkSlotReturns(
       stock,
       sampling(3, (at) => ({ free: at < t0 + 500 ? [1, 2] : [2] })),
       [change(1, 0.5, true)],
       false,
+      [],
     )
 
     expect(releasedOnASample.violations).toEqual([])
@@ -336,6 +355,7 @@ describe('slots coming back to the set', () => {
       sampling(3, (at) => ({ free: at < t0 + 50 ? [1, 2] : [2], pending: at >= t0 + 1100 && at < t0 + 1500 ? [[1, t0 + 1050]] : [] })),
       [change(1, 0.05, true), change(1, 1.05, false), change(1, 1.5, true)],
       false,
+      [],
     )
 
     expect(returns.violations).toEqual([])
@@ -348,6 +368,7 @@ describe('slots coming back to the set', () => {
         sampling(15, (at) => ({ free: at < t0 + 13_500 ? [2] : [1, 2] })),
         [change(1, 0, true), change(1, 0.5, false)],
         faults,
+        [],
       )
     const reconciler = {
       invariant: 'I2',
@@ -363,7 +384,7 @@ describe('slots coming back to the set', () => {
 describe('the samples the release bound is judged by', () => {
   it('reports the longest gap in the window, whether the samples started late, stalled, or stopped before it ended', () => {
     const gapOf = (from: number, to: number, times: number[]) =>
-      checkSlotReturns(stock, { from: t0 + from, to: t0 + to, samples: times.map((ms) => sampleAt(t0 + ms)) }, [], false).longestGapMs
+      checkSlotReturns(stock, { from: t0 + from, to: t0 + to, samples: times.map((ms) => sampleAt(t0 + ms)) }, [], false, []).longestGapMs
 
     expect(gapOf(0, 400, [0, 100, 300, 400])).toBe(200)
     expect(gapOf(0, 350, [250, 350])).toBe(250)
@@ -372,13 +393,12 @@ describe('the samples the release bound is judged by', () => {
     expect(gapOf(0, 2000, [])).toBe(2000)
   })
 
-  it('calls sparse samples too sparse to judge by only in a run without faults, since only that run is held to the release bound', () => {
+  it('calls sparse samples too sparse to judge by in any run, faults or not, since the reconciler bound counts on them too', () => {
     const sparse = { from: t0, to: t0 + 1000, samples: [0, 1000].map((ms) => sampleAt(t0 + ms)) }
+    const tooSparse = 'the slot sampler went 1000 ms without a sample, more than the one missed sample the release bound allows'
 
-    expect(checkSlotReturns(stock, sparse, [], false).sparse).toBe(
-      'the slot sampler went 1000 ms without a sample, more than the one missed sample the release bound allows',
-    )
-    expect(checkSlotReturns(stock, sparse, [], true).sparse).toBeNull()
+    expect(checkSlotReturns(stock, sparse, [], false, []).sparse).toBe(tooSparse)
+    expect(checkSlotReturns(stock, sparse, [], true, []).sparse).toBe(tooSparse)
   })
 
   it('still reports what the sparse samples did see', () => {
@@ -387,9 +407,42 @@ describe('the samples the release bound is judged by', () => {
       { from: t0, to: t0 + 3000, samples: [0, 100, 1500, 1600, 3000].map((ms) => sampleAt(t0 + ms, ms >= 100 && ms < 3000 ? [2] : [1, 2])) },
       [change(1, 0.05, true), change(1, 0.08, false)],
       false,
+      [],
     )
 
     expect(returns.longestGapMs).toBe(1400)
     expect(returns.violations.map((violation) => violation.message)).toEqual(['slot 1 was still out of the set two samples after its release'])
+  })
+})
+
+describe("the set's recovery after Redis restarts", () => {
+  const outage = { stoppedAt: t0 + 1000, answeredAt: t0 + 1500, lostSince: t0 }
+  const restarted = (free: (ms: number) => number[], changes: SlotChange[]) =>
+    checkSlotReturns(
+      stock,
+      {
+        from: t0,
+        to: t0 + 3000,
+        samples: [
+          0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1600, 1700, 1800, 1900, 2000, 2100, 2200, 2300, 2400, 2500, 2600, 2700, 2800, 2900, 3000,
+        ].map((ms) => sampleAt(t0 + ms, free(ms))),
+      },
+      changes,
+      true,
+      [outage],
+    ).recoveries
+
+  it('counts the held slots a lost AOF tail put back in the set, the holds committed in the lost window, and how long the set took to match Postgres again', () => {
+    const backInTheSet = restarted((ms) => (ms < 200 || (ms >= 1600 && ms < 2200) ? [1, 2] : [2]), [change(1, 0.2, true)])
+
+    expect(backInTheSet).toEqual([{ answeredAt: t0 + 1500, heldInSet: 1, missing: 0, matchedAfterMs: 700, committedInLostWindow: 1 }])
+  })
+
+  it('counts the free slots missing from a wiped set until the load fills it, and none matched when it never does', () => {
+    const loaded = restarted((ms) => (ms >= 1600 && ms < 2000 ? [] : [1, 2]), [])
+    const neverLoaded = restarted((ms) => (ms >= 1600 ? [] : [1, 2]), [])
+
+    expect(loaded).toEqual([{ answeredAt: t0 + 1500, heldInSet: 0, missing: 2, matchedAfterMs: 500, committedInLostWindow: 0 }])
+    expect(neverLoaded).toMatchObject([{ missing: 2, matchedAfterMs: null }])
   })
 })

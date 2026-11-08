@@ -1,16 +1,23 @@
 import { longestGap } from './gaps.ts'
 import { type ClockCause, type ClockInversion, inversion, longestPurchaseMs, millisecondStampUs, overrun, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
-import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
+import { anyRunBoundMs, type Outage, type SlotSample, type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
+
+export interface Recovery {
+  answeredAt: number
+  heldInSet: number
+  missing: number
+  matchedAfterMs: number | null
+  committedInLostWindow: number | null
+}
 
 export interface SlotReturns {
   violations: Violation[]
   longestOutMs: number
   longestGapMs: number
   sparse: string | null
+  recoveries: Recovery[]
 }
-
-export const anyRunBoundMs = 12_000
 
 type OutKind = 'release' | 'pop' | 'unexplained'
 
@@ -31,7 +38,13 @@ interface SlotTrack {
   out: OutInterval | undefined
 }
 
-export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampling, changes: readonly SlotChange[], faults: boolean): SlotReturns {
+export function checkSlotReturns(
+  stock: number,
+  { from, to, samples }: SlotSampling,
+  changes: readonly SlotChange[],
+  faults: boolean,
+  outages: readonly Outage[],
+): SlotReturns {
   const tracks = new Map<number, SlotTrack>()
   for (let slot = 1; slot <= stock; slot += 1) tracks.set(slot, { changes: [], next: 0, live: false, releasedAt: null, out: undefined })
   for (const change of changes) {
@@ -51,6 +64,7 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
     }
   }
 
+  const recovering = outages.map((outage) => ({ outage, mismatched: undefined as Set<number> | undefined, recovery: recoveryFrom(outage, changes) }))
   const ordered = [...samples].sort((a, b) => a.at - b.at)
   for (const sample of ordered) {
     for (const [slot, track] of tracks) {
@@ -81,13 +95,39 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
       track.out.samplesOut += 1
       track.out.lastSeenAt = sample.at
     }
+    for (const open of recovering) {
+      if (sample.at < open.outage.answeredAt || open.recovery.matchedAfterMs !== null) continue
+      const now = mismatchedIn(tracks, sample)
+      if (open.mismatched) {
+        for (const slot of open.mismatched) if (!now.has(slot)) open.mismatched.delete(slot)
+      } else {
+        open.mismatched = now
+        open.recovery.heldInSet = [...now].filter((slot) => tracks.get(slot)?.live).length
+        open.recovery.missing = now.size - open.recovery.heldInSet
+      }
+      if (open.mismatched.size === 0) open.recovery.matchedAfterMs = sample.at - open.outage.answeredAt
+    }
   }
 
   const times = ordered.map((sample) => sample.at)
   const last = times.at(-1) ?? -Infinity
   for (const [slot, track] of tracks) if (track.out) close(slot, track.out, last)
   const longestGapMs = longestGap(times, from, to)
-  return { violations, longestOutMs, longestGapMs, sparse: faults ? null : sparseSlotSamples(longestGapMs) }
+  return { violations, longestOutMs, longestGapMs, sparse: sparseSlotSamples(times, from, to, outages), recoveries: recovering.map(({ recovery }) => recovery) }
+}
+
+function recoveryFrom({ stoppedAt, answeredAt, lostSince }: Outage, changes: readonly SlotChange[]): Recovery {
+  const committedInLostWindow =
+    lostSince === null ? null : changes.filter(({ live, at }) => live && at.getTime() > lostSince && at.getTime() <= stoppedAt).length
+  return { answeredAt, heldInSet: 0, missing: 0, matchedAfterMs: null, committedInLostWindow }
+}
+
+function mismatchedIn(tracks: ReadonlyMap<number, SlotTrack>, sample: SlotSample): Set<number> {
+  const mismatched = new Set<number>()
+  for (const [slot, { live }] of tracks) {
+    if (live ? sample.free.has(slot) : !sample.free.has(slot) && !sample.pending.has(slot)) mismatched.add(slot)
+  }
+  return mismatched
 }
 
 const seenBy = (change: { at: number; live: boolean }, sampledAt: number) => change.at < sampledAt || (change.at === sampledAt && change.live)

@@ -4,8 +4,8 @@ import { checkEndState, type FinalState, type Payment } from './end-state.ts'
 import type { Approach, DropFacts, PaymentStatus, QueuedRequest, QueuedRequestStatus, Reservation, ReservationStatus, Violation } from './model.ts'
 import { checkStreamAgainstEnd, replay } from './replay.ts'
 import { visibleIn } from './snapshot.ts'
-import { checkSlotReturns } from './slot-returns.ts'
-import type { SlotSampling } from './slot-samples.ts'
+import { checkSlotReturns, type Recovery } from './slot-returns.ts'
+import type { Outage, SlotSampling } from './slot-samples.ts'
 import { checkTold, type Told } from './told.ts'
 
 export interface RunToCheck {
@@ -13,7 +13,7 @@ export interface RunToCheck {
   changeSlot: string
   dropId: number
   told?: Told
-  redis?: { freeSlots: readonly number[]; sampling: SlotSampling | null; faults: boolean }
+  redis?: { freeSlots: readonly number[]; sampling: SlotSampling | null; faults: boolean; outages: readonly Outage[] }
 }
 
 export interface Verdict {
@@ -28,6 +28,7 @@ export interface Verdict {
   longestSlotOutMs: number | null
   longestSlotSampleGapMs: number | null
   sparseSampling: string | null
+  recoveries: Recovery[]
 }
 
 export async function createChangeSlot(databaseUrl: string, name: string): Promise<void> {
@@ -64,7 +65,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   )
   const end = checkEndState({ ...state, ...(run.redis && { freeSlots: run.redis.freeSlots }) })
   const told = run.told && checkTold(run.told, state.reservations)
-  const slots = run.redis?.sampling && checkSlotReturns(state.drop.stock, run.redis.sampling, replayed.slotChanges, run.redis.faults)
+  const slots = run.redis?.sampling && checkSlotReturns(state.drop.stock, run.redis.sampling, replayed.slotChanges, run.redis.faults, run.redis.outages)
   return {
     violations: [
       ...replayed.violations,
@@ -83,6 +84,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
     longestSlotOutMs: slots?.longestOutMs ?? null,
     longestSlotSampleGapMs: slots?.longestGapMs ?? null,
     sparseSampling: slots?.sparse ?? null,
+    recoveries: slots?.recoveries ?? [],
   }
 }
 
