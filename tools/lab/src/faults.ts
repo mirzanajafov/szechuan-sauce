@@ -213,10 +213,10 @@ async function probe(direct: Client, proxied: Client): Promise<ProbePair[]> {
 
 const linkChange = (scheduledAt: number): LinkChange => ({ scheduledAt, answeredAt: null, toxics: null, probe: null })
 
-async function changeOnTime({ clock }: Injection, change: LinkChange, send: () => Promise<void>, stamping: Client): Promise<void> {
-  await clock.until(change.scheduledAt)
-  await send()
-  change.answeredAt = await databaseClock(stamping)
+async function slowOnTime({ clock, db }: Injection, link: Link, slowed: LinkChange): Promise<void> {
+  await clock.until(slowed.scheduledAt)
+  await link.slow()
+  slowed.answeredAt = await databaseClock(db)
 }
 
 async function readAfter(link: Link, change: LinkChange, direct: Client, proxied: Client): Promise<void> {
@@ -224,9 +224,11 @@ async function readAfter(link: Link, change: LinkChange, direct: Client, proxied
   change.probe = await probe(direct, proxied)
 }
 
-async function restoreOnTime(injection: Injection, link: Link, restored: LinkChange): Promise<void> {
-  await withClient(injection.admin, async (direct) => {
-    await changeOnTime(injection, restored, () => link.restore(), direct)
+async function restoreOnTime({ clock, admin }: Injection, link: Link, restored: LinkChange): Promise<void> {
+  await clock.until(restored.scheduledAt)
+  await link.restore()
+  await withClient(admin, async (direct) => {
+    restored.answeredAt = await databaseClock(direct)
     await withClient(link.url, (proxied) => readAfter(link, restored, direct, proxied))
   })
 }
@@ -234,7 +236,7 @@ async function restoreOnTime(injection: Injection, link: Link, restored: LinkCha
 async function slowLink(injection: Injection, link: Link, slowdown: Slowdown): Promise<void> {
   await withClient(link.url, async (proxied) => {
     slowdown.idle = await probe(injection.db, proxied)
-    const slowing = changeOnTime(injection, slowdown.slowed, () => link.slow(), injection.db)
+    const slowing = slowOnTime(injection, link, slowdown.slowed)
     const reading = slowing.then(
       () => readAfter(link, slowdown.slowed, injection.db, proxied),
       () => undefined,

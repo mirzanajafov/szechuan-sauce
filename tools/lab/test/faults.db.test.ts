@@ -1,4 +1,5 @@
 import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine } from '../src/engine.ts'
@@ -198,6 +199,18 @@ describe('choosing what to kill', () => {
   })
 })
 
+async function aRoleWithOneConnection(): Promise<string> {
+  const role = `szechuan_test_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+  await withClient(admin, (db) => db.query(`CREATE ROLE ${role} LOGIN PASSWORD 'szechuan' CONNECTION LIMIT 1`))
+  onTestFinished(async () => {
+    await withClient(admin, (db) => db.query(`DROP ROLE ${role}`))
+  })
+  const url = new URL(admin)
+  url.username = role
+  url.password = 'szechuan'
+  return url.toString()
+}
+
 describe('slowing the link to Postgres', () => {
   const aDropWhoseRestoreIsDueSoon = async () => ({ database: 'szechuan_none', id: 7, startsAt: (await withClient(admin, databaseClock)) - 9500 })
 
@@ -228,6 +241,15 @@ describe('slowing the link to Postgres', () => {
     const restoredAt = log.slowdown?.restored.answeredAt
     if (!log.slowdown || !restoredAt) throw new Error('the injector logged no restore')
     expect(restoredAt).toBeGreaterThanOrEqual(log.slowdown.restored.scheduledAt)
+  })
+
+  it('takes the toxics out at their time even when it cannot open the connection that stamps the restore, and logs why', async () => {
+    const link = aRecordingLink()
+
+    const log = await inject(await aRoleWithOneConnection(), await aDropWhoseRestoreIsDueSoon(), { fault: 'postgres-slowed', link }, 'update')
+
+    expect(link.calls).toEqual(['slow', 'restore'])
+    expect(log.failure).toContain('too many connections for role')
   })
 })
 
