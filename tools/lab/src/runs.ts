@@ -6,7 +6,7 @@ import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplainin
 import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
 import { clientBackendsAt } from './backends.ts'
 import { localEngine } from './engine.ts'
-import { type Fault, type FaultLog, faultProblems, inject, unexplainedStarts } from './faults.ts'
+import { type Fault, type FaultLog, faultProblems, type Injected, inject, type Kill, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
@@ -34,6 +34,7 @@ import {
   startWorkers,
   stoppedOf,
   systemStates,
+  type Toxiproxy,
   untilRedisHas,
 } from './system.ts'
 import { labTemplate } from './template.ts'
@@ -56,15 +57,17 @@ interface LoadScript {
   size: number
 }
 
-export interface DropPlan {
+export type Disturbance = { fault?: Kill; proxied?: false } | { fault?: Fault; proxied: true }
+
+interface UndisturbedDrop {
   kind: 'drop'
   approach: LabApproach
   burst: number
   stock: number
   databaseConnections?: number
-  fault?: Fault
-  proxied?: boolean
 }
+
+export type DropPlan = UndisturbedDrop & Disturbance
 
 export interface CapacityPlan {
   kind: 'capacity'
@@ -181,7 +184,7 @@ function requireHumans(buyers: number): void {
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
 }
 
-export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): DropPlan {
+export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): UndisturbedDrop {
   requireHumans(burstBuyers(burst))
   return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
@@ -252,6 +255,14 @@ function recordsOf(outputs: readonly PromiseSettledResult<string>[]): { records:
   return { records, failures }
 }
 
+async function disturbed(host: Host, cpus: string, disturbance: Disturbance): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
+  const killing = async (fault: Kill | undefined) => fault && { fault, engine: await localEngine(host) }
+  if (!disturbance.proxied) return { toxiproxy: undefined, injected: await killing(disturbance.fault) }
+  const toxiproxy = await startToxiproxy(host, cpus)
+  const { fault } = disturbance
+  return { toxiproxy, injected: fault === 'postgres-slowed' ? { fault, link: toxiproxyLink(toxiproxy.api, toxiproxy.url) } : await killing(fault) }
+}
+
 async function run(
   host: Host,
   lab: Lab,
@@ -259,7 +270,7 @@ async function run(
   setup: DropSettings,
   generator: LoadScript,
   databaseConnections: number,
-  { fault, proxied = false }: Pick<DropPlan, 'fault' | 'proxied'> = {},
+  disturbance: Disturbance = {},
 ): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
@@ -272,7 +283,7 @@ async function run(
     return rows.map((row) => row.data)
   }
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, fault, proxied, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...disturbance, ...measured })
   }
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
@@ -280,11 +291,10 @@ async function run(
   const runLogs = () => readRunLogs(host, workers, logsFrom)
   const body = async (): Promise<Run> => {
     await createDatabase(lab.admin, database, template)
-    const injector = fault === undefined ? undefined : { fault, engine: await localEngine(host) }
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
-    const toxiproxy = proxied ? await startToxiproxy(host, cpusets.system) : undefined
+    const { toxiproxy, injected } = await disturbed(host, cpusets.system, disturbance)
     const route = toxiproxy ? 'proxied' : 'direct'
     await allSucceeded([
       startApis(host, apiInstances, database, cpusets.system, databaseConnections, route),
@@ -314,8 +324,7 @@ async function run(
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
     const backendsAtWindowEnd = capacityRun ? clientBackendsAt(lab.admin, database, drop.startsAt + capacityMs) : undefined
-    const link = toxiproxy && toxiproxyLink(toxiproxy.api, toxiproxy.url)
-    const injecting = injector === undefined ? undefined : inject(injector.engine, lab.admin, { database, ...drop }, injector.fault, setup.approach, link)
+    const injecting = injected && inject(lab.admin, { database, ...drop }, injected, setup.approach)
     const generating = generate(host, clientVcpus, generator, drop.id).then((outputs) => ({ outputs, endedAt: Date.now() }))
     const pathing = toxiproxy && readPath(lab.admin, database, toxiproxy.address, drop.startsAt, generating)
     const { outputs, endedAt: loadEndedAt } = await generating.finally(() => injecting)
@@ -413,7 +422,7 @@ async function run(
       () => removeApps(host),
       () => host.docker(['rm', '-f', containers.clockSampler]),
       ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
-      ...(proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
+      ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
       () => dropRunDatabase(lab.admin, experiment, database),
       () => clearRuns(lab.admin),
     ],

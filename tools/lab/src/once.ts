@@ -42,9 +42,8 @@ const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === u
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
 const proxied = values.proxied === true || fault === 'postgres-slowed'
-const plan: Plan = asDrop
-  ? { ...dropPlan(approach, size, positive(stockArg, usage)), ...(fault !== undefined && { fault }), ...(proxied && { proxied }) }
-  : capacityPlan(approach, size)
+const drop = () => dropPlan(approach, size, positive(stockArg, usage))
+const plan: Plan = !asDrop ? capacityPlan(approach, size) : proxied ? { ...drop(), proxied, ...(fault && { fault }) } : { ...drop(), ...(fault && { fault }) }
 
 function report(lab: Lab, outcome: Outcome): void {
   const { run, metrics } = outcome

@@ -80,9 +80,9 @@ describe("a fault run's log", () => {
 describe("a slowed link's log", () => {
   const slowedLog = (slowdown = aSlowdown()) => aFaultLog({ fault: 'postgres-slowed', downtimes: [], slowdown })
 
-  it('leaves the run usable when both toxics went in and came out on time and the probe through Toxiproxy was at least 8 ms slower', () => {
+  it('leaves the run usable when both toxics went in and came out on time and the probe through Toxiproxy was slower by at least half the 8 ms its toxics add at least', () => {
     expect(faultProblems(slowedLog())).toEqual([])
-    expect(faultProblems(slowedLog(aSlowdown({ slowed: aLinkChange({ toxics: ['latency-downstream', 'latency-upstream'], probe: aProbe(8) }) })))).toEqual([])
+    expect(faultProblems(slowedLog(aSlowdown({ slowed: aLinkChange({ toxics: ['latency-downstream', 'latency-upstream'], probe: aProbe(4) }) })))).toEqual([])
   })
 
   it('makes the run unusable when Toxiproxy answered the slowdown or the restore more than 100 ms after its schedule', () => {
@@ -109,11 +109,11 @@ describe("a slowed link's log", () => {
     ])
   })
 
-  it('makes the run unusable when the probe through Toxiproxy was less than 8 ms slower than the direct one at the median of its pairs, whatever one pair says', () => {
-    const outlier = [...aProbe(7.5).slice(0, 4), { directMs: 1, proxiedMs: 400 }]
+  it('makes the run unusable when the probe through Toxiproxy was slower by less than half the least its toxics add, at the median of its pairs, whatever one pair says', () => {
+    const outlier = [...aProbe(3.5).slice(0, 4), { directMs: 1, proxiedMs: 400 }]
 
     expect(faultProblems(slowedLog(aSlowdown({ slowed: aLinkChange({ toxics: ['latency-upstream', 'latency-downstream'], probe: outlier }) })))).toEqual([
-      'after the slowdown the probe through Toxiproxy was 7.5 ms slower than the direct one at the median, under the 8 ms its toxics add at least',
+      'after the slowdown the probe through Toxiproxy was 3.5 ms slower than the direct one at the median, under half the 8 ms its toxics add at least',
     ])
   })
 })

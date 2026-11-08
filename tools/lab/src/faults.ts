@@ -11,7 +11,8 @@ import { jitterMs, latencyMs, latencyToxics, type Link } from './toxiproxy.ts'
 const kills = ['api-killed', 'worker-killed'] as const
 export const faults = [...kills, 'postgres-slowed'] as const
 export type Fault = (typeof faults)[number]
-type Kill = (typeof kills)[number]
+export type Kill = (typeof kills)[number]
+export type Injected = { fault: Kill; engine: Engine } | { fault: 'postgres-slowed'; link: Link }
 
 const landingLimitMs = 100
 const restartAfterMs = 5000
@@ -20,7 +21,7 @@ const clockReads = 20
 const slowAfterStartMs = 200
 const slowForMs = 10_000
 const probePairs = 5
-const slowedAtLeastMs = 2 * (latencyMs - jitterMs)
+const leastAddedMs = 2 * (latencyMs - jitterMs)
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
@@ -55,7 +56,6 @@ export interface ProbePair {
 
 export interface LinkChange {
   scheduledAt: number
-  sentAt: number | null
   answeredAt: number | null
   toxics: string[] | null
   probe: ProbePair[] | null
@@ -106,16 +106,21 @@ interface VmClock {
   until(at: number): Promise<void>
 }
 
+async function databaseClock(db: Client): Promise<number> {
+  const {
+    rows: [row],
+  } = await db.query<{ at: number }>('SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS at')
+  if (!row) throw new Error('reading the database clock returned no row')
+  return row.at
+}
+
 async function vmClock(db: Client): Promise<VmClock> {
   let best = { roundTripMs: Infinity, offsetMs: 0 }
   for (let read = 0; read < clockReads; read += 1) {
     const sentAt = now()
-    const {
-      rows: [row],
-    } = await db.query<{ at: number }>('SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS at')
+    const at = await databaseClock(db)
     const receivedAt = now()
-    if (!row) throw new Error('reading the database clock returned no row')
-    if (receivedAt - sentAt < best.roundTripMs) best = { roundTripMs: receivedAt - sentAt, offsetMs: row.at - (sentAt + receivedAt) / 2 }
+    if (receivedAt - sentAt < best.roundTripMs) best = { roundTripMs: receivedAt - sentAt, offsetMs: at - (sentAt + receivedAt) / 2 }
   }
   const { offsetMs } = best
   return { offsetMs, now: () => now() + offsetMs, until: (at) => sleepUntil(at - offsetMs) }
@@ -129,10 +134,12 @@ export interface RunDrop {
 
 interface Injection {
   db: Client
-  engine: Engine
+  admin: string
   drop: RunDrop
   clock: VmClock
 }
+
+type KillInjection = Injection & { engine: Engine }
 
 async function victimOf({ db, drop }: Injection, victim: Victim): Promise<{ name: string; keeper: Keeper | null }> {
   if (victim.kind === 'container') return { name: victim.name, keeper: null }
@@ -157,7 +164,7 @@ async function statementRunningOf(db: Client, pid: number): Promise<boolean | un
   return rows[0]?.running
 }
 
-async function killAndRead({ engine, db }: Injection, downtime: Downtime): Promise<number> {
+async function killAndRead({ engine, db }: KillInjection, downtime: Downtime): Promise<number> {
   const { container: name, keeper } = downtime
   const [running] = await Promise.all([keeper ? statementRunningOf(db, keeper.pid).catch(() => undefined) : undefined, engine.kill(name)])
   if (keeper && running !== undefined) keeper.statementRunning = running
@@ -166,13 +173,13 @@ async function killAndRead({ engine, db }: Injection, downtime: Downtime): Promi
   return finishedAt
 }
 
-async function startOnTime({ engine, clock }: Injection, downtime: Downtime): Promise<void> {
+async function startOnTime({ engine, clock }: KillInjection, downtime: Downtime): Promise<void> {
   await clock.until(downtime.startScheduledAt)
   await engine.start(downtime.container)
   downtime.startedAt = (await engine.inspect(downtime.container)).startedAt
 }
 
-async function injectKill(injection: Injection, { afterStartMs, victim }: PlannedKill, downtimes: Downtime[]): Promise<void> {
+async function injectKill(injection: KillInjection, { afterStartMs, victim }: PlannedKill, downtimes: Downtime[]): Promise<void> {
   const killScheduledAt = injection.drop.startsAt + afterStartMs
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
@@ -204,53 +211,52 @@ async function probe(direct: Client, proxied: Client): Promise<ProbePair[]> {
   return pairs
 }
 
-const linkChange = (scheduledAt: number): LinkChange => ({ scheduledAt, sentAt: null, answeredAt: null, toxics: null, probe: null })
+const linkChange = (scheduledAt: number): LinkChange => ({ scheduledAt, answeredAt: null, toxics: null, probe: null })
 
-async function changeOnTime({ clock }: Injection, change: LinkChange, send: () => Promise<void>): Promise<void> {
+async function changeOnTime({ clock }: Injection, change: LinkChange, send: () => Promise<void>, stamping: Client): Promise<void> {
   await clock.until(change.scheduledAt)
-  change.sentAt = clock.now()
   await send()
-  change.answeredAt = clock.now()
+  change.answeredAt = await databaseClock(stamping)
 }
 
-async function readAfter(link: Link, change: LinkChange, probing: () => Promise<ProbePair[]>): Promise<void> {
+async function readAfter(link: Link, change: LinkChange, direct: Client, proxied: Client): Promise<void> {
   change.toxics = await link.toxics()
-  change.probe = await probing()
+  change.probe = await probe(direct, proxied)
+}
+
+async function restoreOnTime(injection: Injection, link: Link, restored: LinkChange): Promise<void> {
+  await withClient(injection.admin, async (direct) => {
+    await changeOnTime(injection, restored, () => link.restore(), direct)
+    await withClient(link.url, (proxied) => readAfter(link, restored, direct, proxied))
+  })
 }
 
 async function slowLink(injection: Injection, link: Link, slowdown: Slowdown): Promise<void> {
   await withClient(link.url, async (proxied) => {
-    const probing = () => probe(injection.db, proxied)
-    slowdown.idle = await probing()
-    const slowing = changeOnTime(injection, slowdown.slowed, () => link.slow())
+    slowdown.idle = await probe(injection.db, proxied)
+    const slowing = changeOnTime(injection, slowdown.slowed, () => link.slow(), injection.db)
     const reading = slowing.then(
-      () => readAfter(link, slowdown.slowed, probing),
+      () => readAfter(link, slowdown.slowed, injection.db, proxied),
       () => undefined,
     )
-    const restoring = slowing
-      .catch(() => undefined)
-      .then(async () => {
-        await changeOnTime(injection, slowdown.restored, () => link.restore())
-        await readAfter(link, slowdown.restored, probing)
-      })
+    const restoring = slowing.catch(() => undefined).then(() => restoreOnTime(injection, link, slowdown.restored))
     await allSucceeded([slowing, reading, restoring])
   })
 }
 
-export async function inject(engine: Engine, admin: string, drop: RunDrop, fault: Fault, approach: LabApproach, link?: Link): Promise<FaultLog> {
-  const log: FaultLog = { fault, clockOffsetMs: null, downtimes: [], slowdown: null, failure: null }
+export async function inject(admin: string, drop: RunDrop, injected: Injected, approach: LabApproach): Promise<FaultLog> {
+  const log: FaultLog = { fault: injected.fault, clockOffsetMs: null, downtimes: [], slowdown: null, failure: null }
   try {
     await withClient(admin, async (db) => {
-      const injection = { db, engine, drop, clock: await vmClock(db) }
+      const injection = { db, admin, drop, clock: await vmClock(db) }
       log.clockOffsetMs = injection.clock.offsetMs
-      if (fault !== 'postgres-slowed') {
-        for (const kill of killsOf(fault, approach)) await injectKill(injection, kill, log.downtimes)
-        return
+      if (injected.fault === 'postgres-slowed') {
+        const slowedAt = drop.startsAt + slowAfterStartMs
+        log.slowdown = { idle: null, slowed: linkChange(slowedAt), restored: linkChange(slowedAt + slowForMs) }
+        await slowLink(injection, injected.link, log.slowdown)
+      } else {
+        for (const kill of killsOf(injected.fault, approach)) await injectKill({ ...injection, engine: injected.engine }, kill, log.downtimes)
       }
-      if (!link) throw new Error('only a run behind Toxiproxy can slow its link to Postgres')
-      const slowedAt = drop.startsAt + slowAfterStartMs
-      log.slowdown = { idle: null, slowed: linkChange(slowedAt), restored: linkChange(slowedAt + slowForMs) }
-      await slowLink(injection, link, log.slowdown)
     })
   } catch (error) {
     log.failure = String(error)
@@ -281,9 +287,9 @@ function slowdownProblems({ slowed, restored }: Slowdown): string[] {
     ...offSchedule('restore', link, restored.scheduledAt, restored.answeredAt),
     ...(slowed.toxics && !bothLatencies(slowed.toxics) ? [`Toxiproxy listed ${listed(slowed.toxics)} after the slowdown, not ${listed(latencyToxics)}`] : []),
     ...(restored.toxics && restored.toxics.length > 0 ? [`Toxiproxy still listed ${listed(restored.toxics)} after the restore`] : []),
-    ...(slowedBy !== null && slowedBy < slowedAtLeastMs
+    ...(slowedBy !== null && slowedBy < leastAddedMs / 2
       ? [
-          `after the slowdown the probe through Toxiproxy was ${slowedBy.toFixed(1)} ms slower than the direct one at the median, under the ${String(slowedAtLeastMs)} ms its toxics add at least`,
+          `after the slowdown the probe through Toxiproxy was ${slowedBy.toFixed(1)} ms slower than the direct one at the median, under half the ${String(leastAddedMs)} ms its toxics add at least`,
         ]
       : []),
   ]

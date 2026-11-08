@@ -125,14 +125,14 @@ export function aProbe(slowedByMs: number): ProbePair[] {
 }
 
 export function aLinkChange(overrides: Partial<LinkChange> = {}): LinkChange {
-  return { scheduledAt: 200, sentAt: 200.5, answeredAt: 230, toxics: [], probe: aProbe(0.125), ...overrides }
+  return { scheduledAt: 200, answeredAt: 230, toxics: [], probe: aProbe(0.125), ...overrides }
 }
 
 export function aSlowdown(overrides: Partial<Slowdown> = {}): Slowdown {
   return {
     idle: aProbe(0.125),
     slowed: aLinkChange({ toxics: ['latency-upstream', 'latency-downstream'], probe: aProbe(10.5) }),
-    restored: aLinkChange({ scheduledAt: 10_200, sentAt: 10_200.5, answeredAt: 10_215 }),
+    restored: aLinkChange({ scheduledAt: 10_200, answeredAt: 10_215 }),
     ...overrides,
   }
 }
