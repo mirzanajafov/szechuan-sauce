@@ -42,6 +42,11 @@ export class Database implements OnApplicationShutdown {
     this.pool.on('error', (error) => {
       this.logger.error(`idle database connection failed: ${error.message}`)
     })
+    const failedInUse = (error: Error) => {
+      this.logger.error(`database connection in use failed: ${error.message}`)
+    }
+    this.pool.on('acquire', (client) => client.on('error', failedInUse))
+    this.pool.on('release', (_error, client) => client.removeListener('error', failedInUse))
   }
 
   async connectAlone(applicationName: string): Promise<pg.Client> {
