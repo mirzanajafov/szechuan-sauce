@@ -10,6 +10,7 @@ import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { unread, writeRaw } from './output.ts'
+import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
 import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
@@ -28,6 +29,7 @@ import {
   settleMs,
   startApis,
   startRedis,
+  startToxiproxy,
   startWorkers,
   stoppedOf,
   systemStates,
@@ -35,6 +37,7 @@ import {
 } from './system.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
+import { toxiproxyLink } from './toxiproxy.ts'
 
 export const postgresApproaches = ['naive', 'update', 'for_update', 'optimistic'] as const satisfies readonly Approach[]
 export const approaches = [...postgresApproaches, 'redis', 'queue'] as const satisfies readonly Approach[]
@@ -59,6 +62,7 @@ export interface DropPlan {
   stock: number
   databaseConnections?: number
   fault?: Fault
+  proxied?: boolean
 }
 
 export interface CapacityPlan {
@@ -81,6 +85,7 @@ export interface Run {
   stopped: string[]
   restarted: string[]
   faultLog?: FaultLog
+  path?: ProxyPath
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
@@ -260,7 +265,7 @@ async function run(
   setup: DropSettings,
   generator: LoadScript,
   databaseConnections: number,
-  fault?: Fault,
+  { fault, proxied = false }: Pick<DropPlan, 'fault' | 'proxied'> = {},
 ): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
@@ -273,7 +278,7 @@ async function run(
     return rows.map((row) => row.data)
   }
   const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, fault, ...measured })
+    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, fault, proxied, ...measured })
   }
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
@@ -285,7 +290,12 @@ async function run(
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
-    await allSucceeded([startApis(host, apiInstances, database, cpusets.system, databaseConnections), startWorkers(host, workers, database, cpusets.system)])
+    const toxiproxy = proxied ? await startToxiproxy(host, cpusets.system) : undefined
+    const route = toxiproxy ? 'proxied' : 'direct'
+    await allSucceeded([
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections, route),
+      startWorkers(host, workers, database, cpusets.system, route),
+    ])
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
@@ -310,11 +320,14 @@ async function run(
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
     const backendsAtWindowEnd = capacityRun ? clientBackendsAt(lab.admin, database, drop.startsAt + capacityMs) : undefined
-    const injecting = injector === undefined ? undefined : inject(injector.engine, lab.admin, { database, ...drop }, injector.fault, setup.approach)
+    const link = toxiproxy && toxiproxyLink(toxiproxy.api, toxiproxy.url)
+    const injecting = injector === undefined ? undefined : inject(injector.engine, lab.admin, { database, ...drop }, injector.fault, setup.approach, link)
     const generating = generate(host, clientVcpus, generator, drop.id).then((outputs) => ({ outputs, endedAt: Date.now() }))
+    const pathing = toxiproxy && readPath(lab.admin, database, toxiproxy, drop.startsAt, generating)
     const { outputs, endedAt: loadEndedAt } = await generating.finally(() => injecting)
     const load = { startedAt: loadStartedAt, endedAt: loadEndedAt }
     const faultLog = await injecting
+    const path = await pathing
     const { records, failures } = recordsOf(outputs)
     const containerProblems = async () => {
       const states = await systemStates(host)
@@ -323,7 +336,7 @@ async function run(
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
-    keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters, faultLog })
+    keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters, faultLog, path })
     let verdict: Verdict | undefined
     let logs: LogsRead | undefined
     try {
@@ -359,6 +372,7 @@ async function run(
         changes: await changes(),
         ...(await containerProblems()),
         ...(faultLog && { faultLog }),
+        ...(path && { path }),
         wallClock: clockRun,
         ...fromLogs,
       }
@@ -387,6 +401,7 @@ async function run(
         logs,
         counters,
         faultLog,
+        path,
         wallClock: clockRun,
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
@@ -404,6 +419,7 @@ async function run(
       () => removeApps(host),
       () => host.docker(['rm', '-f', containers.clockSampler]),
       ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
+      ...(proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
       () => dropRunDatabase(lab.admin, experiment, database),
       () => clearRuns(lab.admin),
     ],
@@ -412,7 +428,7 @@ async function run(
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan), plan.fault)
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan), plan)
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
@@ -484,7 +500,7 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
   return { explained: explained.length, firstExplained: explained.slice(0, firstReported) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
+export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
   const { sparseSampling } = run.verdict
   const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [
@@ -493,6 +509,7 @@ export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'f
     ...run.restarted.map((start) => `container ${start}`),
     ...(sparseSampling ? [sparseSampling] : []),
     ...(run.faultLog ? faultProblems(run.faultLog) : []),
+    ...(run.path ? pathProblems(run.path) : []),
     ...coincidenceLines,
     ...tickFailureLines(run.tickFailures),
   ]

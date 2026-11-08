@@ -4,15 +4,23 @@ import { now, sleepUntil } from '@szechuan/loadgen'
 import { callTimeoutMs, type Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
+import { median } from './statistics.ts'
 import { type ContainerState, containers, label } from './system.ts'
+import { jitterMs, latencyMs, latencyToxics, type Link } from './toxiproxy.ts'
 
-export const faults = ['api-killed', 'worker-killed'] as const
+const kills = ['api-killed', 'worker-killed'] as const
+export const faults = [...kills, 'postgres-slowed'] as const
 export type Fault = (typeof faults)[number]
+type Kill = (typeof kills)[number]
 
 const landingLimitMs = 100
 const restartAfterMs = 5000
 export const takeoverPollMs = 100
 const clockReads = 20
+const slowAfterStartMs = 200
+const slowForMs = 10_000
+const probePairs = 5
+const slowedAtLeastMs = 2 * (latencyMs - jitterMs)
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
@@ -40,10 +48,30 @@ export interface Downtime {
   keeper: Keeper | null
 }
 
+export interface ProbePair {
+  directMs: number
+  proxiedMs: number
+}
+
+export interface LinkChange {
+  scheduledAt: number
+  sentAt: number | null
+  answeredAt: number | null
+  toxics: string[] | null
+  probe: ProbePair[] | null
+}
+
+export interface Slowdown {
+  idle: ProbePair[] | null
+  slowed: LinkChange
+  restored: LinkChange
+}
+
 export interface FaultLog {
   fault: Fault
   clockOffsetMs: number | null
   downtimes: Downtime[]
+  slowdown: Slowdown | null
   failure: string | null
 }
 
@@ -51,7 +79,7 @@ const container = (name: string): Victim => ({ kind: 'container', name })
 const restartedByDocker = (name: string, count: number) =>
   `${name} has a Docker restart count of ${String(count)}, so Docker restarted it, not the fault injector`
 
-export function killsOf(fault: Fault, approach: LabApproach): PlannedKill[] {
+export function killsOf(fault: Kill, approach: LabApproach): PlannedKill[] {
   if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container(containers.api(1)) }]
   if (keeperApproaches.includes(approach)) return [1000, 12_000].map((afterStartMs): PlannedKill => ({ afterStartMs, victim: { kind: 'lock holder' } }))
   return [
@@ -164,13 +192,65 @@ async function injectKill(injection: Injection, { afterStartMs, victim }: Planne
   await allSucceeded([killing, watching, starting])
 }
 
-export async function inject(engine: Engine, admin: string, drop: RunDrop, fault: Fault, approach: LabApproach): Promise<FaultLog> {
-  const log: FaultLog = { fault, clockOffsetMs: null, downtimes: [], failure: null }
+async function timedMs(db: Client): Promise<number> {
+  const sentAt = now()
+  await db.query('SELECT 1')
+  return now() - sentAt
+}
+
+async function probe(direct: Client, proxied: Client): Promise<ProbePair[]> {
+  const pairs: ProbePair[] = []
+  for (let pair = 0; pair < probePairs; pair += 1) pairs.push({ directMs: await timedMs(direct), proxiedMs: await timedMs(proxied) })
+  return pairs
+}
+
+const linkChange = (scheduledAt: number): LinkChange => ({ scheduledAt, sentAt: null, answeredAt: null, toxics: null, probe: null })
+
+async function changeOnTime({ clock }: Injection, change: LinkChange, send: () => Promise<void>): Promise<void> {
+  await clock.until(change.scheduledAt)
+  change.sentAt = clock.now()
+  await send()
+  change.answeredAt = clock.now()
+}
+
+async function readAfter(link: Link, change: LinkChange, probing: () => Promise<ProbePair[]>): Promise<void> {
+  change.toxics = await link.toxics()
+  change.probe = await probing()
+}
+
+async function slowLink(injection: Injection, link: Link, slowdown: Slowdown): Promise<void> {
+  await withClient(link.url, async (proxied) => {
+    const probing = () => probe(injection.db, proxied)
+    slowdown.idle = await probing()
+    const slowing = changeOnTime(injection, slowdown.slowed, () => link.slow())
+    const reading = slowing.then(
+      () => readAfter(link, slowdown.slowed, probing),
+      () => undefined,
+    )
+    const restoring = slowing
+      .catch(() => undefined)
+      .then(async () => {
+        await changeOnTime(injection, slowdown.restored, () => link.restore())
+        await readAfter(link, slowdown.restored, probing)
+      })
+    await allSucceeded([slowing, reading, restoring])
+  })
+}
+
+export async function inject(engine: Engine, admin: string, drop: RunDrop, fault: Fault, approach: LabApproach, link?: Link): Promise<FaultLog> {
+  const log: FaultLog = { fault, clockOffsetMs: null, downtimes: [], slowdown: null, failure: null }
   try {
     await withClient(admin, async (db) => {
       const injection = { db, engine, drop, clock: await vmClock(db) }
       log.clockOffsetMs = injection.clock.offsetMs
-      for (const kill of killsOf(fault, approach)) await injectKill(injection, kill, log.downtimes)
+      if (fault !== 'postgres-slowed') {
+        for (const kill of killsOf(fault, approach)) await injectKill(injection, kill, log.downtimes)
+        return
+      }
+      if (!link) throw new Error('only a run behind Toxiproxy can slow its link to Postgres')
+      const slowedAt = drop.startsAt + slowAfterStartMs
+      log.slowdown = { idle: null, slowed: linkChange(slowedAt), restored: linkChange(slowedAt + slowForMs) }
+      await slowLink(injection, link, log.slowdown)
     })
   } catch (error) {
     log.failure = String(error)
@@ -187,13 +267,36 @@ function offSchedule(action: string, name: string, scheduledAt: number, landedAt
   ]
 }
 
-export function faultProblems({ downtimes, failure }: FaultLog): string[] {
+function slowedByMs(pairs: readonly ProbePair[]): number {
+  return median(pairs.map(({ directMs, proxiedMs }) => proxiedMs - directMs))
+}
+
+function slowdownProblems({ slowed, restored }: Slowdown): string[] {
+  const link = 'the link to Postgres'
+  const listed = (toxics: readonly string[]) => (toxics.length === 0 ? 'no toxic' : toxics.join(' and '))
+  const bothLatencies = (toxics: readonly string[]) => toxics.length === latencyToxics.length && latencyToxics.every((toxic) => toxics.includes(toxic))
+  const slowedBy = slowed.probe && slowedByMs(slowed.probe)
+  return [
+    ...offSchedule('slowdown', link, slowed.scheduledAt, slowed.answeredAt),
+    ...offSchedule('restore', link, restored.scheduledAt, restored.answeredAt),
+    ...(slowed.toxics && !bothLatencies(slowed.toxics) ? [`Toxiproxy listed ${listed(slowed.toxics)} after the slowdown, not ${listed(latencyToxics)}`] : []),
+    ...(restored.toxics && restored.toxics.length > 0 ? [`Toxiproxy still listed ${listed(restored.toxics)} after the restore`] : []),
+    ...(slowedBy !== null && slowedBy < slowedAtLeastMs
+      ? [
+          `after the slowdown the probe through Toxiproxy was ${slowedBy.toFixed(1)} ms slower than the direct one at the median, under the ${String(slowedAtLeastMs)} ms its toxics add at least`,
+        ]
+      : []),
+  ]
+}
+
+export function faultProblems({ downtimes, slowdown, failure }: FaultLog): string[] {
   return [
     ...(failure === null ? [] : [`the fault injector failed: ${failure}`]),
     ...downtimes.flatMap((downtime) => [
       ...offSchedule('kill', downtime.container, downtime.killScheduledAt, downtime.killedAt),
       ...offSchedule('start', downtime.container, downtime.startScheduledAt, downtime.startedAt),
     ]),
+    ...(slowdown ? slowdownProblems(slowdown) : []),
   ]
 }
 

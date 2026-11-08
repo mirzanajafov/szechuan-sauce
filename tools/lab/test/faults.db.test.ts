@@ -2,7 +2,8 @@ import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUr
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine } from '../src/engine.ts'
-import { inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
+import { faultProblems, inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
+import { latencyToxics, type Link } from '../src/toxiproxy.ts'
 
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
   const name = testDatabaseName('szechuan_test')
@@ -68,6 +69,26 @@ function terminatingKeeper(db: Client, dropId: number): (name: string) => Promis
 }
 
 const aDropLongStarted = (database = 'szechuan_none') => ({ database, id: 7, startsAt: Date.now() - 60_000 })
+
+function aRecordingLink({ refusesToSlow = false } = {}): Link & { calls: string[]; restoreCalledAt: number[] } {
+  const calls: string[] = []
+  const restoreCalledAt: number[] = []
+  return {
+    url: admin,
+    calls,
+    restoreCalledAt,
+    slow: () => {
+      calls.push('slow')
+      return refusesToSlow ? Promise.reject(new Error('Toxiproxy refused the toxics')) : Promise.resolve()
+    },
+    restore: () => {
+      calls.push('restore')
+      restoreCalledAt.push(now())
+      return Promise.resolve()
+    },
+    toxics: () => Promise.resolve(calls.at(-1) === 'slow' ? [...latencyToxics] : []),
+  }
+}
 
 describe('injecting a fault', () => {
   it("kills worker 1 and then worker 2 under a counter approach, starts each again, and logs Docker's times for them", async () => {
@@ -177,6 +198,42 @@ describe('choosing what to kill', () => {
       expect(engine.calls).toEqual([])
       expect(log.failure).toContain('runs on 3f9a1c2b7d4e, which is no lab worker')
     })
+  })
+})
+
+describe('slowing the link to Postgres', () => {
+  it('adds the toxics at once when their time has passed, takes them out on time, probes both paths at rest and after each change, and calls a link that never slowed unusable', async () => {
+    const link = aRecordingLink()
+    const startsAt = (await withClient(admin, databaseClock)) - 9500
+
+    const log = await inject(aRecordingEngine(), admin, { database: 'szechuan_none', id: 7, startsAt }, 'postgres-slowed', 'update', link)
+
+    expect(link.calls).toEqual(['slow', 'restore'])
+    expect(log).toMatchObject({ downtimes: [], failure: null, slowdown: { slowed: { toxics: latencyToxics }, restored: { toxics: [] } } })
+    const { slowdown, clockOffsetMs } = log
+    const [restoreCalledAt] = link.restoreCalledAt
+    if (!slowdown || clockOffsetMs === null || restoreCalledAt === undefined) throw new Error('the injector logged no slowdown')
+    expect(restoreCalledAt + clockOffsetMs).toBeGreaterThanOrEqual(slowdown.restored.scheduledAt)
+    expect([slowdown.idle, slowdown.slowed.probe, slowdown.restored.probe].map((probe) => probe?.length)).toEqual([5, 5, 5])
+    expect(faultProblems(log)).toContainEqual(expect.stringContaining('after the slowdown the probe through Toxiproxy was'))
+  })
+
+  it('takes the toxics out at their time even when adding them failed, and logs the failure rather than throwing', async () => {
+    const link = aRecordingLink({ refusesToSlow: true })
+
+    const log = await inject(aRecordingEngine(), admin, aDropLongStarted(), 'postgres-slowed', 'update', link)
+
+    expect(link.calls).toEqual(['slow', 'restore'])
+    expect(log).toMatchObject({
+      failure: 'Error: Toxiproxy refused the toxics',
+      slowdown: { slowed: { answeredAt: null, toxics: null }, restored: { toxics: [] } },
+    })
+  })
+
+  it("refuses to slow the link of a run that isn't behind Toxiproxy", async () => {
+    const log = await inject(aRecordingEngine(), admin, aDropLongStarted(), 'postgres-slowed', 'update')
+
+    expect(log).toMatchObject({ slowdown: null, failure: 'Error: only a run behind Toxiproxy can slow its link to Postgres' })
   })
 })
 

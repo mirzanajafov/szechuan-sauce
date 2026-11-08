@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { faultProblems, killsOf, unexplainedStarts } from '../src/faults.ts'
-import { aDowntime, aFaultLog } from './builders.ts'
+import { aDowntime, aFaultLog, aLinkChange, aProbe, aSlowdown } from './builders.ts'
 
 describe('the kills of a fault', () => {
   it('kill the first API at start + 0.3 s', () => {
@@ -74,5 +74,46 @@ describe("a fault run's log", () => {
     const log = aFaultLog({ downtimes: [], failure: 'Error: no worker held the lock of the drop in szechuan_run_1' })
 
     expect(faultProblems(log)).toEqual(['the fault injector failed: Error: no worker held the lock of the drop in szechuan_run_1'])
+  })
+})
+
+describe("a slowed link's log", () => {
+  const slowedLog = (slowdown = aSlowdown()) => aFaultLog({ fault: 'postgres-slowed', downtimes: [], slowdown })
+
+  it('leaves the run usable when both toxics went in and came out on time and the probe through Toxiproxy was at least 8 ms slower', () => {
+    expect(faultProblems(slowedLog())).toEqual([])
+    expect(faultProblems(slowedLog(aSlowdown({ slowed: aLinkChange({ toxics: ['latency-downstream', 'latency-upstream'], probe: aProbe(8) }) })))).toEqual([])
+  })
+
+  it('makes the run unusable when Toxiproxy answered the slowdown or the restore more than 100 ms after its schedule', () => {
+    const slowdown = aSlowdown({
+      slowed: aLinkChange({ answeredAt: 320, toxics: ['latency-upstream', 'latency-downstream'], probe: aProbe(10.5) }),
+      restored: aLinkChange({ scheduledAt: 10_200, answeredAt: 10_350 }),
+    })
+
+    expect(faultProblems(slowedLog(slowdown))).toEqual([
+      'the slowdown of the link to Postgres landed 120 ms late, more than 100 ms off its schedule',
+      'the restore of the link to Postgres landed 150 ms late, more than 100 ms off its schedule',
+    ])
+  })
+
+  it('makes the run unusable when Toxiproxy listed anything but both latency toxics after the slowdown, or any toxic after the restore', () => {
+    const slowdown = aSlowdown({
+      slowed: aLinkChange({ toxics: ['latency-upstream'], probe: aProbe(10.5) }),
+      restored: aLinkChange({ scheduledAt: 10_200, answeredAt: 10_215, toxics: ['latency-downstream'] }),
+    })
+
+    expect(faultProblems(slowedLog(slowdown))).toEqual([
+      'Toxiproxy listed latency-upstream after the slowdown, not latency-upstream and latency-downstream',
+      'Toxiproxy still listed latency-downstream after the restore',
+    ])
+  })
+
+  it('makes the run unusable when the probe through Toxiproxy was less than 8 ms slower than the direct one at the median of its pairs, whatever one pair says', () => {
+    const outlier = [...aProbe(7.5).slice(0, 4), { directMs: 1, proxiedMs: 400 }]
+
+    expect(faultProblems(slowedLog(aSlowdown({ slowed: aLinkChange({ toxics: ['latency-upstream', 'latency-downstream'], probe: outlier }) })))).toEqual([
+      'after the slowdown the probe through Toxiproxy was 7.5 ms slower than the direct one at the median, under the 8 ms its toxics add at least',
+    ])
   })
 })
