@@ -17,28 +17,31 @@ interface RecordingEngineOptions {
   failsToRead?: string
   refusesToStart?: string
   onKill?: (name: string) => Promise<unknown>
-  timeOf?: () => number
+  timeOf?: () => Promise<number>
 }
 
 function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesToStart, onKill, timeOf }: RecordingEngineOptions = {}): Engine & {
   calls: string[]
+  startCalledAt: Map<string, number>
 } {
   const calls: string[] = []
+  const startCalledAt = new Map<string, number>()
   let counted = 0
-  const reported = timeOf ?? (() => (counted += 1000))
+  const reported = timeOf ?? (() => Promise.resolve((counted += 1000)))
   return {
     calls,
-    inspect: (name) => {
+    startCalledAt,
+    inspect: async (name) => {
       calls.push(`inspect ${name}`)
       const afterItsKill = calls.includes(`kill ${name}`) && !calls.includes(`start ${name}`)
-      if (name === failsToRead && afterItsKill) return Promise.reject(new Error(`Docker did not answer for ${name}`))
-      const at = reported()
-      return Promise.resolve({
+      if (name === failsToRead && afterItsKill) throw new Error(`Docker did not answer for ${name}`)
+      const at = await reported()
+      return {
         labels: name === unlabelled ? [] : ['szechuan-lab', 'szechuan-lab.system'],
         restartCount: name === restartedByDocker ? 1 : 0,
         startedAt: at,
         finishedAt: at,
-      })
+      }
     },
     kill: async (name) => {
       calls.push(`kill ${name}`)
@@ -46,9 +49,18 @@ function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesT
     },
     start: (name) => {
       calls.push(`start ${name}`)
+      startCalledAt.set(name, now())
       return name === refusesToStart ? Promise.reject(new Error(`Docker refused to start ${name}`)) : Promise.resolve()
     },
   }
+}
+
+async function databaseClock(db: Client): Promise<number> {
+  const {
+    rows: [read],
+  } = await db.query<{ at: number }>('SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS at')
+  if (!read) throw new Error('reading the database clock returned no row')
+  return read.at
 }
 
 function terminatingKeeper(db: Client, dropId: number): (name: string) => Promise<unknown> {
@@ -88,8 +100,9 @@ describe('injecting a fault', () => {
 
   it("starts a killed container again on time when reading the kill's time fails, keeps the kill and the start in the log, and logs the failure rather than throwing", async () => {
     const engine = aRecordingEngine({ failsToRead: 'szechuan-lab-api-1' })
+    const startsAt = (await withClient(admin, databaseClock)) - 4500
 
-    const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
+    const log = await inject(engine, admin, { database: 'szechuan_none', id: 7, startsAt }, 'api-killed', 'update')
 
     expect(engine.calls).toEqual([
       'inspect szechuan-lab-api-1',
@@ -102,6 +115,10 @@ describe('injecting a fault', () => {
       downtimes: [{ container: 'szechuan-lab-api-1', killedAt: null, startedAt: 2000 }],
       failure: 'Error: Docker did not answer for szechuan-lab-api-1',
     })
+    const [downtime] = log.downtimes
+    const startCalledAt = engine.startCalledAt.get('szechuan-lab-api-1')
+    if (!downtime || startCalledAt === undefined || log.clockOffsetMs === null) throw new Error('the injector logged no start')
+    expect(startCalledAt + log.clockOffsetMs).toBeGreaterThanOrEqual(downtime.startScheduledAt)
   })
 
   it('kills the worker whose connection holds the lock under queue, says it was idle, and fails when no one holds the lock for the second kill', async () => {
@@ -164,7 +181,7 @@ describe('choosing what to kill', () => {
 })
 
 describe('measuring a takeover', () => {
-  it('records how long the lock took to pass to the standby after its holder was killed', async () => {
+  it("measures the takeover from the kill's time on the injector's clock, and sees a standby that was already waiting at its first look", async () => {
     const database = await aDatabase()
 
     await withClient(admin, (db) =>
@@ -173,14 +190,15 @@ describe('measuring a takeover', () => {
           await holder.query('SELECT pg_advisory_lock(1)')
           holder.on('error', () => undefined)
           const waiting = standby.query('SELECT pg_advisory_lock(1)')
-          const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7), timeOf: now, refusesToStart: 'szechuan-lab-worker-2' })
+          const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7), timeOf: () => databaseClock(db), refusesToStart: 'szechuan-lab-worker-2' })
 
-          const log = await inject(engine, admin, { database: database.name, id: 7, startsAt: now() - 2000 }, 'worker-killed', 'queue')
+          const log = await inject(engine, admin, { database: database.name, id: 7, startsAt: (await databaseClock(db)) - 2000 }, 'worker-killed', 'queue')
           await waiting
 
           const takenOverAfterMs = log.downtimes[0]?.keeper?.takenOverAfterMs
-          expect(takenOverAfterMs).not.toBeNull()
-          expect(takenOverAfterMs).toBeLessThan(4000)
+          if (takenOverAfterMs === null || takenOverAfterMs === undefined) throw new Error('the injector measured no takeover')
+          expect(takenOverAfterMs).toBeGreaterThanOrEqual(0)
+          expect(takenOverAfterMs).toBeLessThan(100)
           expect(log.failure).toContain('Docker refused to start szechuan-lab-worker-2')
         }),
       ),
