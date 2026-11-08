@@ -104,7 +104,7 @@ export class ReservationsRepository {
         `WITH c AS (SELECT clock_timestamp() AS now)
          UPDATE reservations r SET status = 'confirmed', confirmed_at = c.now
          FROM c
-         WHERE r.id = $1 AND r.status = 'held' AND r.expires_at > c.now`,
+         WHERE r.id = $1 AND ${this.confirmableStatus()} AND r.expires_at > c.now`,
         [id],
       )
       const outcome = confirmed.rowCount === 1 ? 'confirmed' : 'too_late'
@@ -114,6 +114,10 @@ export class ReservationsRepository {
       ])
       return outcome
     })
+  }
+
+  protected confirmableStatus(): string {
+    return "r.status = 'held'"
   }
 
   async cancel(id: string, accountId: string): Promise<Cancelled | undefined> {
