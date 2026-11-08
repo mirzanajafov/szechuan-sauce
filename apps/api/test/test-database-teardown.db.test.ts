@@ -36,6 +36,20 @@ describe("a test database's connections", () => {
     expect((await db.pool.query<{ one: number }>('SELECT 1 AS one')).rows).toEqual([{ one: 1 }])
   })
 
+  it('fails the next statement of a client a test checked out of the pool when the server ends it, rather than taking the test run down', async () => {
+    const db = await createTestDatabase()
+    onTestFinished(() => db.drop())
+    const client = await db.pool.connect()
+
+    try {
+      await endedByTheServer((await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid)
+
+      await expect(client.query('SELECT 1')).rejects.toBeInstanceOf(Error)
+    } finally {
+      client.release(true)
+    }
+  })
+
   it("fails the next statement of a test's own client the server ended, rather than taking the test run down", async () => {
     const db = await createTestDatabase()
     onTestFinished(() => db.drop())
