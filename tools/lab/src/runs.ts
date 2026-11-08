@@ -69,6 +69,11 @@ interface UndisturbedDrop {
 
 export type DropPlan = UndisturbedDrop & Disturbance
 
+export function disturbanceOf(plan: DropPlan): Disturbance {
+  if (plan.proxied) return { proxied: true, ...(plan.fault && { fault: plan.fault }) }
+  return { ...(plan.fault && { fault: plan.fault }) }
+}
+
 export interface CapacityPlan {
   kind: 'capacity'
   approach: LabApproach
@@ -431,7 +436,7 @@ async function run(
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan), plan)
+  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan), disturbanceOf(plan))
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 

@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { capacityPlan, dropPlan, judgedVerdict, problems, readInFull, reportedExplained, reportedLogs, verdictAsExpected, wrongBecause } from '../src/runs.ts'
+import {
+  capacityPlan,
+  disturbanceOf,
+  dropPlan,
+  judgedVerdict,
+  problems,
+  readInFull,
+  reportedExplained,
+  reportedLogs,
+  verdictAsExpected,
+  wrongBecause,
+} from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
 import {
   aClockStep,
@@ -21,6 +32,12 @@ describe('a drop plan', () => {
   it("names its database connections only when it asks for some, so a plan at the lab's default pool keeps the shape of the committed ones", () => {
     expect(dropPlan('naive', 2500, 1000)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000 })
     expect(dropPlan('naive', 2500, 1000, 4)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000, databaseConnections: 4 })
+  })
+
+  it("hands its run only its fault and its proxy, so a run's raw record doesn't repeat the plan at its top level", () => {
+    expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), proxied: true, fault: 'postgres-slowed' })).toEqual({ proxied: true, fault: 'postgres-slowed' })
+    expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), fault: 'worker-killed' })).toEqual({ fault: 'worker-killed' })
+    expect(disturbanceOf(dropPlan('update', 2500, 1000, 4))).toEqual({})
   })
 })
 
