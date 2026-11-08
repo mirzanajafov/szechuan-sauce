@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import pg from 'pg'
 import { apiStatementTimeoutMs } from '../config.ts'
-import { Database, isForeignKeyViolation, isUniqueViolation } from '../database/database.ts'
+import { Database, isConnectionEnding, isForeignKeyViolation, isUniqueViolation } from '../database/database.ts'
 import { messageOf } from '../periodic.ts'
 import { insertHeld, isSecondForAccount, type Reservation, type ReservationWithSlot, selectForAccount } from '../reservations/reservations.repository.ts'
 import { type Claim, DropSlots } from '../slots/drop-slots.ts'
@@ -9,7 +9,6 @@ import { notifyConflict } from '../slots/slots.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const reclaims = 3
-const connectionEndingCodes = ['57P', '08']
 
 type SlotClaim = Extract<Claim, { slot: number }>
 
@@ -17,10 +16,6 @@ function isRefusedInsert(error: unknown): boolean {
   return (
     isSecondForAccount(error) || isUniqueViolation(error, 'reservations_one_holder_per_slot') || isForeignKeyViolation(error, 'reservations_drop_id_slot_fkey')
   )
-}
-
-function isConnectionEnding(error: unknown): boolean {
-  return error instanceof pg.DatabaseError && connectionEndingCodes.some((prefix) => error.code?.startsWith(prefix))
 }
 
 function isNothingWritten(error: unknown): boolean {

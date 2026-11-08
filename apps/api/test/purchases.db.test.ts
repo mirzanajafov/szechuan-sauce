@@ -2,17 +2,17 @@ import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
-import { isDatabaseBusy } from '../src/database/database.ts'
+import { Database, isDatabaseBusy } from '../src/database/database.ts'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { ForUpdateGate } from '../src/purchases/for-update.gate.ts'
 import { NaiveGate } from '../src/purchases/naive.gate.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
 import { DropSlots } from '../src/slots/drop-slots.ts'
-import { aDrop, apiConfig } from './support/builders.ts'
+import { aDrop, apiConfig, databaseConfig } from './support/builders.ts'
 import { aPool, createTestDatabase, type TestDatabase } from './support/database.ts'
 import { aBuyer, availableIn, deadlinesAround } from './support/fixtures.ts'
 import { purchase, signed } from './support/requests.ts'
@@ -211,5 +211,42 @@ describe('the rules around every approach', () => {
 
     expect(outcome).toEqual({ kind: 'gave_up' })
     expect(await availableIn(db.pool, dropId)).toBe(2)
+  })
+
+  it('throws away a connection the server ended under optimistic, so the request waiting for the pool gets a live one', async () => {
+    const database = new Database(databaseConfig(db.url, 1))
+    onTestFinished(() => database.onApplicationShutdown())
+    const gate = new OptimisticGate(database)
+    const dropId = await drops.create(aDrop({ approach: 'optimistic', stock: 2 }))
+    const drop = await drops.find(dropId)
+    if (!drop) throw new Error('the drop was not created')
+    const [first, second] = [await aBuyer(db.pool), await aBuyer(db.pool)]
+    const buying = ({ accountId }: { accountId: string }) =>
+      gate
+        .purchase({ drop, accountId, idempotencyKey: 'key-00000001', reservationId: randomUUID(), deadline: Date.now() + 30_000 })
+        .catch((error: unknown) => error)
+    const locker = await db.pool.connect()
+    let waiting: Promise<unknown>
+    try {
+      await locker.query('BEGIN')
+      await locker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
+      const ended = buying(first)
+      waiting = buying(second)
+      const blocked = await vi.waitFor(async () => {
+        const { rows } = await db.pool.query<{ pid: number }>(
+          "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'WITH taken AS%'",
+        )
+        const [waiter] = rows
+        if (!waiter) throw new Error('the first purchase is not waiting on the stock row yet')
+        return waiter.pid
+      })
+      await db.pool.query('SELECT pg_terminate_backend($1, 5000)', [blocked])
+
+      expect(await ended).toMatchObject({ code: '57P01' })
+    } finally {
+      await locker.query('ROLLBACK')
+      locker.release()
+    }
+    expect(await waiting).toMatchObject({ kind: 'created' })
   })
 })
