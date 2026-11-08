@@ -11,8 +11,8 @@ describe("the lab's line to Toxiproxy", () => {
     expect(calls).toEqual(['POST /proxies {"name":"postgres","listen":"0.0.0.0:5432","upstream":"szechuan-lab-postgres:5432"}'])
   })
 
-  it('adds 5 ms of latency with 1 ms of jitter both ways at once, and restores the link by resetting Toxiproxy', async () => {
-    const { api, calls } = await aFakeToxiproxy()
+  it('adds 5 ms of latency with 1 ms of jitter both ways at once, with both requests out before Toxiproxy answers either, and restores the link by resetting Toxiproxy', async () => {
+    const { api, calls } = await aFakeToxiproxy({}, { call: 'POST /proxies/postgres/toxics', count: 2 })
     const link = toxiproxyLink(api, 'postgresql://szechuan:szechuan@127.0.0.1:55432/postgres')
 
     await link.slow()

@@ -42,6 +42,16 @@ describe('a saturated capacity cell', () => {
   })
 })
 
+describe('a proxied run', () => {
+  it('is unusable when a backend of its database reached Postgres around the proxy, so the slow link it reports is the one its system went through', () => {
+    const path = { proxy: '172.30.0.3', inBurst: { '172.30.0.3': 40, '172.30.0.5': 2 }, atLoadEnd: { '172.30.0.3': 12 } }
+
+    expect(problems(aJudgedRun(aVerdict(false), { path }), fine)).toEqual([
+      '2 backends of the run database came from 172.30.0.5 in the burst, not through the proxy at 172.30.0.3',
+    ])
+  })
+})
+
 describe("a run's verdict", () => {
   it("is as expected when naive at the lab's default pool of 20 oversells, since a harness that sees no oversell there proves nothing", () => {
     expect(verdictAsExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(true)))).toBe(true)

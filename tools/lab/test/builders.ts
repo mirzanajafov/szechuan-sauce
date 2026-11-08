@@ -4,6 +4,7 @@ import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
 import type { RefusedWrite, TickFailure } from '../src/container-logs.ts'
 import type { Downtime, FaultLog, LinkChange, ProbePair, Slowdown } from '../src/faults.ts'
 import type { GeneratorStep } from '../src/measures.ts'
+import type { ProxyPath } from '../src/proxy-path.ts'
 import type { QuietStats } from '../src/quiet.ts'
 import type { Run } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
@@ -175,7 +176,7 @@ export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros
   }
 }
 
-type JudgedRun = Pick<Run, 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped' | 'restarted' | 'faultLog'>
+type JudgedRun = Pick<Run, 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped' | 'restarted' | 'faultLog' | 'path'>
 
 interface JudgedRunParts {
   steps?: ClockStep[]
@@ -184,13 +185,14 @@ interface JudgedRunParts {
   stopped?: string[]
   restarted?: string[]
   faultLog?: FaultLog
+  path?: ProxyPath
 }
 
 export function aJudgedRun(
   verdict: Verdict,
-  { steps = [], tickFailures = [], refusedWrites = [], stopped = [], restarted = [], faultLog }: JudgedRunParts = {},
+  { steps = [], tickFailures = [], refusedWrites = [], stopped = [], restarted = [], faultLog, path }: JudgedRunParts = {},
 ): JudgedRun {
-  return { verdict, wallClock: aClockRecord(steps), tickFailures, refusedWrites, stopped, restarted, ...(faultLog && { faultLog }) }
+  return { verdict, wallClock: aClockRecord(steps), tickFailures, refusedWrites, stopped, restarted, ...(faultLog && { faultLog }), ...(path && { path }) }
 }
 
 export function aTickFailure(failure: string, worker = 'szechuan-lab-worker-1'): TickFailure {

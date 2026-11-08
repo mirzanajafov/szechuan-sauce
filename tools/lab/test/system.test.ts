@@ -155,11 +155,13 @@ describe('the lab system', () => {
     const host = recordingHost()
     await startApis(host, 1, 'szechuan_run_1', '0-11', 20, 'proxied')
     await startWorkers(host, 1, 'szechuan_run_1', '0-11', 'proxied')
+    await startApis(host, 1, 'szechuan_run_1', '0-11')
     await startWorkers(host, 1, 'szechuan_run_1', '0-11')
 
     expect(host.started.map((args) => args.find((arg) => arg.startsWith('DATABASE_URL=')))).toEqual([
       'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-toxiproxy:5432/szechuan_run_1',
       'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-toxiproxy:5432/szechuan_run_1',
+      'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-postgres:5432/szechuan_run_1',
       'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-postgres:5432/szechuan_run_1',
     ])
   })
