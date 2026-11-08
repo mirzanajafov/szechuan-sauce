@@ -5,11 +5,16 @@ import { connectionWaitMs, type DatabaseConfig } from '../config.ts'
 const busyCodes = new Set(['57014', '53300'])
 const busyMessages = new Set(['timeout exceeded when trying to connect', 'Connection terminated due to connection timeout'])
 const uniqueViolation = '23505'
+const connectionEndingCodes = ['57P', '08']
 const foreignKeyViolation = '23503'
 
 export function isDatabaseBusy(error: unknown): boolean {
   if (error instanceof pg.DatabaseError) return error.code !== undefined && busyCodes.has(error.code)
   return error instanceof Error && busyMessages.has(error.message)
+}
+
+export function isConnectionEnding(error: unknown): boolean {
+  return error instanceof pg.DatabaseError && connectionEndingCodes.some((prefix) => error.code?.startsWith(prefix))
 }
 
 function violates(error: unknown, code: string, constraint: string): boolean {
