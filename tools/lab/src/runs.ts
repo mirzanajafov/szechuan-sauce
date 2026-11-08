@@ -4,6 +4,7 @@ import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
+import { clientBackendsAt } from './backends.ts'
 import { localEngine } from './engine.ts'
 import { type Fault, type FaultLog, faultProblems, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
@@ -204,13 +205,6 @@ function clusterCounters(admin: string): Promise<ClusterCounters | undefined | s
   ).then(({ rows: [counters] }) => counters, unread)
 }
 
-export function clientBackendsAt(admin: string, database: string, at: number): Promise<number | undefined | string> {
-  return withClient(admin, async (db) => {
-    await db.query('SELECT pg_sleep_until($1)', [new Date(at)])
-    return db.query<{ count: number }>("SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'", [database])
-  }).then(({ rows: [backends] }) => backends?.count, unread)
-}
-
 async function settleWithCounters(admin: string) {
   const before = await clusterCounters(admin)
   await sleep(settleMs)
@@ -323,7 +317,7 @@ async function run(
     const link = toxiproxy && toxiproxyLink(toxiproxy.api, toxiproxy.url)
     const injecting = injector === undefined ? undefined : inject(injector.engine, lab.admin, { database, ...drop }, injector.fault, setup.approach, link)
     const generating = generate(host, clientVcpus, generator, drop.id).then((outputs) => ({ outputs, endedAt: Date.now() }))
-    const pathing = toxiproxy && readPath(lab.admin, database, toxiproxy, drop.startsAt, generating)
+    const pathing = toxiproxy && readPath(lab.admin, database, toxiproxy.address, drop.startsAt, generating)
     const { outputs, endedAt: loadEndedAt } = await generating.finally(() => injecting)
     const load = { startedAt: loadStartedAt, endedAt: loadEndedAt }
     const faultLog = await injecting

@@ -138,7 +138,6 @@ export interface Toxiproxy {
   api: string
   url: string
   address: string
-  gateway: string
 }
 
 function ipv4Of(what: string, docker: string): string {
@@ -152,17 +151,11 @@ export async function startToxiproxy(host: Host, cpus?: string): Promise<Toxipro
   const api = `http://${await publishedAt(host, containers.toxiproxy, 8474)}`
   await until('Toxiproxy', () => toxiproxyVersion(api))
   await createPostgresProxy(api, `${containers.postgres}:5432`)
-  const [listening, address, gateway] = await Promise.all([
+  const [listening, address] = await Promise.all([
     publishedAt(host, containers.toxiproxy, 5432),
     host.docker(['inspect', '--format', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, containers.toxiproxy]),
-    host.docker(['network', 'inspect', '--format', '{{range .IPAM.Config}}{{.Gateway}}{{end}}', network]),
   ])
-  return {
-    api,
-    url: `postgresql://${login}@${listening}/postgres`,
-    address: ipv4Of(`the address of ${containers.toxiproxy}`, address),
-    gateway: ipv4Of(`the gateway of ${network}`, gateway),
-  }
+  return { api, url: `postgresql://${login}@${listening}/postgres`, address: ipv4Of(`the address of ${containers.toxiproxy}`, address) }
 }
 
 function redisCli(host: Host, ...command: string[]): Promise<string> {

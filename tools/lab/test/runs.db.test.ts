@@ -1,6 +1,5 @@
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
 import {
   createDatabase,
   databaseUrl,
@@ -15,7 +14,7 @@ import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { rawPath } from '../src/output.ts'
 import { repo } from '../src/repo.ts'
-import { clearRuns, clientBackendsAt, createDrop, dropRunDatabase } from '../src/runs.ts'
+import { clearRuns, createDrop, dropRunDatabase } from '../src/runs.ts'
 
 describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
@@ -91,28 +90,5 @@ describe("creating a run's drop", () => {
       [redis.id, 3],
     ])
     expect(rows.counters.map((row) => [Number(row.drop_id), row.available])).toEqual([[update.id, 3]])
-  })
-})
-
-describe("reading a run's connections", () => {
-  it("counts the client backends connected to the run database when the database's clock reaches the given moment, not when it was asked", async () => {
-    const name = testDatabaseName('szechuan_test')
-    await createDatabase(admin, name)
-    onTestFinished(() => dropTestDatabase(admin, name))
-    const url = databaseUrl(admin, name)
-    const [clock] = (await withClient(admin, (db) => db.query<{ soon: Date }>("SELECT clock_timestamp() + interval '3 seconds' AS soon"))).rows
-    if (!clock) throw new Error('reading the database clock returned no row')
-
-    const counting = clientBackendsAt(admin, name, clock.soon.getTime())
-    await sleep(1000)
-    const backends = await withClient(url, () => withClient(url, () => counting))
-
-    expect(backends).toBe(2)
-  })
-
-  it('keeps a read whose connection failed as could not be read, so it never fails the run', async () => {
-    const failingAdmin = databaseUrl(admin, uniqueDatabaseName('szechuan_missing'))
-
-    expect(await clientBackendsAt(failingAdmin, uniqueDatabaseName('szechuan_run'), 0)).toMatch(/^could not be read: /)
   })
 })

@@ -164,14 +164,13 @@ describe('the lab system', () => {
     ])
   })
 
-  it("starts Toxiproxy as a system container with its API and its Postgres port on loopback, points its one proxy at the lab's Postgres, and says where the proxy sits on the lab network", async () => {
+  it("starts Toxiproxy as a system container with its API and its Postgres port on loopback, points its one proxy at the lab's Postgres, and says where it sits on the lab network", async () => {
     const toxiproxy = await aFakeToxiproxy({ 'GET /version': [200, '{"version": "2.12.0"}'] })
     const started: string[][] = []
     const answers: Record<string, string> = {
       'port szechuan-lab-toxiproxy 8474/tcp': `127.0.0.1:${String(toxiproxy.port)}\n`,
       'port szechuan-lab-toxiproxy 5432/tcp': '127.0.0.1:55432\n',
       'inspect --format {{(index .NetworkSettings.Networks "szechuan-lab").IPAddress}} szechuan-lab-toxiproxy': '172.30.0.3\n',
-      'network inspect --format {{range .IPAM.Config}}{{.Gateway}}{{end}} szechuan-lab': '172.30.0.1\n',
     }
     const host: Host = {
       local: true,
@@ -186,7 +185,6 @@ describe('the lab system', () => {
       api: toxiproxy.api,
       url: 'postgresql://szechuan:szechuan@127.0.0.1:55432/postgres',
       address: '172.30.0.3',
-      gateway: '172.30.0.1',
     })
     const [run = []] = started
     expect(run.filter((_, index) => run[index - 1] === '--publish')).toEqual(['127.0.0.1::8474', '127.0.0.1::5432'])

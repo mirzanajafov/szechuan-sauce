@@ -1,7 +1,7 @@
-import { callTimeoutMs } from './engine.ts'
 import { stringIn } from './json.ts'
 import { allSucceeded } from './settle.ts'
 
+const answerTimeoutMs = 10_000
 export const latencyMs = 5
 export const jitterMs = 1
 const streams = ['upstream', 'downstream']
@@ -20,7 +20,7 @@ async function call(api: string, method: 'GET' | 'POST', path: string, body?: ob
   const response = await fetch(`${api}${path}`, {
     method,
     ...(body && { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(callTimeoutMs),
+    signal: AbortSignal.timeout(answerTimeoutMs),
   })
   const text = await response.text()
   if (!response.ok) throw new Error(`Toxiproxy answered ${method} ${path} with ${String(response.status)}: ${text.trim()}`)
