@@ -142,7 +142,7 @@ export class ReservationsRepository {
     const { rows } = await this.db.pool.query<Expired>(
       `WITH c AS (SELECT clock_timestamp() AS now), due AS (
          SELECT r.id, c.now FROM reservations r CROSS JOIN c
-         WHERE r.drop_id = $1 AND r.status = 'held' AND r.expires_at <= c.now
+         WHERE r.drop_id = $1 AND ${this.dueStatus()} AND r.expires_at <= c.now
          ORDER BY r.expires_at LIMIT $2
          FOR UPDATE OF r SKIP LOCKED
        ), expired AS (
@@ -159,6 +159,10 @@ export class ReservationsRepository {
     const [expired] = rows
     if (!expired) throw new Error(`expiring the holds of drop ${String(dropId)} returned no count`)
     return expired
+  }
+
+  protected dueStatus(): string {
+    return "r.status = 'held'"
   }
 
   async dropsToSweep(): Promise<number[]> {

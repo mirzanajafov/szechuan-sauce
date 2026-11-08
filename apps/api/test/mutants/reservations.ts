@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { Database } from '../../src/database/database.ts'
 import type { PaymentStatus } from '../../src/payments/payments.repository.ts'
 import { Releases } from '../../src/reservations/releases.ts'
-import { type Expired, type PaidOutcome, ReservationsRepository } from '../../src/reservations/reservations.repository.ts'
+import { type PaidOutcome, ReservationsRepository } from '../../src/reservations/reservations.repository.ts'
 import { DropSlots } from '../../src/slots/drop-slots.ts'
 
 @Injectable()
@@ -20,31 +20,8 @@ export class ExpiresWithoutGivingBack extends Releases {
 }
 
 export class SweepsByDeadlineAlone extends ReservationsRepository {
-  constructor(private readonly database: Database) {
-    super(database)
-  }
-
-  override async expireDue(dropId: number, limit: number): Promise<Expired> {
-    const { rows } = await this.database.pool.query<Expired>(
-      `WITH c AS (SELECT clock_timestamp() AS now), due AS (
-         SELECT r.id, c.now FROM reservations r CROSS JOIN c
-         WHERE r.drop_id = $1 AND r.expires_at <= c.now
-         ORDER BY r.expires_at LIMIT $2
-         FOR UPDATE OF r SKIP LOCKED
-       ), expired AS (
-         UPDATE reservations r SET status = 'expired', released_at = due.now
-         FROM due WHERE r.id = due.id
-         RETURNING r.id, r.slot
-       ), given_back AS (
-         UPDATE drop_stock SET available = available + (SELECT count(*) FROM expired), version = version + 1
-         WHERE drop_id = $1 AND EXISTS (SELECT 1 FROM expired)
-       )
-       SELECT count(*)::int AS expired, coalesce(array_agg(slot) FILTER (WHERE slot IS NOT NULL), '{}') AS slots FROM expired`,
-      [dropId, limit],
-    )
-    const [expired] = rows
-    if (!expired) throw new Error(`expiring the holds of drop ${String(dropId)} returned no count`)
-    return expired
+  protected override dueStatus(): string {
+    return 'true'
   }
 }
 
