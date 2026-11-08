@@ -10,11 +10,18 @@ export interface TestDatabase {
   drop(): Promise<void>
 }
 
+export function aPool(url: string, config: pg.PoolConfig): pg.Pool {
+  const pool = new pg.Pool({ connectionString: url, ...config })
+  pool.on('error', () => undefined)
+  pool.on('connect', (client) => client.on('error', () => undefined))
+  return pool
+}
+
 export async function createTestDatabase(): Promise<TestDatabase> {
   const name = testDatabaseName('szechuan_test')
   await createDatabase(testAdminUrl, name, inject('templateDatabase'))
   const url = databaseUrl(testAdminUrl, name)
-  const pool = new pg.Pool({ connectionString: url, max: 4 })
+  const pool = aPool(url, { max: 4 })
   await pool.query("SELECT setval('drops_id_seq', $1)", [randomInt(1_000_000, 2 ** 47)])
   return {
     url,
@@ -33,6 +40,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 
 export async function aClient(db: TestDatabase): Promise<pg.Client> {
   const client = new pg.Client(db.url)
+  client.on('error', () => undefined)
   await client.connect()
   onTestFinished(() => client.end())
   return client
