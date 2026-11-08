@@ -1,8 +1,10 @@
 import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine } from '../src/engine.ts'
-import { inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
+import { faultProblems, inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
+import { latencyToxics, type Link } from '../src/toxiproxy.ts'
 
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
   const name = testDatabaseName('szechuan_test')
@@ -69,11 +71,28 @@ function terminatingKeeper(db: Client, dropId: number): (name: string) => Promis
 
 const aDropLongStarted = (database = 'szechuan_none') => ({ database, id: 7, startsAt: Date.now() - 60_000 })
 
+function aRecordingLink({ refusesToSlow = false } = {}): Link & { calls: string[] } {
+  const calls: string[] = []
+  return {
+    url: admin,
+    calls,
+    slow: () => {
+      calls.push('slow')
+      return refusesToSlow ? Promise.reject(new Error('Toxiproxy refused the toxics')) : Promise.resolve()
+    },
+    restore: () => {
+      calls.push('restore')
+      return Promise.resolve()
+    },
+    toxics: () => Promise.resolve(calls.at(-1) === 'slow' ? [...latencyToxics] : []),
+  }
+}
+
 describe('injecting a fault', () => {
   it("kills worker 1 and then worker 2 under a counter approach, starts each again, and logs Docker's times for them", async () => {
     const engine = aRecordingEngine()
 
-    const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine }, 'update')
 
     expect(engine.calls).toEqual([
       'inspect szechuan-lab-worker-1',
@@ -102,7 +121,7 @@ describe('injecting a fault', () => {
     const engine = aRecordingEngine({ failsToRead: 'szechuan-lab-api-1' })
     const startsAt = (await withClient(admin, databaseClock)) - 4500
 
-    const log = await inject(engine, admin, { database: 'szechuan_none', id: 7, startsAt }, 'api-killed', 'update')
+    const log = await inject(admin, { database: 'szechuan_none', id: 7, startsAt }, { fault: 'api-killed', engine }, 'update')
 
     expect(engine.calls).toEqual([
       'inspect szechuan-lab-api-1',
@@ -130,7 +149,7 @@ describe('injecting a fault', () => {
         holder.on('error', () => undefined)
         const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7) })
 
-        const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
+        const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine }, 'queue')
 
         expect(engine.calls).toEqual([
           'inspect szechuan-lab-worker-2',
@@ -150,7 +169,7 @@ describe('choosing what to kill', () => {
   it('neither kills nor starts a container Docker has restarted, since a start by the injector would reset its restart count', async () => {
     const engine = aRecordingEngine({ restartedByDocker: 'szechuan-lab-worker-1' })
 
-    const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine }, 'update')
 
     expect(engine.calls).toEqual(['inspect szechuan-lab-worker-1'])
     expect(log.failure).toContain('szechuan-lab-worker-1 has a Docker restart count of 1')
@@ -159,7 +178,7 @@ describe('choosing what to kill', () => {
   it("neither kills nor starts a container that doesn't carry the lab's label, whatever its name", async () => {
     const engine = aRecordingEngine({ unlabelled: 'szechuan-lab-api-1' })
 
-    const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine }, 'update')
 
     expect(engine.calls).toEqual(['inspect szechuan-lab-api-1'])
     expect(log).toMatchObject({ downtimes: [], failure: 'Error: szechuan-lab-api-1 carries no szechuan-lab label, so the injector leaves it alone' })
@@ -172,11 +191,65 @@ describe('choosing what to kill', () => {
       await stranger.query('SELECT pg_advisory_lock(1)')
       const engine = aRecordingEngine()
 
-      const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
+      const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine }, 'queue')
 
       expect(engine.calls).toEqual([])
       expect(log.failure).toContain('runs on 3f9a1c2b7d4e, which is no lab worker')
     })
+  })
+})
+
+async function aRoleWithOneConnection(): Promise<string> {
+  const role = `szechuan_test_${randomUUID().replaceAll('-', '').slice(0, 12)}`
+  await withClient(admin, (db) => db.query(`CREATE ROLE ${role} LOGIN PASSWORD 'szechuan' CONNECTION LIMIT 1`))
+  onTestFinished(async () => {
+    await withClient(admin, (db) => db.query(`DROP ROLE ${role}`))
+  })
+  const url = new URL(admin)
+  url.username = role
+  url.password = 'szechuan'
+  return url.toString()
+}
+
+describe('slowing the link to Postgres', () => {
+  const aDropWhoseRestoreIsDueSoon = async () => ({ database: 'szechuan_none', id: 7, startsAt: (await withClient(admin, databaseClock)) - 9500 })
+
+  it('adds the toxics at once when their time has passed, takes them out on time by the database clock, probes both paths at rest and after each change, and calls a link that never slowed unusable', async () => {
+    const link = aRecordingLink()
+
+    const log = await inject(admin, await aDropWhoseRestoreIsDueSoon(), { fault: 'postgres-slowed', link }, 'update')
+
+    expect(link.calls).toEqual(['slow', 'restore'])
+    expect(log).toMatchObject({ downtimes: [], failure: null, slowdown: { slowed: { toxics: latencyToxics }, restored: { toxics: [] } } })
+    const { slowdown } = log
+    if (!slowdown?.restored.answeredAt) throw new Error('the injector logged no restore')
+    expect(slowdown.restored.answeredAt).toBeGreaterThanOrEqual(slowdown.restored.scheduledAt)
+    expect([slowdown.idle, slowdown.slowed.probe, slowdown.restored.probe].map((probe) => probe?.length)).toEqual([5, 5, 5])
+    expect(faultProblems(log)).toContainEqual(expect.stringContaining('after the slowdown the probe through Toxiproxy was'))
+  })
+
+  it('takes the toxics out at their time even when adding them failed, and logs the failure rather than throwing', async () => {
+    const link = aRecordingLink({ refusesToSlow: true })
+
+    const log = await inject(admin, await aDropWhoseRestoreIsDueSoon(), { fault: 'postgres-slowed', link }, 'update')
+
+    expect(link.calls).toEqual(['slow', 'restore'])
+    expect(log).toMatchObject({
+      failure: 'Error: Toxiproxy refused the toxics',
+      slowdown: { slowed: { answeredAt: null, toxics: null }, restored: { toxics: [] } },
+    })
+    const restoredAt = log.slowdown?.restored.answeredAt
+    if (!log.slowdown || !restoredAt) throw new Error('the injector logged no restore')
+    expect(restoredAt).toBeGreaterThanOrEqual(log.slowdown.restored.scheduledAt)
+  })
+
+  it('takes the toxics out at their time even when it cannot open the connection that stamps the restore, and logs why', async () => {
+    const link = aRecordingLink()
+
+    const log = await inject(await aRoleWithOneConnection(), await aDropWhoseRestoreIsDueSoon(), { fault: 'postgres-slowed', link }, 'update')
+
+    expect(link.calls).toEqual(['slow', 'restore'])
+    expect(log.failure).toContain('too many connections for role')
   })
 })
 
@@ -192,7 +265,12 @@ describe('measuring a takeover', () => {
           const waiting = standby.query('SELECT pg_advisory_lock(1)')
           const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7), timeOf: () => databaseClock(db), refusesToStart: 'szechuan-lab-worker-2' })
 
-          const log = await inject(engine, admin, { database: database.name, id: 7, startsAt: (await databaseClock(db)) - 2000 }, 'worker-killed', 'queue')
+          const log = await inject(
+            admin,
+            { database: database.name, id: 7, startsAt: (await databaseClock(db)) - 2000 },
+            { fault: 'worker-killed', engine },
+            'queue',
+          )
           await waiting
 
           const takenOverAfterMs = log.downtimes[0]?.keeper?.takenOverAfterMs

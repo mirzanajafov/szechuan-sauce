@@ -6,6 +6,7 @@ import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { unread } from './output.ts'
 import { allSucceeded } from './settle.ts'
+import { createPostgresProxy, toxiproxyVersion } from './toxiproxy.ts'
 
 export const label = 'szechuan-lab'
 export const images = {
@@ -13,11 +14,12 @@ export const images = {
   redis: 'redis:8.10.2-alpine',
   k6: 'grafana/k6:1.8.2',
   python: 'python:3.14.9-alpine',
+  toxiproxy: 'ghcr.io/shopify/toxiproxy:2.12.0',
   api: `${label}-api`,
   loadgen: `${label}-loadgen`,
 }
 export const publicImages = [images.postgres, images.redis, images.k6]
-export const labImages = [...publicImages, images.python]
+export const labImages = [...publicImages, images.python, images.toxiproxy]
 export const postgresSettings = { synchronous_commit: 'on', fsync: 'on', wal_level: 'logical', shared_buffers: '256MB', max_connections: '200' }
 export const redisSettings = { appendonly: 'yes', appendfsync: 'everysec' }
 export const runRedisSettings = { ...redisSettings, 'auto-aof-rewrite-percentage': '0' }
@@ -41,6 +43,7 @@ export const containers = {
   sampler: `${label}-sampler`,
   slotSampler: `${label}-slot-sampler`,
   clockSampler: `${label}-clock-sampler`,
+  toxiproxy: `${label}-toxiproxy`,
 }
 export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
@@ -54,7 +57,9 @@ const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
 const login = `${postgresUser}:${postgresPassword}`
-const networkAdminUrl = `postgresql://${login}@${containers.postgres}:5432/postgres`
+export type PostgresRoute = 'direct' | 'proxied'
+const postgresOn: Record<PostgresRoute, string> = { direct: containers.postgres, proxied: containers.toxiproxy }
+const networkAdminUrl = (route: PostgresRoute) => `postgresql://${login}@${postgresOn[route]}:5432/postgres`
 const networkRedisUrl = `redis://${containers.redis}:6379`
 export const sessionKey = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
 const apps = {
@@ -66,11 +71,15 @@ export function requireLayout(docker: DockerInfo): void {
   if (docker.cpus !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(docker.cpus)}`)
 }
 
+async function publishedAt(host: Host, container: string, port: number): Promise<string> {
+  if (!host.local) throw new Error(`only a ${container} on this machine is published to it`)
+  const published = (await host.docker(['port', container, `${String(port)}/tcp`])).trim().split('\n')[0] ?? ''
+  if (!/^127\.0\.0\.1:\d+$/.test(published)) throw new Error(`${container} is published at "${published}", not on the loopback address`)
+  return published
+}
+
 export async function adminUrl(host: Host): Promise<string> {
-  if (!host.local) throw new Error('only a Postgres on this machine is published to it')
-  const published = (await host.docker(['port', containers.postgres, '5432/tcp'])).trim().split('\n')[0] ?? ''
-  if (!/^127\.0\.0\.1:\d+$/.test(published)) throw new Error(`Postgres is published at "${published}", not on the loopback address`)
-  return `postgresql://${login}@${published}/postgres`
+  return `postgresql://${login}@${await publishedAt(host, containers.postgres, 5432)}/postgres`
 }
 
 async function until(what: string, ready: () => Promise<unknown>): Promise<void> {
@@ -125,6 +134,30 @@ export async function startRedis(host: Host, cpus?: string, settings: Record<str
   await until('Redis', () => redisCli(host, 'ping'))
 }
 
+export interface Toxiproxy {
+  api: string
+  url: string
+  address: string
+}
+
+function ipv4Of(what: string, docker: string): string {
+  const address = docker.trim()
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) throw new Error(`Docker gave ${address} as ${what}`)
+  return address
+}
+
+export async function startToxiproxy(host: Host, cpus?: string): Promise<Toxiproxy> {
+  await host.docker([...detached(host, containers.toxiproxy, '128m', cpus), '--publish', '127.0.0.1::8474', '--publish', '127.0.0.1::5432', images.toxiproxy])
+  const api = `http://${await publishedAt(host, containers.toxiproxy, 8474)}`
+  await until('Toxiproxy', () => toxiproxyVersion(api))
+  await createPostgresProxy(api, `${containers.postgres}:5432`)
+  const [listening, address] = await Promise.all([
+    publishedAt(host, containers.toxiproxy, 5432),
+    host.docker(['inspect', '--format', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, containers.toxiproxy]),
+  ])
+  return { api, url: `postgresql://${login}@${listening}/postgres`, address: ipv4Of(`the address of ${containers.toxiproxy}`, address) }
+}
+
 function redisCli(host: Host, ...command: string[]): Promise<string> {
   return host.docker(['exec', containers.redis, 'redis-cli', ...command])
 }
@@ -155,9 +188,16 @@ async function startApps(host: Host, app: keyof typeof apps, count: number, envi
 export const defaultDatabaseConnections = 20
 export const settleMs = 30_000
 
-export function startApis(host: Host, count: number, database: string, cpus?: string, databaseConnections = defaultDatabaseConnections): Promise<void> {
+export function startApis(
+  host: Host,
+  count: number,
+  database: string,
+  cpus?: string,
+  databaseConnections = defaultDatabaseConnections,
+  route: PostgresRoute = 'direct',
+): Promise<void> {
   const environment = {
-    DATABASE_URL: databaseUrl(networkAdminUrl, database),
+    DATABASE_URL: databaseUrl(networkAdminUrl(route), database),
     REDIS_URL: networkRedisUrl,
     SESSION_KEYS: sessionKey,
     DATABASE_POOL_SIZE: String(databaseConnections),
@@ -165,8 +205,8 @@ export function startApis(host: Host, count: number, database: string, cpus?: st
   return startApps(host, 'api', count, environment, cpus)
 }
 
-export function startWorkers(host: Host, count: number, database: string, cpus?: string): Promise<void> {
-  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl, database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
+export function startWorkers(host: Host, count: number, database: string, cpus?: string, route: PostgresRoute = 'direct'): Promise<void> {
+  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl(route), database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
 }
 
 async function workerLog(host: Host, worker: string): Promise<WorkerRead> {

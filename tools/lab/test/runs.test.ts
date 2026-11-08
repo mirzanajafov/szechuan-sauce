@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { capacityPlan, dropPlan, judgedVerdict, problems, readInFull, reportedExplained, reportedLogs, verdictAsExpected, wrongBecause } from '../src/runs.ts'
+import {
+  capacityPlan,
+  disturbanceOf,
+  dropPlan,
+  judgedVerdict,
+  problems,
+  readInFull,
+  reportedExplained,
+  reportedLogs,
+  verdictAsExpected,
+  wrongBecause,
+} from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
 import {
   aClockStep,
@@ -22,6 +33,12 @@ describe('a drop plan', () => {
     expect(dropPlan('naive', 2500, 1000)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000 })
     expect(dropPlan('naive', 2500, 1000, 4)).toEqual({ kind: 'drop', approach: 'naive', burst: 2500, stock: 1000, databaseConnections: 4 })
   })
+
+  it("hands its run only its fault and its proxy, so a run's raw record doesn't repeat the plan at its top level", () => {
+    expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), proxied: true, fault: 'postgres-slowed' })).toEqual({ proxied: true, fault: 'postgres-slowed' })
+    expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), fault: 'worker-killed' })).toEqual({ fault: 'worker-killed' })
+    expect(disturbanceOf(dropPlan('update', 2500, 1000, 4))).toEqual({})
+  })
 })
 
 describe('a capacity plan', () => {
@@ -39,6 +56,16 @@ describe('a saturated capacity cell', () => {
     expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
     expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, requests: { ...saturated.requests, rejected: 1 } })).toHaveLength(1)
     expect(problems(aJudgedRun(aVerdict(false), { stopped: ['szechuan-lab-api-1 exited'] }), saturated)).toHaveLength(1)
+  })
+})
+
+describe('a proxied run', () => {
+  it('is unusable when a backend of its database reached Postgres around the proxy, so the slow link it reports is the one its system went through', () => {
+    const path = { proxy: '172.30.0.3', inBurst: { '172.30.0.3': 40, '172.30.0.5': 2 }, atLoadEnd: { '172.30.0.3': 12 } }
+
+    expect(problems(aJudgedRun(aVerdict(false), { path }), fine)).toEqual([
+      '2 backends of the run database came from 172.30.0.5 in the burst, not through the proxy at 172.30.0.3',
+    ])
   })
 })
 

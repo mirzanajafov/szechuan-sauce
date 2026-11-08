@@ -19,11 +19,14 @@ import {
 } from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')}] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')}] [--proxied] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
-    return parseArgs({ options: { fault: { type: 'string' }, 'eight-client-vcpus': { type: 'boolean' } }, allowPositionals: true })
+    return parseArgs({
+      options: { fault: { type: 'string' }, proxied: { type: 'boolean' }, 'eight-client-vcpus': { type: 'boolean' } },
+      allowPositionals: true,
+    })
   } catch (error) {
     throw new Error(usage, { cause: error })
   }
@@ -35,10 +38,12 @@ const [kind, approachArg, sizeArg, stockArg, ...rest] = positionals
 const approach = approaches.find((known): known is LabApproach => known === approachArg)
 const fault = faults.find((known): known is Fault => known === values.fault)
 const asDrop = kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined)
-const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined && values.fault === undefined
+const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined && values.fault === undefined && values.proxied === undefined
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
-const plan: Plan = asDrop ? { ...dropPlan(approach, size, positive(stockArg, usage)), ...(fault !== undefined && { fault }) } : capacityPlan(approach, size)
+const proxied = values.proxied === true || fault === 'postgres-slowed'
+const drop = () => dropPlan(approach, size, positive(stockArg, usage))
+const plan: Plan = !asDrop ? capacityPlan(approach, size) : proxied ? { ...drop(), proxied, ...(fault && { fault }) } : { ...drop(), ...(fault && { fault }) }
 
 function report(lab: Lab, outcome: Outcome): void {
   const { run, metrics } = outcome
@@ -56,6 +61,7 @@ function report(lab: Lab, outcome: Outcome): void {
         wrong,
         verdict: reportedVerdict(run.verdict),
         faultLog: run.faultLog,
+        path: run.path,
         metrics,
       },
       null,

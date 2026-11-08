@@ -90,3 +90,28 @@ describe('dropping a database', () => {
     expect((await present([name])).databases).toEqual([])
   })
 })
+
+describe('working on one connection', () => {
+  const endedByTheServer = async (pid: number) => {
+    await withClient(testAdminUrl, (admin) => admin.query('SELECT pg_terminate_backend($1, 5000)', [pid]))
+  }
+  const backendOf = async (client: pg.Client) => (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid ?? 0
+
+  it('rejects the statement a connection was running when the server ends it, rather than taking the process down', async () => {
+    const work = withClient(testAdminUrl, async (client) => {
+      const pid = await backendOf(client)
+      await Promise.all([client.query('SELECT pg_sleep(5)'), endedByTheServer(pid)])
+    })
+
+    await expect(work).rejects.toMatchObject({ code: '57P01' })
+  })
+
+  it('fails the next statement of a connection the server ended while it was idle, rather than taking the process down', async () => {
+    const work = withClient(testAdminUrl, async (client) => {
+      await endedByTheServer(await backendOf(client))
+      await client.query('SELECT 1')
+    })
+
+    await expect(work).rejects.toThrow('not queryable')
+  })
+})

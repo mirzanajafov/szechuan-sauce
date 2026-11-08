@@ -20,10 +20,12 @@ import {
   startApis,
   startPostgres,
   startRedis,
+  startToxiproxy,
   startWorkers,
   stoppedOf,
   systemStates,
 } from '../src/system.ts'
+import { aFakeToxiproxy } from './fake-toxiproxy.ts'
 
 function recordingHost(): Host & { started: string[][] } {
   const started: string[][] = []
@@ -147,6 +149,51 @@ describe('the lab system', () => {
     const host = recordingHost()
     await startWorkers(host, 2, defaultDatabase)
     expect(host.started.map((args) => runOption(args, '--hostname'))).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2'])
+  })
+
+  it('points the APIs and the workers at Toxiproxy in a proxied run, and straight at Postgres otherwise', async () => {
+    const host = recordingHost()
+    await startApis(host, 1, 'szechuan_run_1', '0-11', 20, 'proxied')
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11', 'proxied')
+    await startApis(host, 1, 'szechuan_run_1', '0-11')
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11')
+
+    expect(host.started.map((args) => args.find((arg) => arg.startsWith('DATABASE_URL=')))).toEqual([
+      'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-toxiproxy:5432/szechuan_run_1',
+      'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-toxiproxy:5432/szechuan_run_1',
+      'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-postgres:5432/szechuan_run_1',
+      'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-postgres:5432/szechuan_run_1',
+    ])
+  })
+
+  it("starts Toxiproxy as a system container with its API and its Postgres port on loopback, points its one proxy at the lab's Postgres, and says where it sits on the lab network", async () => {
+    const toxiproxy = await aFakeToxiproxy({ 'GET /version': [200, '{"version": "2.12.0"}'] })
+    const started: string[][] = []
+    const answers: Record<string, string> = {
+      'port szechuan-lab-toxiproxy 8474/tcp': `127.0.0.1:${String(toxiproxy.port)}\n`,
+      'port szechuan-lab-toxiproxy 5432/tcp': '127.0.0.1:55432\n',
+      'inspect --format {{(index .NetworkSettings.Networks "szechuan-lab").IPAddress}} szechuan-lab-toxiproxy': '172.30.0.3\n',
+    }
+    const host: Host = {
+      local: true,
+      docker: (args) => {
+        if (args[0] === 'run') started.push([...args])
+        return Promise.resolve(answers[args.join(' ')] ?? '')
+      },
+      logs: () => Promise.resolve(),
+    }
+
+    expect(await startToxiproxy(host, '0-11')).toEqual({
+      api: toxiproxy.api,
+      url: 'postgresql://szechuan:szechuan@127.0.0.1:55432/postgres',
+      address: '172.30.0.3',
+    })
+    const [run = []] = started
+    expect(run.filter((_, index) => run[index - 1] === '--publish')).toEqual(['127.0.0.1::8474', '127.0.0.1::5432'])
+    expect(run).toContain('szechuan-lab.system')
+    expect(runOption(run, '--cpuset-cpus')).toBe('0-11')
+    expect(run.at(-1)).toBe(images.toxiproxy)
+    expect(toxiproxy.calls).toEqual(['GET /version', 'POST /proxies {"name":"postgres","listen":"0.0.0.0:5432","upstream":"szechuan-lab-postgres:5432"}'])
   })
 
   it('starts the workers without colours, so their logs read as plain text', async () => {
