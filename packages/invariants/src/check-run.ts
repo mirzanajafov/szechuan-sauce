@@ -1,4 +1,4 @@
-import pg from 'pg'
+import { type Client, withClient } from '@szechuan/db'
 import { decodeTransactions, parseMicros } from './decoding.ts'
 import { checkEndState, type FinalState, type Payment } from './end-state.ts'
 import type { Approach, DropFacts, PaymentStatus, QueuedRequest, QueuedRequestStatus, Reservation, ReservationStatus, Violation } from './model.ts'
@@ -86,7 +86,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   }
 }
 
-async function readFinalState(client: pg.Client, dropId: number, readAt: Date): Promise<FinalState> {
+async function readFinalState(client: Client, dropId: number, readAt: Date): Promise<FinalState> {
   const drops = await client.query<{ stock: number; approach: Approach; starts_at: Date; ends_at: Date; ended_at: Date | null }>(
     'SELECT stock, approach, starts_at, ends_at, ended_at FROM drops WHERE id = $1',
     [dropId],
@@ -140,15 +140,5 @@ async function readFinalState(client: pg.Client, dropId: number, readAt: Date): 
       createdAtMicros: parseMicros(request.created_at),
       decidedAtMicros: request.decided_at === null ? null : parseMicros(request.decided_at),
     })),
-  }
-}
-
-async function withClient<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
-  const client = new pg.Client(url)
-  await client.connect()
-  try {
-    return await work(client)
-  } finally {
-    await client.end()
   }
 }
