@@ -1,0 +1,268 @@
+import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
+import { describe, expect, it, onTestFinished } from 'vitest'
+import { now } from '@szechuan/loadgen'
+import type { Engine } from '../src/engine.ts'
+import { inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
+
+async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
+  const name = testDatabaseName('szechuan_test')
+  await createDatabase(admin, name)
+  onTestFinished(() => dropTestDatabase(admin, name))
+  return { name, as: (applicationName) => `${databaseUrl(admin, name)}?application_name=${encodeURIComponent(applicationName)}` }
+}
+
+interface RecordingEngineOptions {
+  unlabelled?: string
+  restartedByDocker?: string
+  failsToRead?: string
+  refusesToStart?: string
+  onKill?: (name: string) => Promise<unknown>
+  timeOf?: () => Promise<number>
+}
+
+function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesToStart, onKill, timeOf }: RecordingEngineOptions = {}): Engine & {
+  calls: string[]
+  startCalledAt: Map<string, number>
+} {
+  const calls: string[] = []
+  const startCalledAt = new Map<string, number>()
+  let counted = 0
+  const reported = timeOf ?? (() => Promise.resolve((counted += 1000)))
+  return {
+    calls,
+    startCalledAt,
+    inspect: async (name) => {
+      calls.push(`inspect ${name}`)
+      const afterItsKill = calls.includes(`kill ${name}`) && !calls.includes(`start ${name}`)
+      if (name === failsToRead && afterItsKill) throw new Error(`Docker did not answer for ${name}`)
+      const at = await reported()
+      return {
+        labels: name === unlabelled ? [] : ['szechuan-lab', 'szechuan-lab.system'],
+        restartCount: name === restartedByDocker ? 1 : 0,
+        startedAt: at,
+        finishedAt: at,
+      }
+    },
+    kill: async (name) => {
+      calls.push(`kill ${name}`)
+      await onKill?.(name)
+    },
+    start: (name) => {
+      calls.push(`start ${name}`)
+      startCalledAt.set(name, now())
+      return name === refusesToStart ? Promise.reject(new Error(`Docker refused to start ${name}`)) : Promise.resolve()
+    },
+  }
+}
+
+async function databaseClock(db: Client): Promise<number> {
+  const {
+    rows: [read],
+  } = await db.query<{ at: number }>('SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS at')
+  if (!read) throw new Error('reading the database clock returned no row')
+  return read.at
+}
+
+function terminatingKeeper(db: Client, dropId: number): (name: string) => Promise<unknown> {
+  return (name) => db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = $1', [`queue ${String(dropId)} ${name}`])
+}
+
+const aDropLongStarted = (database = 'szechuan_none') => ({ database, id: 7, startsAt: Date.now() - 60_000 })
+
+describe('injecting a fault', () => {
+  it("kills worker 1 and then worker 2 under a counter approach, starts each again, and logs Docker's times for them", async () => {
+    const engine = aRecordingEngine()
+
+    const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
+
+    expect(engine.calls).toEqual([
+      'inspect szechuan-lab-worker-1',
+      'kill szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-1',
+      'start szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-2',
+      'kill szechuan-lab-worker-2',
+      'inspect szechuan-lab-worker-2',
+      'start szechuan-lab-worker-2',
+      'inspect szechuan-lab-worker-2',
+    ])
+    expect(log).toMatchObject({
+      fault: 'worker-killed',
+      failure: null,
+      downtimes: [
+        { container: 'szechuan-lab-worker-1', killedAt: 2000, startedAt: 3000, keeper: null },
+        { container: 'szechuan-lab-worker-2', killedAt: 5000, startedAt: 6000, keeper: null },
+      ],
+    })
+    expect(log.clockOffsetMs).toEqual(expect.any(Number))
+  })
+
+  it("starts a killed container again on time when reading the kill's time fails, keeps the kill and the start in the log, and logs the failure rather than throwing", async () => {
+    const engine = aRecordingEngine({ failsToRead: 'szechuan-lab-api-1' })
+    const startsAt = (await withClient(admin, databaseClock)) - 4500
+
+    const log = await inject(engine, admin, { database: 'szechuan_none', id: 7, startsAt }, 'api-killed', 'update')
+
+    expect(engine.calls).toEqual([
+      'inspect szechuan-lab-api-1',
+      'kill szechuan-lab-api-1',
+      'inspect szechuan-lab-api-1',
+      'start szechuan-lab-api-1',
+      'inspect szechuan-lab-api-1',
+    ])
+    expect(log).toMatchObject({
+      downtimes: [{ container: 'szechuan-lab-api-1', killedAt: null, startedAt: 2000 }],
+      failure: 'Error: Docker did not answer for szechuan-lab-api-1',
+    })
+    const [downtime] = log.downtimes
+    const startCalledAt = engine.startCalledAt.get('szechuan-lab-api-1')
+    if (!downtime || startCalledAt === undefined || log.clockOffsetMs === null) throw new Error('the injector logged no start')
+    expect(startCalledAt + log.clockOffsetMs).toBeGreaterThanOrEqual(downtime.startScheduledAt)
+  })
+
+  it('kills the worker whose connection holds the lock under queue, says it was idle, and fails when no one holds the lock for the second kill', async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('queue 7 szechuan-lab-worker-2'), async (holder) => {
+        await holder.query('SELECT pg_advisory_lock(1)')
+        holder.on('error', () => undefined)
+        const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7) })
+
+        const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
+
+        expect(engine.calls).toEqual([
+          'inspect szechuan-lab-worker-2',
+          'kill szechuan-lab-worker-2',
+          'inspect szechuan-lab-worker-2',
+          'start szechuan-lab-worker-2',
+          'inspect szechuan-lab-worker-2',
+        ])
+        expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
+        expect(log.failure).toContain('no worker held the lock of drop 7 when its kill was due')
+      }),
+    )
+  })
+})
+
+describe('choosing what to kill', () => {
+  it('neither kills nor starts a container Docker has restarted, since a start by the injector would reset its restart count', async () => {
+    const engine = aRecordingEngine({ restartedByDocker: 'szechuan-lab-worker-1' })
+
+    const log = await inject(engine, admin, aDropLongStarted(), 'worker-killed', 'update')
+
+    expect(engine.calls).toEqual(['inspect szechuan-lab-worker-1'])
+    expect(log.failure).toContain('szechuan-lab-worker-1 has a Docker restart count of 1')
+  })
+
+  it("neither kills nor starts a container that doesn't carry the lab's label, whatever its name", async () => {
+    const engine = aRecordingEngine({ unlabelled: 'szechuan-lab-api-1' })
+
+    const log = await inject(engine, admin, aDropLongStarted(), 'api-killed', 'update')
+
+    expect(engine.calls).toEqual(['inspect szechuan-lab-api-1'])
+    expect(log).toMatchObject({ downtimes: [], failure: 'Error: szechuan-lab-api-1 carries no szechuan-lab label, so the injector leaves it alone' })
+  })
+
+  it("refuses to kill a keeper whose host is no lab worker, so a stray connection can't point the injector at another container", async () => {
+    const database = await aDatabase()
+
+    await withClient(database.as('queue 7 3f9a1c2b7d4e'), async (stranger) => {
+      await stranger.query('SELECT pg_advisory_lock(1)')
+      const engine = aRecordingEngine()
+
+      const log = await inject(engine, admin, aDropLongStarted(database.name), 'worker-killed', 'queue')
+
+      expect(engine.calls).toEqual([])
+      expect(log.failure).toContain('runs on 3f9a1c2b7d4e, which is no lab worker')
+    })
+  })
+})
+
+describe('measuring a takeover', () => {
+  it("measures the takeover from the kill's time on the injector's clock, and sees a standby that was already waiting by its second look", async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('queue 7 szechuan-lab-worker-2'), (holder) =>
+        withClient(database.as('queue 7 szechuan-lab-worker-1'), async (standby) => {
+          await holder.query('SELECT pg_advisory_lock(1)')
+          holder.on('error', () => undefined)
+          const waiting = standby.query('SELECT pg_advisory_lock(1)')
+          const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7), timeOf: () => databaseClock(db), refusesToStart: 'szechuan-lab-worker-2' })
+
+          const log = await inject(engine, admin, { database: database.name, id: 7, startsAt: (await databaseClock(db)) - 2000 }, 'worker-killed', 'queue')
+          await waiting
+
+          const takenOverAfterMs = log.downtimes[0]?.keeper?.takenOverAfterMs
+          if (takenOverAfterMs === null || takenOverAfterMs === undefined) throw new Error('the injector measured no takeover')
+          expect(takenOverAfterMs).toBeGreaterThanOrEqual(0)
+          expect(takenOverAfterMs).toBeLessThan(2 * takeoverPollMs)
+          expect(log.failure).toContain('Docker refused to start szechuan-lab-worker-2')
+        }),
+      ),
+    )
+  })
+})
+
+describe("finding the worker that holds a run's drop", () => {
+  it("names the host and the backend of the connection holding the drop's lock, not a standby named like it, and nothing when no one holds it", async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('slots 7 szechuan-lab-worker-1'), () =>
+        withClient(database.as('slots 7 szechuan-lab-worker-2'), async (holder) => {
+          expect(await lockHolder(db, database.name, 7)).toBeUndefined()
+          await holder.query('SELECT pg_advisory_lock(1)')
+          const { rows } = await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+
+          expect(await lockHolder(db, database.name, 7)).toEqual({ pid: rows[0]?.pid, host: 'szechuan-lab-worker-2', statementRunning: false })
+        }),
+      ),
+    )
+  })
+
+  it("leaves out advisory locks that aren't this drop's keeper's, such as another drop's or an unnamed connection's", async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('slots 8 szechuan-lab-worker-1'), (otherDrop) =>
+        withClient(databaseUrl(admin, database.name), async (unnamed) => {
+          await otherDrop.query('SELECT pg_advisory_lock(1)')
+          await unnamed.query('SELECT pg_advisory_lock(2)')
+
+          expect(await lockHolder(db, database.name, 7)).toBeUndefined()
+        }),
+      ),
+    )
+  })
+
+  it('says whether the holder is in the middle of a statement, which keeps its lock until the statement ends', async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('queue 7 szechuan-lab-worker-1'), async (holder) => {
+        const sleeping = holder.query('SELECT pg_advisory_lock(1), pg_sleep(2)')
+
+        await expect.poll(() => lockHolder(db, database.name, 7), { timeout: 1500 }).toMatchObject({ statementRunning: true })
+        await sleeping
+      }),
+    )
+  })
+
+  it('refuses to pick one of two holders of a drop, since a drop has one keeper', async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('slots 7 szechuan-lab-worker-1'), (first) =>
+        withClient(database.as('queue 7 szechuan-lab-worker-2'), async (second) => {
+          await first.query('SELECT pg_advisory_lock(1)')
+          await second.query('SELECT pg_advisory_lock(2)')
+
+          await expect(lockHolder(db, database.name, 7)).rejects.toThrow('2 connections hold the lock of drop 7')
+        }),
+      ),
+    )
+  })
+})

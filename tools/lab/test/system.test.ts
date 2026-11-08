@@ -9,6 +9,7 @@ import {
   clientCommand,
   cpuSplit,
   defaultDatabase,
+  dockerTime,
   images,
   labClockSampler,
   labSlotSampler,
@@ -20,6 +21,8 @@ import {
   startPostgres,
   startRedis,
   startWorkers,
+  stoppedOf,
+  systemStates,
 } from '../src/system.ts'
 
 function recordingHost(): Host & { started: string[][] } {
@@ -43,6 +46,10 @@ function runOption(args: readonly string[], name: string): string | undefined {
 }
 
 const logDriver = (args: readonly string[]) => runOption(args, '--log-driver')
+
+function inspectingHost(starts: string): Host {
+  return { local: true, docker: (args) => Promise.resolve(args[0] === 'ps' ? 'a1\nb2\n' : starts), logs: () => Promise.resolve() }
+}
 
 describe('the lab system', () => {
   it('runs the same Postgres and Redis images as the dev stack and CI', () => {
@@ -111,6 +118,35 @@ describe('the lab system', () => {
     await startWorkers(host, 2, defaultDatabase)
     expect(host.started).toHaveLength(6)
     expect(host.started.map(logDriver)).not.toContain('none')
+  })
+
+  it("reads Docker's times to the fraction of a millisecond, and refuses anything else", () => {
+    const second = Date.UTC(2026, 10, 5, 13, 7, 15)
+
+    expect(dockerTime('2026-11-05T13:07:15.959123456Z') - second).toBeCloseTo(959.123456, 3)
+    expect(dockerTime('2026-11-05T13:07:15Z')).toBe(second)
+    expect(() => dockerTime('yesterday')).toThrow('Docker gave yesterday as a time')
+  })
+
+  it('reads whether each system container runs, was killed for its memory, when it started and how often Docker restarted it, with one inspect', async () => {
+    const host = inspectingHost(
+      '/szechuan-lab-postgres true false 2026-11-05T13:00:00.5Z 0\n/szechuan-lab-worker-1 false true 2026-11-05T13:07:16.25Z 0\n/szechuan-lab-api-2 false false 2026-11-05T13:07:17Z 2\n',
+    )
+
+    const states = await systemStates(host)
+
+    expect(states).toEqual([
+      { name: 'szechuan-lab-postgres', running: true, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 0, 0, 500), restartCount: 0 },
+      { name: 'szechuan-lab-worker-1', running: false, oomKilled: true, startedAt: Date.UTC(2026, 10, 5, 13, 7, 16, 250), restartCount: 0 },
+      { name: 'szechuan-lab-api-2', running: false, oomKilled: false, startedAt: Date.UTC(2026, 10, 5, 13, 7, 17), restartCount: 2 },
+    ])
+    expect(stoppedOf(states)).toEqual(['szechuan-lab-worker-1 was killed for its memory', 'szechuan-lab-api-2 stopped'])
+  })
+
+  it("names each system container's host after the container, so a keeper's connection says which worker holds a drop", async () => {
+    const host = recordingHost()
+    await startWorkers(host, 2, defaultDatabase)
+    expect(host.started.map((args) => runOption(args, '--hostname'))).toEqual(['szechuan-lab-worker-1', 'szechuan-lab-worker-2'])
   })
 
   it('starts the workers without colours, so their logs read as plain text', async () => {

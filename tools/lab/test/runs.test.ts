@@ -2,7 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { explainedBySteps } from '../src/clock-steps.ts'
 import { capacityPlan, dropPlan, judgedVerdict, problems, readInFull, reportedExplained, reportedLogs, verdictAsExpected, wrongBecause } from '../src/runs.ts'
 import type { Verdict, Violation } from '@szechuan/invariants'
-import { aClockStep, aJudgedRun, aRefusedWrite, aTickFailure, aVerdict, committedAfterTheEnd, committedBeforeTheStart, runStartMicros } from './builders.ts'
+import {
+  aClockStep,
+  aDowntime,
+  aFaultLog,
+  aJudgedRun,
+  aRefusedWrite,
+  aTickFailure,
+  aVerdict,
+  committedAfterTheEnd,
+  committedBeforeTheStart,
+  runStartMicros,
+} from './builders.ts'
 
 const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
 
@@ -75,6 +86,21 @@ describe('a run that cannot be used', () => {
 
     expect(problems(aJudgedRun(verdict), fine)).toEqual([sparse])
     expect(problems(aJudgedRun(aVerdict(false)), fine)).toEqual([])
+  })
+
+  it('is one whose injected fault landed off its schedule', () => {
+    const faultLog = aFaultLog({ downtimes: [aDowntime({ killedAt: 1250 })] })
+
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog }), fine)).toEqual([
+      'the kill of szechuan-lab-worker-1 landed 250 ms late, more than 100 ms off its schedule',
+    ])
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog() }), fine)).toEqual([])
+  })
+
+  it('is one in which a system container started during the run without the fault injector, as a restart policy or a crash would make it', () => {
+    const restarted = ['szechuan-lab-api-2 started at 2026-11-05T13:07:16.250Z, during the run and not by the fault injector']
+
+    expect(problems(aJudgedRun(aVerdict(false), { restarted }), fine)).toEqual([`container ${restarted[0] ?? ''}`])
   })
 })
 

@@ -2,6 +2,7 @@ import type { Verdict, Violation } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
 import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
 import type { RefusedWrite, TickFailure } from '../src/container-logs.ts'
+import type { Downtime, FaultLog } from '../src/faults.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { QuietStats } from '../src/quiet.ts'
 import type { Run } from '../src/runs.ts'
@@ -103,6 +104,22 @@ export function aVerdict(violated: boolean): Verdict {
   }
 }
 
+export function aDowntime(overrides: Partial<Downtime> = {}): Downtime {
+  return {
+    container: 'szechuan-lab-worker-1',
+    killScheduledAt: 1000,
+    killedAt: 1020,
+    startScheduledAt: 6000,
+    startedAt: 6040,
+    keeper: null,
+    ...overrides,
+  }
+}
+
+export function aFaultLog(overrides: Partial<FaultLog> = {}): FaultLog {
+  return { fault: 'worker-killed', clockOffsetMs: 1.4, downtimes: [aDowntime()], failure: null, ...overrides }
+}
+
 export function aGeneratorStep(overrides: Partial<GeneratorStep> = {}): GeneratorStep {
   return { vcpus: 4, rate: 8000, worstScheduleLagP99Ms: 5, worstDispatchP50Ms: 0.3, worstQueueWaitP99Ms: 0.02, failures: 0, ...overrides }
 }
@@ -141,17 +158,22 @@ export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros
   }
 }
 
-type JudgedRun = Pick<Run, 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped'>
+type JudgedRun = Pick<Run, 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped' | 'restarted' | 'faultLog'>
 
 interface JudgedRunParts {
   steps?: ClockStep[]
   tickFailures?: TickFailure[]
   refusedWrites?: RefusedWrite[]
   stopped?: string[]
+  restarted?: string[]
+  faultLog?: FaultLog
 }
 
-export function aJudgedRun(verdict: Verdict, { steps = [], tickFailures = [], refusedWrites = [], stopped = [] }: JudgedRunParts = {}): JudgedRun {
-  return { verdict, wallClock: aClockRecord(steps), tickFailures, refusedWrites, stopped }
+export function aJudgedRun(
+  verdict: Verdict,
+  { steps = [], tickFailures = [], refusedWrites = [], stopped = [], restarted = [], faultLog }: JudgedRunParts = {},
+): JudgedRun {
+  return { verdict, wallClock: aClockRecord(steps), tickFailures, refusedWrites, stopped, restarted, ...(faultLog && { faultLog }) }
 }
 
 export function aTickFailure(failure: string, worker = 'szechuan-lab-worker-1'): TickFailure {

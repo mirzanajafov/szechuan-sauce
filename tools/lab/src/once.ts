@@ -1,20 +1,44 @@
+import { parseArgs } from 'node:util'
 import { positive } from '@szechuan/loadgen'
+import { type Fault, faults } from './faults.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
 import { progress } from './output.ts'
-import { approaches, capacityPlan, dropPlan, judgedVerdict, type LabApproach, type Outcome, problems, reportedVerdict, runPlan, wrongBecause } from './runs.ts'
+import {
+  approaches,
+  capacityPlan,
+  dropPlan,
+  judgedVerdict,
+  type LabApproach,
+  type Outcome,
+  type Plan,
+  problems,
+  reportedVerdict,
+  runPlan,
+  wrongBecause,
+} from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
 
-const eightClientsFlag = '--eight-client-vcpus'
-const usage = `usage: once.ts drop <approach> <burst> <stock> [${eightClientsFlag}] | once.ts capacity <approach other than naive> <rate> [${eightClientsFlag}]`
-const split = process.argv.includes(eightClientsFlag) ? cpuSplit(8) : seriesSplit
-const [kind, approachArg, sizeArg, stockArg, ...rest] = process.argv.slice(2).filter((arg) => arg !== eightClientsFlag)
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')}] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+
+function parsedArgs() {
+  try {
+    return parseArgs({ options: { fault: { type: 'string' }, 'eight-client-vcpus': { type: 'boolean' } }, allowPositionals: true })
+  } catch (error) {
+    throw new Error(usage, { cause: error })
+  }
+}
+
+const { values, positionals } = parsedArgs()
+const split = values['eight-client-vcpus'] ? cpuSplit(8) : seriesSplit
+const [kind, approachArg, sizeArg, stockArg, ...rest] = positionals
 const approach = approaches.find((known): known is LabApproach => known === approachArg)
-const asDrop = kind === 'drop' && rest.length === 0
-const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined
+const fault = faults.find((known): known is Fault => known === values.fault)
+const asDrop = kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined)
+const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined && values.fault === undefined
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
-const plan = asDrop ? dropPlan(approach, size, positive(stockArg, usage)) : capacityPlan(approach, size)
+const plan: Plan = asDrop ? { ...dropPlan(approach, size, positive(stockArg, usage)), ...(fault !== undefined && { fault }) } : capacityPlan(approach, size)
 
 function report(lab: Lab, outcome: Outcome): void {
   const { run, metrics } = outcome
@@ -31,6 +55,7 @@ function report(lab: Lab, outcome: Outcome): void {
         invalid,
         wrong,
         verdict: reportedVerdict(run.verdict),
+        faultLog: run.faultLog,
         metrics,
       },
       null,

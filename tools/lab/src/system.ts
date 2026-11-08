@@ -91,7 +91,7 @@ function inLab(host: Host): string[] {
 }
 
 function detached(host: Host, name: string, memory: string, cpus: string | undefined): string[] {
-  return ['run', '-d', ...inLab(host), '--label', systemLabel, '--name', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
+  return ['run', '-d', ...inLab(host), '--label', systemLabel, '--name', name, '--hostname', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
 }
 
 export async function createNetwork(host: Host): Promise<void> {
@@ -217,18 +217,44 @@ export async function removeApps(host: Host): Promise<void> {
   if (running.length > 0) await host.docker(['rm', '-f', ...running])
 }
 
-export async function stoppedContainers(host: Host): Promise<string[]> {
+export function dockerTime(value: string): number {
+  const match = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?Z$/.exec(value)
+  if (!match?.[1]) throw new Error(`Docker gave ${value} as a time`)
+  return Date.parse(`${match[1]}Z`) + Number(match[2] ?? 0) * 1000
+}
+
+export interface ContainerState {
+  name: string
+  running: boolean
+  oomKilled: boolean
+  restartCount: number
+  startedAt: number
+}
+
+export async function systemStates(host: Host): Promise<ContainerState[]> {
   const ids = await labelled(host, ['ps', '-a'], systemLabel)
   if (ids.length === 0) return []
-  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}}', ...ids])
+  const states = await host.docker(['inspect', '--format', '{{.Name}} {{.State.Running}} {{.State.OOMKilled}} {{.State.StartedAt}} {{.RestartCount}}', ...ids])
   return states
     .split('\n')
     .filter(Boolean)
-    .flatMap((state) => {
-      const [name = '', running, oomKilled] = state.split(' ')
-      if (oomKilled === 'true') return [`${name.slice(1)} was killed for its memory`]
-      return running === 'true' ? [] : [`${name.slice(1)} stopped`]
+    .map((state) => {
+      const [name = '', running, oomKilled, startedAt = '', restartCount] = state.split(' ')
+      return {
+        name: name.slice(1),
+        running: running === 'true',
+        oomKilled: oomKilled === 'true',
+        startedAt: dockerTime(startedAt),
+        restartCount: Number(restartCount),
+      }
     })
+}
+
+export function stoppedOf(states: readonly ContainerState[]): string[] {
+  return states.flatMap(({ name, running, oomKilled }) => {
+    if (oomKilled) return [`${name} was killed for its memory`]
+    return running ? [] : [`${name} stopped`]
+  })
 }
 
 export async function removeSystem(host: Host): Promise<void> {
