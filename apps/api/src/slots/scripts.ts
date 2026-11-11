@@ -1,6 +1,6 @@
 import type { Redis, Result } from 'ioredis'
 
-type ClaimReply = ['not_loaded' | 'ended' | 'sold_out'] | ['claimed', string, number, number] | ['existing', string]
+type ClaimReply = ['not_loaded' | 'ended' | 'sold_out'] | ['claimed', string, number, number] | ['existing', string, number]
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
@@ -13,10 +13,11 @@ declare module 'ioredis' {
       accountId: string,
       stamp: string,
       idempotencyKey: string,
+      takeoverWithinMs: string,
     ): Result<ClaimReply, Context>
     giveBackClaim(free: string, pending: string, claims: string, accountId: string, slot: string, stamp: string): Result<number, Context>
     returnPopped(free: string, pending: string, claims: string, accountId: string, slot: string, stamp: string): Result<number, Context>
-    forgetClaim(claims: string, accountId: string, slot: string): Result<number, Context>
+    forgetClaim(claims: string, accountId: string, slot: string, stamp: string): Result<number, Context>
     pendingBefore(pending: string, graceMs: string): Result<[number, string[]], Context>
     settleOrphans(free: string, pending: string, threshold: string, ...slotsAndFreedom: string[]): Result<number, Context>
     missingAmong(free: string, pending: string, ...slots: string[]): Result<string[], Context>
@@ -36,6 +37,9 @@ end
 const claimEntries = `
 local function readClaim(value)
   return string.match(value, '^(%d+) (%d+) (%S+)$')
+end
+local function claimValue(slot, stamp, key)
+  return slot .. ' ' .. stamp .. ' ' .. key
 end
 local function pendingSince(pending, slot)
   return tonumber(redis.call('ZSCORE', pending, slot))
@@ -68,13 +72,15 @@ end
 local claimed = redis.call('HGET', KEYS[2], ARGV[1])
 if claimed then
   local slot, stamp, key = readClaim(claimed)
-  if key == ARGV[3] and redis.call('SISMEMBER', KEYS[4], slot) == 0 and pendingSince(KEYS[5], slot) == tonumber(stamp) then
-    local restamped = math.max(nowMs(), tonumber(stamp) + 1)
-    redis.call('ZADD', KEYS[5], restamped, slot)
-    redis.call('HSET', KEYS[2], ARGV[1], slot .. ' ' .. restamped .. ' ' .. key)
-    return {'claimed', slot, restamped, 1}
+  local claimedAt = tonumber(stamp)
+  local live = redis.call('SISMEMBER', KEYS[4], slot) == 0 and pendingSince(KEYS[5], slot) == claimedAt
+  if key == ARGV[3] and live and nowMs() - claimedAt <= tonumber(ARGV[4]) then
+    local taken = claimedAt + 1
+    redis.call('ZADD', KEYS[5], taken, slot)
+    redis.call('HSET', KEYS[2], ARGV[1], claimValue(slot, taken, key))
+    return {'claimed', slot, taken, 1}
   end
-  return {'existing', slot}
+  return {'existing', slot, claimedAt}
 end
 if redis.call('EXISTS', KEYS[3]) == 1 then
   return {'ended'}
@@ -84,7 +90,7 @@ if not slot then
   return {'sold_out'}
 end
 local stamp = nowMs()
-redis.call('HSET', KEYS[2], ARGV[1], slot .. ' ' .. stamp .. ' ' .. ARGV[3])
+redis.call('HSET', KEYS[2], ARGV[1], claimValue(slot, stamp, ARGV[3]))
 redis.call('ZADD', KEYS[5], stamp, slot)
 return {'claimed', slot, stamp, 0}
 `
@@ -105,17 +111,21 @@ if not givenBack(KEYS[1], KEYS[2], ARGV[2], ARGV[3]) then
 end
 local key = keyOfPop(KEYS[3], ARGV[1], ARGV[2], ARGV[3])
 if key then
-  redis.call('HSET', KEYS[3], ARGV[1], ARGV[2] .. ' 0 ' .. key)
+  redis.call('HSET', KEYS[3], ARGV[1], claimValue(ARGV[2], 0, key))
 end
 return 1
 `
 
 const forgetClaim = `${claimEntries}
 local claimed = redis.call('HGET', KEYS[1], ARGV[1])
-if claimed and readClaim(claimed) == ARGV[2] then
-  return redis.call('HDEL', KEYS[1], ARGV[1])
+if not claimed then
+  return 0
 end
-return 0
+local slot, stamp = readClaim(claimed)
+if slot ~= ARGV[2] or tonumber(stamp) ~= tonumber(ARGV[3]) then
+  return 0
+end
+return redis.call('HDEL', KEYS[1], ARGV[1])
 `
 
 const pendingBefore = `${clock}

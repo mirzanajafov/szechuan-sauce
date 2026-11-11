@@ -6,9 +6,14 @@ export type Claim =
   | { kind: 'not_loaded' }
   | { kind: 'sold_out'; final: boolean }
   | { kind: 'claimed'; slot: number; stamp: number; resumed: boolean }
-  | { kind: 'existing'; slot: number }
+  | { kind: 'existing'; slot: number; stamp: number }
 
 export type Popped = Extract<Claim, { kind: 'claimed' }>
+
+export interface StampedSlot {
+  slot: number
+  stamp: number
+}
 
 export interface SlotDrop {
   id: number
@@ -47,14 +52,24 @@ export class DropSlots {
     }
   }
 
-  async claim(drop: SlotDrop, accountId: string, idempotencyKey: string): Promise<Claim> {
+  async claim(drop: SlotDrop, accountId: string, idempotencyKey: string, takeoverWithinMs: number): Promise<Claim> {
     const keys = slotKeys(drop.id)
-    const reply = await this.redis.claimSlot(keys.ready, keys.claims, keys.ended, keys.free, keys.pending, accountId, readyStamp(drop), idempotencyKey)
+    const reply = await this.redis.claimSlot(
+      keys.ready,
+      keys.claims,
+      keys.ended,
+      keys.free,
+      keys.pending,
+      accountId,
+      readyStamp(drop),
+      idempotencyKey,
+      String(takeoverWithinMs),
+    )
     switch (reply[0]) {
       case 'claimed':
         return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: reply[3] === 1 }
       case 'existing':
-        return { kind: 'existing', slot: Number(reply[1]) }
+        return { kind: 'existing', slot: Number(reply[1]), stamp: reply[2] }
       case 'ended':
         return { kind: 'sold_out', final: true }
       case 'sold_out':
@@ -68,18 +83,18 @@ export class DropSlots {
     await this.redis.zrem(slotKeys(dropId).pending, slot)
   }
 
-  async giveBackClaim(dropId: number, accountId: string, { slot, stamp }: Popped): Promise<void> {
+  async giveBackClaim(dropId: number, accountId: string, { slot, stamp }: StampedSlot): Promise<void> {
     const keys = slotKeys(dropId)
     await this.redis.giveBackClaim(keys.free, keys.pending, keys.claims, accountId, String(slot), String(stamp))
   }
 
-  async returnPopped(dropId: number, accountId: string, { slot, stamp }: Popped): Promise<void> {
+  async returnPopped(dropId: number, accountId: string, { slot, stamp }: StampedSlot): Promise<void> {
     const keys = slotKeys(dropId)
     await this.redis.returnPopped(keys.free, keys.pending, keys.claims, accountId, String(slot), String(stamp))
   }
 
-  async forgetClaim(dropId: number, accountId: string, slot: number): Promise<void> {
-    await this.redis.forgetClaim(slotKeys(dropId).claims, accountId, String(slot))
+  async forgetClaim(dropId: number, accountId: string, { slot, stamp }: StampedSlot): Promise<void> {
+    await this.redis.forgetClaim(slotKeys(dropId).claims, accountId, String(slot), String(stamp))
   }
 
   async giveBack(dropId: number, slots: readonly number[]): Promise<void> {
