@@ -4,17 +4,30 @@ import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { numberIn } from '../json.ts'
 import { withLab } from '../lab.ts'
-import { calibratedReferenceCell, createReferenceTable, generatorStep } from '../measures.ts'
+import { type Appendfsync, calibratedReferenceCell, claimScriptCell, createReferenceTable, generatorStep } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, quietLimits } from '../quiet.ts'
 import { cleaningUp } from '../settle.ts'
 import { mean } from '../statistics.ts'
-import { apiOrigins, containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startPostgres } from '../system.ts'
+import { uncheckedCapacityCell, uncheckedProblems } from '../runs.ts'
+import {
+  adminUrl,
+  apiOrigins,
+  containers,
+  defaultDatabase,
+  images,
+  postgresSettings,
+  removeApps,
+  seriesSplit,
+  settleMs,
+  startApis,
+  startPostgres,
+} from '../system.ts'
 import { type Timed, timed } from '../timed.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
-import { poolPasses } from './rules.ts'
+import { claimMeans, poolPasses, queueWalMeans } from './rules.ts'
 
 type WalLevel = 'replica' | 'logical'
 
@@ -24,6 +37,7 @@ const rehearsal = flag === '--rehearsal'
 if (flag !== undefined && !rehearsal) throw new Error(usage)
 
 const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024 }
+const queueWalRate = 4000
 
 await refuseUnlessSetUp('e0', "the laptop isn't set up for E0", rehearsal)
 const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map((summary) => numberIn(summary, 'number'))) + 1
@@ -68,10 +82,13 @@ const passes = await withLab(seriesSplit, async (lab) => {
     await removeApps(laptop)
     progress('pools done')
 
-    const atWalLevel = async (walLevel: WalLevel, reference: ClockReference | null = null) => {
+    const restartAt = async (walLevel: WalLevel) => {
       await laptop.docker(['stop', containers.postgres])
       await laptop.docker(['rm', containers.postgres])
       await startPostgres(laptop, cpusets.system, { ...postgresSettings, wal_level: walLevel })
+    }
+    const atWalLevel = async (walLevel: WalLevel, reference: ClockReference | null = null) => {
+      await restartAt(walLevel)
       const measured = await timed(async () => ({ walLevel, ...(await calibratedReferenceCell(laptop, cpusets.clients)) }))
       return judged(`wal ${walLevel}`, measured, reference)
     }
@@ -84,7 +101,45 @@ const passes = await withLab(seriesSplit, async (lab) => {
     }
     progress('wal levels done')
 
-    const quietSteps = [generator, pools, ...walRuns].every(({ noise }) => noise.length === 0)
+    const queueAtWalLevel = async (walLevel: WalLevel, reference: ClockReference | null = null) => {
+      await restartAt(walLevel)
+      const admin = await adminUrl(laptop)
+      const measured = await timed(async () => {
+        const { cell, metrics } = await uncheckedCapacityCell(laptop, { ...lab, admin }, 'e0', 'queue', queueWalRate)
+        return {
+          walLevel,
+          achieved: metrics.achieved,
+          p50Ms: metrics.latency.p50,
+          scheduleLagP99Ms: metrics.scheduleLagP99Ms,
+          problems: uncheckedProblems(cell, metrics),
+        }
+      })
+      return judged(`queue wal ${walLevel}`, measured, reference)
+    }
+    const firstQueueReplica = await queueAtWalLevel('replica')
+    const queueReference = firstQueueReplica.noise.length === 0 ? { clock: firstQueueReplica.clock, from: 'the first queue cell' } : null
+    const queueRuns = [
+      firstQueueReplica,
+      await queueAtWalLevel('logical', queueReference),
+      await queueAtWalLevel('logical', queueReference),
+      await queueAtWalLevel('replica', queueReference),
+    ]
+    progress('queue wal levels done')
+
+    const claimsAt = async (appendfsync: Appendfsync, reference: ClockReference | null = null) =>
+      judged(`claims ${appendfsync}`, await timed(() => claimScriptCell(laptop, cpusets, appendfsync)), reference)
+    const firstEverysec = await claimsAt('everysec')
+    const claimReference = firstEverysec.noise.length === 0 ? { clock: firstEverysec.clock, from: 'the first claim cell' } : null
+    const claimRuns = [
+      firstEverysec,
+      await claimsAt('always', claimReference),
+      await claimsAt('always', claimReference),
+      await claimsAt('everysec', claimReference),
+    ]
+    progress('claim script done')
+
+    const quietSteps = [generator, pools, ...walRuns, ...queueRuns, ...claimRuns].every(({ noise }) => noise.length === 0)
+    const queueCellsUsable = queueRuns.every(({ problems }) => problems.length === 0)
     const plantedPasses = Object.values(planted).every((window) => window.passes)
     const poolPassed = poolPasses(pools.chosen)
     const summary = {
@@ -97,7 +152,9 @@ const passes = await withLab(seriesSplit, async (lab) => {
       g3: generator,
       pool: { ...pools, passes: poolPassed },
       walLevels: { runs: walRuns, replica: atLevel('replica'), logical: atLevel('logical') },
-      passes: plantedPasses && generator.passes && poolPassed && quietSteps,
+      queueWalLevels: { rate: queueWalRate, runs: queueRuns, replica: queueWalMeans(queueRuns, 'replica'), logical: queueWalMeans(queueRuns, 'logical') },
+      claimScriptAppendfsync: { runs: claimRuns, everysec: claimMeans(claimRuns, 'everysec'), always: claimMeans(claimRuns, 'always') },
+      passes: plantedPasses && generator.passes && poolPassed && quietSteps && queueCellsUsable,
     }
     if (number === null) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)
     else writeSummary('e0', `e0-${String(number)}`, summary)

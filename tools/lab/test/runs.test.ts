@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
@@ -47,6 +48,17 @@ describe('a drop plan', () => {
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), proxied: true, fault: 'postgres-slowed' })).toEqual({ proxied: true, fault: 'postgres-slowed' })
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), fault: 'worker-killed' })).toEqual({ fault: 'worker-killed' })
     expect(disturbanceOf(dropPlan('update', 2500, 1000, 4))).toEqual({})
+  })
+})
+
+describe('an unchecked capacity cell', () => {
+  it('is built only by E0, so no series cell can ever run without its change slot and checker', () => {
+    const source = new URL('../src/', import.meta.url)
+    const files = readdirSync(source, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts'))
+    const building = files
+      .filter((file) => readFileSync(new URL(file, source), 'utf8').includes('uncheckedCapacityCell('))
+      .map((file) => file.replaceAll('\\', '/'))
+    expect(building.sort()).toEqual(['e0/main.ts', 'runs.ts'])
   })
 })
 
