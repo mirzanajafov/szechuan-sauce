@@ -133,27 +133,52 @@ describe('the lab system', () => {
 
     await startRedis(watching, '0-11', runRedisSettings, redisData)
 
-    expect(asked[0]).toEqual(['volume', 'create', '--label', 'szechuan-lab', 'szechuan-lab-redis-data'])
+    expect(asked.slice(0, 2)).toEqual([
+      ['volume', 'ls', '--quiet', '--filter', 'name=szechuan-lab-redis-data'],
+      ['volume', 'create', '--label', 'szechuan-lab', 'szechuan-lab-redis-data'],
+    ])
     expect(host.started[0] && runOption(host.started[0], '-v')).toBe('szechuan-lab-redis-data:/data')
   })
 
-  it("removes a run's Redis, its samplers and its data volume, whether or not each of them was started", async () => {
+  it("refuses to start a run's Redis on a volume an earlier run left behind, since Redis would load that run's AOF, and minds no volume of another name", async () => {
     const asked: string[][] = []
-    const host: Host = {
+    const listing = (volumes: string): Host => ({
       local: true,
       docker: (args) => {
         asked.push([...args])
-        return Promise.resolve('')
+        return Promise.resolve(args[1] === 'ls' ? volumes : '')
       },
       logs: () => Promise.resolve(),
-    }
+    })
 
-    await removeRunRedis(host)
+    await expect(startRedis(listing('szechuan-lab-redis-data-old\nszechuan-lab-redis-data\n'), '0-11', runRedisSettings, redisData)).rejects.toThrow(
+      "the volume szechuan-lab-redis-data is left from an earlier run, and its Redis would load that run's AOF",
+    )
+    expect(asked.map(([command, action]) => `${String(command)} ${String(action)}`)).toEqual(['volume ls'])
+    await expect(startRedis(listing('szechuan-lab-redis-data-old\n'), '0-11', runRedisSettings, redisData)).resolves.toBeUndefined()
+  })
 
-    expect(asked).toEqual([
+  it("removes a run's Redis and its samplers, then its data volume, and still tries the volume when removing the containers failed", async () => {
+    const asked: string[][] = []
+    const host = (containersFail: boolean): Host => ({
+      local: true,
+      docker: (args) => {
+        asked.push([...args])
+        return containersFail && args[0] === 'rm' ? Promise.reject(new Error('Docker did not answer')) : Promise.resolve('')
+      },
+      logs: () => Promise.resolve(),
+    })
+    const removed = [
       ['rm', '-f', 'szechuan-lab-slot-sampler', 'szechuan-lab-aof-sidecar', 'szechuan-lab-redis'],
       ['volume', 'rm', '-f', 'szechuan-lab-redis-data'],
-    ])
+    ]
+
+    await removeRunRedis(host(false))
+    expect(asked).toEqual(removed)
+
+    asked.length = 0
+    await expect(removeRunRedis(host(true))).rejects.toThrow('Docker did not answer')
+    expect(asked).toEqual(removed)
   })
 
   it("removes a volume a dead run left behind along with the lab's containers and network, so the next lab starts without it", async () => {

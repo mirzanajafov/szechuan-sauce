@@ -142,14 +142,19 @@ export async function startPostgres(host: Host, cpus?: string, settings = postgr
 
 export async function startRedis(host: Host, cpus?: string, settings: Record<string, string> = redisSettings, volume?: string): Promise<void> {
   const options = Object.entries(settings).flatMap(([name, value]) => [`--${name}`, value])
-  if (volume) await host.docker(['volume', 'create', '--label', label, volume])
+  if (volume) {
+    const existing = (await host.docker(['volume', 'ls', '--quiet', '--filter', `name=${volume}`])).split('\n').map((name) => name.trim())
+    if (existing.includes(volume)) throw new Error(`the volume ${volume} is left from an earlier run, and its Redis would load that run's AOF`)
+    await host.docker(['volume', 'create', '--label', label, volume])
+  }
   await host.docker([...detached(host, containers.redis, '256m', cpus), ...(volume ? ['-v', `${volume}:/data`] : []), images.redis, 'redis-server', ...options])
   await until('Redis', () => redisCli(host, 'ping'))
 }
 
 export async function removeRunRedis(host: Host): Promise<void> {
-  await host.docker(['rm', '-f', containers.slotSampler, containers.aofSidecar, containers.redis])
-  await host.docker(['volume', 'rm', '-f', redisData])
+  const removing = host.docker(['rm', '-f', containers.slotSampler, containers.aofSidecar, containers.redis])
+  const removingVolume = removing.catch(() => undefined).then(() => host.docker(['volume', 'rm', '-f', redisData]))
+  await allSucceeded([removing, removingVolume])
 }
 
 export interface Toxiproxy {
