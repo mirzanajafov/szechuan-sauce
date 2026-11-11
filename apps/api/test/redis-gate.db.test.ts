@@ -183,7 +183,7 @@ describe('buying under redis', () => {
 
     await purchase(app, dropId, await aBuyer(db.pool))
 
-    await untilNotified(conflicts, dropId)
+    await untilNotified(conflicts, String(dropId))
   })
 
   it('wakes the reconciler too when an account that already holds a slot popped another, which someone else may hold', async () => {
@@ -194,7 +194,7 @@ describe('buying under redis', () => {
 
     expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
 
-    await untilNotified(conflicts, dropId)
+    await untilNotified(conflicts, String(dropId))
     expect(await freeSlots(redis, dropId)).toEqual([2])
     expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBe('2 0 key-00000001')
   })
@@ -743,8 +743,9 @@ describe.each([
     expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(3).filter((slot) => slot !== held))
     expect(await pendingSlots(redis, dropId)).toEqual([])
     expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toMatch(new RegExp(`^${String(held)} \\d+ key-00000001$`))
-    await delay(200)
-    expect(conflicts).not.toContain(String(dropId))
+    await database.pool.query('SELECT pg_notify($1, $2)', [slotConflicts, 'after the answers'])
+    await untilNotified(conflicts, 'after the answers')
+    expect(conflicts).toEqual(['after the answers'])
   })
 })
 
@@ -761,30 +762,32 @@ async function listeningForConflicts(database = db): Promise<string[]> {
   return payloads
 }
 
-async function untilNotified(payloads: readonly string[], dropId: number): Promise<void> {
-  for (let tries = 0; tries < 100; tries += 1) {
-    if (payloads.includes(String(dropId))) return
-    await delay(20)
-  }
-  throw new Error(`no conflict was notified for drop ${String(dropId)}`)
+async function untilNotified(payloads: readonly string[], payload: string): Promise<void> {
+  await until(`a notification of ${payload}`, () => payloads.includes(payload), { everyMs: 10 })
 }
 
 async function untilPendingCount(dropId: number, count: number): Promise<number[]> {
-  for (let tries = 0; tries < 200; tries += 1) {
-    const pending = await pendingSlots(redis, dropId)
-    if (pending.length === count) return pending
-    await delay(10)
-  }
-  throw new Error(`${String(count)} slots never became pending`)
+  let pending: number[] = []
+  await until(
+    `${String(count)} pending slots`,
+    async () => {
+      pending = await pendingSlots(redis, dropId)
+      return pending.length === count
+    },
+    { everyMs: 10 },
+  )
+  return pending
 }
 
 async function untilInsertsWait(database: TestDatabase, count: number): Promise<void> {
-  for (let tries = 0; tries < 200; tries += 1) {
-    const { rows } = await database.pool.query<{ waiting: number }>(
-      "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO reservations%'",
-    )
-    if (rows[0]?.waiting === count) return
-    await delay(10)
-  }
-  throw new Error(`${String(count)} inserts never waited on the drop's lock`)
+  await until(
+    `${String(count)} inserts waiting on the drop's lock`,
+    async () => {
+      const { rows } = await database.pool.query<{ waiting: number }>(
+        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE 'INSERT INTO reservations%'",
+      )
+      return rows[0]?.waiting === count
+    },
+    { everyMs: 10 },
+  )
 }
