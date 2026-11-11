@@ -125,6 +125,7 @@ export function aFaultLog(overrides: Partial<FaultLog> = {}): FaultLog {
 export function aRedisOutage(overrides: Partial<RedisOutage> = {}): RedisOutage {
   return {
     stopScheduledAt: 500,
+    stopSentAt: 520,
     stoppedAt: 540,
     startedAt: 560,
     answeredAt: 690,

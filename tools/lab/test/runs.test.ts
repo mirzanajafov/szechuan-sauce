@@ -18,6 +18,7 @@ import {
   aDowntime,
   aFaultLog,
   aJudgedRun,
+  aRedisOutage,
   aRefusedWrite,
   aTickFailure,
   aVerdict,
@@ -56,6 +57,25 @@ describe('a saturated capacity cell', () => {
     expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, scheduleLagP99Ms: 25 })).toHaveLength(1)
     expect(problems(aJudgedRun(aVerdict(false)), { ...saturated, requests: { ...saturated.requests, rejected: 1 } })).toHaveLength(1)
     expect(problems(aJudgedRun(aVerdict(false), { stopped: ['szechuan-lab-api-1 exited'] }), saturated)).toHaveLength(1)
+  })
+})
+
+describe('a Redis restart run', () => {
+  it("leaves out of its problems a Redis task's failure that the outage explains, and keeps every other failure", () => {
+    const stoppedAt = Date.parse('2026-11-11T06:39:31.462Z')
+    const outage = aRedisOutage({ stopScheduledAt: stoppedAt, stoppedAt, answeredAt: Date.parse('2026-11-11T06:39:32.173Z') })
+    const faultLog = aFaultLog({ fault: 'redis-killed', downtimes: [], outage })
+    const explained = {
+      ...aTickFailure('Command timed out'),
+      task: 'reconciling the slots of redis drops',
+      at: '2026-11-11T06:39:34.389Z',
+      recoveredAt: '2026-11-11T06:39:35.392Z',
+    }
+    const unexplained = { ...aTickFailure('too many clients'), at: '2026-11-11T06:39:34.389Z' }
+
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures: [explained, unexplained] }), fine)).toEqual([
+      'szechuan-lab-worker-1 failed sweeping expired holds: too many clients',
+    ])
   })
 })
 

@@ -433,7 +433,7 @@ describe('restarting Redis', () => {
     const records = [
       { at: 540, size: 100, modifiedAt: 500 },
       { at: 1040, size: 300, modifiedAt: 1000 },
-      { at: 2540, size: 900, modifiedAt: 2500 },
+      { at: 1540, size: 600, modifiedAt: 1500 },
     ]
 
     const log = await inject(admin, aDropLongStarted(), { fault: 'redis-tail-lost', engine, aof: () => records }, 'redis')
@@ -448,7 +448,11 @@ describe('restarting Redis', () => {
       'start szechuan-lab-redis',
       'inspect szechuan-lab-redis',
     ])
-    expect(log).toMatchObject({ failure: null, outage: { cut: { cutBackTo: 1000, lostWindowMs: 1000, sizeBefore: 900, target: 300, sizeAfter: 300 } } })
+    expect(log).toMatchObject({
+      failure: null,
+      outage: { cut: { cutBackTo: 1000, lostWindowMs: 1000, firstLostWriteAt: 1500, lostWritesMs: 500, sizeBefore: 900, target: 300, sizeAfter: 300 } },
+    })
+    expect(log.outage?.stopSentAt).toEqual(expect.any(Number))
   })
 
   it('stops Redis, empties its data directory and starts it again for a wipe, and restarts it through Docker for a graceful restart', async () => {

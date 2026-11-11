@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { cutTarget, faultProblems, faultsLanded, killsOf, outagesOf, unexplainedStarts } from '../src/faults.ts'
-import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown } from './builders.ts'
+import { cutTarget, excusedByOutage, faultProblems, faultsLanded, firstWriteAfter, killsOf, outagesOf, unexplainedStarts } from '../src/faults.ts'
+import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown, aTickFailure } from './builders.ts'
 
 describe('the kills of a fault', () => {
   it('kill the first API at start + 0.3 s', () => {
@@ -128,11 +128,18 @@ describe("cutting the AOF's tail", () => {
     expect(cutTarget(records, 1999)).toEqual(recorded(100, 500))
     expect(cutTarget(records, 1400)).toBeUndefined()
   })
+
+  it('finds the first write the cut lost, as the earliest time of a last write recorded after the one it cut back to, and none when nothing was written since', () => {
+    const records = [recorded(100, 500), recorded(300, 1000), recorded(300, 1000), recorded(600, 1500), recorded(900, 1800)]
+
+    expect(firstWriteAfter(records, 1000)).toBe(1500)
+    expect(firstWriteAfter(records, 1800)).toBeNull()
+  })
 })
 
 describe("a Redis restart's log", () => {
   const restartLog = (outage = aRedisOutage()) => aFaultLog({ fault: 'redis-killed', downtimes: [], outage })
-  const cut = { cutBackTo: 0, lostWindowMs: 1040, sizeBefore: 9000, target: 6000, sizeAfter: 6000 }
+  const cut = { cutBackTo: 0, lostWindowMs: 1040, firstLostWriteAt: 40, lostWritesMs: 500, sizeBefore: 9000, target: 6000, sizeAfter: 6000 }
 
   it('leaves the run usable when Redis stopped on time, answered again under a new run id at its old address, and a cut kept what it was meant to', () => {
     expect(faultProblems(restartLog())).toEqual([])
@@ -148,6 +155,16 @@ describe("a Redis restart's log", () => {
     expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: '172.30.0.2', after: '172.30.0.9' } })))).toEqual([
       'Redis came back at 172.30.0.9, not at 172.30.0.2, where the slot sampler connects',
     ])
+  })
+
+  it('judges a graceful stop on the moment it was sent, since Redis stops serving then and only exits after its shutdown, and a kill on when Docker saw it exit', () => {
+    const graceful = (outage: Parameters<typeof aRedisOutage>[0]) => aFaultLog({ fault: 'redis-restarted', downtimes: [], outage: aRedisOutage(outage) })
+
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: 700 }))).toEqual([])
+    expect(faultProblems(graceful({ stopSentAt: 650, stoppedAt: 700 }))).toEqual([
+      'the stop of szechuan-lab-redis landed 150 ms late, more than 100 ms off its schedule',
+    ])
+    expect(outagesOf(graceful({ stopSentAt: 510, stoppedAt: 700 }))).toEqual([{ stoppedAt: 510, answeredAt: 690, lostSince: null }])
   })
 
   it('makes the run unusable when the cut left another size, kept the whole file, or ended mid-command, and when a wipe left anything behind', () => {
@@ -177,5 +194,37 @@ describe("a Redis restart's log", () => {
 
     expect(unexplainedStarts(redisStartedAt(560), 100, restartLog())).toEqual([])
     expect(unexplainedStarts(redisStartedAt(4000), 100, restartLog())).toHaveLength(1)
+  })
+})
+
+describe("a worker's failures during Redis's outage", () => {
+  const outageFrom = (stoppedAtIso: string, answeredAtIso: string) =>
+    aFaultLog({ fault: 'redis-killed', downtimes: [], outage: aRedisOutage({ stoppedAt: Date.parse(stoppedAtIso), answeredAt: Date.parse(answeredAtIso) }) })
+  const log = outageFrom('2026-11-11T06:39:31.462Z', '2026-11-11T06:39:32.173Z')
+  const failed = (task: string, at: string, recoveredAt: string | null = '2026-11-11T06:39:35.392Z') => ({
+    ...aTickFailure('Command timed out'),
+    task,
+    at,
+    recoveredAt,
+  })
+  const reconciler = 'reconciling the slots of redis drops'
+
+  it('excuses a task that talks to Redis failing from the outage until two command timeouts after Redis answered, once the task recovered', () => {
+    const inTheWindow = failed(reconciler, '2026-11-11T06:39:34.389502891Z')
+    const dropJob = failed('moving drops along', '2026-11-11T06:39:33.000Z')
+
+    expect(excusedByOutage(log, [inTheWindow, dropJob])).toEqual([inTheWindow, dropJob])
+  })
+
+  it('excuses no failure that never recovered, came after the window or before the outage, belongs to a task that only talks to Postgres, or came in a run without a Redis outage', () => {
+    const failures = [
+      failed(reconciler, '2026-11-11T06:39:34.389Z', null),
+      failed(reconciler, '2026-11-11T06:39:36.300Z'),
+      failed(reconciler, '2026-11-11T06:39:31.000Z'),
+      failed('deciding queued purchases', '2026-11-11T06:39:33.000Z'),
+    ]
+
+    expect(excusedByOutage(log, failures)).toEqual([])
+    expect(excusedByOutage(aFaultLog(), [failed(reconciler, '2026-11-11T06:39:34.389Z')])).toEqual([])
   })
 })
