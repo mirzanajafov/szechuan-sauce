@@ -5,7 +5,7 @@ import { now, sleepUntil } from '@szechuan/loadgen'
 import { callTimeoutMs, type ContainerInspection, type Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
 import type { TickFailure } from './container-logs.ts'
-import type { AofRecord } from './samplers.ts'
+import type { AofRecord, AofSampler } from './samplers.ts'
 import { allSucceeded } from './settle.ts'
 import { median } from './statistics.ts'
 import { type ContainerState, containers, label, labAofSidecar } from './system.ts'
@@ -17,8 +17,7 @@ export const faults = [...kills, 'postgres-slowed', ...redisRestarts] as const
 export type Fault = (typeof faults)[number]
 export type Kill = (typeof kills)[number]
 export type RedisRestart = (typeof redisRestarts)[number]
-export type Injected =
-  { fault: Kill; engine: Engine } | { fault: 'postgres-slowed'; link: Link } | { fault: RedisRestart; engine: Engine; aof: () => readonly AofRecord[] }
+export type Injected = { fault: Kill; engine: Engine } | { fault: 'postgres-slowed'; link: Link } | { fault: RedisRestart; engine: Engine; aof: AofSampler }
 
 export const isRedisRestart = (fault: Fault): fault is RedisRestart => redisRestarts.some((restart) => restart === fault)
 
@@ -319,7 +318,10 @@ export function firstWriteAfter(records: readonly AofRecord[], cutBackTo: number
   return later.length === 0 ? null : Math.min(...later)
 }
 
-async function cutTail(engine: Engine, records: readonly AofRecord[], outage: RedisOutage): Promise<void> {
+async function cutTail(engine: Engine, aof: AofSampler, outage: RedisOutage): Promise<void> {
+  const failure = aof.failure()
+  if (failure !== undefined) throw new Error(`the AOF sidecar failed before the cut, so its last record may be stale: ${failure}`)
+  const { records } = aof
   const { finishedAt } = await engine.inspect(containers.redis)
   const target = cutTarget(records, finishedAt)
   if (!target) throw new Error(`the AOF sidecar recorded no size of ${labAofSidecar.file} from before ${new Date(finishedAt - lostMs).toISOString()}`)
@@ -345,7 +347,7 @@ async function stopRedis({ fault, engine, aof }: RedisInjected, outage: RedisOut
     return
   }
   await engine.kill(containers.redis)
-  if (fault === 'redis-tail-lost') await cutTail(engine, aof(), outage)
+  if (fault === 'redis-tail-lost') await cutTail(engine, aof, outage)
 }
 
 async function answered({ db, clock }: Injection, engine: Engine): Promise<number | null> {

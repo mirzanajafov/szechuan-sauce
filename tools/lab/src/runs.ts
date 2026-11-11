@@ -280,8 +280,7 @@ async function disturbed(host: Host, cpus: string, disturbance: Disturbance): Pr
     if (fault === undefined) return undefined
     const engine = await localEngine(host)
     if (!isRedisRestart(fault)) return { fault, engine }
-    const aof = startAofSampler(labAofSidecar, cpus, await labAddressOf(host, containers.redis))
-    return { fault, engine, aof: () => aof.records }
+    return { fault, engine, aof: startAofSampler(labAofSidecar, cpus, await labAddressOf(host, containers.redis)) }
   }
   if (!disturbance.proxied) return { toxiproxy: undefined, injected: await fromDocker(disturbance.fault) }
   const toxiproxy = await startToxiproxy(host, cpus)
@@ -322,6 +321,7 @@ async function run(
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings, redisData)
     const { toxiproxy, injected } = await disturbed(host, cpusets.system, disturbance)
     const route = toxiproxy ? 'proxied' : 'direct'
+    const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     await allSucceeded([
       startApis(host, apiInstances, database, cpusets.system, databaseConnections, route),
       startWorkers(host, workers, database, cpusets.system, route),
@@ -415,6 +415,7 @@ async function run(
         counters,
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
+        ...aofRecord(),
       })
       return done
     } catch (error) {
@@ -438,6 +439,7 @@ async function run(
         wallClock: clockRun,
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
+        ...aofRecord(),
         failure: String(error),
       })
       throw failedWithLogs(error, logs, verdict)

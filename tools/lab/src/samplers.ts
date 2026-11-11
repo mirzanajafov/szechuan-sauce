@@ -320,13 +320,12 @@ export function parseAofRecord(line: string, at: number): AofRecord | undefined 
 
 export interface AofSampler {
   records: readonly AofRecord[]
-  stop(): Promise<void>
   failure(): string | undefined
 }
 
 export function startAofSampler(container: AofSidecarContainer, cpus: string, redisAddress: string): AofSampler {
   const sampler = containerSampler('AOF', aofSampleEveryMs / 1000, container.name, aofSamplerCommand(container, cpus, redisAddress), parseAofRecord)
-  return { records: sampler.samples, stop: () => sampler.stop(), failure: () => sampler.failure()?.message }
+  return { records: sampler.samples, failure: () => sampler.failure()?.message }
 }
 
 export interface ClockRecord {

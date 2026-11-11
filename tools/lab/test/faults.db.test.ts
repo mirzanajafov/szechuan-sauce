@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine, Executed } from '../src/engine.ts'
+import type { AofRecord, AofSampler } from '../src/samplers.ts'
 import { faultProblems, inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
 import { latencyToxics, type Link } from '../src/toxiproxy.ts'
 
@@ -403,7 +404,8 @@ function aRedisSidecar({ refusedPings = 0, truncateFails = false, infoFailsAfter
 describe('restarting Redis', () => {
   const sidecar = 'exec szechuan-lab-aof-sidecar'
   const redisCli = `${sidecar} redis-cli -h szechuan-lab-redis -t 0.1`
-  const noAof = () => []
+  const anAofSidecar = (records: AofRecord[] = [], failure?: string): AofSampler => ({ records, failure: () => failure })
+  const noAof = anAofSidecar()
 
   it("kills Redis, starts it again at once, and logs Docker's times, its first answer on the database clock, its run ids and its address", async () => {
     const engine = aRecordingEngine({ answer: aRedisSidecar() })
@@ -442,7 +444,7 @@ describe('restarting Redis', () => {
       { at: 1540, size: 600, modifiedAt: 1500 },
     ]
 
-    const log = await inject(admin, aDropLongStarted(), { fault: 'redis-tail-lost', engine, aof: () => records }, 'redis')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'redis-tail-lost', engine, aof: anAofSidecar(records) }, 'redis')
 
     const file = '/data/appendonlydir/appendonly.aof.1.incr.aof'
     expect(engine.calls.slice(2, 9)).toEqual([
@@ -485,7 +487,7 @@ describe('restarting Redis', () => {
     const records = [{ at: 1040, size: 300, modifiedAt: 1000 }]
 
     const answeredLate = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine: refusing, aof: noAof }, 'redis')
-    const cutFailed = await inject(admin, aDropLongStarted(), { fault: 'redis-tail-lost', engine: failingCut, aof: () => records }, 'redis')
+    const cutFailed = await inject(admin, aDropLongStarted(), { fault: 'redis-tail-lost', engine: failingCut, aof: anAofSidecar(records) }, 'redis')
 
     expect(refusing.calls.filter((call) => call.endsWith('PING'))).toHaveLength(3)
     expect(answeredLate.outage?.answeredAt).toEqual(expect.any(Number))
@@ -519,6 +521,23 @@ describe('restarting Redis', () => {
     expect(restarted.calls).toEqual(['inspect szechuan-lab-redis'])
     expect(unlabelledLog.failure).toBe('Error: szechuan-lab-redis carries no szechuan-lab label, so the injector leaves it alone')
     expect(restartedLog.failure).toBe('Error: szechuan-lab-redis has a Docker restart count of 1, so Docker restarted it, not the fault injector')
+  })
+
+  it('cuts nothing when the AOF sidecar failed before the cut, since its last record may be stale, and still starts Redis', async () => {
+    const engine = aRecordingEngine({ answer: aRedisSidecar() })
+    const records = [{ at: 1040, size: 300, modifiedAt: 1000 }]
+
+    const log = await inject(
+      admin,
+      aDropLongStarted(),
+      { fault: 'redis-tail-lost', engine, aof: anAofSidecar(records, 'the AOF sampler exited with 137') },
+      'redis',
+    )
+
+    expect(engine.calls.filter((call) => call.includes('truncate'))).toEqual([])
+    expect(engine.calls).toContain('start szechuan-lab-redis')
+    expect(log.failure).toBe('Error: the AOF sidecar failed before the cut, so its last record may be stale: the AOF sampler exited with 137')
+    expect(faultProblems(log)).toContain(`the fault injector failed: ${String(log.failure)}`)
   })
 
   it("logs no run id when redis-cli couldn't read it, and the run is unusable for it", async () => {
