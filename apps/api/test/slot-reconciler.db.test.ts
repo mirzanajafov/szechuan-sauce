@@ -46,8 +46,8 @@ async function aRedisDrop(stock: number, drops = worker.get(DropsRepository)): P
   return keptForThisTest(await drops.create(aDrop({ approach: 'redis', stock })))
 }
 
-async function aRedisDropOpeningAt(startsAt: Date): Promise<number> {
-  return keptForThisTest(await worker.get(DropsRepository).create(aDrop({ approach: 'redis', stock: 3, startsAt })))
+async function aRedisDropOpeningAt(startsAt: Date, stock = 3): Promise<number> {
+  return keptForThisTest(await worker.get(DropsRepository).create(aDrop({ approach: 'redis', stock, startsAt })))
 }
 
 async function aLoadedDrop(stock: number): Promise<number> {
@@ -81,15 +81,19 @@ async function releasedAgo(reservationId: string, agoMs: number): Promise<void> 
   await db.pool.query('UPDATE reservations SET released_at = clock_timestamp() - make_interval(secs => $2::float / 1000) WHERE id = $1', [reservationId, agoMs])
 }
 
+async function confirmedIn(dropId: number, slot: number): Promise<void> {
+  await insertReservation(db.pool, { dropId, slot, status: 'confirmed', confirmedAfter: '1 second' })
+}
+
 async function heldOutsideRedis(dropId: number, slot: number): Promise<void> {
   await insertReservation(db.pool, { dropId, slot })
   await redis.srem(slotKeys(dropId).free, slot)
 }
 
-async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise<void> {
+async function tickUntil(done: () => Promise<boolean>, withinMs = 2000, by = reconciler): Promise<void> {
   const deadline = Date.now() + withinMs
   while (Date.now() < deadline) {
-    await reconciler.tick()
+    await by.tick()
     if (await done()) return
     await delay(20)
   }
@@ -424,30 +428,63 @@ describe('settling a redis drop', () => {
     for (const { totalMs, longestMs } of [settled.passes, settled.loads, settled.compares]) expect(longestMs).toBeLessThanOrEqual(totalMs)
   })
 
-  it('counts the orphans it gave back apart from those it found held, and the conflicts purchases reported, in the line it logs when the drop settles', async () => {
+  it('counts the orphans it gave back apart from those it found held, and each conflict reported for its own drop, in the line it logs when the drop settles', async () => {
     const logged = vi.spyOn(Logger.prototype, 'log')
     onTestFinished(() => {
       logged.mockRestore()
     })
-    const dropId = await aLoadedDrop(5)
+    const dropId = await aRedisDropOpeningAt(new Date(Date.now() + openingMarginMs + 60_000), 5)
+    const other = await aRedisDrop(1)
     await reconciler.tick()
     await popped(dropId, 1, orphanGraceMs + 1000)
     await popped(dropId, 2, orphanGraceMs + 1000)
     await popped(dropId, 4, orphanGraceMs + 1000)
-    await insertReservation(db.pool, { dropId, slot: 2, status: 'confirmed', confirmedAfter: '1 second' })
-    await insertReservation(db.pool, { dropId, slot: 3, status: 'confirmed', confirmedAfter: '1 second' })
+    await confirmedIn(dropId, 2)
+    await confirmedIn(dropId, 3)
 
     await reconciler.tick()
     expect(await freeSlots(redis, dropId)).toEqual([1, 3, 4, 5])
 
     await notifyConflict(db.pool, dropId)
     await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1,4,5')
+    await confirmedIn(dropId, 5)
+    await notifyConflict(db.pool, other)
+    await notifyConflict(db.pool, dropId)
+    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1,4')
     await endDrop(dropId, 8000)
     await tickUntil(async () => (await statusOf(dropId)) === 'settled')
 
     expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
-      { dropId, orphans: { givenBack: 2, foundHeld: 1 }, conflicts: 1 },
+      { dropId, orphans: { givenBack: 2, foundHeld: 1 }, conflicts: 2 },
     ])
+  })
+
+  it('counts no conflict a standby heard before it took the drop over, so every count on its line starts where its passes do', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const first = await startWorker(db)
+    let firstClosed = false
+    onTestFinished(async () => {
+      if (!firstClosed) await first.close()
+    })
+    const owner = first.get(SlotReconciler)
+    const dropId = await aRedisDropOpeningAt(new Date(Date.now() + openingMarginMs + 60_000), 2)
+    await owner.tick()
+    await reconciler.tick()
+    await confirmedIn(dropId, 1)
+
+    await notifyConflict(db.pool, dropId)
+    await notifyConflict(db.pool, dropId)
+    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '2', 2000, owner)
+    await reconciler.tick()
+    firstClosed = true
+    await first.close()
+    await endDrop(dropId, 8000)
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([{ dropId, since: 'a later pass', conflicts: 0 }])
   })
 
   it('counts a load that failed apart from the one that finished', async () => {

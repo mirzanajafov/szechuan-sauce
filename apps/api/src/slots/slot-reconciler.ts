@@ -98,7 +98,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
       }),
       notified: (keeper) => {
         keeper.compareWanted = true
-        keeper.conflicts += 1
+        if (keeper.owner) keeper.conflicts += 1
       },
     })
     this.stopWatchingReconnects = slots.onReady(() => {
