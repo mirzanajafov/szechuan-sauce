@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common'
 import pg from 'pg'
-import { apiStatementTimeoutMs, orphanGraceMs } from '../config.ts'
+import { apiStatementTimeoutMs } from '../config.ts'
 import { Database, isConnectionEnding, isForeignKeyViolation, isUniqueViolation } from '../database/database.ts'
 import { messageOf } from '../periodic.ts'
 import { insertHeld, isSecondForAccount, type Reservation, type ReservationWithSlot, selectForAccount } from '../reservations/reservations.repository.ts'
@@ -9,8 +9,6 @@ import { notifyConflict } from '../slots/slots.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
 const reclaims = 3
-const takeoverMarginMs = 1000
-export const takeoverWithinMs = orphanGraceMs - apiStatementTimeoutMs - takeoverMarginMs
 
 type SlotClaim = Extract<Claim, { slot: number }>
 
@@ -38,7 +36,7 @@ export class RedisGate implements PurchaseGate {
   ) {}
 
   async purchase(purchase: Purchase): Promise<GateOutcome> {
-    const claim = await this.slots.claim(purchase.drop, purchase.accountId, purchase.idempotencyKey, takeoverWithinMs)
+    const claim = await this.slots.claim(purchase.drop, purchase.accountId, purchase.idempotencyKey)
     if (claim.kind === 'not_loaded') return { kind: 'gave_up' }
     if (claim.kind === 'sold_out') return claim
     let client: pg.PoolClient
@@ -72,7 +70,7 @@ export class RedisGate implements PurchaseGate {
       if (outcome) return outcome
       await this.slots.forgetClaim(drop.id, accountId, claim)
       if (reclaim === reclaims) return { kind: 'gave_up' }
-      const next = await this.slots.claim(drop, accountId, idempotencyKey, takeoverWithinMs)
+      const next = await this.slots.claim(drop, accountId, idempotencyKey)
       if (next.kind === 'not_loaded') return { kind: 'gave_up' }
       if (next.kind === 'sold_out') return next
       claim = next
@@ -87,8 +85,8 @@ export class RedisGate implements PurchaseGate {
   }
 
   private async insertPopped(client: pg.PoolClient, purchase: Purchase, popped: Popped, bookkeeping: Promise<void>[]): Promise<GateOutcome | undefined> {
-    const { slot, stamp, resumed } = popped
-    const deadline = resumed ? Math.min(purchase.deadline, stamp + orphanGraceMs - takeoverMarginMs) : purchase.deadline
+    const { slot } = popped
+    const deadline = popped.resumed ? Math.min(purchase.deadline, popped.ownedUntil) : purchase.deadline
     if (Date.now() + apiStatementTimeoutMs > deadline) {
       bookkeeping.push(this.giveBackUnused(purchase, popped))
       return { kind: 'gave_up' }

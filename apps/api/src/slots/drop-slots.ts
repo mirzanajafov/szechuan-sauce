@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common'
 import { Redis } from 'ioredis'
+import { apiStatementTimeoutMs, claimOwnedMs } from '../config.ts'
 import { defineSlotScripts } from './scripts.ts'
 import type { LoadedClaim } from './slots.repository.ts'
 
 export type Claim =
   | { kind: 'not_loaded' }
   | { kind: 'sold_out'; final: boolean }
-  | { kind: 'claimed'; slot: number; stamp: number; resumed: boolean }
+  | { kind: 'claimed'; slot: number; stamp: number; resumed: false }
+  | { kind: 'claimed'; slot: number; stamp: number; resumed: true; ownedUntil: number }
   | { kind: 'existing'; slot: number; stamp: number }
 
 export type Popped = Extract<Claim, { kind: 'claimed' }>
@@ -48,7 +50,7 @@ export class DropSlots {
     }
   }
 
-  async claim(drop: SlotDrop, accountId: string, idempotencyKey: string, takeoverWithinMs: number): Promise<Claim> {
+  async claim(drop: SlotDrop, accountId: string, idempotencyKey: string): Promise<Claim> {
     const keys = slotKeys(drop.id)
     const reply = await this.redis.claimSlot(
       keys.ready,
@@ -59,11 +61,14 @@ export class DropSlots {
       accountId,
       readyStamp(drop),
       idempotencyKey,
-      String(takeoverWithinMs),
+      String(claimOwnedMs),
+      String(apiStatementTimeoutMs),
     )
     switch (reply[0]) {
       case 'claimed':
-        return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: reply[3] === 1 }
+        return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: false }
+      case 'taken_over':
+        return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: true, ownedUntil: Date.now() + reply[3] }
       case 'existing':
         return { kind: 'existing', slot: Number(reply[1]), stamp: reply[2] }
       case 'ended':
