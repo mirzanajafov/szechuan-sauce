@@ -18,6 +18,7 @@ interface Reconciling {
   compareWanted: boolean
   compareDueAt: Date | undefined
   lastPassAt: Date | undefined
+  reconnected: boolean
 }
 
 type Keeper = DropKeeper<Reconciling>
@@ -30,6 +31,7 @@ function chunks<T>(items: readonly T[]): T[][] {
 export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly periodic: Periodic
   private readonly keepers: DropKeepers<Reconciling>
+  private readonly stopWatchingReconnects: () => void
 
   constructor(
     db: Database,
@@ -41,10 +43,16 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     this.keepers = new DropKeepers<Reconciling>(db, {
       lock: 'slots',
       channel: slotConflicts,
-      fresh: () => ({ compareWanted: true, compareDueAt: undefined, lastPassAt: undefined }),
+      fresh: () => ({ compareWanted: true, compareDueAt: undefined, lastPassAt: undefined, reconnected: false }),
       notified: (keeper) => {
         keeper.compareWanted = true
       },
+    })
+    this.stopWatchingReconnects = slots.onReady(() => {
+      this.keepers.each((keeper) => {
+        keeper.compareWanted = true
+        keeper.reconnected = true
+      })
     })
   }
 
@@ -53,6 +61,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
   }
 
   async onApplicationShutdown(): Promise<void> {
+    this.stopWatchingReconnects()
     await this.periodic.stop()
     await this.keepers.letGoAll()
   }
@@ -70,6 +79,10 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
 
   private async pass(drop: KeptDrop, keeper: Keeper): Promise<void> {
     const startedAt = await databaseNow(keeper.client)
+    if (keeper.reconnected) {
+      keeper.reconnected = false
+      keeper.compareDueAt = new Date(startedAt.getTime() + orphanGraceMs)
+    }
     if (!(await this.slots.isLoaded(drop))) {
       await this.load(drop, keeper, startedAt)
     } else {
@@ -81,7 +94,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
       if (keeper.compareWanted || compareDue || settling) {
         if (compareDue) keeper.compareDueAt = undefined
         const changes = await this.compare(drop, keeper)
-        if (settling && changes === 0) await this.drops.advance(drop.id, 'ended', 'settled', keeper.client)
+        if (settling && changes === 0 && !keeper.compareWanted) await this.drops.advance(drop.id, 'ended', 'settled', keeper.client)
       }
     }
     keeper.lastPassAt = startedAt
