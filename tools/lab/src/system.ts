@@ -70,6 +70,13 @@ const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
 const login = `${postgresUser}:${postgresPassword}`
 export type PostgresRoute = 'direct' | 'proxied'
+
+export interface Routes {
+  postgres: PostgresRoute
+  redisAddress?: string
+}
+
+const direct: Routes = { postgres: 'direct' }
 const postgresOn: Record<PostgresRoute, string> = { direct: containers.postgres, proxied: containers.toxiproxy }
 const networkAdminUrl = (route: PostgresRoute) => `postgresql://${login}@${postgresOn[route]}:5432/postgres`
 const networkRedisUrl = `redis://${containers.redis}:6379`
@@ -201,13 +208,21 @@ export async function untilRedisHas(host: Host, key: string): Promise<void> {
   })
 }
 
-async function startApps(host: Host, app: keyof typeof apps, count: number, environment: Record<string, string>, cpus: string | undefined): Promise<void> {
+async function startApps(
+  host: Host,
+  app: keyof typeof apps,
+  count: number,
+  environment: Record<string, string>,
+  cpus: string | undefined,
+  redisAddress: string | undefined,
+): Promise<void> {
   const { memory, port, command } = apps[app]
   const settings = Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`])
+  const pinned = redisAddress ? ['--add-host', `${containers.redis}:${redisAddress}`] : []
   const health = `fetch('http://127.0.0.1:${String(port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   const names = Array.from({ length: count }, (_, index) => containers[app](index + 1))
   await allSucceeded(
-    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...settings, images.api, ...command])),
+    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...pinned, ...settings, images.api, ...command])),
   )
   await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
 }
@@ -221,19 +236,20 @@ export function startApis(
   database: string,
   cpus?: string,
   databaseConnections = defaultDatabaseConnections,
-  route: PostgresRoute = 'direct',
+  routes: Routes = direct,
 ): Promise<void> {
   const environment = {
-    DATABASE_URL: databaseUrl(networkAdminUrl(route), database),
+    DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
     REDIS_URL: networkRedisUrl,
     SESSION_KEYS: sessionKey,
     DATABASE_POOL_SIZE: String(databaseConnections),
   }
-  return startApps(host, 'api', count, environment, cpus)
+  return startApps(host, 'api', count, environment, cpus, routes.redisAddress)
 }
 
-export function startWorkers(host: Host, count: number, database: string, cpus?: string, route: PostgresRoute = 'direct'): Promise<void> {
-  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl(route), database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
+export function startWorkers(host: Host, count: number, database: string, cpus?: string, routes: Routes = direct): Promise<void> {
+  const environment = { DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }
+  return startApps(host, 'worker', count, environment, cpus, routes.redisAddress)
 }
 
 async function workerLog(host: Host, worker: string): Promise<WorkerRead> {

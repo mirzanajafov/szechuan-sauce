@@ -258,8 +258,8 @@ describe('the lab system', () => {
 
   it('points the APIs and the workers at Toxiproxy in a proxied run, and straight at Postgres otherwise', async () => {
     const host = recordingHost()
-    await startApis(host, 1, 'szechuan_run_1', '0-11', 20, 'proxied')
-    await startWorkers(host, 1, 'szechuan_run_1', '0-11', 'proxied')
+    await startApis(host, 1, 'szechuan_run_1', '0-11', 20, { postgres: 'proxied' })
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11', { postgres: 'proxied' })
     await startApis(host, 1, 'szechuan_run_1', '0-11')
     await startWorkers(host, 1, 'szechuan_run_1', '0-11')
 
@@ -269,6 +269,24 @@ describe('the lab system', () => {
       'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-postgres:5432/szechuan_run_1',
       'DATABASE_URL=postgresql://szechuan:szechuan@szechuan-lab-postgres:5432/szechuan_run_1',
     ])
+  })
+
+  it("pins Redis's address in the APIs' and the workers' hosts file when a run has a Redis of its own, so a reconnect during a Redis restart never waits on Docker's DNS, and leaves the name to Docker otherwise", async () => {
+    const host = recordingHost()
+    await startApis(host, 2, 'szechuan_run_1', '0-11', 20, { postgres: 'direct', redisAddress: '172.30.0.3' })
+    await startWorkers(host, 2, 'szechuan_run_1', '0-11', { postgres: 'direct', redisAddress: '172.30.0.3' })
+    await startApis(host, 1, 'szechuan_run_1', '0-11')
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11')
+
+    expect(host.started.map((args) => runOption(args, '--add-host'))).toEqual([
+      'szechuan-lab-redis:172.30.0.3',
+      'szechuan-lab-redis:172.30.0.3',
+      'szechuan-lab-redis:172.30.0.3',
+      'szechuan-lab-redis:172.30.0.3',
+      undefined,
+      undefined,
+    ])
+    expect(host.started.map((args) => args.find((arg) => arg.startsWith('REDIS_URL=')))).toEqual(Array(6).fill('REDIS_URL=redis://szechuan-lab-redis:6379'))
   })
 
   it("starts Toxiproxy as a system container with its API and its Postgres port on loopback, points its one proxy at the lab's Postgres, and says where it sits on the lab network", async () => {
