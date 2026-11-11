@@ -22,6 +22,7 @@ import {
   startApis,
   startPostgres,
 } from '../system.ts'
+import { labTemplate } from '../template.ts'
 import { type Timed, timed } from '../timed.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
@@ -93,6 +94,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     })
     progress('wal levels done')
 
+    await labTemplate(await adminUrl(laptop))
     const queueRuns = await abba('replica', 'logical', 'the first queue cell', async (walLevel: WalLevel, reference) => {
       await restartAt(walLevel)
       const admin = await adminUrl(laptop)
