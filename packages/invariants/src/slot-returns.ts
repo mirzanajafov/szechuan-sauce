@@ -30,6 +30,12 @@ interface OutInterval {
   olderClaim?: { claimedAt: number; earlierAt: number }
 }
 
+interface Recovering {
+  outage: Outage
+  sampled: boolean
+  recovery: Recovery
+}
+
 interface SlotTrack {
   changes: { at: number; live: boolean }[]
   next: number
@@ -64,9 +70,12 @@ export function checkSlotReturns(
     }
   }
 
-  const recovering = outages.map((outage) => ({ outage, mismatched: undefined as Set<number> | undefined, recovery: recoveryFrom(outage, changes) }))
+  const recovering = outages.map((outage): Recovering => ({ outage, sampled: false, recovery: recoveryFrom(outage, changes) }))
   const ordered = [...samples].sort((a, b) => a.at - b.at)
+  let previousAt = from
   for (const sample of ordered) {
+    const missingSince = outages.find(({ downSince, answeredAt }) => downSince < sample.at && answeredAt > previousAt)?.downSince ?? sample.at
+    previousAt = sample.at
     for (const [slot, track] of tracks) {
       for (const change of changesUntil(track, sample.at)) {
         if (change.live && track.out) {
@@ -88,7 +97,7 @@ export function checkSlotReturns(
         close(slot, track.out, claimedAt)
         track.out = undefined
       }
-      track.out ??= startOut(track, claimedAt, sample.at)
+      track.out ??= startOut(track, claimedAt, sample.at, missingSince)
       if (track.out.kind === 'release' && track.out.samplesOut < 2 && claimedAt !== undefined) {
         track.out.olderClaim ??= { claimedAt, earlierAt: track.out.samplesOut === 0 ? track.out.startedAt : track.out.firstSeenAt }
       }
@@ -97,15 +106,13 @@ export function checkSlotReturns(
     }
     for (const open of recovering) {
       if (sample.at < open.outage.answeredAt || open.recovery.matchedAfterMs !== null) continue
-      const now = mismatchedIn(tracks, sample)
-      if (open.mismatched) {
-        for (const slot of open.mismatched) if (!now.has(slot)) open.mismatched.delete(slot)
-      } else {
-        open.mismatched = now
-        open.recovery.heldInSet = [...now].filter((slot) => tracks.get(slot)?.live).length
-        open.recovery.missing = now.size - open.recovery.heldInSet
+      const wrong = mismatchedIn(tracks, sample)
+      if (!open.sampled) {
+        open.sampled = true
+        open.recovery.heldInSet = [...wrong].filter((slot) => tracks.get(slot)?.live).length
+        open.recovery.missing = wrong.size - open.recovery.heldInSet
       }
-      if (open.mismatched.size === 0) open.recovery.matchedAfterMs = sample.at - open.outage.answeredAt
+      if (wrong.size === 0) open.recovery.matchedAfterMs = sample.at - open.outage.answeredAt
     }
   }
 
@@ -124,8 +131,9 @@ function recoveryFrom({ downSince, answeredAt, lostSince }: Outage, changes: rea
 
 function mismatchedIn(tracks: ReadonlyMap<number, SlotTrack>, sample: SlotSample): Set<number> {
   const mismatched = new Set<number>()
-  for (const [slot, { live }] of tracks) {
-    if (live ? sample.free.has(slot) : !sample.free.has(slot) && !sample.pending.has(slot)) mismatched.add(slot)
+  for (const [slot, { live, out }] of tracks) {
+    const returning = out?.kind === 'release' && out.samplesOut <= 1
+    if (live ? sample.free.has(slot) : !sample.free.has(slot) && !sample.pending.has(slot) && !returning) mismatched.add(slot)
   }
   return mismatched
 }
@@ -139,12 +147,12 @@ function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number;
   }
 }
 
-function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
+function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number, missingSince: number): OutInterval {
   if (claimedAt !== undefined && (track.releasedAt === null || claimedAt >= track.releasedAt)) {
     return { kind: 'pop', startedAt: claimedAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
   }
   if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
-  return { kind: 'unexplained', startedAt: seenAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
+  return { kind: 'unexplained', startedAt: missingSince, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
 }
 
 interface BrokenBound {

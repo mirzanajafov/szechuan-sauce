@@ -381,6 +381,36 @@ describe('slots coming back to the set', () => {
   })
 })
 
+describe("a slot first missed after Redis's outage", () => {
+  it("is held to the reconciler's bound from the outage's start, so a long outage can't hide how long the slot was gone", () => {
+    const times = [...Array.from({ length: 11 }, (_, index) => index * 100), ...Array.from({ length: 25 }, (_, index) => 11_600 + index * 100)]
+    const returns = checkSlotReturns(
+      stock,
+      { from: t0, to: t0 + 14_000, samples: times.map((ms) => sampleAt(t0 + ms, ms > 1000 && ms < 13_500 ? [2] : [1, 2])) },
+      [],
+      true,
+      [{ downSince: t0 + 1000, answeredAt: t0 + 11_500, lostSince: null }],
+    )
+
+    expect(returns.sparse).toBeNull()
+    expect(returns.violations.map((violation) => violation.message)).toEqual(["slot 1 was out of the set for 12.5 s, longer than the reconciler's bound"])
+  })
+
+  it('is timed from the sample that saw it when it went missing only after the samples had resumed', () => {
+    const times = [...Array.from({ length: 11 }, (_, index) => index * 100), ...Array.from({ length: 160 }, (_, index) => 1600 + index * 100)]
+    const returns = checkSlotReturns(
+      stock,
+      { from: t0, to: t0 + 17_500, samples: times.map((ms) => sampleAt(t0 + ms, ms >= 5000 && ms < 16_500 ? [2] : [1, 2])) },
+      [],
+      true,
+      [{ downSince: t0 + 1000, answeredAt: t0 + 1500, lostSince: null }],
+    )
+
+    expect(returns.violations).toEqual([])
+    expect(returns.longestOutMs).toBe(11_500)
+  })
+})
+
 describe('the samples the release bound is judged by', () => {
   it('reports the longest gap in the window, whether the samples started late, stalled, or stopped before it ended', () => {
     const gapOf = (from: number, to: number, times: number[]) =>
@@ -436,6 +466,22 @@ describe("the set's recovery after Redis restarts", () => {
     const backInTheSet = restarted((ms) => (ms < 200 || (ms >= 1600 && ms < 2200) ? [1, 2] : [2]), [change(1, 0.2, true)])
 
     expect(backInTheSet).toEqual([{ answeredAt: t0 + 1500, heldInSet: 1, missing: 0, matchedAfterMs: 700, committedInLostWindow: 1 }])
+  })
+
+  it('calls the set recovered only at the first sample where every slot matches Postgres, not when the slots wrong at the first sample are right again', () => {
+    const wrongLater = restarted((ms) => (ms < 200 || (ms >= 1600 && ms < 2000) ? [1, 2] : ms >= 2000 && ms < 2500 ? [] : [2]), [change(1, 0.2, true)])
+
+    expect(wrongLater).toEqual([{ answeredAt: t0 + 1500, heldInSet: 1, missing: 0, matchedAfterMs: 1000, committedInLostWindow: 1 }])
+  })
+
+  it('counts a slot released a moment before a sample as on its way back at that sample, as the release bound allows, and as wrong at the next one', () => {
+    const released = [change(2, 0.1, true), change(2, 1.95, false)]
+    const heldUntilReleased = (ms: number) => (ms < 100 ? [1, 2] : ms <= 1000 ? [1] : [])
+    const backAtOnce = (ms: number) => (ms < 2000 ? heldUntilReleased(ms) : ms === 2000 ? [1] : [1, 2])
+    const backAfterTwoSamples = (ms: number) => (ms < 2100 ? heldUntilReleased(ms) : ms === 2100 ? [1] : [1, 2])
+
+    expect(restarted(backAtOnce, released)).toMatchObject([{ heldInSet: 0, missing: 1, matchedAfterMs: 500 }])
+    expect(restarted(backAfterTwoSamples, released)).toMatchObject([{ matchedAfterMs: 700 }])
   })
 
   it('counts the free slots missing from a wiped set until the load fills it, and none matched when it never does', () => {
