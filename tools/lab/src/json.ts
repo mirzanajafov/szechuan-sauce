@@ -10,10 +10,14 @@ export function numberIn(value: unknown, ...path: string[]): number {
   return found
 }
 
-export function keysIn(value: unknown, ...path: string[]): string[] {
+export function objectIn(value: unknown, ...path: string[]): Record<string, unknown> {
   const found = fields(valueAt(value, path))
   if (!found) throw new Error(`no object at ${path.join('.')}`)
-  return Object.keys(found)
+  return found
+}
+
+export function keysIn(value: unknown, ...path: string[]): string[] {
+  return Object.keys(objectIn(value, ...path))
 }
 
 export function stringIn(value: unknown, ...path: string[]): string {

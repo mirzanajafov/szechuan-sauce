@@ -43,6 +43,7 @@ function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesT
         restartCount: name === restartedByDocker ? 1 : 0,
         startedAt: at,
         finishedAt: at,
+        addresses: ['172.30.0.2'],
       }
     },
     kill: async (name) => {
@@ -53,6 +54,22 @@ function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesT
       calls.push(`start ${name}`)
       startCalledAt.set(name, now())
       return name === refusesToStart ? Promise.reject(new Error(`Docker refused to start ${name}`)) : Promise.resolve()
+    },
+    stop: (name) => {
+      calls.push(`stop ${name}`)
+      return Promise.resolve()
+    },
+    restart: (name) => {
+      calls.push(`restart ${name}`)
+      return Promise.resolve()
+    },
+    exec: (name, command) => {
+      calls.push(`exec ${name} ${command.join(' ')}`)
+      return Promise.resolve({ exitCode: 0, output: '' })
+    },
+    logsSince: (name) => {
+      calls.push(`logs ${name}`)
+      return Promise.resolve('')
     },
   }
 }
