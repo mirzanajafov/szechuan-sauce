@@ -18,6 +18,7 @@ import {
 import { localEngine } from './engine.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
+import { numberIn } from './json.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
@@ -141,6 +142,7 @@ export interface UncheckedCell {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
+  loadWalBytes: number
 }
 
 class FailedRun extends Error {}
@@ -488,6 +490,7 @@ async function run(
         ...(await containerProblems()),
         wallClock: clockRun,
         ...fromLogs,
+        loadWalBytes: numberIn(counters?.load.after, 'wal', 'wal_bytes') - numberIn(counters?.load.before, 'wal', 'wal_bytes'),
       }
       keep({ ...dropFields, ...cell, linesRead, counters, wallClockReadings: rawClockReadings(clock.readings) })
       return cell

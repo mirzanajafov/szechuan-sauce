@@ -71,7 +71,7 @@ function heardAnswerOf(record: RequestRecord) {
   return purchaseAnswer(heardBody(record))
 }
 
-function heldNow(record: RequestRecord): boolean {
+export function heldNow(record: RequestRecord): boolean {
   return answerOf(record)?.outcome === 'held'
 }
 

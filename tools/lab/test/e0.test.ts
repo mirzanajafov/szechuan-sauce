@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { abba, levelMeans, namedLoops, poolPasses } from '../src/e0/rules.ts'
+import { abba, levelMeans, namedLoops, poolPasses, walBytesPerPurchase } from '../src/e0/rules.ts'
 import type { ClockReference } from '../src/quiet.ts'
-import { aGeneratorStep } from './builders.ts'
+import { aGeneratorStep, aRecord, queued } from './builders.ts'
 
 describe('the planted Windows load', () => {
   it('counts a loop only when the quiet rule names its process and it uses half a core, so another Node process cannot stand in for one', () => {
@@ -63,5 +63,39 @@ describe('an ABBA comparison', () => {
     const numbers = { achieved: (step: (typeof steps)[number]) => step.achieved, p50Ms: (step: (typeof steps)[number]) => step.p50Ms }
     expect(levelMeans(steps, (step) => step.level === 'replica', numbers)).toEqual({ achieved: 3550, p50Ms: 925 })
     expect(levelMeans(steps, (step) => step.level === 'logical', numbers)).toEqual({ achieved: 3450, p50Ms: 1050 })
+  })
+})
+
+describe("queue's WAL levels", () => {
+  const aCell = (loadWalBytes: number, holds: number, queuedToo = 0) => ({
+    loadWalBytes,
+    records: [...Array.from({ length: holds }, (_, buyer) => aRecord({ buyer })), ...Array.from({ length: queuedToo }, (_, buyer) => queued(holds + buyer))],
+  })
+
+  it('divides the WAL written during the load by the purchases held in it, so a cell that sold a little more does not look costlier', () => {
+    expect(walBytesPerPurchase(aCell(1_400_000, 1000))).toBe(1400)
+    expect(walBytesPerPurchase(aCell(1_470_000, 1050))).toBe(1400)
+    expect(walBytesPerPurchase(aCell(1_400_000, 1000, 40))).toBe(1400)
+  })
+
+  it('decides each level on the mean of its two cells per purchase', () => {
+    const cells = [
+      { walLevel: 'replica', ...aCell(1_360_000, 1000) },
+      { walLevel: 'logical', ...aCell(1_430_000, 1000) },
+      { walLevel: 'logical', ...aCell(1_470_000, 1050) },
+      { walLevel: 'replica', ...aCell(1_344_000, 960) },
+    ]
+    const perPurchase = { walBytesPerPurchase }
+    expect(levelMeans(cells, (cell) => cell.walLevel === 'replica', perPurchase)).toEqual({ walBytesPerPurchase: 1380 })
+    expect(levelMeans(cells, (cell) => cell.walLevel === 'logical', perPurchase)).toEqual({ walBytesPerPurchase: 1415 })
+  })
+
+  it('has no figure for a cell that held nothing, so its level gets no mean instead of an infinite one', () => {
+    const heldNothing = aCell(900_000, 0, 40)
+    expect(walBytesPerPurchase(heldNothing)).toBeNull()
+    expect(levelMeans([aCell(1_360_000, 1000), heldNothing], () => true, { walBytesPerPurchase, requests: (cell) => cell.records.length })).toEqual({
+      walBytesPerPurchase: null,
+      requests: 520,
+    })
   })
 })

@@ -77,6 +77,7 @@ describe('an unchecked capacity cell', () => {
       wallClock: aJudgedRun(aVerdict(false)).wallClock,
       tickFailures: [],
       refusedWrites: [],
+      loadWalBytes: 70_000_000,
     }
     expect(uncheckedProblems(cell, fine)).toEqual([])
     expect(uncheckedProblems(cell, { ...fine, scheduleLagP99Ms: 25 })).toHaveLength(1)

@@ -27,7 +27,7 @@ import { type Timed, timed } from '../timed.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, shortestJudgedMs, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
-import { abba, levelMeans, poolPasses } from './rules.ts'
+import { abba, levelMeans, poolPasses, walBytesPerPurchase } from './rules.ts'
 
 type WalLevel = 'replica' | 'logical'
 
@@ -100,12 +100,14 @@ const passes = await withLab(seriesSplit, async (lab) => {
       const admin = await adminUrl(laptop)
       const measured = await timed(async () => {
         const { cell, metrics } = await uncheckedCapacityCell(laptop, { ...lab, admin }, 'e0', queuePlan)
+        const perPurchase = walBytesPerPurchase(cell)
         return {
           walLevel,
+          walBytesPerPurchase: perPurchase,
           achieved: metrics.achieved,
           p50Ms: metrics.latency.p50,
           scheduleLagP99Ms: metrics.scheduleLagP99Ms,
-          problems: uncheckedProblems(cell, metrics),
+          problems: [...uncheckedProblems(cell, metrics), ...(perPurchase === null ? ['the cell held no purchase, so it has no WAL per purchase'] : [])],
         }
       })
       return judged(`queue wal ${walLevel}`, measured, reference)
@@ -125,7 +127,11 @@ const passes = await withLab(seriesSplit, async (lab) => {
     const walMeans = (walLevel: WalLevel) =>
       levelMeans(walRuns, (run) => run.walLevel === walLevel, { throughput: (run) => run.throughput, openLoopP50Ms: (run) => run.openLoop.p50Ms })
     const queueMeans = (walLevel: WalLevel) =>
-      levelMeans(queueRuns, (run) => run.walLevel === walLevel, { achieved: (run) => run.achieved, p50Ms: (run) => run.p50Ms })
+      levelMeans(queueRuns, (run) => run.walLevel === walLevel, {
+        walBytesPerPurchase: (run) => run.walBytesPerPurchase,
+        achieved: (run) => run.achieved,
+        p50Ms: (run) => run.p50Ms,
+      })
     const claimMeans = (appendfsync: Appendfsync) =>
       levelMeans(claimRuns, (run) => run.appendfsync === appendfsync, { claimsPerSecond: (run) => run.claimsPerSecond, roundTripMs: (run) => run.roundTripMs })
 
