@@ -12,8 +12,24 @@ export interface RefusedWrite {
   constraint: string
 }
 
+export interface WallTime {
+  count: number
+  totalMs: number
+  longestMs: number
+}
+
+export interface SettledDrop {
+  worker: string
+  dropId: number
+  keeper: 'from its load' | 'after a takeover'
+  passes: WallTime
+  loads: WallTime
+  compares: WallTime
+}
+
 export interface WorkerRead {
   tickFailures: TickFailure[]
+  settledDrops: SettledDrop[]
   linesRead: number
 }
 
@@ -30,6 +46,10 @@ export interface LogsRead {
 const tickFailedBetween = ' failed, and the same failure is retried quietly: '
 const tickRecoveredAtEnd = ' works again'
 const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check constraint "([^"]+)"/
+const wallTime = String.raw`(\d+) in ([\d.]+) ms, longest ([\d.]+) ms`
+const settled = new RegExp(
+  String.raw`the slots of drop (\d+) settled, kept (from its load|after a takeover)\. Wall time: passes ${wallTime}\. Loads ${wallTime}\. Compares ${wallTime}\.`,
+)
 
 export function parseTickFailures(worker: string, lines: readonly string[]): TickFailure[] {
   const failures: TickFailure[] = []
@@ -43,6 +63,21 @@ export function parseTickFailures(worker: string, lines: readonly string[]): Tic
     }
   }
   return failures
+}
+
+export function parseSettledDrops(worker: string, lines: readonly string[]): SettledDrop[] {
+  return lines.flatMap((line) => {
+    const found = settled.exec(line)
+    if (!found) return []
+    const [dropId, keeper, ...numbers] = found.slice(1)
+    const [passes, loads, compares] = [0, 3, 6].map((at) => ({
+      count: Number(numbers[at]),
+      totalMs: Number(numbers[at + 1]),
+      longestMs: Number(numbers[at + 2]),
+    }))
+    if (!passes || !loads || !compares || (keeper !== 'from its load' && keeper !== 'after a takeover')) return []
+    return [{ worker, dropId: Number(dropId), keeper, passes, loads, compares }]
+  })
 }
 
 export function refusedWrite(line: string): RefusedWrite | undefined {

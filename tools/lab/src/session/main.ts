@@ -83,6 +83,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         wallClock: run.wallClock,
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
         ...reportedLogs(run),
+        ...(run.reconciler && { reconciler: run.reconciler }),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })

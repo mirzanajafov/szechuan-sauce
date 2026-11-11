@@ -10,6 +10,7 @@ import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
 import { SlotReconciler } from '../src/slots/slot-reconciler.ts'
 import { notifyConflict, slotChunk } from '../src/slots/slots.repository.ts'
+import { parseSettledDrops } from '../../../tools/lab/src/container-logs.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -93,6 +94,10 @@ async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise
     await delay(20)
   }
   throw new Error('the reconciler never got there')
+}
+
+function loggedLines(calls: readonly unknown[][]): string[] {
+  return calls.map(([message]) => String(message))
 }
 
 async function tickFor(ms: number): Promise<void> {
@@ -401,11 +406,12 @@ describe('settling a redis drop', () => {
 
     await tickUntil(async () => (await statusOf(dropId)) === 'settled')
 
-    const lines = logged.mock.calls.map(([message]) => String(message)).filter((message) => message.startsWith(`the slots of drop ${String(dropId)} `))
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(
-      /^the slots of drop \d+ settled, kept from its load\. Wall time: passes [2-9]\d* in [\d.]+ ms, longest [\d.]+ ms\. Loads 1 in [\d.]+ ms, longest [\d.]+ ms\. Compares [1-9]\d* in [\d.]+ ms, longest [\d.]+ ms\.$/,
-    )
+    const [settled, ...more] = parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))
+    expect(more).toEqual([])
+    expect(settled).toMatchObject({ dropId, keeper: 'from its load', loads: { count: 1 } })
+    expect(settled?.passes.count).toBeGreaterThanOrEqual(2)
+    expect(settled?.compares.count).toBeGreaterThanOrEqual(1)
+    expect(settled?.passes.totalMs).toBeGreaterThanOrEqual(settled?.compares.totalMs ?? Infinity)
   })
 
   it('says a keeper that found the drop already loaded kept it after a takeover', async () => {
@@ -419,8 +425,9 @@ describe('settling a redis drop', () => {
 
     await tickUntil(async () => (await statusOf(dropId)) === 'settled')
 
-    const line = logged.mock.calls.map(([message]) => String(message)).find((message) => message.startsWith(`the slots of drop ${String(dropId)} `))
-    expect(line).toMatch(/kept after a takeover\. Wall time: passes \d+ in [\d.]+ ms, longest [\d.]+ ms\. Loads 0 in 0\.0 ms, longest 0\.0 ms\./)
+    expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
+      { dropId, keeper: 'after a takeover', loads: { count: 0, totalMs: 0, longestMs: 0 } },
+    ])
   })
 
   it('settles once the drop has ended, no hold can still commit, nothing is pending and a full compare finds the stores equal', async () => {

@@ -332,17 +332,39 @@ describe("a run's container logs", () => {
   })
 
   describe('of a finished run', () => {
-    const started = { tickFailures: [], linesRead: 16 }
+    const started = { tickFailures: [], settledDrops: [], linesRead: 16 }
     const postgres = { refusedWrites: [refusal], linesRead: 141 }
 
     it('judge it from every container, with how many lines each gave', () => {
       expect(
-        readInFull({ workers: { 'szechuan-lab-worker-1': { tickFailures: [timedOut], linesRead: 18 }, 'szechuan-lab-worker-2': started }, postgres }),
+        readInFull({
+          workers: { 'szechuan-lab-worker-1': { tickFailures: [timedOut], settledDrops: [], linesRead: 18 }, 'szechuan-lab-worker-2': started },
+          postgres,
+        }),
       ).toEqual({
         tickFailures: [timedOut],
         refusedWrites: [refusal],
         linesRead: { 'szechuan-lab-worker-1': 18, 'szechuan-lab-worker-2': 16, 'szechuan-lab-postgres': 141 },
       })
+    })
+
+    it("takes a redis run's reconciler figures from whichever worker settled its drop, and can't judge the run when none logged it", () => {
+      const settled = {
+        worker: 'szechuan-lab-worker-2',
+        dropId: 1,
+        keeper: 'from its load' as const,
+        passes: { count: 31, totalMs: 120.5, longestMs: 9.1 },
+        loads: { count: 1, totalMs: 40.2, longestMs: 40.2 },
+        compares: { count: 2, totalMs: 61, longestMs: 33.4 },
+      }
+      const keeping = { ...started, settledDrops: [settled] }
+      expect(readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres }, 1)).toMatchObject({
+        reconciler: settled,
+      })
+      expect(readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres })).not.toHaveProperty('reconciler')
+      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres }, 2)).toThrow(
+        "the run can't be judged, since no worker logged how the slots of drop 2 settled, though the drop did",
+      )
     })
 
     it("can't judge it when a log could not be read", () => {
@@ -356,7 +378,7 @@ describe("a run's container logs", () => {
 
     it("can't judge it from a worker that logged nothing, since a finished run's workers passed their health check and a healthy worker has always logged its start", () => {
       expect(() =>
-        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres }),
+        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], linesRead: 0 } }, postgres }),
       ).toThrow("the run can't be judged, since szechuan-lab-worker-2 logged nothing")
     })
 

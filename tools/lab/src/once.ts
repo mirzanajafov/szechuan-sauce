@@ -69,6 +69,7 @@ function report(lab: Lab, outcome: Outcome): void {
         ...(run.faultLog?.outage && { redisShutdownMs: shutdownMsOf(run.faultLog.outage) }),
         excusedTickFailures: excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures),
         path: run.path,
+        reconciler: run.reconciler,
         metrics,
       },
       null,

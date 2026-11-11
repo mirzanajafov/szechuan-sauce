@@ -5,7 +5,16 @@ import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseReco
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
-import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
+import {
+  type LogsRead,
+  logsSay,
+  refusedBy,
+  refusedConstraints,
+  type RefusedWrite,
+  type SettledDrop,
+  type TickFailure,
+  tickFailureLines,
+} from './container-logs.ts'
 import { localEngine } from './engine.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
@@ -107,6 +116,7 @@ export interface Run {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
+  reconciler?: SettledDrop
 }
 
 class FailedRun extends Error {}
@@ -116,7 +126,10 @@ function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): Fail
   return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause: error })
 }
 
-export function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFailures' | 'refusedWrites'> & { linesRead: Record<string, number> } {
+export function readInFull(
+  { workers, postgres }: LogsRead,
+  redisDrop?: number,
+): Pick<Run, 'tickFailures' | 'refusedWrites' | 'reconciler'> & { linesRead: Record<string, number> } {
   const read = Object.entries(workers).flatMap(([worker, part]) => (typeof part === 'string' ? [] : [{ worker, ...part }]))
   if (typeof postgres === 'string' || read.length < Object.keys(workers).length) throw new Error("the run can't be judged without every container's log")
   const lines = { ...Object.fromEntries(read.map(({ worker, linesRead }) => [worker, linesRead])), [containers.postgres]: postgres.linesRead }
@@ -125,7 +138,11 @@ export function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFail
     throw new Error(
       `the run can't be judged, since ${silent.join(', ')} logged nothing, though a finished run's workers have always logged their start and Postgres the run's checkpoint`,
     )
-  return { tickFailures: read.flatMap(({ tickFailures }) => tickFailures), refusedWrites: postgres.refusedWrites, linesRead: lines }
+  const fromLogs = { tickFailures: read.flatMap(({ tickFailures }) => tickFailures), refusedWrites: postgres.refusedWrites, linesRead: lines }
+  if (redisDrop === undefined) return fromLogs
+  const reconciler = read.flatMap(({ settledDrops }) => settledDrops).find(({ dropId }) => dropId === redisDrop)
+  if (!reconciler) throw new Error(`the run can't be judged, since no worker logged how the slots of drop ${String(redisDrop)} settled, though the drop did`)
+  return { ...fromLogs, reconciler }
 }
 
 async function databaseNow(admin: string): Promise<Date> {
@@ -412,7 +429,7 @@ async function run(
         }),
       })
       logs = await runLogs()
-      const { linesRead, ...fromLogs } = readInFull(logs)
+      const { linesRead, ...fromLogs } = readInFull(logs, redisRun ? drop.id : undefined)
       const done = {
         database,
         ...dropFields,
