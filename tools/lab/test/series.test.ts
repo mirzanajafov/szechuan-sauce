@@ -126,16 +126,20 @@ describe("step 14's series", () => {
     )
   })
 
-  it("pairs e1b-all's redis at 10,000 with a run of it without the slot sampler, side by side and each first in turn", () => {
-    const pair = [dropPlan('redis', 10_000, 1000), unsampledRedisDrop(10_000, 1000)]
+  it("runs e1b-all's redis at 10,000 with and without the slot sampler as ABBA, then BAAB the next session, side by side", () => {
+    const [a, b] = [dropPlan('redis', 10_000, 1000), unsampledRedisDrop(10_000, 1000)]
     const all = planned('e1b-all')
-    expect(all.blocks.filter((block) => block.length > 1)).toEqual([pair])
-    const placed = [0, 1].map((stood) => cellOrder(all, stood).filter((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000))
-    expect(placed).toEqual([pair, pair.toReversed()])
+    expect(all.blocks.filter((block) => block.length > 1)).toEqual([[a, b, b, a]])
+    const placed = [0, 1, 2].map((stood) => cellOrder(all, stood).filter((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000))
+    expect(placed).toEqual([
+      [a, b, b, a],
+      [b, a, a, b],
+      [a, b, b, a],
+    ])
     for (const stood of [0, 1, 2]) {
       const order = cellOrder(all, stood)
       const at = order.findIndex((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000)
-      expect(order.slice(at, at + 2).every((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000)).toBe(true)
+      expect(order.slice(at, at + 4).every((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000)).toBe(true)
     }
   })
 

@@ -16,8 +16,11 @@ const cellsOf = (lineup: readonly LabApproach[], bursts: readonly number[]) =>
 const naiveWith = (databaseConnections: number) => e1bBursts.map((burst) => dropPlan('naive', burst, stock, databaseConnections))
 const e1b: Series = { anchor: dropPlan('update', 10_000, stock), blocks: cellsOf(postgresApproaches, e1bBursts) }
 const unsampledBurst = 10_000
+const samplerPair = (sampled: Plan, unsampled: Plan): Plan[] => [sampled, unsampled, unsampled, sampled]
 const e1bAllCell = (approach: LabApproach, burst: number): Plan[] =>
-  approach === 'redis' && burst === unsampledBurst ? [dropPlan(approach, burst, stock), unsampledRedisDrop(burst, stock)] : [dropPlan(approach, burst, stock)]
+  approach === 'redis' && burst === unsampledBurst
+    ? samplerPair(dropPlan(approach, burst, stock), unsampledRedisDrop(burst, stock))
+    : [dropPlan(approach, burst, stock)]
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
@@ -42,7 +45,7 @@ export const series = new Map<string, Series>([
   ['e1a', { anchor: e1aAnchor, ...ladder(e1aLines) }],
   [
     'e1b-all',
-    { anchor: e1b.anchor, blocks: approaches.flatMap((approach) => e1bBursts.map((burst) => e1bAllCell(approach, burst))), blockTurn: 6, innerTurn: 1 },
+    { anchor: e1b.anchor, blocks: approaches.flatMap((approach) => e1bBursts.map((burst) => e1bAllCell(approach, burst))), blockTurn: 6, innerTurn: 2 },
   ],
   ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(approaches, [20_000]) }],
   ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],

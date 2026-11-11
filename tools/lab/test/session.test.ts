@@ -1,3 +1,4 @@
+import { summarize } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import {
   afterClosing,
@@ -414,33 +415,38 @@ describe("a session's settle lines", () => {
 describe("a session's sampler pairs", () => {
   const sampled = dropPlan('redis', 10_000, 1000)
   const unsampled = unsampledRedisDrop(10_000, 1000)
-  const aDropCell = (plan: DropPlan, timeToSellOutMs: number, used = true) => ({
-    ...aRun(plan, [{ ...anAttempt(used ? [] : noisy), quiet: aQuietRun({ othersCoresMean: 0.21, outsideVmMeanPercent: 3.4 }) }]),
+  const aDropRun = (plan: DropPlan, timeToSellOutMs: number, othersCoresMean: number, used = true) => ({
+    ...aRun(plan, [{ ...anAttempt(used ? [] : noisy), quiet: aQuietRun({ othersCoresMean, outsideVmMeanPercent: 3.4 }) }], cellRole(plan)),
     plan,
     used,
-    measured: { kind: 'drop' as const, metrics: { timeToSellOutMs, purchase: { held: { p50: 140 }, toldNo: { p99: 610 } } } },
+    measured: { kind: 'drop' as const, metrics: { timeToSellOutMs, purchase: { held: summarize([140]), toldNo: summarize([610]) } } },
   })
-  const side = (timeToSellOutMs: number, used = true) => ({
+  const side = (runs: number, used: number, timeToSellOutMs: number | null, othersCoresMean: number | null) => ({
+    runs,
     used,
     timeToSellOutMs,
-    winnersPurchaseP50Ms: 140,
-    losersPurchaseP99Ms: 610,
-    othersCoresMean: 0.21,
-    outsideVmMeanPercent: 3.4,
+    winnersPurchaseP50Ms: used === 0 ? null : 140,
+    losersPurchaseP99Ms: used === 0 ? null : 610,
+    othersCoresMean,
+    outsideVmMeanPercent: used === 0 ? null : 3.4,
   })
 
-  it('report each unsampled cell next to its sampled twin, apart from every other run', () => {
-    const runs = [aDropCell(dropPlan('update', 10_000, 1000), 3000), aDropCell(sampled, 610), { ...aDropCell(unsampled, 590), role: 'unsampled twin' as const }]
-    expect(samplerPairs(runs)).toEqual([{ approach: 'redis', burst: 10_000, sampled: side(610), unsampled: side(590) }])
+  it('give each side of an ABBA pair the means of its used runs, apart from every other run', () => {
+    const runs = [
+      aDropRun(dropPlan('update', 10_000, 1000), 3000, 0.1),
+      aDropRun(sampled, 610, 0.3),
+      aDropRun(unsampled, 590, 0.2),
+      aDropRun(unsampled, 570, 0.2),
+      aDropRun(sampled, 630, 0.5),
+    ]
+    expect(samplerPairs(runs)).toEqual([{ approach: 'redis', burst: 10_000, sampled: side(2, 2, 620, 0.4), unsampled: side(2, 2, 580, 0.2) }])
   })
 
-  it('keep an unsampled cell whose twin is missing or unusable, saying so, and report none in a series without one', () => {
-    const twin = { ...aDropCell(unsampled, 590), role: 'unsampled twin' as const }
-    expect(samplerPairs([twin])).toEqual([{ approach: 'redis', burst: 10_000, sampled: null, unsampled: side(590) }])
-    expect(samplerPairs([aDropCell(sampled, 610, false), twin])).toEqual([
-      { approach: 'redis', burst: 10_000, sampled: side(610, false), unsampled: side(590) },
+  it('leave an unusable run out of its side, give a side with none used no means, and report none in a series without a pair', () => {
+    expect(samplerPairs([aDropRun(sampled, 610, 0.3), aDropRun(sampled, 900, 0.9, false), aDropRun(unsampled, 590, 0.2, false)])).toEqual([
+      { approach: 'redis', burst: 10_000, sampled: side(2, 1, 610, 0.3), unsampled: side(1, 0, null, null) },
     ])
-    expect(samplerPairs([aDropCell(sampled, 610)])).toEqual([])
+    expect(samplerPairs([aDropRun(sampled, 610, 0.3)])).toEqual([])
   })
 })
 
