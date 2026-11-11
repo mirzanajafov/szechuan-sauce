@@ -6,6 +6,7 @@ import type { Engine, Executed } from '../src/engine.ts'
 import type { AofRecord, AofSampler } from '../src/samplers.ts'
 import { faultProblems, inject } from '../src/faults.ts'
 import { lockHolder, takeoverPollMs } from '../src/kills.ts'
+import { healthProbe } from '../src/system.ts'
 import { latencyToxics, type Link } from '../src/toxiproxy.ts'
 
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
@@ -102,6 +103,7 @@ function terminatingKeeper(db: Client, dropId: number): (name: string) => Promis
 }
 
 const aDropLongStarted = (database = 'szechuan_none') => ({ database, id: 7, startsAt: Date.now() - 60_000 })
+const probed = (name: string, app: 'api' | 'worker') => `exec ${name} ${healthProbe(app).join(' ')}`
 
 function aRecordingLink({ refusesToSlow = false } = {}): Link & { calls: string[] } {
   const calls: string[] = []
@@ -121,7 +123,7 @@ function aRecordingLink({ refusesToSlow = false } = {}): Link & { calls: string[
 }
 
 describe('injecting a fault', () => {
-  it("kills worker 1 and then worker 2 under a counter approach, starts each again, and logs Docker's times for them", async () => {
+  it("kills worker 1 and then worker 2 under a counter approach, starts each again, logs Docker's times for them and when each served again", async () => {
     const engine = aRecordingEngine()
 
     const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine }, 'update')
@@ -132,11 +134,13 @@ describe('injecting a fault', () => {
       'inspect szechuan-lab-worker-1',
       'start szechuan-lab-worker-1',
       'inspect szechuan-lab-worker-1',
+      probed('szechuan-lab-worker-1', 'worker'),
       'inspect szechuan-lab-worker-2',
       'kill szechuan-lab-worker-2',
       'inspect szechuan-lab-worker-2',
       'start szechuan-lab-worker-2',
       'inspect szechuan-lab-worker-2',
+      probed('szechuan-lab-worker-2', 'worker'),
     ])
     expect(log).toMatchObject({
       fault: 'worker-killed',
@@ -146,6 +150,7 @@ describe('injecting a fault', () => {
         { container: 'szechuan-lab-worker-2', killedAt: 5000, startedAt: 6000, keeper: null },
       ],
     })
+    expect(log.downtimes.map(({ servedAt }) => typeof servedAt)).toEqual(['number', 'number'])
     expect(log.clockOffsetMs).toEqual(expect.any(Number))
   })
 
@@ -161,6 +166,7 @@ describe('injecting a fault', () => {
       'inspect szechuan-lab-api-1',
       'start szechuan-lab-api-1',
       'inspect szechuan-lab-api-1',
+      probed('szechuan-lab-api-1', 'api'),
     ])
     expect(log).toMatchObject({
       downtimes: [{ container: 'szechuan-lab-api-1', killedAt: null, startedAt: 2000 }],
@@ -189,12 +195,37 @@ describe('injecting a fault', () => {
           'inspect szechuan-lab-worker-2',
           'start szechuan-lab-worker-2',
           'inspect szechuan-lab-worker-2',
+          probed('szechuan-lab-worker-2', 'worker'),
         ])
         expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
         expect(log.failure).toContain('no worker held the lock of drop 7 when its kill was due')
       }),
     )
   })
+})
+
+describe('a restarted container serving again', () => {
+  it('asks its health check until it answers, and logs when it did on the database clock', async () => {
+    const engine = aRecordingEngine({ answer: (_, calls) => ({ exitCode: calls.filter((call) => call.startsWith('exec')).length < 3 ? 1 : 0, output: '' }) })
+    const startsAt = (await withClient(admin, databaseClock)) - 4500
+
+    const log = await inject(admin, { database: 'szechuan_none', id: 7, startsAt }, { fault: 'api-killed', engine }, 'update')
+
+    expect(engine.calls.filter((call) => call === probed('szechuan-lab-api-1', 'api'))).toHaveLength(3)
+    const [downtime] = log.downtimes
+    if (!downtime?.servedAt || !downtime.startedAt) throw new Error('the injector logged no start or no answer')
+    expect(log.failure).toBeNull()
+    expect(downtime.servedAt).toBeGreaterThan(downtime.startScheduledAt)
+  })
+
+  it('fails the run when it never answers within 5 s of its start, and logs no time it served', async () => {
+    const engine = aRecordingEngine({ answer: () => ({ exitCode: 1, output: '' }) })
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine }, 'update')
+
+    expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-api-1', servedAt: null }])
+    expect(log.failure).toBe('Error: szechuan-lab-api-1 did not answer its health check within 5000 ms of its start')
+  }, 15_000)
 })
 
 describe('choosing what to kill', () => {

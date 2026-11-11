@@ -89,6 +89,12 @@ const apps = {
   worker: { memory: '192m', port: 3151, command: ['node', 'dist/worker.js'] },
 }
 
+export type App = keyof typeof apps
+
+export function healthProbe(app: App): string[] {
+  return ['node', '-e', `fetch('http://127.0.0.1:${String(apps[app].port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`]
+}
+
 export function requireLayout(docker: DockerInfo): void {
   if (docker.cpus !== vcpus) throw new Error(`the cpusets are laid out for ${String(vcpus)} vCPUs and Docker has ${String(docker.cpus)}`)
 }
@@ -221,21 +227,20 @@ export async function untilRedisHas(host: Host, key: string): Promise<void> {
 
 async function startApps(
   host: Host,
-  app: keyof typeof apps,
+  app: App,
   count: number,
   environment: Record<string, string>,
   cpus: string | undefined,
   redisAddress: string | undefined,
 ): Promise<void> {
-  const { memory, port, command } = apps[app]
+  const { memory, command } = apps[app]
   const settings = Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`])
   const pinned = redisAddress ? ['--add-host', `${containers.redis}:${redisAddress}`] : []
-  const health = `fetch('http://127.0.0.1:${String(port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   const names = Array.from({ length: count }, (_, index) => containers[app](index + 1))
   await allSucceeded(
     names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...pinned, ...settings, images.api, ...command])),
   )
-  await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
+  await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, ...healthProbe(app)]))))
 }
 
 export const defaultDatabaseConnections = 20

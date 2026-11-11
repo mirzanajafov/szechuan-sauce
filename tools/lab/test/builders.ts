@@ -116,6 +116,7 @@ export function aDowntime(overrides: Partial<Downtime> = {}): Downtime {
     killedAt: 1020,
     startScheduledAt: 6000,
     startedAt: 6040,
+    servedAt: 6900,
     keeper: null,
     ...overrides,
   }
