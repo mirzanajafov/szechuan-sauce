@@ -11,15 +11,18 @@ import {
   unsampledRedisDrop,
 } from '../runs.ts'
 
-export interface Series {
-  anchor: Plan
-  anchorFrom?: string
-  blocks: Plan[][]
+interface Turns {
   blockTurn?: number
   innerTurn?: number
-  orders?: Plan[][]
+}
+
+interface Planned {
+  anchor: Plan
+  anchorFrom?: string
   probes?: Plan[][]
 }
+
+export type Series = Planned & ((Turns & { blocks: Plan[][] }) | { orders: Plan[][] })
 
 const stock = 1000
 const e1bBursts = [2500, 5000, 10_000]
@@ -49,7 +52,6 @@ const e3BlockStarts = [5, 4, 2]
 const e3: Series = {
   anchor: e1b.anchor,
   anchorFrom: 'e1b-all',
-  blocks: approaches.map((approach) => e3Units(approach).flat()),
   orders: e3BlockStarts.map((start, session) => turned(approaches, start).flatMap((approach) => turned(e3Units(approach), session).flat())),
 }
 
@@ -88,17 +90,17 @@ function turned<T>(items: readonly T[], by: number): T[] {
   return [...items.slice(start), ...items.slice(0, start)]
 }
 
-function inTurn(blocks: readonly Plan[][], { blockTurn = 1, innerTurn = 0 }: Series, sessionsStood: number): Plan[] {
+function inTurn(blocks: readonly Plan[][], { blockTurn = 1, innerTurn = 0 }: Turns, sessionsStood: number): Plan[] {
   return turned(blocks, sessionsStood * blockTurn).flatMap((block) => turned(block, sessionsStood * innerTurn))
 }
 
 export function cellOrder(planned: Series, sessionsStood: number): Plan[] {
-  if (!planned.orders) return inTurn(planned.blocks, planned, sessionsStood)
+  if (!('orders' in planned)) return inTurn(planned.blocks, planned, sessionsStood)
   const order = planned.orders[sessionsStood % planned.orders.length]
   if (!order) throw new Error('a series with orders needs at least one')
   return order
 }
 
 export function probeOrder(planned: Series, sessionsStood: number): Plan[] {
-  return inTurn(planned.probes ?? [], planned, sessionsStood)
+  return inTurn(planned.probes ?? [], 'orders' in planned ? {} : planned, sessionsStood)
 }
