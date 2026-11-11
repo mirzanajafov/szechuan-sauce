@@ -21,7 +21,7 @@ import {
 } from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')}] [--proxied] [--no-slot-sampler, redis only] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')}] [--proxied] [--no-slot-sampler, redis only and with no fault or proxy] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -41,14 +41,16 @@ const approach = approaches.find((known): known is LabApproach => known === appr
 const fault = faults.find((known): known is Fault => known === values.fault)
 const unsampled = values['no-slot-sampler'] === true
 const redisOnly = ((fault !== undefined && isRedisRestart(fault)) || unsampled) && approach !== 'redis'
-const asDrop = kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined) && !redisOnly
+const undisturbedIfUnsampled = !unsampled || (values.fault === undefined && values.proxied === undefined)
+const asDrop = kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined) && !redisOnly && undisturbedIfUnsampled
 const asCapacity =
   kind === 'capacity' && approach !== 'naive' && stockArg === undefined && values.fault === undefined && values.proxied === undefined && !unsampled
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
 const proxied = values.proxied === true || fault === 'postgres-slowed'
-const drop = () => (unsampled ? unsampledRedisDrop(size, positive(stockArg, usage)) : dropPlan(approach, size, positive(stockArg, usage)))
-const plan: Plan = !asDrop ? capacityPlan(approach, size) : proxied ? { ...drop(), proxied, ...(fault && { fault }) } : { ...drop(), ...(fault && { fault }) }
+const drop = () => dropPlan(approach, size, positive(stockArg, usage))
+const disturbedDrop = (): Plan => (proxied ? { ...drop(), proxied, ...(fault && { fault }) } : { ...drop(), ...(fault && { fault }) })
+const plan: Plan = !asDrop ? capacityPlan(approach, size) : unsampled ? unsampledRedisDrop(size, positive(stockArg, usage)) : disturbedDrop()
 
 function report(lab: Lab, outcome: Outcome): void {
   const { run, metrics } = outcome

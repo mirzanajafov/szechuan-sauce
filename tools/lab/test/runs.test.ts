@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
 import {
   capacityPlan,
   disturbanceOf,
+  type DropPlan,
   disturbed,
   dropPlan,
   judgedVerdict,
@@ -56,9 +57,12 @@ describe("a run's slot sampler", () => {
     expect(samplesSlots(dropPlan('update', 10_000, 1000))).toBe(false)
   })
 
-  it('is turned off only in a redis drop plan, which keeps its own key apart from the sampled one', () => {
+  it('is turned off only in an undisturbed redis drop plan, so a fault never runs without the samples that check it', () => {
     expect(unsampledRedisDrop(10_000, 1000)).toEqual({ kind: 'drop', approach: 'redis', burst: 10_000, stock: 1000, slotSampler: 'off' })
     expect(disturbanceOf(unsampledRedisDrop(10_000, 1000))).toEqual({})
+    expectTypeOf<Extract<DropPlan, { slotSampler: 'off' }>['approach']>().toEqualTypeOf<'redis'>()
+    expectTypeOf<Extract<DropPlan, { slotSampler: 'off' }>['fault']>().toEqualTypeOf<undefined>()
+    expectTypeOf<Extract<DropPlan, { slotSampler: 'off' }>['proxied']>().toEqualTypeOf<undefined>()
   })
 })
 

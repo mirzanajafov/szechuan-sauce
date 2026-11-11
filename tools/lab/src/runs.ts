@@ -81,10 +81,21 @@ interface UndisturbedDrop {
   burst: number
   stock: number
   databaseConnections?: number
-  slotSampler?: 'off'
+  slotSampler?: never
 }
 
-export type DropPlan = UndisturbedDrop & Disturbance
+interface UnsampledDrop {
+  kind: 'drop'
+  approach: 'redis'
+  burst: number
+  stock: number
+  databaseConnections?: never
+  slotSampler: 'off'
+  fault?: never
+  proxied?: never
+}
+
+export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
 
 export function disturbanceOf(plan: DropPlan): Disturbance {
   if (plan.proxied) return { proxied: true, ...(plan.fault && { fault: plan.fault }) }
@@ -220,8 +231,8 @@ export function dropPlan(approach: LabApproach, burst: number, stock: number, da
   return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
 
-export function unsampledRedisDrop(burst: number, stock: number): UndisturbedDrop {
-  return { ...dropPlan('redis', burst, stock), slotSampler: 'off' }
+export function unsampledRedisDrop(burst: number, stock: number): UnsampledDrop {
+  return { kind: 'drop', approach: 'redis', burst, stock, slotSampler: 'off' }
 }
 
 export function samplesSlots(plan: DropPlan | CapacityPlan): boolean {

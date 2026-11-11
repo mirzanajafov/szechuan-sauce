@@ -20,7 +20,7 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
-import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, verdictAsExpected } from '../src/runs.ts'
+import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, unsampledRedisDrop, verdictAsExpected } from '../src/runs.ts'
 import { aJudgedRun, aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
@@ -372,7 +372,7 @@ describe('the attempts at a run', () => {
 
 describe("a session's sampler pairs", () => {
   const sampled = dropPlan('redis', 10_000, 1000)
-  const unsampled = { ...sampled, slotSampler: 'off' as const }
+  const unsampled = unsampledRedisDrop(10_000, 1000)
   const aDropCell = (plan: DropPlan, timeToSellOutMs: number, used = true) => ({
     ...aRun(plan, [{ ...anAttempt(used ? [] : noisy), quiet: aQuietRun({ othersCoresMean: 0.21, outsideVmMeanPercent: 3.4 }) }]),
     plan,
