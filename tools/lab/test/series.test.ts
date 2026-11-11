@@ -2,7 +2,7 @@ import { fields } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { readSummaries } from '../src/output.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
-import { approaches, capacityPlan, databaseConnectionsOf, type Plan } from '../src/runs.ts'
+import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, unsampledRedisDrop } from '../src/runs.ts'
 import { cellOrder, probeOrder, type Series, series } from '../src/session/series.ts'
 
 function planned(name: string): Series {
@@ -121,17 +121,32 @@ describe("step 14's series", () => {
     const all = planned('e1b-all')
     expect(all.anchorFrom).toBeUndefined()
     expect(all.anchor).toEqual(planned('e1b').anchor)
-    expect(all.blocks.flat().map((plan) => `${plan.approach} ${String(burstOf(plan))}`)).toEqual(
+    expect(all.blocks.map(([plan]) => (plan ? `${plan.approach} ${String(burstOf(plan))}` : 'empty'))).toEqual(
       approaches.flatMap((approach) => [2500, 5000, 10_000].map((burst) => `${approach} ${String(burst)}`)),
     )
   })
 
-  it("puts each of e1b-all's approaches in one third of the evening per session, and in each third once over three sessions", () => {
-    const orders = [0, 1, 2].map((stood) => cellOrder(planned('e1b-all'), stood))
-    const thirdsOf = (order: readonly Plan[], approach: string) => [
-      ...new Set(order.flatMap((plan, index) => (plan.approach === approach ? [Math.floor(index / 6)] : []))),
+  it("pairs e1b-all's redis at 10,000 with a run of it without the slot sampler, side by side and each first in turn", () => {
+    const pair = [dropPlan('redis', 10_000, 1000), unsampledRedisDrop(10_000, 1000)]
+    const all = planned('e1b-all')
+    expect(all.blocks.filter((block) => block.length > 1)).toEqual([pair])
+    const placed = [0, 1].map((stood) => cellOrder(all, stood).filter((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000))
+    expect(placed).toEqual([pair, pair.toReversed()])
+    for (const stood of [0, 1, 2]) {
+      const order = cellOrder(all, stood)
+      const at = order.findIndex((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000)
+      expect(order.slice(at, at + 2).every((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000)).toBe(true)
+    }
+  })
+
+  it("puts each of e1b-all's approaches in one third of the evening's blocks per session, and in each third once over three sessions", () => {
+    const all = planned('e1b-all')
+    const blockOf = (plan: Plan) => all.blocks.findIndex((block) => block.some((cell) => JSON.stringify(cell) === JSON.stringify(plan)))
+    const blockOrder = (stood: number) => [...new Set(cellOrder(all, stood).map(blockOf))]
+    const thirdsOf = (stood: number, approach: string) => [
+      ...new Set(blockOrder(stood).flatMap((block, place) => (all.blocks[block]?.[0]?.approach === approach ? [Math.floor(place / 6)] : []))),
     ]
-    for (const approach of approaches) expect(orders.flatMap((order) => thirdsOf(order, approach)).sort()).toEqual([0, 1, 2])
+    for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
   })
 
   it("runs all six approaches in e1b-all-20k at 20,000, held to e1b-all's anchor", () => {

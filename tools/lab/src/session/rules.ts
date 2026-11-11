@@ -225,6 +225,62 @@ export function capacities(runs: readonly MeasuredRun[]): LineCapacity[] {
     .toSorted((a, b) => a.approach.localeCompare(b.approach) || a.databaseConnections - b.databaseConnections)
 }
 
+interface PairSide {
+  used: boolean
+  timeToSellOutMs: number | null
+  winnersPurchaseP50Ms: number
+  losersPurchaseP99Ms: number
+  othersCoresMean: number
+  outsideVmMeanPercent: number
+}
+
+interface SamplerPair {
+  approach: LabApproach
+  burst: number
+  sampled: PairSide | null
+  unsampled: PairSide
+}
+
+interface DropRun {
+  plan: Plan
+  role: RunRole
+  used: boolean
+  attempts: readonly Attempt[]
+  measured: { kind: 'drop'; metrics: { timeToSellOutMs: number | null; purchase: { held: { p50: number }; toldNo: { p99: number } } } } | { kind: 'capacity' }
+}
+
+function pairSide({ used, attempts, measured }: DropRun): PairSide | null {
+  const quiet = attempts.at(-1)?.quiet
+  if (measured.kind !== 'drop' || !quiet) return null
+  const { timeToSellOutMs, purchase } = measured.metrics
+  return {
+    used,
+    timeToSellOutMs,
+    winnersPurchaseP50Ms: purchase.held.p50,
+    losersPurchaseP99Ms: purchase.toldNo.p99,
+    othersCoresMean: quiet.othersCoresMean,
+    outsideVmMeanPercent: quiet.outsideVmMeanPercent,
+  }
+}
+
+export function samplerPairs(runs: readonly DropRun[]): SamplerPair[] {
+  const cells = runs.filter((run) => run.role === 'cell')
+  return cells.flatMap((run) => {
+    const { plan } = run
+    const unsampled = pairSide(run)
+    if (plan.kind !== 'drop' || plan.slotSampler !== 'off' || !unsampled) return []
+    const twin = cells.find(
+      ({ plan: other }) =>
+        other.kind === 'drop' &&
+        other.slotSampler === undefined &&
+        other.approach === plan.approach &&
+        other.burst === plan.burst &&
+        other.stock === plan.stock,
+    )
+    return [{ approach: plan.approach, burst: plan.burst, sampled: twin ? pairSide(twin) : null, unsampled }]
+  })
+}
+
 interface ProbeReading extends StepCapacity {
   approach: LabApproach
   databaseConnections: number

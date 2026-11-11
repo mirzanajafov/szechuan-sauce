@@ -26,6 +26,7 @@ import {
   type RunRole,
   runsAgain,
   runsUntilSentBack,
+  samplerPairs,
   skippedRuns,
   tryAgain,
 } from './rules.ts'
@@ -151,6 +152,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       anchor: { ...opening, first, firstOf: anchorSeries },
       closingAnchor,
       runAgain,
+      ...(planned.anchor.kind === 'drop' && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
       ...(planned.anchor.kind === 'capacity' && {
         capacities: runAgain && !rehearsal ? null : capacities(ran),
         probes: runAgain && !rehearsal ? null : probeReadings(ran),

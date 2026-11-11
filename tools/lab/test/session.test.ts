@@ -12,6 +12,7 @@ import {
   judgedAnchor,
   pastSession,
   probeReadings,
+  samplerPairs,
   referenceAnchor,
   type RunRole,
   runsAgain,
@@ -366,6 +367,38 @@ describe('the attempts at a run', () => {
   it("stop at a verdict that isn't its approach's or a refused write, even when the run was noisy, so a retry can't hide a broken approach", () => {
     expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
     expect(tryAgain([{ ...anAttempt(noisy), refusedWrites: 1, refusedConstraints: ['reservations_confirmed_before_expiry'] }], 3)).toBe(false)
+  })
+})
+
+describe("a session's sampler pairs", () => {
+  const sampled = dropPlan('redis', 10_000, 1000)
+  const unsampled = { ...sampled, slotSampler: 'off' as const }
+  const aDropCell = (plan: DropPlan, timeToSellOutMs: number, used = true) => ({
+    ...aRun(plan, [{ ...anAttempt(used ? [] : noisy), quiet: aQuietRun({ othersCoresMean: 0.21, outsideVmMeanPercent: 3.4 }) }]),
+    plan,
+    used,
+    measured: { kind: 'drop' as const, metrics: { timeToSellOutMs, purchase: { held: { p50: 140 }, toldNo: { p99: 610 } } } },
+  })
+  const side = (timeToSellOutMs: number, used = true) => ({
+    used,
+    timeToSellOutMs,
+    winnersPurchaseP50Ms: 140,
+    losersPurchaseP99Ms: 610,
+    othersCoresMean: 0.21,
+    outsideVmMeanPercent: 3.4,
+  })
+
+  it('report each unsampled cell next to its sampled twin, apart from every other run', () => {
+    const runs = [aDropCell(dropPlan('update', 10_000, 1000), 3000), aDropCell(sampled, 610), aDropCell(unsampled, 590)]
+    expect(samplerPairs(runs)).toEqual([{ approach: 'redis', burst: 10_000, sampled: side(610), unsampled: side(590) }])
+  })
+
+  it('keep an unsampled cell whose twin is missing or unusable, saying so, and report none in a series without one', () => {
+    expect(samplerPairs([aDropCell(unsampled, 590)])).toEqual([{ approach: 'redis', burst: 10_000, sampled: null, unsampled: side(590) }])
+    expect(samplerPairs([aDropCell(sampled, 610, false), aDropCell(unsampled, 590)])).toEqual([
+      { approach: 'redis', burst: 10_000, sampled: side(610, false), unsampled: side(590) },
+    ])
+    expect(samplerPairs([aDropCell(sampled, 610)])).toEqual([])
   })
 })
 
