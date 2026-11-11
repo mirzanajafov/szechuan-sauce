@@ -6,13 +6,14 @@ import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
 import { localEngine } from './engine.ts'
-import { type Fault, type FaultLog, faultProblems, type Injected, inject, type Kill, unexplainedStarts } from './faults.ts'
+import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
+import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
-import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
+import { type ClockRecord, rawClockReadings, samplerEnd, startAofSampler, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -21,9 +22,13 @@ import {
   defaultDatabaseConnections,
   freeSlotsOf,
   images,
+  labAddressOf,
+  labAofSidecar,
   labClockSampler,
   labSlotSampler,
   readRunLogs,
+  redisData,
+  removeRunRedis,
   removeApps,
   runRedisSettings,
   sessionKey,
@@ -57,7 +62,7 @@ interface LoadScript {
   size: number
 }
 
-export type Disturbance = { fault?: Kill; proxied?: false } | { fault?: Fault; proxied: true }
+export type Disturbance = { fault?: Exclude<Fault, 'postgres-slowed'>; proxied?: false } | { fault?: Fault; proxied: true }
 
 interface UndisturbedDrop {
   kind: 'drop'
@@ -261,11 +266,16 @@ function recordsOf(outputs: readonly PromiseSettledResult<string>[]): { records:
 }
 
 async function disturbed(host: Host, cpus: string, disturbance: Disturbance): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
-  const killing = async (fault: Kill | undefined) => fault && { fault, engine: await localEngine(host) }
-  if (!disturbance.proxied) return { toxiproxy: undefined, injected: await killing(disturbance.fault) }
+  const fromDocker = async (fault: Exclude<Fault, 'postgres-slowed'> | undefined): Promise<Injected | undefined> => {
+    if (fault === undefined) return undefined
+    const engine = await localEngine(host)
+    if (!isRedisRestart(fault)) return { fault, engine }
+    return { fault, engine, aof: startAofSampler(labAofSidecar, cpus, await labAddressOf(host, containers.redis)) }
+  }
+  if (!disturbance.proxied) return { toxiproxy: undefined, injected: await fromDocker(disturbance.fault) }
   const toxiproxy = await startToxiproxy(host, cpus)
   const { fault } = disturbance
-  return { toxiproxy, injected: fault === 'postgres-slowed' ? { fault, link: toxiproxyLink(toxiproxy.api, toxiproxy.url) } : await killing(fault) }
+  return { toxiproxy, injected: fault === 'postgres-slowed' ? { fault, link: toxiproxyLink(toxiproxy.api, toxiproxy.url) } : await fromDocker(fault) }
 }
 
 async function run(
@@ -298,9 +308,10 @@ async function run(
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
-    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
+    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings, redisData)
     const { toxiproxy, injected } = await disturbed(host, cpusets.system, disturbance)
     const route = toxiproxy ? 'proxied' : 'direct'
+    const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     await allSucceeded([
       startApis(host, apiInstances, database, cpusets.system, databaseConnections, route),
       startWorkers(host, workers, database, cpusets.system, route),
@@ -308,7 +319,10 @@ async function run(
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
-    const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
+    const sampler =
+      redisRun && generator.script === 'drop.ts'
+        ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, await labAddressOf(host, containers.redis))
+        : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const wallClockUntil = wallClockOnce(clock, drop.startsAt)
@@ -362,7 +376,7 @@ async function run(
           redis: {
             freeSlots,
             sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null,
-            faults: faultLog?.downtimes.some((downtime) => downtime.killedAt !== null) ?? false,
+            ...faultsForCheck(faultLog),
           },
         }),
       })
@@ -390,6 +404,7 @@ async function run(
         counters,
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
+        ...aofRecord(),
       })
       return done
     } catch (error) {
@@ -413,6 +428,7 @@ async function run(
         wallClock: clockRun,
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
+        ...aofRecord(),
         failure: String(error),
       })
       throw failedWithLogs(error, logs, verdict)
@@ -426,7 +442,7 @@ async function run(
     [
       () => removeApps(host),
       () => host.docker(['rm', '-f', containers.clockSampler]),
-      ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
+      ...(redisRun ? [() => removeRunRedis(host)] : []),
       ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
       () => dropRunDatabase(lab.admin, experiment, database),
       () => clearRuns(lab.admin),
@@ -509,6 +525,7 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
 }
 
 export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
+  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
   const { sparseSampling } = run.verdict
   const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [
@@ -519,7 +536,7 @@ export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'f
     ...(run.faultLog ? faultProblems(run.faultLog) : []),
     ...(run.path ? pathProblems(run.path) : []),
     ...coincidenceLines,
-    ...tickFailureLines(run.tickFailures),
+    ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
   ]
 }
 

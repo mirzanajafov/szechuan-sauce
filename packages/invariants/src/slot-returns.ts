@@ -1,16 +1,23 @@
 import { longestGap } from './gaps.ts'
 import { type ClockCause, type ClockInversion, inversion, longestPurchaseMs, millisecondStampUs, overrun, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
-import { type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
+import { anyRunBoundMs, type Outage, type SlotSample, type SlotSampling, slotSampleEveryMs, sparseSlotSamples } from './slot-samples.ts'
+
+export interface Recovery {
+  answerSentAt: number
+  heldInSet: number
+  missing: number
+  matchedAfterMs: number | null
+  committedInLostWindow: number | null
+}
 
 export interface SlotReturns {
   violations: Violation[]
   longestOutMs: number
   longestGapMs: number
   sparse: string | null
+  recoveries: Recovery[]
 }
-
-export const anyRunBoundMs = 12_000
 
 type OutKind = 'release' | 'pop' | 'unexplained'
 
@@ -23,6 +30,13 @@ interface OutInterval {
   olderClaim?: { claimedAt: number; earlierAt: number }
 }
 
+interface Recovering {
+  outage: Outage
+  sampled: boolean
+  unconfirmed: { at: number; returning: number[] } | undefined
+  recovery: Recovery
+}
+
 interface SlotTrack {
   changes: { at: number; live: boolean }[]
   next: number
@@ -31,7 +45,13 @@ interface SlotTrack {
   out: OutInterval | undefined
 }
 
-export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampling, changes: readonly SlotChange[], faults: boolean): SlotReturns {
+export function checkSlotReturns(
+  stock: number,
+  { from, to, samples }: SlotSampling,
+  changes: readonly SlotChange[],
+  faults: boolean,
+  outages: readonly Outage[],
+): SlotReturns {
   const tracks = new Map<number, SlotTrack>()
   for (let slot = 1; slot <= stock; slot += 1) tracks.set(slot, { changes: [], next: 0, live: false, releasedAt: null, out: undefined })
   for (const change of changes) {
@@ -51,8 +71,12 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
     }
   }
 
+  const recovering = outages.map((outage): Recovering => ({ outage, sampled: false, unconfirmed: undefined, recovery: recoveryFrom(outage, changes) }))
   const ordered = [...samples].sort((a, b) => a.at - b.at)
+  let previousAt = from
   for (const sample of ordered) {
+    const missingSince = outages.find(({ downSince, answeredAt }) => downSince < sample.at && answeredAt > previousAt)?.downSince ?? sample.at
+    previousAt = sample.at
     for (const [slot, track] of tracks) {
       for (const change of changesUntil(track, sample.at)) {
         if (change.live && track.out) {
@@ -74,12 +98,31 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
         close(slot, track.out, claimedAt)
         track.out = undefined
       }
-      track.out ??= startOut(track, claimedAt, sample.at)
+      track.out ??= startOut(track, claimedAt, sample.at, missingSince)
       if (track.out.kind === 'release' && track.out.samplesOut < 2 && claimedAt !== undefined) {
         track.out.olderClaim ??= { claimedAt, earlierAt: track.out.samplesOut === 0 ? track.out.startedAt : track.out.firstSeenAt }
       }
       track.out.samplesOut += 1
       track.out.lastSeenAt = sample.at
+    }
+    for (const open of recovering) {
+      const { answerSentAt, answeredAt } = open.outage
+      if (sample.at < answerSentAt || open.recovery.matchedAfterMs !== null) continue
+      const { unconfirmed } = open
+      open.unconfirmed = undefined
+      if (unconfirmed?.returning.every((slot) => tracks.get(slot)?.live === true || !missingFrom(sample, slot))) {
+        open.recovery.matchedAfterMs = unconfirmed.at - answerSentAt
+        continue
+      }
+      const { wrong, returning } = assessed(tracks, sample, answeredAt)
+      if (!open.sampled) {
+        open.sampled = true
+        open.recovery.heldInSet = [...wrong].filter((slot) => tracks.get(slot)?.live).length
+        open.recovery.missing = wrong.size - open.recovery.heldInSet
+      }
+      if (wrong.size > 0) continue
+      if (returning.length === 0) open.recovery.matchedAfterMs = sample.at - answerSentAt
+      else open.unconfirmed = { at: sample.at, returning }
     }
   }
 
@@ -87,7 +130,27 @@ export function checkSlotReturns(stock: number, { from, to, samples }: SlotSampl
   const last = times.at(-1) ?? -Infinity
   for (const [slot, track] of tracks) if (track.out) close(slot, track.out, last)
   const longestGapMs = longestGap(times, from, to)
-  return { violations, longestOutMs, longestGapMs, sparse: faults ? null : sparseSlotSamples(longestGapMs) }
+  return { violations, longestOutMs, longestGapMs, sparse: sparseSlotSamples(times, from, to, outages), recoveries: recovering.map(({ recovery }) => recovery) }
+}
+
+function recoveryFrom({ downSince, answerSentAt, lostSince }: Outage, changes: readonly SlotChange[]): Recovery {
+  const committedInLostWindow =
+    lostSince === null ? null : changes.filter(({ live, at }) => live && at.getTime() > lostSince && at.getTime() <= downSince).length
+  return { answerSentAt, heldInSet: 0, missing: 0, matchedAfterMs: null, committedInLostWindow }
+}
+
+const missingFrom = (sample: SlotSample, slot: number) => !sample.free.has(slot) && !sample.pending.has(slot)
+
+function assessed(tracks: ReadonlyMap<number, SlotTrack>, sample: SlotSample, answeredAt: number): { wrong: Set<number>; returning: number[] } {
+  const wrong = new Set<number>()
+  const returning: number[] = []
+  for (const [slot, { live, releasedAt }] of tracks) {
+    if (live ? !sample.free.has(slot) : !missingFrom(sample, slot)) continue
+    const onItsWay = !live && releasedAt !== null && releasedAt >= answeredAt && releasedAt > sample.at - slotSampleEveryMs
+    if (onItsWay) returning.push(slot)
+    else wrong.add(slot)
+  }
+  return { wrong, returning }
 }
 
 const seenBy = (change: { at: number; live: boolean }, sampledAt: number) => change.at < sampledAt || (change.at === sampledAt && change.live)
@@ -99,12 +162,12 @@ function* changesUntil(track: SlotTrack, until: number): Generator<{ at: number;
   }
 }
 
-function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number): OutInterval {
+function startOut(track: SlotTrack, claimedAt: number | undefined, seenAt: number, missingSince: number): OutInterval {
   if (claimedAt !== undefined && (track.releasedAt === null || claimedAt >= track.releasedAt)) {
     return { kind: 'pop', startedAt: claimedAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
   }
   if (track.releasedAt !== null) return { kind: 'release', startedAt: track.releasedAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
-  return { kind: 'unexplained', startedAt: seenAt, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
+  return { kind: 'unexplained', startedAt: missingSince, firstSeenAt: seenAt, lastSeenAt: seenAt, samplesOut: 0 }
 }
 
 interface BrokenBound {

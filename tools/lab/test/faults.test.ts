@@ -1,30 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { faultProblems, killsOf, unexplainedStarts } from '../src/faults.ts'
-import { aDowntime, aFaultLog, aLinkChange, aProbe, aSlowdown } from './builders.ts'
-
-describe('the kills of a fault', () => {
-  it('kill the first API at start + 0.3 s', () => {
-    expect(killsOf('api-killed', 'update')).toEqual([{ afterStartMs: 300, victim: { kind: 'container', name: 'szechuan-lab-api-1' } }])
-  })
-
-  it("kill whichever worker holds the drop's lock under redis and queue, at start + 1 s and + 12 s, since which one holds it is a race at the start", () => {
-    for (const approach of ['redis', 'queue'] as const) {
-      expect(killsOf('worker-killed', approach)).toEqual([
-        { afterStartMs: 1000, victim: { kind: 'lock holder' } },
-        { afterStartMs: 12_000, victim: { kind: 'lock holder' } },
-      ])
-    }
-  })
-
-  it('kill worker 1 and then worker 2 under the counter approaches, where both workers run the drop job and the sweeper without a lock', () => {
-    for (const approach of ['update', 'for_update', 'optimistic'] as const) {
-      expect(killsOf('worker-killed', approach)).toEqual([
-        { afterStartMs: 1000, victim: { kind: 'container', name: 'szechuan-lab-worker-1' } },
-        { afterStartMs: 12_000, victim: { kind: 'container', name: 'szechuan-lab-worker-2' } },
-      ])
-    }
-  })
-})
+import { faultProblems, faultsForCheck, unexplainedStarts } from '../src/faults.ts'
+import { shutdownMsOf } from '../src/redis-restarts.ts'
+import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown } from './builders.ts'
 
 describe("a fault run's log", () => {
   it('leaves the run usable when every kill and start landed within 100 ms of its schedule', () => {
@@ -115,5 +92,102 @@ describe("a slowed link's log", () => {
     expect(faultProblems(slowedLog(aSlowdown({ slowed: aLinkChange({ toxics: ['latency-upstream', 'latency-downstream'], probe: outlier }) })))).toEqual([
       'after the slowdown the probe through Toxiproxy was 3.5 ms slower than the direct one at the median, under half the 8 ms its toxics add at least',
     ])
+  })
+})
+
+describe("a Redis restart's log", () => {
+  const restartLog = (outage = aRedisOutage()) => aFaultLog({ fault: 'redis-killed', downtimes: [], outage })
+  const cut = { cutBackTo: 0, lostWindowMs: 1040, firstLostWriteAt: 40, lostWritesMs: 500, sizeBefore: 9000, target: 6000, sizeAfter: 6000 }
+
+  it('leaves the run usable when Redis stopped on time, answered again under a new run id at its old address, and a cut kept what it was meant to', () => {
+    expect(faultProblems(restartLog())).toEqual([])
+    expect(faultProblems(restartLog(aRedisOutage({ cut, loadWarnings: [] })))).toEqual([])
+  })
+
+  it('makes the run unusable when Redis stopped late, never answered, kept its run id or came back at another address', () => {
+    expect(faultProblems(restartLog(aRedisOutage({ stoppedAt: 660 })))).toEqual([
+      'the stop of szechuan-lab-redis landed 160 ms late, more than 100 ms off its schedule',
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ answeredAt: null })))).toEqual(["Redis didn't answer within 10 s of its start"])
+    expect(faultProblems(restartLog(aRedisOutage({ runIds: { before: 'a1', after: 'a1' } })))).toEqual(['Redis kept its run id a1, so it never restarted'])
+    expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: '172.30.0.2', after: '172.30.0.9' } })))).toEqual([
+      'Redis came back at 172.30.0.9, not at 172.30.0.2, where the slot sampler connects',
+    ])
+  })
+
+  it('judges a graceful stop on the moment it was sent, since Redis stops serving then and only exits after its shutdown, and a kill on when Docker saw it exit', () => {
+    const graceful = (outage: Parameters<typeof aRedisOutage>[0]) => aFaultLog({ fault: 'redis-restarted', downtimes: [], outage: aRedisOutage(outage) })
+
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: 700 }))).toEqual([])
+    expect(faultProblems(graceful({ stopSentAt: 650, stoppedAt: 700 }))).toEqual([
+      'the stop of szechuan-lab-redis landed 150 ms late, more than 100 ms off its schedule',
+    ])
+    expect(faultsForCheck(graceful({ stopSentAt: 510, stoppedAt: 700 })).outages).toEqual([
+      { downSince: 510, answerSentAt: 600, answeredAt: 690, lostSince: null },
+    ])
+  })
+
+  it('makes the run unusable when nothing shows Redis exited after the stop was sent, or a graceful stop took longer than a second to exit', () => {
+    const graceful = (outage: Parameters<typeof aRedisOutage>[0]) => aFaultLog({ fault: 'redis-wiped', downtimes: [], outage: aRedisOutage(outage) })
+    const dockersZeroTime = Date.parse('0001-01-01T00:00:00Z')
+
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: null }))).toEqual(['Docker reported no exit of Redis after the stop was sent'])
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: dockersZeroTime }))).toEqual([
+      'Redis last exited at 0001-01-01T00:00:00.000Z, before the stop was sent at 1970-01-01T00:00:00.510Z, so nothing shows the stop ended it',
+    ])
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: 1600 }))).toEqual([
+      'Redis took 1090 ms to exit after the stop was sent, more than the 1000 ms a graceful stop may take',
+    ])
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: 1500 }))).toEqual([])
+    expect(shutdownMsOf(aRedisOutage({ stopSentAt: 510, stoppedAt: 1500 }))).toBe(990)
+  })
+
+  it("makes the run unusable when Redis's run id couldn't be read before the stop or after it answered, or Docker gave it no address before the stop or after its start, and judges no read the injector never reached", () => {
+    expect(faultProblems(restartLog(aRedisOutage({ runIds: { before: null, after: 'b2' } })))).toEqual([
+      "Redis's run id couldn't be read before the stop, so nothing can show a new process came back",
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ runIds: { before: 'a1', after: null } })))).toEqual([
+      "Redis's run id couldn't be read after it answered, so nothing shows a new process came back",
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: '172.30.0.2', after: null } })))).toEqual([
+      'Docker gave Redis no address after its start',
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: null, after: null } })))).toEqual(['Docker gave Redis no address before the stop'])
+    expect(faultProblems(restartLog(aRedisOutage({ startedAt: null, addresses: { before: '172.30.0.2', after: null } })))).toEqual([])
+    expect(
+      faultProblems(restartLog(aRedisOutage({ stopSentAt: null, runIds: { before: null, after: 'b2' }, addresses: { before: null, after: null } }))),
+    ).toEqual([])
+  })
+
+  it('makes the run unusable when the cut left another size, kept the whole file, or ended mid-command, and when a wipe left anything behind', () => {
+    const truncated = '1:M 08 Nov 2026 02:47:38.689 # !!! Truncating the AOF appendonly.aof.1.incr.aof at offset 8130 !!!'
+
+    expect(faultProblems(restartLog(aRedisOutage({ cut: { ...cut, sizeAfter: 7000 } })))).toEqual(['the AOF was 7000 bytes after the cut, not 6000'])
+    expect(faultProblems(restartLog(aRedisOutage({ cut: { ...cut, target: 9000, sizeAfter: 9000 } })))).toEqual([
+      'the cut to 9000 bytes kept all 9000 bytes of the AOF',
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ cut, loadWarnings: [truncated] })))).toEqual([
+      `Redis loaded the cut AOF short of a whole command: ${truncated}`,
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ emptied: false })))).toEqual(["the data directory wasn't empty when Redis started again"])
+  })
+
+  it("hands the checker a Redis kill's outage from Docker's stop to Redis's first answer with the time the cut went back to, as a fault that landed, and nothing for a run without a fault", () => {
+    expect(faultsForCheck(restartLog(aRedisOutage({ cut })))).toEqual({
+      faults: true,
+      outages: [{ downSince: 540, answerSentAt: 600, answeredAt: 690, lostSince: 0 }],
+    })
+    expect(faultsForCheck(restartLog(aRedisOutage({ answeredAt: null })))).toEqual({ faults: true, outages: [] })
+    expect(faultsForCheck(restartLog(aRedisOutage({ stoppedAt: null })))).toEqual({ faults: false, outages: [] })
+    expect(faultsForCheck(aFaultLog({ fault: 'worker-killed', downtimes: [aDowntime({ killedAt: 1100 })] }))).toEqual({ faults: true, outages: [] })
+    expect(faultsForCheck(aFaultLog({ fault: 'worker-killed', downtimes: [aDowntime({ killedAt: null })] }))).toEqual({ faults: false, outages: [] })
+    expect(faultsForCheck(undefined)).toEqual({ faults: false, outages: [] })
+  })
+
+  it("explains Redis's start the injector made, and no other start of Redis", () => {
+    const redisStartedAt = (startedAt: number) => [{ name: 'szechuan-lab-redis', running: true, oomKilled: false, startedAt, restartCount: 0 }]
+
+    expect(unexplainedStarts(redisStartedAt(560), 100, restartLog())).toEqual([])
+    expect(unexplainedStarts(redisStartedAt(4000), 100, restartLog())).toHaveLength(1)
   })
 })
