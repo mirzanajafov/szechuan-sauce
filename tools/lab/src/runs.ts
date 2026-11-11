@@ -133,6 +133,11 @@ async function databaseNow(admin: string): Promise<Date> {
   return read.now
 }
 
+async function slotsReadyBy(host: Host, admin: string, dropId: number): Promise<number> {
+  await untilRedisHas(host, redisKeysOf(dropId).ready)
+  return (await databaseNow(admin)).getTime()
+}
+
 const apiInstances = 2
 const workers = 2
 const leadSeconds = 15
@@ -328,7 +333,7 @@ async function run(
       startWorkers(host, workers, database, cpusets.system, routes),
     ])
     const drop = await createDrop(url, setup)
-    if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
+    const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: await slotsReadyBy(host, lab.admin, drop.id) } : undefined
     await createChangeSlot(url, database)
     const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
@@ -366,7 +371,7 @@ async function run(
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
-    keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters, faultLog, path })
+    keep({ dropId: drop.id, load, startsAt: drop.startsAt, slotLoad, records, counters, faultLog, path })
     let verdict: Verdict | undefined
     let logs: LogsRead | undefined
     try {
@@ -408,6 +413,7 @@ async function run(
       }
       keep({
         ...done,
+        slotLoad,
         linesRead,
         counters,
         wallClockReadings: rawClockReadings(clock.readings),
@@ -424,6 +430,7 @@ async function run(
         dropId: drop.id,
         load,
         startsAt: drop.startsAt,
+        slotLoad,
         records,
         verdict,
         changes: await changes().catch(unread),
