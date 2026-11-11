@@ -11,6 +11,7 @@ import {
   runsUntilSentBack,
   clockReference,
   faultReadings,
+  firstAnchor,
   heldAnchor,
   judgedAnchor,
   missingSettleLines,
@@ -114,7 +115,10 @@ describe('the anchor', () => {
   })
 
   it("holds a series that borrows its anchor to the other series' earliest session that stood", () => {
-    expect(heldAnchor('e1b', [aPastSession(2, true, 1100), aPastSession(1, false, 700), aPastSession(3, true, 1200)], false)).toEqual({ timeToSellOutMs: 1100 })
+    expect(heldAnchor('e1b', [aPastSession(2, true, 1100), aPastSession(1, false, 700), aPastSession(3, true, 1200)], false)).toEqual({
+      from: 'e1b',
+      numbers: { timeToSellOutMs: 1100 },
+    })
   })
 
   it('refuses a borrowed anchor while the other series has no session that stood, instead of judging a session by itself', () => {
@@ -122,8 +126,15 @@ describe('the anchor', () => {
   })
 
   it('lets a rehearsal judge its anchor against itself while the other series has no session that stood, since a rehearsal never counts', () => {
-    expect(heldAnchor('e1b-all', [aPastSession(1, false, 700)], true)).toBeUndefined()
-    expect(heldAnchor('e1b-all', [aPastSession(1, true, 1100)], true)).toEqual({ timeToSellOutMs: 1100 })
+    const own = [aPastSession(1, false, 700)]
+    const lent = heldAnchor('e1b-all', [aPastSession(1, false, 700)], true)
+    expect(lent).toBeUndefined()
+    expect(firstAnchor('e3', lent, own, now)).toEqual({ from: 'e3', numbers: now })
+    expect(firstAnchor('e3', lent, [aPastSession(2, true, 900)], now)).toEqual({ from: 'e3', numbers: { timeToSellOutMs: 900 } })
+    expect(firstAnchor('e3', heldAnchor('e1b-all', [aPastSession(1, true, 1100)], true), own, now)).toEqual({
+      from: 'e1b-all',
+      numbers: { timeToSellOutMs: 1100 },
+    })
   })
 })
 

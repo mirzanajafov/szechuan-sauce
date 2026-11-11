@@ -21,13 +21,13 @@ import {
   type Attempt,
   clockReference,
   faultReadings,
+  firstAnchor,
   heldAnchor,
   judgedAnchor,
   missingSettleLines,
   type PastSession,
   probeReadings,
   pastSession,
-  referenceAnchor,
   type RunRole,
   runsAgain,
   runsUntilSentBack,
@@ -44,7 +44,6 @@ const rehearsal = flag === '--rehearsal'
 if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
 const lender = chosen.anchorFrom
 const held = lender === undefined ? undefined : heldAnchor(lender, readSummaries(lender, 'session-').map(pastSession), rehearsal)
-const anchorSeries = lender !== undefined && held !== undefined ? lender : name
 
 const retries = rehearsal ? 0 : 3
 
@@ -113,8 +112,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
     const anchor = await attempt(planned.anchor, 'anchor')
     const numbers = anchorNumbers(anchor.measured)
-    const first = held ?? referenceAnchor(past, numbers)
-    const opening = judgedAnchor(first, { ...anchor, numbers }, `${anchorSeries}'s first session`)
+    const first = firstAnchor(name, held, past, numbers)
+    const opening = judgedAnchor(first.numbers, { ...anchor, numbers }, `${first.from}'s first session`)
     const anchorStands = anchorReasons(opening).length === 0
     const stood = past.filter((session) => session.stood).length
     const cellPlans = cellOrder(planned, stood)
@@ -160,7 +159,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
-      anchor: { ...opening, first, firstOf: anchorSeries },
+      anchor: { ...opening, first: first.numbers, firstOf: first.from },
       closingAnchor,
       runAgain,
       ...(cellPlans.some((plan) => cellRole(plan) === 'unsampled twin') && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
