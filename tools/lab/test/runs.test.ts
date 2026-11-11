@@ -12,6 +12,8 @@ import {
   reportedExplained,
   reportedLogs,
   routesOf,
+  samplesSlots,
+  unsampledRedisDrop,
   verdictAsExpected,
   wrongBecause,
 } from '../src/runs.ts'
@@ -43,6 +45,20 @@ describe('a drop plan', () => {
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), proxied: true, fault: 'postgres-slowed' })).toEqual({ proxied: true, fault: 'postgres-slowed' })
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), fault: 'worker-killed' })).toEqual({ fault: 'worker-killed' })
     expect(disturbanceOf(dropPlan('update', 2500, 1000, 4))).toEqual({})
+  })
+})
+
+describe("a run's slot sampler", () => {
+  it('samples the slots of a redis drop, unless the plan turns the sampler off, and of nothing else', () => {
+    expect(samplesSlots(dropPlan('redis', 10_000, 1000))).toBe(true)
+    expect(samplesSlots(unsampledRedisDrop(10_000, 1000))).toBe(false)
+    expect(samplesSlots(capacityPlan('redis', 3200))).toBe(false)
+    expect(samplesSlots(dropPlan('update', 10_000, 1000))).toBe(false)
+  })
+
+  it('is turned off only in a redis drop plan, which keeps its own key apart from the sampled one', () => {
+    expect(unsampledRedisDrop(10_000, 1000)).toEqual({ kind: 'drop', approach: 'redis', burst: 10_000, stock: 1000, slotSampler: 'off' })
+    expect(disturbanceOf(unsampledRedisDrop(10_000, 1000))).toEqual({})
   })
 })
 

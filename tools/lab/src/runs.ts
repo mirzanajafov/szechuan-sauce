@@ -72,6 +72,7 @@ interface UndisturbedDrop {
   burst: number
   stock: number
   databaseConnections?: number
+  slotSampler?: 'off'
 }
 
 export type DropPlan = UndisturbedDrop & Disturbance
@@ -202,6 +203,14 @@ export function dropPlan(approach: LabApproach, burst: number, stock: number, da
   return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
 
+export function unsampledRedisDrop(burst: number, stock: number): UndisturbedDrop {
+  return { ...dropPlan('redis', burst, stock), slotSampler: 'off' }
+}
+
+export function samplesSlots(plan: DropPlan | CapacityPlan): boolean {
+  return plan.kind === 'drop' && plan.approach === 'redis' && plan.slotSampler !== 'off'
+}
+
 export function capacityPlan(approach: LabApproach, rate: number, databaseConnections?: number): CapacityPlan {
   requireHumans(constantCount(rate, capacityMs))
   return { kind: 'capacity', approach, rate, ...(databaseConnections !== undefined && { databaseConnections }) }
@@ -298,6 +307,7 @@ async function run(
   setup: DropSettings,
   generator: LoadScript,
   databaseConnections: number,
+  sampled: boolean,
   disturbance: Disturbance = {},
 ): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
@@ -310,10 +320,19 @@ async function run(
     )
     return rows.map((row) => row.data)
   }
-  const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...disturbance, ...measured })
-  }
   const redisRun = setup.approach === 'redis'
+  const keep = (measured: object) => {
+    writeRaw(experiment, database, {
+      commit: lab.commit,
+      cpusets,
+      setup,
+      generator,
+      databaseConnections,
+      ...(redisRun && { slotSampler: sampled ? 'on' : 'off' }),
+      ...disturbance,
+      ...measured,
+    })
+  }
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
   const runLogs = () => readRunLogs(host, workers, logsFrom)
@@ -334,7 +353,7 @@ async function run(
     const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: (await databaseNow(lab.admin)).getTime() } : undefined
     const dropFields = { dropId: drop.id, startsAt: drop.startsAt, ...(slotLoad && { slotLoad }) }
     await createChangeSlot(url, database)
-    const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
+    const sampler = sampled ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const wallClockUntil = wallClockOnce(clock, drop.startsAt)
@@ -462,7 +481,16 @@ async function run(
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan), disturbanceOf(plan))
+  const done = await run(
+    host,
+    lab,
+    experiment,
+    setup,
+    { script: 'drop.ts', size: plan.burst },
+    databaseConnectionsOf(plan),
+    samplesSlots(plan),
+    disturbanceOf(plan),
+  )
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
@@ -473,7 +501,7 @@ async function capacityCell(host: Host, lab: Lab, experiment: string, plan: Capa
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
   }
-  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan))
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan), samplesSlots(plan))
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
 }
 
