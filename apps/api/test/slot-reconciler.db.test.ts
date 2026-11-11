@@ -4,10 +4,11 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { orphanGraceMs } from '../src/config.ts'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
-import { orphanGraceMs, SlotReconciler } from '../src/slots/slot-reconciler.ts'
+import { SlotReconciler } from '../src/slots/slot-reconciler.ts'
 import { notifyConflict, slotChunk } from '../src/slots/slots.repository.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
@@ -112,9 +113,14 @@ describe('loading a redis drop', () => {
 
     await reconciler.tick()
 
-    const { rows } = await db.pool.query<{ account_id: string; slot: number }>('SELECT account_id, slot FROM reservations WHERE drop_id = $1', [dropId])
+    const { rows } = await db.pool.query<{ account_id: string; slot: number; idempotency_key: string }>(
+      'SELECT account_id, slot, idempotency_key FROM reservations WHERE drop_id = $1',
+      [dropId],
+    )
     expect(await freeSlots(redis, dropId)).toEqual([3, 4, 5])
-    expect(await redis.hgetall(slotKeys(dropId).claims)).toEqual(Object.fromEntries(rows.map((row) => [row.account_id, String(row.slot)])))
+    expect(await redis.hgetall(slotKeys(dropId).claims)).toEqual(
+      Object.fromEntries(rows.map((row) => [row.account_id, `${String(row.slot)} 0 ${row.idempotency_key}`])),
+    )
     expect(await redis.get(slotKeys(dropId).ready)).toBe(String((await slotDrop(db.pool, dropId)).createdAt.getTime()))
     expect(await redis.exists(slotKeys(dropId).ended)).toBe(0)
   })

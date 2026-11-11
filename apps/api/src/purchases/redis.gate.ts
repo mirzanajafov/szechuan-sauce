@@ -4,7 +4,7 @@ import { apiStatementTimeoutMs } from '../config.ts'
 import { Database, isConnectionEnding, isForeignKeyViolation, isUniqueViolation } from '../database/database.ts'
 import { messageOf } from '../periodic.ts'
 import { insertHeld, isSecondForAccount, type Reservation, type ReservationWithSlot, selectForAccount } from '../reservations/reservations.repository.ts'
-import { type Claim, DropSlots } from '../slots/drop-slots.ts'
+import { type Claim, DropSlots, type Popped } from '../slots/drop-slots.ts'
 import { notifyConflict } from '../slots/slots.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
@@ -36,14 +36,14 @@ export class RedisGate implements PurchaseGate {
   ) {}
 
   async purchase(purchase: Purchase): Promise<GateOutcome> {
-    const claim = await this.slots.claim(purchase.drop, purchase.accountId)
+    const claim = await this.slots.claim(purchase.drop, purchase.accountId, purchase.idempotencyKey)
     if (claim.kind === 'not_loaded') return { kind: 'gave_up' }
     if (claim.kind === 'sold_out') return claim
     let client: pg.PoolClient
     try {
       client = await this.db.pool.connect()
     } catch (error) {
-      if (claim.kind === 'claimed') await this.returnUnused(purchase, claim.slot)
+      if (claim.kind === 'claimed') await this.giveBackUnused(purchase, claim)
       throw error
     }
     const bookkeeping: Promise<void>[] = []
@@ -60,17 +60,17 @@ export class RedisGate implements PurchaseGate {
   }
 
   private async hold(client: pg.PoolClient, purchase: Purchase, first: SlotClaim, bookkeeping: Promise<void>[]): Promise<GateOutcome> {
-    const { drop, accountId } = purchase
+    const { drop, accountId, idempotencyKey } = purchase
     let claim = first
     for (let reclaim = 0; ; reclaim += 1) {
       const outcome =
         claim.kind === 'existing'
           ? await this.answerExisting(client, purchase, claim.slot, bookkeeping)
-          : await this.insertPopped(client, purchase, claim.slot, bookkeeping)
+          : await this.insertPopped(client, purchase, claim, bookkeeping)
       if (outcome) return outcome
-      await this.slots.forgetClaim(drop.id, accountId, claim.slot)
+      await this.slots.forgetClaim(drop.id, accountId, claim)
       if (reclaim === reclaims) return { kind: 'gave_up' }
-      const next = await this.slots.claim(drop, accountId)
+      const next = await this.slots.claim(drop, accountId, idempotencyKey)
       if (next.kind === 'not_loaded') return { kind: 'gave_up' }
       if (next.kind === 'sold_out') return next
       claim = next
@@ -84,13 +84,15 @@ export class RedisGate implements PurchaseGate {
     return { kind: 'existing', reservation: existing }
   }
 
-  private async insertPopped(client: pg.PoolClient, purchase: Purchase, slot: number, bookkeeping: Promise<void>[]): Promise<GateOutcome | undefined> {
-    if (Date.now() + apiStatementTimeoutMs > purchase.deadline) {
-      bookkeeping.push(this.returnUnused(purchase, slot))
+  private async insertPopped(client: pg.PoolClient, purchase: Purchase, popped: Popped, bookkeeping: Promise<void>[]): Promise<GateOutcome | undefined> {
+    const { slot } = popped
+    const deadline = popped.resumed ? Math.min(purchase.deadline, popped.ownedUntil) : purchase.deadline
+    if (Date.now() + apiStatementTimeoutMs > deadline) {
+      bookkeeping.push(this.giveBackUnused(purchase, popped))
       return { kind: 'gave_up' }
     }
     const reservation = await this.insert(client, purchase, slot).catch((error: unknown) => {
-      if (isNothingWritten(error)) bookkeeping.push(this.returnUnused(purchase, slot))
+      if (isNothingWritten(error)) bookkeeping.push(this.giveBackUnused(purchase, popped))
       throw error
     })
     if (reservation) {
@@ -102,7 +104,7 @@ export class RedisGate implements PurchaseGate {
       if (carries(holder, slot)) {
         bookkeeping.push(this.settle(purchase, slot))
       } else {
-        bookkeeping.push(this.returnPopped(purchase, slot))
+        bookkeeping.push(this.returnPopped(purchase, popped))
         await this.repairable(notifyConflict(client, purchase.drop.id), 'wake the reconciler')
       }
       return { kind: 'existing', reservation: holder }
@@ -126,15 +128,13 @@ export class RedisGate implements PurchaseGate {
     return this.repairable(this.slots.settle(drop.id, slot), 'settle a claim')
   }
 
-  private returnPopped({ drop }: Purchase, slot: number): Promise<void> {
-    return this.repairable(this.slots.returnPopped(drop.id, slot), 'give a slot back')
+  private returnPopped({ drop, accountId }: Purchase, popped: Popped): Promise<void> {
+    return this.repairable(this.slots.returnPopped(drop.id, accountId, popped), 'give a slot back')
   }
 
-  private async returnUnused(purchase: Purchase, slot: number): Promise<void> {
-    await Promise.all([
-      this.returnPopped(purchase, slot),
-      this.repairable(this.slots.forgetClaim(purchase.drop.id, purchase.accountId, slot), 'forget a claim'),
-    ])
+  private async giveBackUnused({ drop, accountId }: Purchase, popped: Popped): Promise<void> {
+    if (popped.resumed) return
+    await this.repairable(this.slots.giveBackClaim(drop.id, accountId, popped), 'give an unused claim back')
   }
 
   private async repairable(write: Promise<void>, what: string): Promise<void> {

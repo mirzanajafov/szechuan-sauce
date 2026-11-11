@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
-import { longestPurchaseMs } from '../config.ts'
+import { orphanGraceMs } from '../config.ts'
 import { Database, databaseNow } from '../database/database.ts'
 import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
 import { holdsMayStillCommit } from '../drops/drop-status.ts'
@@ -10,7 +10,6 @@ import { heldAmong, heldBetween, readForLoading, releasedBetween, slotChunk, slo
 
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
-export const orphanGraceMs = longestPurchaseMs + 3000
 const releaseMarginMs = 5000
 const releaseSettleMs = 1000
 

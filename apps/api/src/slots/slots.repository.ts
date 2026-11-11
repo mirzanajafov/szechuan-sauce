@@ -35,10 +35,17 @@ export async function releasedBetween(client: pg.ClientBase, dropId: number, sin
   return rows.map((row) => row.slot)
 }
 
+export interface LoadedClaim {
+  slot: number
+  idempotencyKey: string
+}
+
+type LoadRow = { slot: number; account_id: null; idempotency_key: null } | { slot: number; account_id: string; idempotency_key: string }
+
 export async function readForLoading(
   client: pg.ClientBase,
   dropId: number,
-  write: (free: number[], claims: Map<string, number>) => Promise<void>,
+  write: (free: number[], claims: Map<string, LoadedClaim>) => Promise<void>,
 ): Promise<{ ended: boolean }> {
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
   try {
@@ -47,21 +54,21 @@ export async function readForLoading(
     if (!drop) throw new Error(`drop ${String(dropId)} disappeared while it was loaded`)
     await client.query(
       `DECLARE slot_load NO SCROLL CURSOR FOR
-       SELECT s.slot, NULL::uuid AS account_id FROM drop_slots s
+       SELECT s.slot, NULL::uuid AS account_id, NULL::text AS idempotency_key FROM drop_slots s
        WHERE s.drop_id = $1 AND NOT EXISTS (
          SELECT 1 FROM reservations r WHERE r.drop_id = s.drop_id AND r.slot = s.slot AND r.status IN ('held', 'confirmed'))
        UNION ALL
-       SELECT slot, account_id FROM reservations WHERE drop_id = $1`,
+       SELECT slot, account_id, idempotency_key FROM reservations WHERE drop_id = $1`,
       [dropId],
     )
     for (;;) {
-      const batch = await client.query<{ slot: number; account_id: string | null }>(`FETCH ${String(slotChunk)} FROM slot_load`)
+      const batch = await client.query<LoadRow>(`FETCH ${String(slotChunk)} FROM slot_load`)
       if (batch.rows.length === 0) break
       const free: number[] = []
-      const claims = new Map<string, number>()
+      const claims = new Map<string, LoadedClaim>()
       for (const row of batch.rows) {
         if (row.account_id === null) free.push(row.slot)
-        else claims.set(row.account_id, row.slot)
+        else claims.set(row.account_id, { slot: row.slot, idempotencyKey: row.idempotency_key })
       }
       await write(free, claims)
     }
