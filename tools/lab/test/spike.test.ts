@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { parseFsync, parseLatencyLog, parseRedisRoundTrip, parseThroughput } from '../src/measures.ts'
+import { claimSlot } from '../../../apps/api/src/slots/scripts.ts'
+import {
+  claimBench,
+  claimBenchmarkCommand,
+  parseClaimLoad,
+  parseFsync,
+  parseLatencyLog,
+  parseRedisRoundTrip,
+  parseThroughput,
+  strayClaims,
+} from '../src/measures.ts'
 import { decide, firstToLast, generatorCapacity, spread, sustained, turboOff } from '../src/spike/report.ts'
 import { aGeneratorStep } from './builders.ts'
 
@@ -107,5 +117,44 @@ describe('the spike report', () => {
     ])
 
     expect(sustained(capacity)).toEqual([{ vcpus: 1, rate: null }])
+  })
+})
+
+describe('the claim script benchmark', () => {
+  it("runs the API's claim script by its sha with the drop's five keys in the script's order and a random account and key per call", () => {
+    expect(claimSlot).toContain("redis.call('SPOP', KEYS[4])")
+    const command = claimBenchmarkCommand('3f2a', 50, 100_000)
+    expect(command.slice(0, 10)).toEqual(['redis-benchmark', '-h', 'szechuan-lab-redis', '-c', '50', '-n', '100000', '-r', '1000000000', '--csv'])
+    expect(command.slice(10)).toEqual([
+      'EVALSHA',
+      '3f2a',
+      '5',
+      'drop:1:ready',
+      'drop:1:claims',
+      'drop:1:ended',
+      'drop:1:free',
+      'drop:1:pending',
+      'acct:__rand_int__',
+      '1',
+      'key-__rand_int__',
+      '9000',
+      '2000',
+    ])
+  })
+
+  it('reads claims a second and the latency buckets, and refuses output with no rate', () => {
+    const csv = [
+      '"test","rps","avg_latency_ms","min_latency_ms","p50_latency_ms","p95_latency_ms","p99_latency_ms","max_latency_ms"',
+      '"EVALSHA 3f2a 5 ...","41493.78","1.150","0.120","1.087","1.791","2.367","9.103"',
+    ].join('\n')
+    expect(parseClaimLoad(csv)).toEqual({ claimsPerSecond: 41493.78, p50Ms: 1.087, p99Ms: 2.367 })
+    expect(() => parseClaimLoad('"test","p50_latency_ms"\n"EVALSHA","1.0"')).toThrow()
+  })
+
+  it('counts the claims that popped no slot from the slots left, since every claim was meant to pop one and there were slots to spare', () => {
+    const expectedLeft = claimBench.slots - claimBench.closedLoopClaims - claimBench.roundTripClaims
+    expect(expectedLeft).toBeGreaterThan(0)
+    expect(strayClaims(expectedLeft)).toBe(0)
+    expect(strayClaims(expectedLeft + 7)).toBe(7)
   })
 })

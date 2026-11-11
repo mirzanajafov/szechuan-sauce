@@ -62,7 +62,7 @@ local function keyOfPop(claims, accountId, slot, stamp)
 end
 `
 
-const claimSlot = `${clock}${claimEntries}
+export const claimSlot = `${clock}${claimEntries}
 if redis.call('GET', KEYS[1]) ~= ARGV[2] then
   return {'not_loaded'}
 end
