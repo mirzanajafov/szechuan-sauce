@@ -116,9 +116,9 @@ export function checkSlotReturns(
   return { violations, longestOutMs, longestGapMs, sparse: sparseSlotSamples(times, from, to, outages), recoveries: recovering.map(({ recovery }) => recovery) }
 }
 
-function recoveryFrom({ stoppedAt, answeredAt, lostSince }: Outage, changes: readonly SlotChange[]): Recovery {
+function recoveryFrom({ downSince, answeredAt, lostSince }: Outage, changes: readonly SlotChange[]): Recovery {
   const committedInLostWindow =
-    lostSince === null ? null : changes.filter(({ live, at }) => live && at.getTime() > lostSince && at.getTime() <= stoppedAt).length
+    lostSince === null ? null : changes.filter(({ live, at }) => live && at.getTime() > lostSince && at.getTime() <= downSince).length
   return { answeredAt, heldInSet: 0, missing: 0, matchedAfterMs: null, committedInLostWindow }
 }
 

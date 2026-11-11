@@ -489,7 +489,7 @@ export function outagesOf({ fault, outage }: FaultLog): Outage[] {
   if (!outage) return []
   const down = downSince(fault, outage)
   if (down === null || outage.answeredAt === null) return []
-  return [{ stoppedAt: down, answeredAt: outage.answeredAt, lostSince: outage.cut?.cutBackTo ?? null }]
+  return [{ downSince: down, answeredAt: outage.answeredAt, lostSince: outage.cut?.cutBackTo ?? null }]
 }
 
 const explainedByRedis = ({ task, failure }: TickFailure) =>
@@ -501,7 +501,7 @@ export function excusedByOutage(log: FaultLog, failures: readonly TickFailure[])
   const until = outage.answeredAt + 2 * redisCommandTimeoutMs
   return failures.filter((failure) => {
     const at = Date.parse(failure.at)
-    return explainedByRedis(failure) && failure.recoveredAt !== null && at >= outage.stoppedAt && at <= until
+    return explainedByRedis(failure) && failure.recoveredAt !== null && at >= outage.downSince && at <= until
   })
 }
 

@@ -1,3 +1,5 @@
+import { gapsBetween } from './gaps.ts'
+
 export interface SlotSample {
   at: number
   free: ReadonlySet<number>
@@ -14,7 +16,7 @@ export const slotSampleScript =
   "local now = redis.call('TIME') return {now[1], now[2], redis.call('SMEMBERS', KEYS[1]), redis.call('ZRANGE', KEYS[2], 0, -1, 'WITHSCORES')}"
 
 export interface Outage {
-  stoppedAt: number
+  downSince: number
   answeredAt: number
   lostSince: number | null
 }
@@ -27,7 +29,7 @@ const sparseAfterMs = (slotSampleEveryMs * 5) / 2
 function gapProblem(gapMs: number, outage: Outage | undefined): string | null {
   const gap = `the slot sampler went ${String(gapMs)} ms without a sample`
   if (!outage) return gapMs <= sparseAfterMs ? null : `${gap}, more than the one missed sample the release bound allows`
-  const outageMs = outage.answeredAt - outage.stoppedAt
+  const outageMs = outage.answeredAt - outage.downSince
   if (gapMs > anyRunBoundMs) return `${gap} across Redis's outage, past the reconciler's ${String(anyRunBoundMs / 1000)} s bound`
   if (gapMs > outageMs + sparseAfterMs) return `${gap} across Redis's outage of ${String(outageMs)} ms, more than the outage and one missed sample`
   return null
@@ -35,14 +37,12 @@ function gapProblem(gapMs: number, outage: Outage | undefined): string | null {
 
 export function sparseSlotSamples(times: readonly number[], from: number, to: number, outages: readonly Outage[]): string | null {
   const unexcused = [...outages]
-  let previous = from
-  for (const time of [...times.filter((time) => time > from && time < to).sort((a, b) => a - b), to]) {
-    const gapMs = time - previous
-    const across = gapMs > sparseAfterMs ? unexcused.findIndex(({ stoppedAt, answeredAt }) => stoppedAt < time && answeredAt > previous) : -1
+  for (const gap of gapsBetween(times, from, to)) {
+    const gapMs = gap.to - gap.from
+    const across = gapMs > sparseAfterMs ? unexcused.findIndex(({ downSince, answeredAt }) => downSince < gap.to && answeredAt > gap.from) : -1
     const [outage] = across === -1 ? [] : unexcused.splice(across, 1)
     const problem = gapProblem(gapMs, outage)
     if (problem) return problem
-    previous = time
   }
   return null
 }

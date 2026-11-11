@@ -27,7 +27,7 @@ describe('slot samples too sparse to judge by', () => {
   const at = (...ms: number[]) => ms.map((offset) => t0 + offset)
   const every100Until = (untilMs: number, ...holes: [number, number][]) =>
     at(...Array.from({ length: untilMs / 100 + 1 }, (_, index) => index * 100).filter((ms) => !holes.some(([after, before]) => ms > after && ms < before)))
-  const anOutage = (stoppedMs: number, answeredMs: number) => ({ stoppedAt: t0 + stoppedMs, answeredAt: t0 + answeredMs, lostSince: null })
+  const anOutage = (downMs: number, answeredMs: number) => ({ downSince: t0 + downMs, answeredAt: t0 + answeredMs, lostSince: null })
 
   it('are ones with a gap past one missed sample, at the start of the window, between samples or at its end, since a longer gap stretches the release bound', () => {
     expect(sparseSlotSamples(at(0, 200, 450, 700), t0, t0 + 900, [])).toBeNull()
@@ -53,6 +53,18 @@ describe('slot samples too sparse to judge by', () => {
       'the slot sampler went 400 ms without a sample, more than the one missed sample the release bound allows',
     )
     expect(sparseSlotSamples(every100Until(4000, [1000, 2200], [3000, 3400]), t0, t0 + 4000, [outage, anOutage(3050, 3250)])).toBeNull()
+  })
+
+  it('excuse only one gap per outage, so a second gap across the same outage, which a graceful stop can leave when a sample lands during its shutdown, is held like any other', () => {
+    expect(sparseSlotSamples(every100Until(3000, [1000, 1600], [1600, 2200]), t0, t0 + 3000, [anOutage(1050, 2050)])).toBe(
+      'the slot sampler went 600 ms without a sample, more than the one missed sample the release bound allows',
+    )
+  })
+
+  it("hold a gap that misses every outage to one missed sample, even while an outage's excuse is still unused", () => {
+    expect(sparseSlotSamples(every100Until(4000, [2500, 2900]), t0, t0 + 4000, [anOutage(1050, 2050)])).toBe(
+      'the slot sampler went 400 ms without a sample, more than the one missed sample the release bound allows',
+    )
   })
 
   it("call a gap across an outage longer than the reconciler's bound too sparse, however long the outage, since that gap could hide a lost slot", () => {

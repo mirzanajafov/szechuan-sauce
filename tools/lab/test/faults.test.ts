@@ -164,7 +164,7 @@ describe("a Redis restart's log", () => {
     expect(faultProblems(graceful({ stopSentAt: 650, stoppedAt: 700 }))).toEqual([
       'the stop of szechuan-lab-redis landed 150 ms late, more than 100 ms off its schedule',
     ])
-    expect(outagesOf(graceful({ stopSentAt: 510, stoppedAt: 700 }))).toEqual([{ stoppedAt: 510, answeredAt: 690, lostSince: null }])
+    expect(outagesOf(graceful({ stopSentAt: 510, stoppedAt: 700 }))).toEqual([{ downSince: 510, answeredAt: 690, lostSince: null }])
   })
 
   it('makes the run unusable when the cut left another size, kept the whole file, or ended mid-command, and when a wipe left anything behind', () => {
@@ -183,7 +183,7 @@ describe("a Redis restart's log", () => {
   it("hands the checker the outage, from Docker's stop to Redis's first answer and the time the cut went back to, and counts it as a fault that landed", () => {
     const log = restartLog(aRedisOutage({ cut }))
 
-    expect(outagesOf(log)).toEqual([{ stoppedAt: 540, answeredAt: 690, lostSince: 0 }])
+    expect(outagesOf(log)).toEqual([{ downSince: 540, answeredAt: 690, lostSince: 0 }])
     expect(faultsLanded(log)).toBe(true)
     expect(outagesOf(restartLog(aRedisOutage({ answeredAt: null })))).toEqual([])
     expect(faultsLanded(restartLog(aRedisOutage({ stoppedAt: null })))).toBe(false)

@@ -416,7 +416,7 @@ describe('the samples the release bound is judged by', () => {
 })
 
 describe("the set's recovery after Redis restarts", () => {
-  const outage = { stoppedAt: t0 + 1000, answeredAt: t0 + 1500, lostSince: t0 }
+  const outage = { downSince: t0 + 1000, answeredAt: t0 + 1500, lostSince: t0 }
   const restarted = (free: (ms: number) => number[], changes: SlotChange[]) =>
     checkSlotReturns(
       stock,
