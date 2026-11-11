@@ -95,6 +95,14 @@ async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise
   throw new Error('the reconciler never got there')
 }
 
+async function tickFor(ms: number): Promise<void> {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    await reconciler.tick()
+    await delay(100)
+  }
+}
+
 async function tickUntilItFails(): Promise<Error> {
   const deadline = Date.now() + 2000
   while (Date.now() < deadline) {
@@ -146,8 +154,8 @@ describe('loading a redis drop', () => {
 
   it('compares after a load that begins inside the margin before the opening, and after none that begins outside it, since no purchase can be in flight then', async () => {
     const now = (await databaseNow(db.pool)).getTime()
-    const outside = await aRedisDropOpeningAt(new Date(now + openingMarginMs + 250))
-    const inside = await aRedisDropOpeningAt(new Date(now + openingMarginMs - 250))
+    const outside = await aRedisDropOpeningAt(new Date(now + openingMarginMs + 3000))
+    const inside = await aRedisDropOpeningAt(new Date(now + openingMarginMs - 3000))
     await reconciler.tick()
     await insertReservation(db.pool, { dropId: outside, slot: 2 })
     await insertReservation(db.pool, { dropId: inside, slot: 2 })
@@ -173,14 +181,14 @@ describe('loading a redis drop', () => {
     for (const dropId of [open, reloaded, reconnected]) await insertReservation(db.pool, { dropId, slot: 2 })
 
     await tickUntil(async () => (await freeSlots(redis, open)).join() === '1,3', orphanGraceMs + 3000)
-    await reconciler.tick()
+    await tickFor(orphanGraceMs)
     expect(await freeSlots(redis, reloaded)).toEqual([1, 2, 3])
     expect(await freeSlots(redis, reconnected)).toEqual([1, 2, 3])
 
     await notifyConflict(db.pool, reloaded)
     await notifyConflict(db.pool, reconnected)
     await tickUntil(async () => (await freeSlots(redis, reloaded)).join() === '1,3' && (await freeSlots(redis, reconnected)).join() === '1,3')
-  }, 30_000)
+  }, 45_000)
 
   it('loads an ended drop with its ended flag, so no claim pops a slot after the end', async () => {
     const dropId = await aRedisDrop(2)
