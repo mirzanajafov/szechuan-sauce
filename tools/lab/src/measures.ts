@@ -109,31 +109,17 @@ export function parseLatencyLog(log: string): Latency & { count: number } {
   return { count, p50Ms: p50 / 1000, p99Ms: p99 / 1000 }
 }
 
-function benchmarkColumns(csv: string): (name: string) => number {
+export function parseRedisRate(csv: string): number {
   const [header = '', ...rows] = csv.trim().split('\n')
   const cells = (row: string) => [...row.matchAll(/"([^"]*)"/g)].map((match) => match[1] ?? '')
-  const names = cells(header)
-  const last = cells(rows.at(-1) ?? '')
-  return (name) => {
-    const value = Number.parseFloat(last[names.indexOf(name)] ?? '')
-    if (!(value > 0)) throw new Error(`redis-benchmark printed no ${name}: ${csv}`)
-    return value
-  }
+  const column = cells(header).indexOf('rps')
+  const perSecond = Number.parseFloat(cells(rows.at(-1) ?? '')[column] ?? '')
+  if (!(perSecond > 0)) throw new Error(`redis-benchmark printed no rate: ${csv}`)
+  return perSecond
 }
 
 export function parseRedisRoundTrip(csv: string): number {
-  return 1000 / benchmarkColumns(csv)('rps')
-}
-
-export interface ClaimLoad {
-  claimsPerSecond: number
-  p50Ms: number
-  p99Ms: number
-}
-
-export function parseClaimLoad(csv: string): ClaimLoad {
-  const column = benchmarkColumns(csv)
-  return { claimsPerSecond: column('rps'), p50Ms: column('p50_latency_ms'), p99Ms: column('p99_latency_ms') }
+  return 1000 / parseRedisRate(csv)
 }
 
 export type Appendfsync = 'everysec' | 'always'
@@ -180,13 +166,12 @@ export async function claimScriptCell(host: Host, cpus: { system: string; client
     await redisCli(host, 'SET', ready, claimBench.stamp)
     await redisCli(host, 'EVAL', "for slot = 1, tonumber(ARGV[1]) do redis.call('SADD', KEYS[1], slot) end", '1', free, String(claimBench.slots))
     const sha = (await redisCli(host, 'SCRIPT', 'LOAD', claimSlot)).trim()
-    const load = async (clients: number, claims: number) =>
-      parseClaimLoad(await client(host, cpus.clients, images.redis, claimBenchmarkCommand(sha, clients, claims)))
-    const closedLoop = await load(claimBench.clients, claimBench.closedLoopClaims)
-    const roundTrip = await load(1, claimBench.roundTripClaims)
+    const benchmark = (clients: number, claims: number) => client(host, cpus.clients, images.redis, claimBenchmarkCommand(sha, clients, claims))
+    const claimsPerSecond = parseRedisRate(await benchmark(claimBench.clients, claimBench.closedLoopClaims))
+    const roundTripMs = parseRedisRoundTrip(await benchmark(1, claimBench.roundTripClaims))
     const strays = strayClaims(Number((await redisCli(host, 'SCARD', free)).trim()))
     if (strays > claimBench.strays) throw new Error(`${String(strays)} claims popped no slot, so the benchmark measured replies other than fresh claims`)
-    return { appendfsync, closedLoop, roundTrip, strays }
+    return { appendfsync, claimsPerSecond, roundTripMs, strays }
   } finally {
     await removeRunRedis(host)
   }

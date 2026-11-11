@@ -1,5 +1,5 @@
 import type { BusyProcess } from '../environment.ts'
-import type { Appendfsync, ClaimLoad, GeneratorStep } from '../measures.ts'
+import type { Appendfsync, GeneratorStep } from '../measures.ts'
 import { noisyProcesses } from '../quiet.ts'
 import { mean } from '../statistics.ts'
 
@@ -27,16 +27,11 @@ export function queueWalMeans(runs: readonly QueueWalRun[], walLevel: QueueWalRu
 
 interface ClaimRun {
   appendfsync: Appendfsync
-  closedLoop: ClaimLoad
-  roundTrip: ClaimLoad
+  claimsPerSecond: number
+  roundTripMs: number
 }
 
-export function claimMeans(runs: readonly ClaimRun[], appendfsync: Appendfsync): { closedLoop: ClaimLoad; roundTrip: ClaimLoad } {
+export function claimMeans(runs: readonly ClaimRun[], appendfsync: Appendfsync): { claimsPerSecond: number; roundTripMs: number } {
   const at = runs.filter((run) => run.appendfsync === appendfsync)
-  const meanOf = (loads: readonly ClaimLoad[]): ClaimLoad => ({
-    claimsPerSecond: mean(loads.map((load) => load.claimsPerSecond)),
-    p50Ms: mean(loads.map((load) => load.p50Ms)),
-    p99Ms: mean(loads.map((load) => load.p99Ms)),
-  })
-  return { closedLoop: meanOf(at.map((run) => run.closedLoop)), roundTrip: meanOf(at.map((run) => run.roundTrip)) }
+  return { claimsPerSecond: mean(at.map((run) => run.claimsPerSecond)), roundTripMs: mean(at.map((run) => run.roundTripMs)) }
 }

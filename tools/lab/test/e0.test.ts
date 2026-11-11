@@ -38,15 +38,14 @@ describe("queue's WAL levels", () => {
 })
 
 describe("the claim script's appendfsync", () => {
-  it('gives each setting the means of its closed loop and its round trip', () => {
-    const load = (claimsPerSecond: number, p50Ms: number, p99Ms: number) => ({ claimsPerSecond, p50Ms, p99Ms })
+  it('gives each setting the means of its claims a second and its round trip', () => {
     const runs = [
-      { appendfsync: 'everysec' as const, closedLoop: load(40_000, 1, 2), roundTrip: load(5000, 0.2, 0.4) },
-      { appendfsync: 'always' as const, closedLoop: load(20_000, 2, 4), roundTrip: load(300, 3, 6) },
-      { appendfsync: 'always' as const, closedLoop: load(22_000, 2.2, 4.4), roundTrip: load(320, 3.2, 6.2) },
-      { appendfsync: 'everysec' as const, closedLoop: load(42_000, 1.2, 2.2), roundTrip: load(5200, 0.2, 0.4) },
+      { appendfsync: 'everysec' as const, claimsPerSecond: 40_000, roundTripMs: 0.25 },
+      { appendfsync: 'always' as const, claimsPerSecond: 20_000, roundTripMs: 3 },
+      { appendfsync: 'always' as const, claimsPerSecond: 22_000, roundTripMs: 3.5 },
+      { appendfsync: 'everysec' as const, claimsPerSecond: 42_000, roundTripMs: 0.75 },
     ]
-    expect(claimMeans(runs, 'everysec')).toEqual({ closedLoop: load(41_000, 1.1, 2.1), roundTrip: load(5100, 0.2, 0.4) })
-    expect(claimMeans(runs, 'always')).toEqual({ closedLoop: load(21_000, 2.1, 4.2), roundTrip: load(310, 3.1, 6.1) })
+    expect(claimMeans(runs, 'everysec')).toEqual({ claimsPerSecond: 41_000, roundTripMs: 0.5 })
+    expect(claimMeans(runs, 'always')).toEqual({ claimsPerSecond: 21_000, roundTripMs: 3.25 })
   })
 })

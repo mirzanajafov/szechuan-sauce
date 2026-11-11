@@ -3,9 +3,9 @@ import { claimSlot } from '../../../apps/api/src/slots/scripts.ts'
 import {
   claimBench,
   claimBenchmarkCommand,
-  parseClaimLoad,
   parseFsync,
   parseLatencyLog,
+  parseRedisRate,
   parseRedisRoundTrip,
   parseThroughput,
   strayClaims,
@@ -142,13 +142,13 @@ describe('the claim script benchmark', () => {
     ])
   })
 
-  it('reads claims a second and the latency buckets, and refuses output with no rate', () => {
+  it('reads claims a second from the rate, as the Redis floor does, and leaves the percentile buckets alone', () => {
     const csv = [
       '"test","rps","avg_latency_ms","min_latency_ms","p50_latency_ms","p95_latency_ms","p99_latency_ms","max_latency_ms"',
       '"EVALSHA 3f2a 5 ...","41493.78","1.150","0.120","1.087","1.791","2.367","9.103"',
     ].join('\n')
-    expect(parseClaimLoad(csv)).toEqual({ claimsPerSecond: 41493.78, p50Ms: 1.087, p99Ms: 2.367 })
-    expect(() => parseClaimLoad('"test","p50_latency_ms"\n"EVALSHA","1.0"')).toThrow()
+    expect(parseRedisRate(csv)).toBe(41493.78)
+    expect(() => parseRedisRate('"test","p50_latency_ms"\n"EVALSHA","1.0"')).toThrow()
   })
 
   it('counts the claims that popped no slot from the slots left, since every claim was meant to pop one and there were slots to spare', () => {

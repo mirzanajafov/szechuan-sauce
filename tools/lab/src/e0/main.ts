@@ -4,7 +4,7 @@ import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { numberIn } from '../json.ts'
 import { withLab } from '../lab.ts'
-import { type Appendfsync, calibratedReferenceCell, claimScriptCell, createReferenceTable, generatorStep } from '../measures.ts'
+import { type Appendfsync, calibratedReferenceCell, claimBench, claimScriptCell, createReferenceTable, generatorStep } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, quietLimits } from '../quiet.ts'
 import { capacityPlan, databaseConnectionsOf, uncheckedCapacityCell, uncheckedProblems } from '../runs.ts'
@@ -159,7 +159,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
         replica: queueWalMeans(queueRuns, 'replica'),
         logical: queueWalMeans(queueRuns, 'logical'),
       },
-      claimScriptAppendfsync: { runs: claimRuns, everysec: claimMeans(claimRuns, 'everysec'), always: claimMeans(claimRuns, 'always') },
+      claimScriptAppendfsync: { benchmark: claimBench, runs: claimRuns, everysec: claimMeans(claimRuns, 'everysec'), always: claimMeans(claimRuns, 'always') },
       passes: plantedPasses && generator.passes && poolPassed && quietSteps && queueCellsUsable,
     }
     if (number === null) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)
