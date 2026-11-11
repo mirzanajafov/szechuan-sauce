@@ -1,4 +1,15 @@
-import { approaches, capacityPlan, dropPlan, type LabApproach, type Plan, postgresApproaches, unsampledRedisDrop } from '../runs.ts'
+import { redisRestarts } from '../redis-restarts.ts'
+import {
+  approaches,
+  capacityPlan,
+  type Disturbance,
+  type DropPlan,
+  dropPlan,
+  type LabApproach,
+  type Plan,
+  postgresApproaches,
+  unsampledRedisDrop,
+} from '../runs.ts'
 
 export interface Series {
   anchor: Plan
@@ -21,6 +32,20 @@ const e1bAllCell = (approach: LabApproach, burst: number): Plan[] =>
   approach === 'redis' && burst === unsampledBurst
     ? samplerPair(dropPlan(approach, burst, stock), unsampledRedisDrop(burst, stock))
     : [dropPlan(approach, burst, stock)]
+
+const e3Burst = 10_000
+const e3Drop = (approach: LabApproach, disturbance: Disturbance = {}): DropPlan => ({ ...dropPlan(approach, e3Burst, stock), ...disturbance })
+const e3Block = (approach: LabApproach): Plan[] => {
+  if (approach === 'naive') return [e3Drop(approach)]
+  const rows = [
+    e3Drop(approach, { fault: 'api-killed' }),
+    e3Drop(approach, { fault: 'worker-killed' }),
+    e3Drop(approach, { proxied: true }),
+    e3Drop(approach, { fault: 'postgres-slowed', proxied: true }),
+  ]
+  return approach === 'redis' ? [...rows, ...redisRestarts.map((fault) => e3Drop(approach, { fault }))] : rows
+}
+const e3: Series = { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: approaches.map(e3Block), blockTurn: 2, innerTurn: 1 }
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
@@ -49,6 +74,7 @@ export const series = new Map<string, Series>([
   ],
   ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(approaches, [20_000]) }],
   ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],
+  ['e3', e3],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {

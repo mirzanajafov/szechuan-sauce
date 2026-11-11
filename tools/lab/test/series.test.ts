@@ -113,7 +113,7 @@ describe("step 14's series", () => {
   const sorted = (plans: readonly Plan[]) => plans.map((plan) => JSON.stringify(plan)).sort()
   const burstOf = (plan: Plan) => (plan.kind === 'drop' ? plan.burst : 0)
 
-  it.each(['e1b-all', 'e1b-all-20k', 'e1a-all'])('run every cell of %s once a session, in every session', (name) => {
+  it.each(['e1b-all', 'e1b-all-20k', 'e1a-all', 'e3'])('run every cell of %s once a session, in every session', (name) => {
     for (const stood of [0, 1, 2]) expect(sorted(cellOrder(planned(name), stood))).toEqual(sorted(planned(name).blocks.flat()))
   })
 
@@ -143,15 +143,20 @@ describe("step 14's series", () => {
     }
   })
 
-  it("puts each of e1b-all's approaches in one third of the evening's blocks per session, and in each third once over three sessions", () => {
-    const all = planned('e1b-all')
-    const blockOf = (plan: Plan) => all.blocks.findIndex((block) => block.some((cell) => JSON.stringify(cell) === JSON.stringify(plan)))
-    const blockOrder = (stood: number) => [...new Set(cellOrder(all, stood).map(blockOf))]
-    const thirdsOf = (stood: number, approach: string) => [
-      ...new Set(blockOrder(stood).flatMap((block, place) => (all.blocks[block]?.[0]?.approach === approach ? [Math.floor(place / 6)] : []))),
-    ]
-    for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
-  })
+  it.each(['e1b-all', 'e3'])(
+    "puts each of %s's approaches in one third of the evening's blocks per session, and in each third once over three sessions",
+    (name) => {
+      const all = planned(name)
+      const blockOf = (plan: Plan) => all.blocks.findIndex((block) => block.some((cell) => JSON.stringify(cell) === JSON.stringify(plan)))
+      const blockOrder = (stood: number) => [...new Set(cellOrder(all, stood).map(blockOf))]
+      const thirdsOf = (stood: number, approach: string) => [
+        ...new Set(
+          blockOrder(stood).flatMap((block, place) => (all.blocks[block]?.[0]?.approach === approach ? [Math.floor((place * 3) / all.blocks.length)] : [])),
+        ),
+      ]
+      for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
+    },
+  )
 
   it("runs all six approaches in e1b-all-20k at 20,000, held to e1b-all's anchor", () => {
     const larger = planned('e1b-all-20k')
@@ -169,6 +174,56 @@ describe("step 14's series", () => {
     for (const [name, other] of series) {
       if (name === 'e1a-all') continue
       for (const stood of [0, 1, 2]) expect(probeOrder(other, stood)).toEqual([])
+    }
+  })
+})
+
+describe('e3', () => {
+  const e3 = planned('e3')
+  const rowOf = (plan: Plan) =>
+    plan.kind === 'drop' ? `${plan.approach} ${String(plan.burst)} ${plan.fault ?? (plan.proxied ? 'proxied' : 'undisturbed')}` : 'capacity'
+  const killedAndSlowed = (approach: string) => [
+    `${approach} 10000 api-killed`,
+    `${approach} 10000 worker-killed`,
+    `${approach} 10000 proxied`,
+    `${approach} 10000 postgres-slowed`,
+  ]
+
+  it("is held to e1b-all's anchor, whose fault-free runs at 10,000 are its other side", () => {
+    expect(e3.anchorFrom).toBe('e1b-all')
+    expect(e3.anchor).toEqual(planned('e1b-all').anchor)
+  })
+
+  it('runs each correct approach killed, slowed and through the proxy without a fault, redis restarted four ways besides, and naive once as the control, at 10,000', () => {
+    expect(e3.blocks.map((block) => block.map(rowOf))).toEqual([
+      ['naive 10000 undisturbed'],
+      killedAndSlowed('update'),
+      killedAndSlowed('for_update'),
+      killedAndSlowed('optimistic'),
+      [...killedAndSlowed('redis'), 'redis 10000 redis-restarted', 'redis 10000 redis-killed', 'redis 10000 redis-tail-lost', 'redis 10000 redis-wiped'],
+      killedAndSlowed('queue'),
+    ])
+    expect(e3.blocks.flat().every((plan) => plan.kind === 'drop' && plan.stock === 1000)).toBe(true)
+    expect(
+      e3.blocks
+        .flat()
+        .filter((plan) => plan.kind === 'drop' && plan.fault === 'postgres-slowed')
+        .every((plan) => plan.kind === 'drop' && plan.proxied),
+    ).toBe(true)
+  })
+
+  it('turns the rows inside every block, so no row runs first in its block in all three sessions', () => {
+    for (const block of e3.blocks.filter((rows) => rows.length > 1)) {
+      const firsts = [0, 1, 2].map((stood) => cellOrder(e3, stood).find((plan) => block.includes(plan)))
+      expect(new Set(firsts).size).toBe(3)
+    }
+  })
+
+  it('keeps every proxied baseline right before its slowed run in each of three sessions', () => {
+    for (const stood of [0, 1, 2]) {
+      const rows = cellOrder(e3, stood).map(rowOf)
+      for (const approach of ['update', 'for_update', 'optimistic', 'redis', 'queue'])
+        expect(rows[rows.indexOf(`${approach} 10000 proxied`) + 1]).toBe(`${approach} 10000 postgres-slowed`)
     }
   })
 })
