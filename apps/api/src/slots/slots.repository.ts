@@ -1,5 +1,4 @@
 import type pg from 'pg'
-import type { LoadedClaim } from './drop-slots.ts'
 
 export const slotConflicts = 'slot_conflicts'
 
@@ -34,6 +33,11 @@ export async function releasedBetween(client: pg.ClientBase, dropId: number, sin
     [dropId, since, until],
   )
   return rows.map((row) => row.slot)
+}
+
+export interface LoadedClaim {
+  slot: number
+  idempotencyKey: string
 }
 
 type LoadRow = { slot: number; account_id: null; idempotency_key: null } | { slot: number; account_id: string; idempotency_key: string }

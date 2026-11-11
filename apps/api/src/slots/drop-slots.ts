@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { Redis } from 'ioredis'
 import { defineSlotScripts } from './scripts.ts'
+import type { LoadedClaim } from './slots.repository.ts'
 
 export type Claim =
   | { kind: 'not_loaded' }
@@ -18,11 +19,6 @@ export interface StampedSlot {
 export interface SlotDrop {
   id: number
   createdAt: Date
-}
-
-export interface LoadedClaim {
-  slot: number
-  idempotencyKey: string
 }
 
 export interface Orphans {
