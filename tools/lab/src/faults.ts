@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { type Client, withClient } from '@szechuan/db'
 import type { Outage } from '@szechuan/invariants'
 import { now, sleepUntil } from '@szechuan/loadgen'
-import { callTimeoutMs, type Engine } from './engine.ts'
+import { callTimeoutMs, type ContainerInspection, type Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
 import type { TickFailure } from './container-logs.ts'
 import type { AofRecord } from './samplers.ts'
@@ -35,7 +35,8 @@ const lostMs = 1000
 const pingEveryMs = 50
 const answerWithinMs = 10_000
 const aofCutShort = /short read while loading the AOF|Truncating the AOF/
-const gracefulStops: readonly Fault[] = ['redis-restarted', 'redis-wiped']
+const gracefulStops: readonly RedisRestart[] = ['redis-restarted', 'redis-wiped']
+const shutdownWithinMs = 1000
 const redisCommandTimeoutMs = 2000
 const redisClientErrors = ['Command timed out', 'Reached the max retries per request limit', 'Connection is closed.']
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
@@ -118,6 +119,13 @@ export interface FaultLog {
 const container = (name: string): Victim => ({ kind: 'container', name })
 const restartedByDocker = (name: string, count: number) =>
   `${name} has a Docker restart count of ${String(count)}, so Docker restarted it, not the fault injector`
+
+async function labContainer(engine: Engine, name: string): Promise<ContainerInspection> {
+  const inspection = await engine.inspect(name)
+  if (!inspection.labels.includes(label)) throw new Error(`${name} carries no ${label} label, so the injector leaves it alone`)
+  if (inspection.restartCount > 0) throw new Error(restartedByDocker(name, inspection.restartCount))
+  return inspection
+}
 
 export function killsOf(fault: Kill, approach: LabApproach): PlannedKill[] {
   if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container(containers.api(1)) }]
@@ -223,9 +231,7 @@ async function injectKill(injection: KillInjection, { afterStartMs, victim }: Pl
   const killScheduledAt = injection.drop.startsAt + afterStartMs
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
-  const { labels, restartCount } = await injection.engine.inspect(name)
-  if (!labels.includes(label)) throw new Error(`${name} carries no ${label} label, so the injector leaves it alone`)
-  if (restartCount > 0) throw new Error(restartedByDocker(name, restartCount))
+  await labContainer(injection.engine, name)
   const downtime: Downtime = { container: name, killScheduledAt, killedAt: null, startScheduledAt: killScheduledAt + restartAfterMs, startedAt: null, keeper }
   downtimes.push(downtime)
   const killing = killAndRead(injection, downtime)
@@ -301,10 +307,10 @@ async function inSidecar(engine: Engine, command: readonly string[]): Promise<st
 }
 
 async function runIdOf(engine: Engine): Promise<string | null> {
-  return /^run_id:(\w+)/m.exec((await redisCli(engine, 'INFO', 'server')).output)?.[1] ?? null
+  const { exitCode, output } = await redisCli(engine, 'INFO', 'server')
+  return exitCode === 0 ? (/^run_id:(\w+)/m.exec(output)?.[1] ?? null) : null
 }
 
-const addressOf = async (engine: Engine) => (await engine.inspect(containers.redis)).addresses[0] ?? null
 const aofSize = async (engine: Engine) => Number((await inSidecar(engine, ['stat', '-c', '%s', labAofSidecar.file])).trim())
 
 export function firstWriteAfter(records: readonly AofRecord[], cutBackTo: number): number | null {
@@ -364,8 +370,8 @@ type RedisInjected = Extract<Injected, { aof: unknown }>
 
 async function restartRedis(injection: Injection, injected: RedisInjected, outage: RedisOutage): Promise<void> {
   const { fault, engine } = injected
+  outage.addresses.before = (await labContainer(engine, containers.redis)).addresses[0] ?? null
   outage.runIds.before = await runIdOf(engine)
-  outage.addresses.before = await addressOf(engine)
   await injection.clock.until(outage.stopScheduledAt)
   outage.stopSentAt = await databaseClock(injection.db)
   const stopping = stopRedis(injected, outage)
@@ -452,14 +458,31 @@ function cutProblems({ sizeBefore, target, sizeAfter }: TailCut): string[] {
   ]
 }
 
-const downSince = (fault: Fault, { stopSentAt, stoppedAt }: RedisOutage) => (gracefulStops.includes(fault) ? stopSentAt : stoppedAt)
+const downSince = (fault: RedisRestart, { stopSentAt, stoppedAt }: RedisOutage) => (gracefulStops.includes(fault) ? stopSentAt : stoppedAt)
 
-function outageProblems(fault: Fault, outage: RedisOutage): string[] {
-  const { stopScheduledAt, startedAt, answeredAt, runIds, addresses, cut, emptied, loadWarnings } = outage
+export const shutdownMsOf = ({ stopSentAt, stoppedAt }: RedisOutage) => (stopSentAt === null || stoppedAt === null ? null : stoppedAt - stopSentAt)
+
+function exitProblems(fault: RedisRestart, { stopSentAt, stoppedAt }: RedisOutage): string[] {
+  if (stopSentAt === null) return []
+  if (stoppedAt === null) return ['Docker reported no exit of Redis after the stop was sent']
+  const iso = (at: number) => new Date(at).toISOString()
+  if (stoppedAt < stopSentAt)
+    return [`Redis last exited at ${iso(stoppedAt)}, before the stop was sent at ${iso(stopSentAt)}, so nothing shows the stop ended it`]
+  const shutdownMs = stoppedAt - stopSentAt
+  if (!gracefulStops.includes(fault) || shutdownMs <= shutdownWithinMs) return []
+  return [`Redis took ${shutdownMs.toFixed(0)} ms to exit after the stop was sent, more than the ${String(shutdownWithinMs)} ms a graceful stop may take`]
+}
+
+function outageProblems(fault: RedisRestart, outage: RedisOutage): string[] {
+  const { stopScheduledAt, stopSentAt, startedAt, answeredAt, runIds, addresses, cut, emptied, loadWarnings } = outage
   return [
     ...offSchedule('stop', containers.redis, stopScheduledAt, downSince(fault, outage)),
+    ...exitProblems(fault, outage),
     ...(startedAt !== null && answeredAt === null ? [`Redis didn't answer within ${String(answerWithinMs / 1000)} s of its start`] : []),
+    ...(stopSentAt !== null && runIds.before === null ? ["Redis's run id couldn't be read before the stop, so nothing can show a new process came back"] : []),
+    ...(answeredAt !== null && runIds.after === null ? ["Redis's run id couldn't be read after it answered, so nothing shows a new process came back"] : []),
     ...(runIds.after !== null && runIds.after === runIds.before ? [`Redis kept its run id ${runIds.after}, so it never restarted`] : []),
+    ...(startedAt !== null && addresses.before !== null && addresses.after === null ? ['Docker gave Redis no address after its start'] : []),
     ...(addresses.after !== null && addresses.after !== addresses.before
       ? [`Redis came back at ${addresses.after}, not at ${String(addresses.before)}, where the slot sampler connects`]
       : []),
@@ -477,7 +500,7 @@ export function faultProblems({ fault, downtimes, slowdown, outage, failure }: F
       ...offSchedule('start', downtime.container, downtime.startScheduledAt, downtime.startedAt),
     ]),
     ...(slowdown ? slowdownProblems(slowdown) : []),
-    ...(outage ? outageProblems(fault, outage) : []),
+    ...(outage && isRedisRestart(fault) ? outageProblems(fault, outage) : []),
   ]
 }
 
@@ -486,7 +509,7 @@ export function faultsLanded({ downtimes, outage }: FaultLog): boolean {
 }
 
 export function outagesOf({ fault, outage }: FaultLog): Outage[] {
-  if (!outage) return []
+  if (!outage || !isRedisRestart(fault)) return []
   const down = downSince(fault, outage)
   if (down === null || outage.answeredAt === null) return []
   return [{ downSince: down, answeredAt: outage.answeredAt, lostSince: outage.cut?.cutBackTo ?? null }]

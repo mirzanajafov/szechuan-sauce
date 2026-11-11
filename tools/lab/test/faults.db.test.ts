@@ -373,12 +373,18 @@ describe("finding the worker that holds a run's drop", () => {
   })
 })
 
-function aRedisSidecar({ refusedPings = 0, truncateFails = false } = {}): (command: readonly string[], calls: readonly string[]) => Executed {
+function aRedisSidecar({ refusedPings = 0, truncateFails = false, infoFailsAfterStart = false } = {}): (
+  command: readonly string[],
+  calls: readonly string[],
+) => Executed {
   let size = 900
   let pings = 0
   return ([program, ...args], calls) => {
     const starts = calls.filter((call) => call === 'start szechuan-lab-redis' || call === 'restart szechuan-lab-redis').length
-    if (program === 'redis-cli' && args.includes('INFO')) return { exitCode: 0, output: `# Server\r\nrun_id:run${String(starts)}\r\n` }
+    if (program === 'redis-cli' && args.includes('INFO')) {
+      if (infoFailsAfterStart && starts > 0) return { exitCode: 1, output: 'Could not connect to Redis at szechuan-lab-redis:6379: Connection refused\r\n' }
+      return { exitCode: 0, output: `# Server\r\nrun_id:run${String(starts)}\r\n` }
+    }
     if (program === 'redis-cli' && args.includes('PING')) {
       pings += 1
       return pings > refusedPings
@@ -405,8 +411,8 @@ describe('restarting Redis', () => {
     const log = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine, aof: noAof }, 'redis')
 
     expect(engine.calls).toEqual([
-      `${redisCli} INFO server`,
       'inspect szechuan-lab-redis',
+      `${redisCli} INFO server`,
       'kill szechuan-lab-redis',
       'start szechuan-lab-redis',
       'inspect szechuan-lab-redis',
@@ -488,15 +494,39 @@ describe('restarting Redis', () => {
   })
 
   it('keeps the lines in which Redis reports loading a cut AOF short of a whole command, and the run is unusable for them', async () => {
+    const shortRead = '1:M 08 Nov 2026 02:47:38.689 # !!! Warning: short read while loading the AOF file appendonly.aof.1.incr.aof!!!'
     const truncated = '1:M 08 Nov 2026 02:47:38.689 # !!! Truncating the AOF appendonly.aof.1.incr.aof at offset 8130 !!!'
     const engine = aRecordingEngine({
       answer: aRedisSidecar(),
-      redisLog: `1:M 08 Nov 2026 02:47:38.687 * Reading RDB base file on AOF loading...\n${truncated}\n`,
+      redisLog: `1:M 08 Nov 2026 02:47:38.687 * Reading RDB base file on AOF loading...\n${shortRead}\n${truncated}\n`,
     })
 
     const log = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine, aof: noAof }, 'redis')
 
-    expect(log.outage?.loadWarnings).toEqual([truncated])
+    expect(log.outage?.loadWarnings).toEqual([shortRead, truncated])
+    expect(faultProblems(log)).toContain(`Redis loaded the cut AOF short of a whole command: ${shortRead}`)
     expect(faultProblems(log)).toContain(`Redis loaded the cut AOF short of a whole command: ${truncated}`)
+  })
+
+  it('leaves Redis alone when it carries no lab label or Docker has restarted it, and sends it no stop', async () => {
+    const unlabelled = aRecordingEngine({ unlabelled: 'szechuan-lab-redis', answer: aRedisSidecar() })
+    const restarted = aRecordingEngine({ restartedByDocker: 'szechuan-lab-redis', answer: aRedisSidecar() })
+
+    const unlabelledLog = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine: unlabelled, aof: noAof }, 'redis')
+    const restartedLog = await inject(admin, aDropLongStarted(), { fault: 'redis-restarted', engine: restarted, aof: noAof }, 'redis')
+
+    expect(unlabelled.calls).toEqual(['inspect szechuan-lab-redis'])
+    expect(restarted.calls).toEqual(['inspect szechuan-lab-redis'])
+    expect(unlabelledLog.failure).toBe('Error: szechuan-lab-redis carries no szechuan-lab label, so the injector leaves it alone')
+    expect(restartedLog.failure).toBe('Error: szechuan-lab-redis has a Docker restart count of 1, so Docker restarted it, not the fault injector')
+  })
+
+  it("logs no run id when redis-cli couldn't read it, and the run is unusable for it", async () => {
+    const engine = aRecordingEngine({ answer: aRedisSidecar({ infoFailsAfterStart: true }) })
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine, aof: noAof }, 'redis')
+
+    expect(log.outage?.runIds).toEqual({ before: 'run0', after: null })
+    expect(faultProblems(log)).toContain("Redis's run id couldn't be read after it answered, so nothing shows a new process came back")
   })
 })

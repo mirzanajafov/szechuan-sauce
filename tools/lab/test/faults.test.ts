@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutTarget, excusedByOutage, faultProblems, faultsLanded, firstWriteAfter, killsOf, outagesOf, unexplainedStarts } from '../src/faults.ts'
+import { cutTarget, excusedByOutage, faultProblems, faultsLanded, firstWriteAfter, killsOf, outagesOf, shutdownMsOf, unexplainedStarts } from '../src/faults.ts'
 import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown, aTickFailure } from './builders.ts'
 
 describe('the kills of a fault', () => {
@@ -165,6 +165,33 @@ describe("a Redis restart's log", () => {
       'the stop of szechuan-lab-redis landed 150 ms late, more than 100 ms off its schedule',
     ])
     expect(outagesOf(graceful({ stopSentAt: 510, stoppedAt: 700 }))).toEqual([{ downSince: 510, answeredAt: 690, lostSince: null }])
+  })
+
+  it('makes the run unusable when nothing shows Redis exited after the stop was sent, or a graceful stop took longer than a second to exit', () => {
+    const graceful = (outage: Parameters<typeof aRedisOutage>[0]) => aFaultLog({ fault: 'redis-wiped', downtimes: [], outage: aRedisOutage(outage) })
+    const dockersZeroTime = Date.parse('0001-01-01T00:00:00Z')
+
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: null }))).toEqual(['Docker reported no exit of Redis after the stop was sent'])
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: dockersZeroTime }))).toEqual([
+      'Redis last exited at 0001-01-01T00:00:00.000Z, before the stop was sent at 1970-01-01T00:00:00.510Z, so nothing shows the stop ended it',
+    ])
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: 1600 }))).toEqual([
+      'Redis took 1090 ms to exit after the stop was sent, more than the 1000 ms a graceful stop may take',
+    ])
+    expect(faultProblems(graceful({ stopSentAt: 510, stoppedAt: 1500 }))).toEqual([])
+    expect(shutdownMsOf(aRedisOutage({ stopSentAt: 510, stoppedAt: 1500 }))).toBe(990)
+  })
+
+  it("makes the run unusable when Redis's run id couldn't be read before the stop or after it answered, or Docker gave it no address after its start", () => {
+    expect(faultProblems(restartLog(aRedisOutage({ runIds: { before: null, after: 'b2' } })))).toEqual([
+      "Redis's run id couldn't be read before the stop, so nothing can show a new process came back",
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ runIds: { before: 'a1', after: null } })))).toEqual([
+      "Redis's run id couldn't be read after it answered, so nothing shows a new process came back",
+    ])
+    expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: '172.30.0.2', after: null } })))).toEqual([
+      'Docker gave Redis no address after its start',
+    ])
   })
 
   it('makes the run unusable when the cut left another size, kept the whole file, or ended mid-command, and when a wipe left anything behind', () => {
