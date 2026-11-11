@@ -9,7 +9,6 @@ import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, quietLimits } from '../quiet.ts'
 import { capacityPlan, databaseConnectionsOf, uncheckedCapacityCell, uncheckedProblems } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
-import { mean } from '../statistics.ts'
 import {
   adminUrl,
   apiOrigins,
@@ -27,7 +26,7 @@ import { type Timed, timed } from '../timed.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
-import { claimMeans, poolPasses, queueWalMeans } from './rules.ts'
+import { abba, levelMeans, poolPasses } from './rules.ts'
 
 type WalLevel = 'replica' | 'logical'
 
@@ -87,21 +86,14 @@ const passes = await withLab(seriesSplit, async (lab) => {
       await laptop.docker(['rm', containers.postgres])
       await startPostgres(laptop, cpusets.system, { ...postgresSettings, wal_level: walLevel })
     }
-    const atWalLevel = async (walLevel: WalLevel, reference: ClockReference | null = null) => {
+    const walRuns = await abba('replica', 'logical', 'the first reference cell', async (walLevel: WalLevel, reference) => {
       await restartAt(walLevel)
       const measured = await timed(async () => ({ walLevel, ...(await calibratedReferenceCell(laptop, cpusets.clients)) }))
       return judged(`wal ${walLevel}`, measured, reference)
-    }
-    const firstReplica = await atWalLevel('replica')
-    const reference = firstReplica.noise.length === 0 ? { clock: firstReplica.clock, from: 'the first reference cell' } : null
-    const walRuns = [firstReplica, await atWalLevel('logical', reference), await atWalLevel('logical', reference), await atWalLevel('replica', reference)]
-    const atLevel = (walLevel: WalLevel) => {
-      const runs = walRuns.filter((run) => run.walLevel === walLevel)
-      return { throughput: mean(runs.map((run) => run.throughput)), openLoopP50Ms: mean(runs.map((run) => run.openLoop.p50Ms)) }
-    }
+    })
     progress('wal levels done')
 
-    const queueAtWalLevel = async (walLevel: WalLevel, reference: ClockReference | null = null) => {
+    const queueRuns = await abba('replica', 'logical', 'the first queue cell', async (walLevel: WalLevel, reference) => {
       await restartAt(walLevel)
       const admin = await adminUrl(laptop)
       const measured = await timed(async () => {
@@ -115,28 +107,19 @@ const passes = await withLab(seriesSplit, async (lab) => {
         }
       })
       return judged(`queue wal ${walLevel}`, measured, reference)
-    }
-    const firstQueueReplica = await queueAtWalLevel('replica')
-    const queueReference = firstQueueReplica.noise.length === 0 ? { clock: firstQueueReplica.clock, from: 'the first queue cell' } : null
-    const queueRuns = [
-      firstQueueReplica,
-      await queueAtWalLevel('logical', queueReference),
-      await queueAtWalLevel('logical', queueReference),
-      await queueAtWalLevel('replica', queueReference),
-    ]
+    })
     progress('queue wal levels done')
 
-    const claimsAt = async (appendfsync: Appendfsync, reference: ClockReference | null = null) =>
-      judged(`claims ${appendfsync}`, await timed(() => claimScriptCell(laptop, cpusets, appendfsync)), reference)
-    const firstEverysec = await claimsAt('everysec')
-    const claimReference = firstEverysec.noise.length === 0 ? { clock: firstEverysec.clock, from: 'the first claim cell' } : null
-    const claimRuns = [
-      firstEverysec,
-      await claimsAt('always', claimReference),
-      await claimsAt('always', claimReference),
-      await claimsAt('everysec', claimReference),
-    ]
+    const claimRuns = await abba('everysec', 'always', 'the first claim cell', async (appendfsync, reference) =>
+      judged(`claims ${appendfsync}`, await timed(() => claimScriptCell(laptop, cpusets, appendfsync)), reference),
+    )
     progress('claim script done')
+    const walMeans = (walLevel: WalLevel) =>
+      levelMeans(walRuns, (run) => run.walLevel === walLevel, { throughput: (run) => run.throughput, openLoopP50Ms: (run) => run.openLoop.p50Ms })
+    const queueMeans = (walLevel: WalLevel) =>
+      levelMeans(queueRuns, (run) => run.walLevel === walLevel, { achieved: (run) => run.achieved, p50Ms: (run) => run.p50Ms })
+    const claimMeans = (appendfsync: Appendfsync) =>
+      levelMeans(claimRuns, (run) => run.appendfsync === appendfsync, { claimsPerSecond: (run) => run.claimsPerSecond, roundTripMs: (run) => run.roundTripMs })
 
     const quietSteps = [generator, pools, ...walRuns, ...queueRuns, ...claimRuns].every(({ noise }) => noise.length === 0)
     const queueCellsUsable = queueRuns.every(({ problems }) => problems.length === 0)
@@ -151,15 +134,15 @@ const passes = await withLab(seriesSplit, async (lab) => {
       planted,
       g3: generator,
       pool: { ...pools, passes: poolPassed },
-      walLevels: { runs: walRuns, replica: atLevel('replica'), logical: atLevel('logical') },
+      walLevels: { runs: walRuns, replica: walMeans('replica'), logical: walMeans('logical') },
       queueWalLevels: {
         plan: queuePlan,
         databaseConnections: databaseConnectionsOf(queuePlan),
         runs: queueRuns,
-        replica: queueWalMeans(queueRuns, 'replica'),
-        logical: queueWalMeans(queueRuns, 'logical'),
+        replica: queueMeans('replica'),
+        logical: queueMeans('logical'),
       },
-      claimScriptAppendfsync: { benchmark: claimBench, runs: claimRuns, everysec: claimMeans(claimRuns, 'everysec'), always: claimMeans(claimRuns, 'always') },
+      claimScriptAppendfsync: { benchmark: claimBench, runs: claimRuns, everysec: claimMeans('everysec'), always: claimMeans('always') },
       passes: plantedPasses && generator.passes && poolPassed && quietSteps && queueCellsUsable,
     }
     if (number === null) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)

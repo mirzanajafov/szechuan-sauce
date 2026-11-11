@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claimMeans, namedLoops, poolPasses, queueWalMeans } from '../src/e0/rules.ts'
+import { abba, levelMeans, namedLoops, poolPasses } from '../src/e0/rules.ts'
 import { aGeneratorStep } from './builders.ts'
 
 describe('the planted Windows load', () => {
@@ -24,28 +24,34 @@ describe('the proxy pool', () => {
   })
 })
 
-describe("queue's WAL levels", () => {
-  it('gives each level the mean of its two cells, so ABBA order cancels a drift through the four', () => {
-    const runs = [
-      { walLevel: 'replica' as const, achieved: 3600, p50Ms: 900 },
-      { walLevel: 'logical' as const, achieved: 3500, p50Ms: 1000 },
-      { walLevel: 'logical' as const, achieved: 3400, p50Ms: 1100 },
-      { walLevel: 'replica' as const, achieved: 3500, p50Ms: 950 },
-    ]
-    expect(queueWalMeans(runs, 'replica')).toEqual({ achieved: 3550, p50Ms: 925 })
-    expect(queueWalMeans(runs, 'logical')).toEqual({ achieved: 3450, p50Ms: 1050 })
+describe('an ABBA comparison', () => {
+  it("runs A, B, B, A and holds the last three to the first one's clock only when the first was quiet", async () => {
+    const steps: [string, string | null][] = []
+    const step = (noise: string[]) => (level: string, reference: { from: string } | null) => {
+      steps.push([level, reference?.from ?? null])
+      return Promise.resolve({ level, noise, clock: 140 })
+    }
+    expect((await abba('replica', 'logical', 'the first cell', step([]))).map(({ level }) => level)).toEqual(['replica', 'logical', 'logical', 'replica'])
+    expect(steps).toEqual([
+      ['replica', null],
+      ['logical', 'the first cell'],
+      ['logical', 'the first cell'],
+      ['replica', 'the first cell'],
+    ])
+    steps.length = 0
+    await abba('everysec', 'always', 'the first cell', step(['Windows outside the VM averaged 13.0% of the machine']))
+    expect(steps.map(([, from]) => from)).toEqual([null, null, null, null])
   })
-})
 
-describe("the claim script's appendfsync", () => {
-  it('gives each setting the means of its claims a second and its round trip', () => {
-    const runs = [
-      { appendfsync: 'everysec' as const, claimsPerSecond: 40_000, roundTripMs: 0.25 },
-      { appendfsync: 'always' as const, claimsPerSecond: 20_000, roundTripMs: 3 },
-      { appendfsync: 'always' as const, claimsPerSecond: 22_000, roundTripMs: 3.5 },
-      { appendfsync: 'everysec' as const, claimsPerSecond: 42_000, roundTripMs: 0.75 },
+  it('gives each level the mean of its two steps for every number it names', () => {
+    const steps = [
+      { level: 'replica', achieved: 3600, p50Ms: 900 },
+      { level: 'logical', achieved: 3500, p50Ms: 1000 },
+      { level: 'logical', achieved: 3400, p50Ms: 1100 },
+      { level: 'replica', achieved: 3500, p50Ms: 950 },
     ]
-    expect(claimMeans(runs, 'everysec')).toEqual({ claimsPerSecond: 41_000, roundTripMs: 0.5 })
-    expect(claimMeans(runs, 'always')).toEqual({ claimsPerSecond: 21_000, roundTripMs: 3.25 })
+    const numbers = { achieved: (step: (typeof steps)[number]) => step.achieved, p50Ms: (step: (typeof steps)[number]) => step.p50Ms }
+    expect(levelMeans(steps, (step) => step.level === 'replica', numbers)).toEqual({ achieved: 3550, p50Ms: 925 })
+    expect(levelMeans(steps, (step) => step.level === 'logical', numbers)).toEqual({ achieved: 3450, p50Ms: 1050 })
   })
 })
