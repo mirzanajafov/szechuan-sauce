@@ -14,7 +14,7 @@ export interface Human {
   random: Random
 }
 
-const giveUpOnSoldOutMs = 60_000
+export const giveUpOnSoldOutMs = 60_000
 const waitedPollMs = 1000
 const decidedAfterTheEndMs = 10_000
 
@@ -44,7 +44,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   }
 
   const poll = (requestId: string) =>
-    recorder.send(human.buyer, 'poll', null, { method: 'GET', path: `/purchase-requests/${requestId}`, headers: { authorization } }, now())
+    recorder.send(human.buyer, 'poll', requestId, { method: 'GET', path: `/purchase-requests/${requestId}`, headers: { authorization } }, now())
 
   const awaitDecision = async (requestId: string): Promise<ReservationView | undefined> => {
     let failures = 0

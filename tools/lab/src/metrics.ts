@@ -1,6 +1,7 @@
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
 import {
   capacityWindow,
+  giveUpOnSoldOutMs,
   heardBody,
   isHold,
   type LatencySummary,
@@ -44,6 +45,7 @@ export interface DropMetrics {
 
 export interface Phase {
   requests: Requests
+  undecidedShare: number
   latency: LatencySummary
 }
 
@@ -148,18 +150,41 @@ function heardFrom(record: RequestRecord): boolean {
   return gotHold(record) || toldNo(record) || heardAnswerOf(record)?.outcome === 'queued'
 }
 
-function finalNo(record: RequestRecord): boolean {
-  const answer = answerOf(record)
-  return answer?.outcome === 'ended' || (answer?.outcome === 'sold_out' && answer.final)
+type PollsByRequest = ReadonlyMap<string | null, readonly RequestRecord[]>
+
+function pollsByRequest(records: readonly RequestRecord[]): PollsByRequest {
+  return Map.groupBy(
+    records.filter((record) => record.type === 'poll').sort((a, b) => a.sentAt - b.sentAt),
+    (poll) => poll.key,
+  )
 }
 
-function decisionLatency(own: readonly RequestRecord[]): number | undefined {
-  const first = own.find((record) => record.type === 'purchase')
-  const decided = own.find((record) => isHold(answerOf(record))) ?? own.find(finalNo)
-  return first && decided && decided.endedAt - first.scheduledAt
+function finalAnswerOf(purchase: RequestRecord, polls: PollsByRequest): RequestRecord | undefined {
+  const answer = answerOf(purchase)
+  if (answer?.outcome !== 'queued') return purchase
+  return polls.get(answer.requestId)?.find((poll) => {
+    const polled = answerOf(poll)
+    return isHold(polled) || polled?.outcome === 'sold_out'
+  })
 }
 
-function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {
+function decisionLatency(own: readonly RequestRecord[], polls: PollsByRequest): number | undefined {
+  const purchases = own.filter((record) => record.type === 'purchase')
+  const [first] = purchases
+  let soldOutSince: number | undefined
+  for (const purchase of purchases) {
+    const answered = finalAnswerOf(purchase, polls)
+    const answer = answered && answerOf(answered)
+    if (!first || !answered || !answer) continue
+    if (answered.type === 'poll' || isHold(answer) || answer.outcome === 'ended') return answered.endedAt - first.scheduledAt
+    if (answer.outcome !== 'sold_out') continue
+    soldOutSince ??= answered.endedAt
+    if (answer.final || answered.endedAt - soldOutSince > giveUpOnSoldOutMs) return answered.endedAt - first.scheduledAt
+  }
+  return undefined
+}
+
+function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsByRequest): Buyer[] {
   const byBuyer = Map.groupBy(
     [...asks].sort((a, b) => a.sentAt - b.sentAt),
     (record) => record.buyer,
@@ -171,7 +196,7 @@ function buyers(asks: readonly RequestRecord[], startsAt: number): Buyer[] {
       fate,
       arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
       firstHeardAt: heard.length === 0 ? undefined : Math.min(...heard),
-      decisionMs: decisionLatency(own),
+      decisionMs: decisionLatency(own, polls),
     }
   })
 }
@@ -181,7 +206,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
   const asks = records.filter((record) => record.type === 'purchase' || record.type === 'poll')
   const polls = records.filter((record) => record.type === 'poll')
   const pays = records.filter((record) => record.type === 'pay')
-  const everyone = buyers(asks, startsAt)
+  const everyone = buyers(asks, startsAt, pollsByRequest(records))
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,
@@ -240,39 +265,40 @@ export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals):
   ]
 }
 
-interface FinalAnswer {
+interface PlacedPurchase {
   scheduledAt: number
-  answered: RequestRecord
+  endedAt: number
+  answered: RequestRecord | undefined
 }
 
-function finalAnswers(records: readonly RequestRecord[]): FinalAnswer[] {
-  const polls = Map.groupBy(
-    records.filter((record) => record.type === 'poll'),
-    (record) => record.buyer,
-  )
+function placedPurchases(records: readonly RequestRecord[]): PlacedPurchase[] {
+  const polls = pollsByRequest(records)
   return records.flatMap((record) => {
     if (record.type !== 'purchase') return []
-    if (answerOf(record)?.outcome !== 'queued') return [{ scheduledAt: record.scheduledAt, answered: record }]
-    const later = (polls.get(record.buyer) ?? []).filter((poll) => poll.scheduledAt >= record.scheduledAt).sort((a, b) => a.sentAt - b.sentAt)
-    const answered = later.find((poll) => isHold(answerOf(poll))) ?? later.find(finalNo) ?? later.at(-1) ?? record
-    return [{ scheduledAt: record.scheduledAt, answered }]
+    const answered = finalAnswerOf(record, polls)
+    const queued = answerOf(record)
+    const lastPoll = queued?.outcome === 'queued' ? polls.get(queued.requestId)?.at(-1) : undefined
+    return [{ scheduledAt: record.scheduledAt, endedAt: (answered ?? lastPoll ?? record).endedAt, answered }]
   })
 }
 
-function phaseOf(answers: readonly FinalAnswer[]): Phase | null {
-  if (answers.length === 0) return null
+function phaseOf(purchases: readonly PlacedPurchase[]): Phase | null {
+  if (purchases.length === 0) return null
+  const answered = purchases.flatMap((purchase) => (purchase.answered ? [purchase.answered] : []))
+  const shareOf = (matches: (record: RequestRecord) => boolean) => answered.filter(matches).length / purchases.length
   return {
-    requests: requests(answers.map(({ answered }) => answered)),
-    latency: summarize(answers.map(({ scheduledAt, answered }) => answered.endedAt - scheduledAt)),
+    requests: { count: purchases.length, errorShare: shareOf(failed), busyShare: shareOf(busy), rejected: answered.filter(rejected).length },
+    undecidedShare: (purchases.length - answered.length) / purchases.length,
+    latency: summarize(purchases.flatMap(({ scheduledAt, answered: final }) => (final ? [final.endedAt - scheduledAt] : []))),
   }
 }
 
 export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
-  const answers = finalAnswers(records)
+  const purchases = placedPurchases(records)
   return {
-    all: phaseOf(answers),
-    before: phaseOf(answers.filter(({ answered }) => answered.endedAt < startedAt)),
-    during: phaseOf(answers.filter(({ scheduledAt, answered }) => scheduledAt < endedAt && answered.endedAt >= startedAt)),
-    after: phaseOf(answers.filter(({ scheduledAt }) => scheduledAt >= endedAt)),
+    all: phaseOf(purchases),
+    before: phaseOf(purchases.filter((purchase) => purchase.endedAt < startedAt)),
+    during: phaseOf(purchases.filter((purchase) => purchase.scheduledAt < endedAt && purchase.endedAt >= startedAt)),
+    after: phaseOf(purchases.filter((purchase) => purchase.scheduledAt >= endedAt)),
   }
 }

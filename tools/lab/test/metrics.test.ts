@@ -390,12 +390,51 @@ describe('the phases around a fault', () => {
     expect(before).toBeNull()
     expect(during?.latency).toEqual(summarize([1100]))
     expect(during?.requests.busyShare).toBe(0)
-    expect(after?.latency).toEqual(summarize([300]))
-    expect(after?.requests.busyShare).toBe(1)
+    expect(after).toMatchObject({ requests: { count: 1, busyShare: 0 }, undecidedShare: 1, latency: { count: 0 } })
+  })
+
+  it("matches each poll to its own queued request, so a buyer's second queued purchase never borrows the first one's hold", () => {
+    const records = [
+      queued(1, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 510, answer: { outcome: 'queued', requestId: 'first' } }),
+      queued(1, { scheduledAt: 520, sentAt: 520, leftQueueAt: 520, endedAt: 530, answer: { outcome: 'queued', requestId: 'second' } }),
+      aPoll(1, 200, aHold(1), { key: 'first', scheduledAt: 700, sentAt: 700, endedAt: 760 }),
+      aPoll(1, 503, { error: 'busy' }, { key: 'second', scheduledAt: 800, sentAt: 800, endedAt: 900 }),
+    ]
+
+    expect(phasesAround(records, { startedAt: 5000, endedAt: 6000 }).before).toEqual({
+      requests: { count: 2, errorShare: 0, busyShare: 0, rejected: 0 },
+      undecidedShare: 0.5,
+      latency: summarize([260]),
+    })
+  })
+
+  it('counts a queued purchase whose polls never decided it as undecided, not as a quick success, and places it by its last poll', () => {
+    const records = [
+      queued(1, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 510 }),
+      aPoll(1, 202, queued(1).answer, { scheduledAt: 700, sentAt: 700, endedAt: 1200 }),
+      aPoll(1, 202, queued(1).answer, { scheduledAt: 1300, sentAt: 1300, endedAt: 2500 }),
+      queued(2, { scheduledAt: 600, sentAt: 600, leftQueueAt: 600, endedAt: 610 }),
+    ]
+
+    const { before, during } = phasesAround(records, window)
+
+    expect(before).toMatchObject({ requests: { count: 1 }, undecidedShare: 1 })
+    expect(during).toMatchObject({ requests: { count: 1, errorShare: 0, busyShare: 0 }, undecidedShare: 1, latency: { count: 0 } })
   })
 
   it('give a phase with no purchase no figures rather than zeros that would read as a perfect phase', () => {
     expect(phasesAround([purchase(1, 2500, 2510)], window)).toMatchObject({ before: null, during: null })
     expect(phasesAround([], window)).toEqual({ all: null, before: null, during: null, after: null })
+  })
+
+  it("times a decision by the loadgen's own stopping rule: a poll's sold out ends the wait, and a purchase's sold out only once it is final or the buyer gave up", () => {
+    const records = [
+      queued(1, { scheduledAt: 0, sentAt: 0, endedAt: 10 }),
+      aPoll(1, 200, soldOut(1, false).answer, { scheduledAt: 100, sentAt: 100, endedAt: 140 }),
+      soldOut(2, false, { scheduledAt: 0, sentAt: 0, endedAt: 20 }),
+      soldOut(2, false, { scheduledAt: 61_000, sentAt: 61_000, endedAt: 61_030 }),
+    ]
+
+    expect(dropMetrics(records, 0, 0, 70_000).purchase.decision).toEqual(summarize([140, 61_030]))
   })
 })
