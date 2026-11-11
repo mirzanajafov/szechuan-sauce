@@ -11,11 +11,10 @@ import {
   type Fault,
   type FaultLog,
   faultProblems,
-  faultsLanded,
+  faultsForCheck,
   type Injected,
   inject,
   isRedisRestart,
-  outagesOf,
   unexplainedStarts,
 } from './faults.ts'
 import type { Host } from './host.ts'
@@ -386,8 +385,7 @@ async function run(
           redis: {
             freeSlots,
             sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null,
-            faults: faultLog ? faultsLanded(faultLog) : false,
-            outages: faultLog ? outagesOf(faultLog) : [],
+            ...faultsForCheck(faultLog),
           },
         }),
       })

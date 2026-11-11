@@ -507,15 +507,19 @@ export function faultProblems({ fault, downtimes, slowdown, outage, failure }: F
   ]
 }
 
-export function faultsLanded({ downtimes, outage }: FaultLog): boolean {
+function faultsLanded({ downtimes, outage }: FaultLog): boolean {
   return downtimes.some((downtime) => downtime.killedAt !== null) || (outage !== null && outage.stoppedAt !== null)
 }
 
-export function outagesOf({ fault, outage }: FaultLog): Outage[] {
+function outagesOf({ fault, outage }: FaultLog): Outage[] {
   if (!outage || !isRedisRestart(fault)) return []
   const down = downSince(fault, outage)
   if (down === null || outage.answeredAt === null) return []
   return [{ downSince: down, answeredAt: outage.answeredAt, lostSince: outage.cut?.cutBackTo ?? null }]
+}
+
+export function faultsForCheck(log: FaultLog | undefined): { faults: boolean; outages: Outage[] } {
+  return log ? { faults: faultsLanded(log), outages: outagesOf(log) } : { faults: false, outages: [] }
 }
 
 const failedOnRedis = ({ task, failure }: TickFailure) => redisTasks.includes(task) && redisClientErrors.some((error) => failure.includes(error))

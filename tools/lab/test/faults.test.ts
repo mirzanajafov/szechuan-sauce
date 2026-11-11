@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutTarget, excusedByOutage, faultProblems, faultsLanded, firstWriteAfter, killsOf, outagesOf, shutdownMsOf, unexplainedStarts } from '../src/faults.ts'
+import { cutTarget, excusedByOutage, faultProblems, faultsForCheck, firstWriteAfter, killsOf, shutdownMsOf, unexplainedStarts } from '../src/faults.ts'
 import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown, aTickFailure } from './builders.ts'
 
 describe('the kills of a fault', () => {
@@ -164,7 +164,7 @@ describe("a Redis restart's log", () => {
     expect(faultProblems(graceful({ stopSentAt: 650, stoppedAt: 700 }))).toEqual([
       'the stop of szechuan-lab-redis landed 150 ms late, more than 100 ms off its schedule',
     ])
-    expect(outagesOf(graceful({ stopSentAt: 510, stoppedAt: 700 }))).toEqual([{ downSince: 510, answeredAt: 690, lostSince: null }])
+    expect(faultsForCheck(graceful({ stopSentAt: 510, stoppedAt: 700 })).outages).toEqual([{ downSince: 510, answeredAt: 690, lostSince: null }])
   })
 
   it('makes the run unusable when nothing shows Redis exited after the stop was sent, or a graceful stop took longer than a second to exit', () => {
@@ -207,13 +207,13 @@ describe("a Redis restart's log", () => {
     expect(faultProblems(restartLog(aRedisOutage({ emptied: false })))).toEqual(["the data directory wasn't empty when Redis started again"])
   })
 
-  it("hands the checker the outage, from Docker's stop to Redis's first answer and the time the cut went back to, and counts it as a fault that landed", () => {
-    const log = restartLog(aRedisOutage({ cut }))
-
-    expect(outagesOf(log)).toEqual([{ downSince: 540, answeredAt: 690, lostSince: 0 }])
-    expect(faultsLanded(log)).toBe(true)
-    expect(outagesOf(restartLog(aRedisOutage({ answeredAt: null })))).toEqual([])
-    expect(faultsLanded(restartLog(aRedisOutage({ stoppedAt: null })))).toBe(false)
+  it("hands the checker a Redis kill's outage from Docker's stop to Redis's first answer with the time the cut went back to, as a fault that landed, and nothing for a run without a fault", () => {
+    expect(faultsForCheck(restartLog(aRedisOutage({ cut })))).toEqual({ faults: true, outages: [{ downSince: 540, answeredAt: 690, lostSince: 0 }] })
+    expect(faultsForCheck(restartLog(aRedisOutage({ answeredAt: null })))).toEqual({ faults: true, outages: [] })
+    expect(faultsForCheck(restartLog(aRedisOutage({ stoppedAt: null })))).toEqual({ faults: false, outages: [] })
+    expect(faultsForCheck(aFaultLog({ fault: 'worker-killed', downtimes: [aDowntime({ killedAt: 1100 })] }))).toEqual({ faults: true, outages: [] })
+    expect(faultsForCheck(aFaultLog({ fault: 'worker-killed', downtimes: [aDowntime({ killedAt: null })] }))).toEqual({ faults: false, outages: [] })
+    expect(faultsForCheck(undefined)).toEqual({ faults: false, outages: [] })
   })
 
   it("explains Redis's start the injector made, and no other start of Redis", () => {
