@@ -33,6 +33,7 @@ export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict 
 }
 
 export interface JudgedRun {
+  role: RunRole
   used: boolean
   attempts: readonly Attempt[]
 }
@@ -42,7 +43,7 @@ export function tryAgain(attempts: readonly Attempt[], retries: number): boolean
   return last !== undefined && last.problems.length > 0 && wrongBecause(last).length === 0 && attempts.length <= retries
 }
 
-export type RunRole = 'anchor' | 'cell' | 'closing anchor'
+export type RunRole = 'anchor' | 'cell' | 'closing anchor' | 'probe'
 
 export interface PastSession {
   session: number
@@ -71,7 +72,7 @@ function cellClocks(runs: unknown): Map<string, number> {
   const clocks = new Map<string, number>()
   for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
     const { plan, role, attempts } = fields(run) ?? {}
-    const cell = role === undefined ? index > 0 : role === 'cell'
+    const cell = role === undefined ? index > 0 : role === 'cell' || role === 'probe'
     const clock = clockOf(Array.isArray(attempts) ? attempts.at(-1) : undefined)
     if (cell && clock !== undefined) clocks.set(planKey(plan), clock)
   }
@@ -109,21 +110,21 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
-  if (role !== 'cell') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
+  if (role !== 'cell' && role !== 'probe') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
   return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : null
 }
 
-export function whySentBack({ used, attempts }: JudgedRun): string | undefined {
+export function whySentBack({ role, used, attempts }: JudgedRun): string | undefined {
   const last = attempts.at(-1)
   const wrong = last ? wrongBecause(last) : []
   if (wrong.length > 0) return wrong.join('; ')
-  return used ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
+  return used || role === 'probe' ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
 }
 
-export async function cellsUntilSentBack<T extends JudgedRun>(
+export async function runsUntilSentBack<T extends JudgedRun>(
   plans: readonly Plan[],
   run: (plan: Plan) => Promise<T>,
   rehearsal: boolean,
@@ -159,14 +160,19 @@ export function skippedRuns({
   cellsRan,
   anchor,
   closingRan,
+  probePlans,
+  probesRan,
 }: {
   cellPlans: readonly Plan[]
   cellsRan: number
   anchor: Plan
   closingRan: boolean
+  probePlans: readonly Plan[]
+  probesRan: number
 }): PlannedRun[] {
   const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: 'cell', plan }))
-  return closingRan ? cells : [...cells, { role: 'closing anchor', plan: anchor }]
+  const probes = probePlans.slice(probesRan).map((plan): PlannedRun => ({ role: 'probe', plan }))
+  return [...cells, ...(closingRan ? [] : [{ role: 'closing anchor' as const, plan: anchor }]), ...probes]
 }
 
 export function runsAgain(opening: JudgedAnchor, closing: JudgedAnchor | null, runs: readonly JudgedRun[]): boolean {
@@ -184,10 +190,11 @@ type StepCapacity = Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'>
 
 type Measurement = { kind: 'drop' } | { kind: 'capacity'; metrics: StepCapacity }
 
-export function capacities(runs: readonly { plan: Plan; role: RunRole; measured: Measurement }[]): LineCapacity[] {
+export function capacities(runs: readonly { plan: Plan; role: RunRole; used: boolean; measured: Measurement }[]): LineCapacity[] {
   const lines = new Map<string, { approach: LabApproach; databaseConnections: number; steps: StepCapacity[] }>()
-  for (const { plan, role, measured } of runs) {
-    if (role !== 'cell' || measured.kind !== 'capacity') continue
+  for (const { plan, role, used, measured } of runs) {
+    const ladderOrProbe = role === 'cell' || (role === 'probe' && used)
+    if (!ladderOrProbe || measured.kind !== 'capacity') continue
     const databaseConnections = databaseConnectionsOf(plan)
     const key = `${plan.approach} ${String(databaseConnections)}`
     const line = lines.get(key) ?? { approach: plan.approach, databaseConnections, steps: [] }

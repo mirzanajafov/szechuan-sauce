@@ -6,7 +6,7 @@ export interface Series {
   blocks: Plan[][]
   blockTurn?: number
   innerTurn?: number
-  probes?: Plan[]
+  probes?: Plan[][]
 }
 
 const stock = 1000
@@ -17,7 +17,6 @@ const naiveWith = (databaseConnections: number) => e1bBursts.map((burst) => drop
 const e1b: Series = { anchor: dropPlan('update', 10_000, stock), blocks: cellsOf(postgresApproaches, e1bBursts) }
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
-const probeRates = [6400, 12_800]
 const e1aAnchor = capacityPlan('update', 1600)
 const e1aLines = (rate: number): Plan[] => [
   capacityPlan('update', rate),
@@ -38,13 +37,9 @@ export const series = new Map<string, Series>([
   ['e1b-20k', { anchor: e1b.anchor, anchorFrom: 'e1b', blocks: cellsOf(postgresApproaches, [20_000]) }],
   ['e1b-naive', { anchor: e1b.anchor, blocks: [20, 1, 4].map(naiveWith) }],
   ['e1a', { anchor: e1aAnchor, ...ladder(e1aLines) }],
-  ['e1b-all', { anchor: e1b.anchor, blocks: cellsOf(approaches, e1bBursts) }],
+  ['e1b-all', { anchor: e1b.anchor, blocks: cellsOf(approaches, e1bBursts), blockTurn: 6 }],
   ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(approaches, [20_000]) }],
-  [
-    'e1a-redis-queue',
-    { anchor: e1aAnchor, anchorFrom: 'e1a', ...ladder((rate) => [capacityPlan('update', rate), ...fastLines(rate)]), probes: probeRates.flatMap(fastLines) },
-  ],
-  ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: probeRates.flatMap(fastLines) }],
+  ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {
@@ -52,7 +47,14 @@ function turned<T>(items: readonly T[], by: number): T[] {
   return [...items.slice(start), ...items.slice(0, start)]
 }
 
-export function cellOrder({ blocks, blockTurn = 1, innerTurn = 0, probes = [] }: Series, sessionsStood: number): Plan[] {
-  const steps = turned(blocks, sessionsStood * blockTurn).flatMap((block) => turned(block, sessionsStood * innerTurn))
-  return [...steps, ...turned(probes, sessionsStood * innerTurn)]
+function inTurn(blocks: readonly Plan[][], { blockTurn = 1, innerTurn = 0 }: Series, sessionsStood: number): Plan[] {
+  return turned(blocks, sessionsStood * blockTurn).flatMap((block) => turned(block, sessionsStood * innerTurn))
+}
+
+export function cellOrder(planned: Series, sessionsStood: number): Plan[] {
+  return inTurn(planned.blocks, planned, sessionsStood)
+}
+
+export function probeOrder(planned: Series, sessionsStood: number): Plan[] {
+  return inTurn(planned.probes ?? [], planned, sessionsStood)
 }

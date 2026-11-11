@@ -5,7 +5,7 @@ import {
   capacities,
   type AnchorNumbers,
   type Attempt,
-  cellsUntilSentBack,
+  runsUntilSentBack,
   clockReference,
   heldAnchor,
   judgedAnchor,
@@ -49,10 +49,11 @@ function anAttempt(problems: string[], verdictAsExpected = true, clock = 136): A
   }
 }
 
-const aRun = (plan: object, attempts: Attempt[], role?: string) => {
+const aRun = (plan: object, attempts: Attempt[], role: RunRole = 'cell') => {
   const last = attempts.at(-1)
   return { plan, role, attempts, used: last?.problems.length === 0 }
 }
+const withoutRole = ({ plan, attempts, used }: ReturnType<typeof aRun>) => ({ plan, attempts, used })
 const noisyClock = ["the clock averaged 170% of base against 150% in this session's first clean run"]
 const usedAt = (clock: number) => [anAttempt([], true, clock)]
 const standing = (session: number, runs: unknown[]) => aSummary(session, false, now, runs)
@@ -153,8 +154,13 @@ describe("the clock a run's clock is compared with", () => {
   })
 
   it('reads a summary from before runs had roles as its anchor first and its cells after it', () => {
-    const runs = [aRun(anchorPlan, usedAt(157)), aRun(anchorPlan, usedAt(151))]
+    const runs = [withoutRole(aRun(anchorPlan, usedAt(157))), withoutRole(aRun(anchorPlan, usedAt(151)))]
     expect(referenceFor([standing(1, runs)], 'cell', anchorPlan)?.clock).toBe(151)
+  })
+
+  it('holds a probe to the same probe in the first session that stood, like a cell', () => {
+    const runs = [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(171), 'probe')]
+    expect(referenceFor([standing(1, runs)], 'probe', naivePlan)).toEqual({ clock: 171, from: 'the same cell in session 1' })
   })
 
   it("is always this session's first clean run for the closing anchor, whose clock, like its numbers, is judged within the evening", () => {
@@ -207,12 +213,26 @@ describe('whether a session has to be run again', () => {
 
   it('lists the cells after the one that sent it back, and the closing anchor when it did not run', () => {
     const update = dropPlan('update', 20_000, 1000)
-    expect(skippedRuns({ cellPlans: [naivePlan, update, anchorPlan], cellsRan: 1, anchor: anchorPlan, closingRan: false })).toEqual([
+    expect(
+      skippedRuns({ cellPlans: [naivePlan, update, anchorPlan], cellsRan: 1, anchor: anchorPlan, closingRan: false, probePlans: [], probesRan: 0 }),
+    ).toEqual([
       { role: 'cell', plan: update },
       { role: 'cell', plan: anchorPlan },
       { role: 'closing anchor', plan: anchorPlan },
     ])
-    expect(skippedRuns({ cellPlans: [naivePlan, update], cellsRan: 2, anchor: anchorPlan, closingRan: true })).toEqual([])
+    expect(skippedRuns({ cellPlans: [naivePlan, update], cellsRan: 2, anchor: anchorPlan, closingRan: true, probePlans: [], probesRan: 0 })).toEqual([])
+  })
+
+  it('lists the probes after the closing anchor, and the ones after a probe that sent it back', () => {
+    const probe = dropPlan('update', 20_000, 1000)
+    expect(skippedRuns({ cellPlans: [naivePlan], cellsRan: 0, anchor: anchorPlan, closingRan: false, probePlans: [probe], probesRan: 0 })).toEqual([
+      { role: 'cell', plan: naivePlan },
+      { role: 'closing anchor', plan: anchorPlan },
+      { role: 'probe', plan: probe },
+    ])
+    expect(skippedRuns({ cellPlans: [naivePlan], cellsRan: 1, anchor: anchorPlan, closingRan: true, probePlans: [probe, naivePlan], probesRan: 1 })).toEqual([
+      { role: 'probe', plan: naivePlan },
+    ])
   })
 
   it('stands only when both anchors held and every run was used and gave its verdict', () => {
@@ -228,6 +248,13 @@ describe('whether a session has to be run again', () => {
     ).toBe(true)
     expect(runsAgain(held, { numbers: { timeToSellOutMs: 3000 }, why: "it gave a verdict that isn't its approach's" }, [run, run])).toBe(true)
     expect(runsAgain(held, held, [run, aRun(naivePlan, [anAttempt(noisy)])])).toBe(true)
+  })
+
+  it('stands when only a probe stayed unusable, and not when a probe gave the wrong verdict', () => {
+    const run = aRun(naivePlan, usedAt(150))
+    const held = { numbers: { timeToSellOutMs: 3000 }, drift: [] }
+    expect(runsAgain(held, held, [run, aRun(naivePlan, [anAttempt(noisy), anAttempt(noisy)], 'probe')])).toBe(false)
+    expect(runsAgain(held, held, [run, aRun(naivePlan, [anAttempt([], false)], 'probe')])).toBe(true)
   })
 })
 
@@ -251,6 +278,11 @@ describe('why a run sends its session back', () => {
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 1)))).toBeUndefined()
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 20)))).toBe(wrong)
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000)))).toBe(wrong)
+  })
+
+  it("is nothing for a probe that stayed unusable, which is recorded without costing the session, but a probe's wrong verdict still is", () => {
+    expect(whySentBack(aRun(naivePlan, [anAttempt(noisy), anAttempt(noisy)], 'probe'))).toBeUndefined()
+    expect(whySentBack(aRun(naivePlan, [anAttempt([], false)], 'probe'))).toBe("it gave a verdict that isn't its approach's")
   })
 
   it('is the wrong verdict first, since that may be a bug rather than noise', () => {
@@ -281,7 +313,7 @@ describe('the cells of a session', () => {
 
   it('stop at the first cell that sends the session back, and run none after it', async () => {
     const ran: string[] = []
-    const { ran: cells, sentBack } = await cellsUntilSentBack([naivePlan, update, anchorPlan], runInOrder(ran), false)
+    const { ran: cells, sentBack } = await runsUntilSentBack([naivePlan, update, anchorPlan], runInOrder(ran), false)
     expect(cells).toHaveLength(2)
     expect(ran).toEqual([JSON.stringify(naivePlan), JSON.stringify(update)])
     expect(sentBack).toBe(`${JSON.stringify(update)} sends this session back: it stayed unusable after its retries: ${noisy.join('; ')}`)
@@ -289,7 +321,7 @@ describe('the cells of a session', () => {
 
   it('all run in a rehearsal, which nothing sends back', async () => {
     const ran: string[] = []
-    const { ran: cells, sentBack } = await cellsUntilSentBack([naivePlan, update, anchorPlan], runInOrder(ran), true)
+    const { ran: cells, sentBack } = await runsUntilSentBack([naivePlan, update, anchorPlan], runInOrder(ran), true)
     expect(cells).toHaveLength(3)
     expect(sentBack).toBeUndefined()
   })
@@ -315,6 +347,7 @@ describe("a series' capacities", () => {
   const aCell = (rate: number, sustained: boolean, achieved: number, databaseConnections?: number) => ({
     plan: capacityPlan('update', rate, databaseConnections),
     role: 'cell' as const,
+    used: true,
     measured: { kind: 'capacity' as const, metrics: { offered: rate, achieved, sustained } },
   })
 
@@ -334,6 +367,13 @@ describe("a series' capacities", () => {
       { approach: 'update', databaseConnections: 64, sustained: 400, ceiling: 398 },
     ])
     expect(capacities(runs.toReversed())).toEqual(capacities(runs))
+  })
+
+  it('count a probe that was used as a step of its line, and leave out one that stayed unusable', () => {
+    const probe = (used: boolean) => ({ ...aCell(6400, false, 2900), role: 'probe' as const, used })
+    expect(capacities([aCell(3200, true, 3190), probe(true)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: 3200, ceiling: 3190 }])
+    expect(capacities([aCell(3200, false, 2700), probe(true)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 2900 }])
+    expect(capacities([aCell(3200, false, 2700), probe(false)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 2700 }])
   })
 
   it('leave out the anchors, and give a line that sustained nothing no sustained rate', () => {

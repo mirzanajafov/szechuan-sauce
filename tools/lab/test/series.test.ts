@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { readSummaries } from '../src/output.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
 import { approaches, capacityPlan, databaseConnectionsOf, type Plan } from '../src/runs.ts'
-import { cellOrder, type Series, series } from '../src/session/series.ts'
+import { cellOrder, probeOrder, type Series, series } from '../src/session/series.ts'
 
 function planned(name: string): Series {
   const found = series.get(name)
@@ -57,40 +57,47 @@ describe('the series', () => {
     )
   })
 
-  describe('e1a', () => {
-    const e1a = planned('e1a')
-    const rates = [100, 200, 400, 800, 1600, 3200]
-    const lines = ['update 20', 'for_update 20', 'optimistic 20', 'update 8', 'update 64']
-    const lineOf = (plan: Plan) => `${plan.approach} ${String(databaseConnectionsOf(plan))}`
-    const rateOf = (plan: Plan) => (plan.kind === 'capacity' ? plan.rate : 0)
-    const orders = [0, 1, 2].map((stood) => cellOrder(e1a, stood))
+  const rates = [100, 200, 400, 800, 1600, 3200]
+  const e1aLines = ['update 20', 'for_update 20', 'optimistic 20', 'update 8', 'update 64']
+  const lineOf = (plan: Plan) => `${plan.approach} ${String(databaseConnectionsOf(plan))}`
+  const rateOf = (plan: Plan) => (plan.kind === 'capacity' ? plan.rate : 0)
 
-    it('holds update at 1,600 as its anchor, the lowest step past the plateau the exploratory cells found', () => {
-      expect(e1a.anchor).toEqual(capacityPlan('update', 1600))
+  describe.each([
+    ['e1a', e1aLines],
+    ['e1a-all', [...e1aLines, 'redis 20', 'queue 20']],
+  ])('%s', (name, lines) => {
+    const ladder = planned(name)
+    const cells = rates.length * lines.length
+    const third = cells / 3
+    const orders = [0, 1, 2].map((stood) => cellOrder(ladder, stood))
+
+    it('holds update at 1,600 as its anchor, judged against its own sessions, the lowest step past the plateau the exploratory cells found', () => {
+      expect(ladder.anchor).toEqual(capacityPlan('update', 1600))
+      expect(ladder.anchorFrom).toBeUndefined()
     })
 
     it('runs every line at every step from 100 to 3,200, with no early stop', () => {
-      expect(e1a.blocks.flat()).toHaveLength(30)
-      expect(new Set(e1a.blocks.flat().map((plan) => `${lineOf(plan)} ${String(rateOf(plan))}`)).size).toBe(30)
+      expect(ladder.blocks.flat()).toHaveLength(cells)
+      expect(new Set(ladder.blocks.flat().map((plan) => `${lineOf(plan)} ${String(rateOf(plan))}`)).size).toBe(cells)
     })
 
-    it('runs the five lines of a step back to back, so a comparison at one rate is minutes apart', () => {
+    it("runs a step's lines back to back, so a comparison at one rate is minutes apart", () => {
       for (const order of orders) {
-        for (let start = 0; start < 30; start += 5) expect(new Set(order.slice(start, start + 5).map(rateOf)).size).toBe(1)
+        for (let start = 0; start < cells; start += lines.length) expect(new Set(order.slice(start, start + lines.length).map(rateOf)).size).toBe(1)
       }
     })
 
     it('puts every rate once in each third of the evening over three sessions', () => {
-      const thirds = orders.map((order) => [0, 10, 20].map((start) => order.slice(start, start + 10).map(rateOf)))
+      const thirds = orders.map((order) => [0, third, 2 * third].map((start) => order.slice(start, start + third).map(rateOf)))
       for (const rate of rates) {
-        expect([0, 1, 2].map((third) => thirds.filter((session) => session[third]?.includes(rate)).length)).toEqual([1, 1, 1])
+        expect([0, 1, 2].map((part) => thirds.filter((session) => session[part]?.includes(rate)).length)).toEqual([1, 1, 1])
       }
     })
 
     it('comes back to the first order of steps after three sessions, with the lines turned by three', () => {
-      const fourth = cellOrder(e1a, 3)
-      expect(fourth.map(rateOf)).toEqual(cellOrder(e1a, 0).map(rateOf))
-      expect(fourth.slice(0, 5).map(lineOf)).toEqual(['update 8', 'update 64', 'update 20', 'for_update 20', 'optimistic 20'])
+      const fourth = cellOrder(ladder, 3)
+      expect(fourth.map(rateOf)).toEqual(cellOrder(ladder, 0).map(rateOf))
+      expect(fourth.slice(0, lines.length).map(lineOf)).toEqual([...lines.slice(3), ...lines.slice(0, 3)])
     })
 
     it('turns the lines inside every step, so no line has the same place in its step in all three sessions', () => {
@@ -103,21 +110,11 @@ describe('the series', () => {
 })
 
 describe("step 14's series", () => {
-  const rates = [100, 200, 400, 800, 1600, 3200]
-  const lineOf = (plan: Plan) => `${plan.approach} ${String(databaseConnectionsOf(plan))}`
-  const rateOf = (plan: Plan) => (plan.kind === 'capacity' ? plan.rate : 0)
+  const sorted = (plans: readonly Plan[]) => plans.map((plan) => JSON.stringify(plan)).sort()
   const burstOf = (plan: Plan) => (plan.kind === 'drop' ? plan.burst : 0)
-  const probes = [6400, 12_800].flatMap((rate) => [capacityPlan('redis', rate), capacityPlan('queue', rate)])
 
-  it.each(['e1b-all', 'e1b-all-20k', 'e1a-redis-queue', 'e1a-all'])('run every cell of %s once a session, in every session', (name) => {
-    const { blocks, probes: tail = [] } = planned(name)
-    const cells = [...blocks.flat(), ...tail].map((plan) => JSON.stringify(plan)).sort()
-    for (const stood of [0, 1, 2])
-      expect(
-        cellOrder(planned(name), stood)
-          .map((plan) => JSON.stringify(plan))
-          .sort(),
-      ).toEqual(cells)
+  it.each(['e1b-all', 'e1b-all-20k', 'e1a-all'])('run every cell of %s once a session, in every session', (name) => {
+    for (const stood of [0, 1, 2]) expect(sorted(cellOrder(planned(name), stood))).toEqual(sorted(planned(name).blocks.flat()))
   })
 
   it('runs all six approaches in e1b-all at 2,500, 5,000 and 10,000, judged against its own anchor, so the whole comparison is on one floor', () => {
@@ -129,58 +126,27 @@ describe("step 14's series", () => {
     )
   })
 
+  it("puts each of e1b-all's approaches in one third of the evening per session, and in each third once over three sessions", () => {
+    const orders = [0, 1, 2].map((stood) => cellOrder(planned('e1b-all'), stood))
+    const thirdsOf = (order: readonly Plan[], approach: string) => [
+      ...new Set(order.flatMap((plan, index) => (plan.approach === approach ? [Math.floor(index / 6)] : []))),
+    ]
+    for (const approach of approaches) expect(orders.flatMap((order) => thirdsOf(order, approach)).sort()).toEqual([0, 1, 2])
+  })
+
   it("runs all six approaches in e1b-all-20k at 20,000, held to e1b-all's anchor", () => {
     const larger = planned('e1b-all-20k')
     expect(larger.anchorFrom).toBe('e1b-all')
     expect(larger.blocks.flat().map((plan) => `${plan.approach} ${String(burstOf(plan))}`)).toEqual(approaches.map((approach) => `${approach} 20000`))
   })
 
-  describe.each([
-    ['e1a-redis-queue', 'e1a', ['update 20', 'redis 20', 'queue 20']],
-    ['e1a-all', undefined, ['update 20', 'for_update 20', 'optimistic 20', 'update 8', 'update 64', 'redis 20', 'queue 20']],
-  ])('%s', (name, anchorFrom, lines) => {
-    const capacity = planned(name)
-    const orders = [0, 1, 2].map((stood) => cellOrder(capacity, stood))
-    const steps = rates.length * lines.length
-
-    it(`holds update at 1,600 as its anchor, judged against ${anchorFrom ?? 'its own sessions'}`, () => {
-      expect(capacity.anchor).toEqual(planned('e1a').anchor)
-      expect(capacity.anchorFrom).toBe(anchorFrom)
-    })
-
-    it('runs its lines back to back at every step from 100 to 3,200', () => {
-      for (const order of orders) {
-        for (let start = 0; start < steps; start += lines.length) {
-          const block = order.slice(start, start + lines.length)
-          expect(new Set(block.map(rateOf)).size).toBe(1)
-          expect(block.map(lineOf).sort()).toEqual([...lines].sort())
-        }
-      }
-    })
-
-    it('puts every step once in each third of the ladder over three sessions', () => {
-      const span = steps / 3
-      const thirds = orders.map((order) => [0, span, 2 * span].map((start) => order.slice(start, start + span).map(rateOf)))
-      for (const rate of rates) {
-        expect([0, 1, 2].map((third) => thirds.filter((session) => session[third]?.includes(rate)).length)).toEqual([1, 1, 1])
-      }
-    })
-
-    it('turns the lines inside every step, so no line has the same place in its step in all three sessions', () => {
-      for (const rate of rates) {
-        const places = orders.map((order) => order.filter((plan) => rateOf(plan) === rate).map(lineOf))
-        for (const line of lines) expect(new Set(places.map((block) => block.indexOf(line))).size).toBe(Math.min(3, lines.length))
-      }
-    })
-
-    it('probes redis and queue at 6,400 and 12,800 after the ladder, so the six steps keep their place in the evening', () => {
-      for (const order of orders)
-        expect(
-          order
-            .slice(steps)
-            .map((plan) => JSON.stringify(plan))
-            .sort(),
-        ).toEqual(probes.map((plan) => JSON.stringify(plan)).sort())
-    })
+  it('probes redis and queue at 6,400 in e1a-all apart from its ladder, turning which goes first, and probes nothing in the other series', () => {
+    const all = planned('e1a-all')
+    expect([0, 1].map((stood) => probeOrder(all, stood))).toEqual([
+      [capacityPlan('redis', 6400), capacityPlan('queue', 6400)],
+      [capacityPlan('queue', 6400), capacityPlan('redis', 6400)],
+    ])
+    expect(cellOrder(all, 0).some((plan) => plan.kind === 'capacity' && plan.rate === 6400)).toBe(false)
+    for (const name of ['e1a', 'e1b', 'e1b-all', 'e1b-all-20k']) expect(probeOrder(planned(name), 0)).toEqual([])
   })
 })
