@@ -22,11 +22,11 @@ interface JudgedStep {
 export async function abba<Level extends string, Step extends JudgedStep>(
   a: Level,
   b: Level,
-  firstIs: string,
+  firstIs: string | null,
   step: (level: Level, reference: ClockReference | null) => Promise<Step>,
 ): Promise<Step[]> {
   const first = await step(a, null)
-  const reference = first.noise.length === 0 ? { clock: first.clock, from: firstIs } : null
+  const reference = firstIs !== null && first.noise.length === 0 ? { clock: first.clock, from: firstIs } : null
   return [first, await step(b, reference), await step(b, reference), await step(a, reference)]
 }
 

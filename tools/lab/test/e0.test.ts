@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { abba, levelMeans, namedLoops, poolPasses } from '../src/e0/rules.ts'
+import type { ClockReference } from '../src/quiet.ts'
 import { aGeneratorStep } from './builders.ts'
 
 describe('the planted Windows load', () => {
@@ -41,6 +42,15 @@ describe('an ABBA comparison', () => {
     steps.length = 0
     await abba('everysec', 'always', 'the first cell', step(['Windows outside the VM averaged 13.0% of the machine']))
     expect(steps.map(([, from]) => from)).toEqual([null, null, null, null])
+  })
+
+  it('holds no step to a clock when the levels themselves set the clock', async () => {
+    const references: (ClockReference | null)[] = []
+    await abba('everysec', 'always', null, (level, reference) => {
+      references.push(reference)
+      return Promise.resolve({ level, noise: [], clock: 140 })
+    })
+    expect(references).toEqual([null, null, null, null])
   })
 
   it('gives each level the mean of its two steps for every number it names', () => {

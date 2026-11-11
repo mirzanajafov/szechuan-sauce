@@ -24,7 +24,7 @@ import {
 } from '../system.ts'
 import { labTemplate } from '../template.ts'
 import { type Timed, timed } from '../timed.ts'
-import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
+import { refuseNoise, refuseUnlessSetUp, sampleSeconds, shortestJudgedMs, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
 import { abba, levelMeans, poolPasses } from './rules.ts'
@@ -112,9 +112,15 @@ const passes = await withLab(seriesSplit, async (lab) => {
     })
     progress('queue wal levels done')
 
-    const claimRuns = await abba('everysec', 'always', 'the first claim cell', async (appendfsync, reference) =>
-      judged(`claims ${appendfsync}`, await timed(() => claimScriptCell(laptop, cpusets, appendfsync)), reference),
-    )
+    const claimRuns = await abba('everysec', 'always', null, async (appendfsync) => {
+      const measured = await timed(async () => {
+        const heldUntil = Date.now() + shortestJudgedMs
+        const claims = await claimScriptCell(laptop, cpusets, appendfsync)
+        await sleep(Math.max(0, heldUntil - Date.now()))
+        return claims
+      })
+      return judged(`claims ${appendfsync}`, measured)
+    })
     progress('claim script done')
     const walMeans = (walLevel: WalLevel) =>
       levelMeans(walRuns, (run) => run.walLevel === walLevel, { throughput: (run) => run.throughput, openLoopP50Ms: (run) => run.openLoop.p50Ms })
@@ -144,7 +150,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
         replica: queueMeans('replica'),
         logical: queueMeans('logical'),
       },
-      claimScriptAppendfsync: { benchmark: claimBench, runs: claimRuns, everysec: claimMeans('everysec'), always: claimMeans('always') },
+      claimScriptAppendfsync: { benchmark: claimBench, shortestJudgedMs, runs: claimRuns, everysec: claimMeans('everysec'), always: claimMeans('always') },
       passes: plantedPasses && generator.passes && poolPassed && quietSteps && queueCellsUsable,
     }
     if (number === null) writeRaw('e0', `e0-rehearsal-${String(Date.now())}`, summary)
