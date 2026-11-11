@@ -15,6 +15,8 @@ export const isRedisRestart = (fault: string): fault is RedisRestart => redisRes
 const redisStopAfterStartMs = 500
 const lostMs = 1000
 const pingEveryMs = 50
+const pingTimeoutSeconds = 0.1
+const infoTimeoutSeconds = 1
 const answerWithinMs = 10_000
 const aofCutShort = /short read while loading the AOF|Truncating the AOF/
 const gracefulStops: readonly RedisRestart[] = ['redis-restarted', 'redis-wiped']
@@ -62,7 +64,8 @@ export function cutTarget(records: readonly AofRecord[], killedAt: number): AofR
     .reduce<AofRecord | undefined>((newest, record) => (newest && newest.modifiedAt > record.modifiedAt ? newest : record), undefined)
 }
 
-const redisCli = (engine: Engine, ...command: string[]) => engine.exec(labAofSidecar.name, ['redis-cli', '-h', labAofSidecar.redis, '-t', '0.1', ...command])
+const redisCli = (engine: Engine, timeoutSeconds: number, ...command: string[]) =>
+  engine.exec(labAofSidecar.name, ['redis-cli', '-h', labAofSidecar.redis, '-t', String(timeoutSeconds), ...command])
 
 async function inSidecar(engine: Engine, command: readonly string[]): Promise<string> {
   const { exitCode, output } = await engine.exec(labAofSidecar.name, command)
@@ -71,7 +74,7 @@ async function inSidecar(engine: Engine, command: readonly string[]): Promise<st
 }
 
 async function runIdOf(engine: Engine): Promise<string | null> {
-  const { exitCode, output } = await redisCli(engine, 'INFO', 'server')
+  const { exitCode, output } = await redisCli(engine, infoTimeoutSeconds, 'INFO', 'server')
   return exitCode === 0 ? (/^run_id:(\w+)/m.exec(output)?.[1] ?? null) : null
 }
 
@@ -118,7 +121,7 @@ async function answered({ db, clock }: Injection, engine: Engine): Promise<{ sen
   const deadline = clock.now() + answerWithinMs
   while (clock.now() < deadline) {
     const sentAt = await databaseClock(db)
-    if ((await redisCli(engine, 'PING')).output.trim() === 'PONG') return { sentAt, answeredAt: await databaseClock(db) }
+    if ((await redisCli(engine, pingTimeoutSeconds, 'PING')).output.trim() === 'PONG') return { sentAt, answeredAt: await databaseClock(db) }
     await sleep(pingEveryMs)
   }
   return null
@@ -144,11 +147,11 @@ export async function restartRedis(injection: Injection, injected: RedisInjected
   outage.stopSentAt = await databaseClock(injection.db)
   const stopping = stopRedis(injected, outage)
   const starting = stopping
-    .catch(() => undefined)
-    .then(async () => {
-      if (fault !== 'redis-restarted') await engine.start(containers.redis)
-      await readBack(injection, engine, outage)
-    })
+    .then(
+      () => (fault === 'redis-restarted' ? undefined : engine.start(containers.redis)),
+      () => engine.start(containers.redis),
+    )
+    .then(() => readBack(injection, engine, outage))
   await allSucceeded([stopping, starting])
 }
 
@@ -197,6 +200,7 @@ export function outageProblems(fault: RedisRestart, outage: RedisOutage): string
     ...(stopSentAt !== null && runIds.before === null ? ["Redis's run id couldn't be read before the stop, so nothing can show a new process came back"] : []),
     ...(answeredAt !== null && runIds.after === null ? ["Redis's run id couldn't be read after it answered, so nothing shows a new process came back"] : []),
     ...(runIds.after !== null && runIds.after === runIds.before ? [`Redis kept its run id ${runIds.after}, so it never restarted`] : []),
+    ...(stopSentAt !== null && addresses.before === null ? ['Docker gave Redis no address before the stop'] : []),
     ...(startedAt !== null && addresses.before !== null && addresses.after === null ? ['Docker gave Redis no address after its start'] : []),
     ...(addresses.after !== null && addresses.after !== addresses.before
       ? [`Redis came back at ${addresses.after}, not at ${String(addresses.before)}, where the slot sampler connects`]

@@ -20,6 +20,7 @@ interface RecordingEngineOptions {
   restartedByDocker?: string
   failsToRead?: string
   refusesToStart?: string
+  refusesToRestart?: string
   onKill?: (name: string) => Promise<unknown>
   timeOf?: () => Promise<number>
   answer?: (command: readonly string[], calls: readonly string[]) => Executed
@@ -31,6 +32,7 @@ function aRecordingEngine({
   restartedByDocker,
   failsToRead,
   refusesToStart,
+  refusesToRestart,
   onKill,
   timeOf,
   answer = () => ({ exitCode: 0, output: '' }),
@@ -74,7 +76,7 @@ function aRecordingEngine({
     },
     restart: (name) => {
       calls.push(`restart ${name}`)
-      return Promise.resolve()
+      return name === refusesToRestart ? Promise.reject(new Error(`Docker did not answer the restart of ${name}`)) : Promise.resolve()
     },
     exec: (name, command) => {
       calls.push(`exec ${name} ${command.join(' ')}`)
@@ -404,7 +406,8 @@ function aRedisSidecar({ refusedPings = 0, truncateFails = false, infoFailsAfter
 
 describe('restarting Redis', () => {
   const sidecar = 'exec szechuan-lab-aof-sidecar'
-  const redisCli = `${sidecar} redis-cli -h szechuan-lab-redis -t 0.1`
+  const ping = `${sidecar} redis-cli -h szechuan-lab-redis -t 0.1 PING`
+  const runId = `${sidecar} redis-cli -h szechuan-lab-redis -t 1 INFO server`
   const anAofSidecar = (records: AofRecord[] = [], failure?: string): AofSampler => ({ records, failure: () => failure })
   const noAof = anAofSidecar()
 
@@ -415,12 +418,12 @@ describe('restarting Redis', () => {
 
     expect(engine.calls).toEqual([
       'inspect szechuan-lab-redis',
-      `${redisCli} INFO server`,
+      runId,
       'kill szechuan-lab-redis',
       'start szechuan-lab-redis',
       'inspect szechuan-lab-redis',
-      `${redisCli} PING`,
-      `${redisCli} INFO server`,
+      ping,
+      runId,
       'logs szechuan-lab-redis',
     ])
     expect(log).toMatchObject({
@@ -481,6 +484,15 @@ describe('restarting Redis', () => {
     expect(restarting.calls.slice(2, 4)).toEqual(['restart szechuan-lab-redis', 'inspect szechuan-lab-redis'])
     expect(restarting.calls).not.toContain('start szechuan-lab-redis')
     expect(restarted).toMatchObject({ failure: null, outage: { runIds: { before: 'run0', after: 'run1' } } })
+  })
+
+  it('starts Redis after a restart call that failed, as after a failed kill, so a restart Docker half did never leaves Redis down', async () => {
+    const engine = aRecordingEngine({ refusesToRestart: 'szechuan-lab-redis', answer: aRedisSidecar() })
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'redis-restarted', engine, aof: noAof }, 'redis')
+
+    expect(engine.calls.slice(2, 4)).toEqual(['restart szechuan-lab-redis', 'start szechuan-lab-redis'])
+    expect(log.failure).toBe('Error: Docker did not answer the restart of szechuan-lab-redis')
   })
 
   it('asks Redis every 50 ms until it answers, and starts it again even when the cut failed, logging why', async () => {

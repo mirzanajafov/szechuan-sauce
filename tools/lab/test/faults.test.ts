@@ -142,7 +142,7 @@ describe("a Redis restart's log", () => {
     expect(shutdownMsOf(aRedisOutage({ stopSentAt: 510, stoppedAt: 1500 }))).toBe(990)
   })
 
-  it("makes the run unusable when Redis's run id couldn't be read before the stop or after it answered, or Docker gave it no address after its start", () => {
+  it("makes the run unusable when Redis's run id couldn't be read before the stop or after it answered, or Docker gave it no address before the stop or after its start, and judges no read the injector never reached", () => {
     expect(faultProblems(restartLog(aRedisOutage({ runIds: { before: null, after: 'b2' } })))).toEqual([
       "Redis's run id couldn't be read before the stop, so nothing can show a new process came back",
     ])
@@ -152,6 +152,11 @@ describe("a Redis restart's log", () => {
     expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: '172.30.0.2', after: null } })))).toEqual([
       'Docker gave Redis no address after its start',
     ])
+    expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: null, after: null } })))).toEqual(['Docker gave Redis no address before the stop'])
+    expect(faultProblems(restartLog(aRedisOutage({ startedAt: null, addresses: { before: '172.30.0.2', after: null } })))).toEqual([])
+    expect(
+      faultProblems(restartLog(aRedisOutage({ stopSentAt: null, runIds: { before: null, after: 'b2' }, addresses: { before: null, after: null } }))),
+    ).toEqual([])
   })
 
   it('makes the run unusable when the cut left another size, kept the whole file, or ended mid-command, and when a wipe left anything behind', () => {
