@@ -71,8 +71,8 @@ function clockOf(attempt: unknown): number | undefined {
 function cellClocks(runs: unknown): Map<string, number> {
   const clocks = new Map<string, number>()
   for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
-    const { plan, role, attempts } = fields(run) ?? {}
-    const cell = role === undefined ? index > 0 : role === 'cell' || role === 'probe'
+    const { plan, role, attempts, used } = fields(run) ?? {}
+    const cell = role === undefined ? index > 0 : role === 'cell' || (role === 'probe' && used === true)
     const clock = clockOf(Array.isArray(attempts) ? attempts.at(-1) : undefined)
     if (cell && clock !== undefined) clocks.set(planKey(plan), clock)
   }
@@ -114,7 +114,7 @@ export function clockReference(past: readonly PastSession[], role: RunRole, plan
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
-  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : null
+  return earliest && clock !== undefined ? { clock, from: `the same ${role} in session ${String(earliest.session)}` } : null
 }
 
 export function whySentBack({ role, used, attempts }: JudgedRun): string | undefined {

@@ -159,8 +159,20 @@ describe("the clock a run's clock is compared with", () => {
   })
 
   it('holds a probe to the same probe in the first session that stood, like a cell', () => {
-    const runs = [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(171), 'probe')]
-    expect(referenceFor([standing(1, runs)], 'probe', naivePlan)).toEqual({ clock: 171, from: 'the same cell in session 1' })
+    const past = [
+      standing(3, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(180), 'probe')]),
+      sentBack(1, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(120), 'probe')]),
+      standing(2, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(171), 'probe')]),
+    ]
+    expect(referenceFor(past, 'probe', naivePlan)).toEqual({ clock: 171, from: 'the same probe in session 2' })
+  })
+
+  it('takes no clock from a probe that stayed unusable in a session that stood, so a noisy probe never becomes the reference', () => {
+    const past = [
+      standing(1, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, [anAttempt(noisyClock, true, 190)], 'probe')]),
+      standing(2, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(166), 'probe')]),
+    ]
+    expect(referenceFor(past, 'probe', naivePlan)).toEqual({ clock: 166, from: 'the same probe in session 2' })
   })
 
   it("is always this session's first clean run for the closing anchor, whose clock, like its numbers, is judged within the evening", () => {
