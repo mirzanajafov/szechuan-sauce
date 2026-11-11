@@ -310,6 +310,9 @@ async function run(
     )
     return rows.map((row) => row.data)
   }
+  const keep = (measured: object) => {
+    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...disturbance, ...measured })
+  }
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
@@ -329,20 +332,7 @@ async function run(
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: (await databaseNow(lab.admin)).getTime() } : undefined
-    const keep = (measured: object) => {
-      writeRaw(experiment, database, {
-        commit: lab.commit,
-        cpusets,
-        setup,
-        generator,
-        databaseConnections,
-        ...disturbance,
-        dropId: drop.id,
-        startsAt: drop.startsAt,
-        slotLoad,
-        ...measured,
-      })
-    }
+    const dropFields = { dropId: drop.id, startsAt: drop.startsAt, ...(slotLoad && { slotLoad }) }
     await createChangeSlot(url, database)
     const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
@@ -380,7 +370,7 @@ async function run(
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
-    keep({ load, records, counters, faultLog, path })
+    keep({ ...dropFields, load, records, counters, faultLog, path })
     let verdict: Verdict | undefined
     let logs: LogsRead | undefined
     try {
@@ -406,10 +396,8 @@ async function run(
       const { linesRead, ...fromLogs } = readInFull(logs)
       const done = {
         database,
-        dropId: drop.id,
+        ...dropFields,
         load,
-        startsAt: drop.startsAt,
-        ...(slotLoad && { slotLoad }),
         endedAt,
         settledAt,
         records,
@@ -436,6 +424,7 @@ async function run(
       const { stopped, restarted } = await containerProblems().catch((reason: unknown) => ({ stopped: unread(reason), restarted: unread(reason) }))
       logs ??= await runLogs()
       keep({
+        ...dropFields,
         load,
         records,
         verdict,
