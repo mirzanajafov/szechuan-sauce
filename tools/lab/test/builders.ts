@@ -246,6 +246,8 @@ export function aSettledDrop(overrides: Partial<SettledDrop> = {}): SettledDrop 
     passes: { count: 3, totalMs: 4, longestMs: 2, failed: 0 },
     loads: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
     compares: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
+    orphans: { givenBack: 0, foundHeld: 0 },
+    conflicts: 0,
     ...overrides,
   }
 }

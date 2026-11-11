@@ -50,9 +50,9 @@ describe("a worker's log", () => {
 })
 
 describe("a worker's line for a drop whose slots settled", () => {
-  it('gives the drop, how its keeper came to keep it, and the wall time of its passes, loads and compares', () => {
+  it('gives the drop, how its keeper came to keep it, the wall time of its passes, loads and compares, its orphans by how they settled, and its conflicts', () => {
     const line =
-      '2026-11-11T17:20:01.000000001Z [Nest] 1  - 11/11/2026, 5:20:01 PM     LOG [SlotReconciler] the slots of drop 7 settled, kept since its load. Wall time: passes 31 in 120.5 ms, longest 9.1 ms, 1 failed. Loads 1 in 40.2 ms, longest 40.2 ms, 1 failed. Compares 2 in 61.0 ms, longest 33.4 ms, 0 failed.'
+      '2026-11-11T17:20:01.000000001Z [Nest] 1  - 11/11/2026, 5:20:01 PM     LOG [SlotReconciler] the slots of drop 7 settled, kept since its load. Wall time: passes 31 in 120.5 ms, longest 9.1 ms, 1 failed. Loads 1 in 40.2 ms, longest 40.2 ms, 1 failed. Compares 2 in 61.0 ms, longest 33.4 ms, 0 failed. Orphans 3 given back, 1 found held. Conflicts 5.'
     expect(parseSettledDrops(worker, [...workerLog, line])).toEqual([
       {
         worker,
@@ -61,6 +61,8 @@ describe("a worker's line for a drop whose slots settled", () => {
         passes: { count: 31, totalMs: 120.5, longestMs: 9.1, failed: 1 },
         loads: { count: 1, totalMs: 40.2, longestMs: 40.2, failed: 1 },
         compares: { count: 2, totalMs: 61, longestMs: 33.4, failed: 0 },
+        orphans: { givenBack: 3, foundHeld: 1 },
+        conflicts: 5,
       },
     ])
     expect(parseSettledDrops(worker, workerLog)).toEqual([])

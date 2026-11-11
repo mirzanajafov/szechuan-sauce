@@ -409,11 +409,45 @@ describe('settling a redis drop', () => {
     const [settled, ...more] = parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))
     if (!settled) throw new Error(`no line said how the slots of drop ${String(dropId)} settled`)
     expect(more).toEqual([])
-    expect(settled).toMatchObject({ dropId, since: 'its load', passes: { failed: 0 }, loads: { count: 1, failed: 0 }, compares: { failed: 0 } })
+    expect(settled).toMatchObject({
+      dropId,
+      since: 'its load',
+      passes: { failed: 0 },
+      loads: { count: 1, failed: 0 },
+      compares: { failed: 0 },
+      orphans: { givenBack: 0, foundHeld: 0 },
+      conflicts: 0,
+    })
     expect(settled.loads.totalMs).toBeGreaterThan(0)
     expect(settled.passes.count).toBeGreaterThanOrEqual(2)
     expect(settled.compares.count).toBeGreaterThanOrEqual(1)
     for (const { totalMs, longestMs } of [settled.passes, settled.loads, settled.compares]) expect(longestMs).toBeLessThanOrEqual(totalMs)
+  })
+
+  it('counts the orphans it gave back apart from those it found held, and the conflicts purchases reported, in the line it logs when the drop settles', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aLoadedDrop(5)
+    await reconciler.tick()
+    await popped(dropId, 1, orphanGraceMs + 1000)
+    await popped(dropId, 2, orphanGraceMs + 1000)
+    await popped(dropId, 4, orphanGraceMs + 1000)
+    await insertReservation(db.pool, { dropId, slot: 2, status: 'confirmed', confirmedAfter: '1 second' })
+    await insertReservation(db.pool, { dropId, slot: 3, status: 'confirmed', confirmedAfter: '1 second' })
+
+    await reconciler.tick()
+    expect(await freeSlots(redis, dropId)).toEqual([1, 3, 4, 5])
+
+    await notifyConflict(db.pool, dropId)
+    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1,4,5')
+    await endDrop(dropId, 8000)
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
+      { dropId, orphans: { givenBack: 2, foundHeld: 1 }, conflicts: 1 },
+    ])
   })
 
   it('counts a load that failed apart from the one that finished', async () => {

@@ -5,7 +5,7 @@ import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.t
 import { holdsMayStillCommit } from '../drops/drop-status.ts'
 import { DropsRepository, type KeptDrop } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
-import { DropSlots } from './drop-slots.ts'
+import { DropSlots, type SettledOrphans } from './drop-slots.ts'
 import { heldAmong, heldBetween, readForLoading, releasedBetween, slotChunk, slotConflicts } from './slots.repository.ts'
 
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
@@ -29,6 +29,8 @@ interface Reconciling {
   passes: WallTime
   loads: WallTime
   compares: WallTime
+  orphans: SettledOrphans
+  conflicts: number
 }
 
 type Keeper = DropKeeper<Reconciling>
@@ -48,11 +50,12 @@ async function timed<T>(wall: WallTime, work: () => Promise<T>): Promise<T> {
   return done
 }
 
-function settledLine(dropId: number, { sinceLoad, passes, loads, compares }: Reconciling): string {
+function settledLine(dropId: number, { sinceLoad, passes, loads, compares, orphans, conflicts }: Reconciling): string {
   const spent = (kind: string, { count, totalMs, longestMs, failed }: WallTime) =>
     `${kind} ${String(count)} in ${totalMs.toFixed(1)} ms, longest ${longestMs.toFixed(1)} ms, ${String(failed)} failed`
   const since = sinceLoad ? 'its load' : 'a later pass'
-  return `the slots of drop ${String(dropId)} settled, kept since ${since}. Wall time: ${spent('passes', passes)}. ${spent('Loads', loads)}. ${spent('Compares', compares)}.`
+  const orphaned = `Orphans ${String(orphans.givenBack)} given back, ${String(orphans.foundHeld)} found held`
+  return `the slots of drop ${String(dropId)} settled, kept since ${since}. Wall time: ${spent('passes', passes)}. ${spent('Loads', loads)}. ${spent('Compares', compares)}. ${orphaned}. Conflicts ${String(conflicts)}.`
 }
 
 function compareDueAfter(drop: KeptDrop, startedAt: Date): Date | undefined {
@@ -90,9 +93,12 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
         passes: noWallTime(),
         loads: noWallTime(),
         compares: noWallTime(),
+        orphans: { givenBack: 0, foundHeld: 0 },
+        conflicts: 0,
       }),
       notified: (keeper) => {
         keeper.compareWanted = true
+        keeper.conflicts += 1
       },
     })
     this.stopWatchingReconnects = slots.onReady(() => {
@@ -171,7 +177,9 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     const orphans = await this.slots.orphans(drop.id, orphanGraceMs)
     for (const slots of chunks(orphans.slots)) {
       const held = await heldAmong(keeper.client, drop.id, slots)
-      await whileHeld(keeper, () => this.slots.settleOrphans(drop.id, { threshold: orphans.threshold, slots }, held))
+      const settled = await whileHeld(keeper, () => this.slots.settleOrphans(drop.id, { threshold: orphans.threshold, slots }, held))
+      keeper.orphans.givenBack += settled.givenBack
+      keeper.orphans.foundHeld += settled.foundHeld
     }
   }
 
