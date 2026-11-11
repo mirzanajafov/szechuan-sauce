@@ -4,17 +4,21 @@ import { slotSampleScript } from '@szechuan/invariants'
 import { describe, expect, it } from 'vitest'
 import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
-import { clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
+import { aofSamplerCommand, clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
 import {
   clientCommand,
   cpuSplit,
   defaultDatabase,
   dockerTime,
   images,
+  labAofSidecar,
   labClockSampler,
   labSlotSampler,
   labVmSampler,
   readRunLogs,
+  redisData,
+  removeRunRedis,
+  removeSystem,
   runRedisSettings,
   seriesSplit,
   startApis,
@@ -62,7 +66,8 @@ describe('the lab system', () => {
   it("keeps no Docker log of what the clients and the lab's samplers print, which dockerd would write outside the lab", () => {
     expect(logDriver(clientCommand(laptop, '12', images.loadgen, ['node']))).toBe('none')
     expect(logDriver(vmSamplerCommand(labVmSampler, 5))).toBe('none')
-    expect(logDriver(slotSamplerCommand(labSlotSampler, 7, '0-11'))).toBe('none')
+    expect(logDriver(slotSamplerCommand(labSlotSampler, 7, '0-11', '172.30.0.2'))).toBe('none')
+    expect(logDriver(aofSamplerCommand(labAofSidecar, '0-11', '172.30.0.2'))).toBe('none')
     expect(logDriver(clockSamplerCommand(labClockSampler, '0-11'))).toBe('none')
   })
 
@@ -75,15 +80,21 @@ describe('the lab system', () => {
     expect(command.slice(command.indexOf(images.python), -1)).toEqual([images.python, 'python3', '-c'])
   })
 
-  it("samples a redis drop's free set and pending claims from the lab network on the system's vCPUs, by Redis's clock", () => {
-    const command = slotSamplerCommand(labSlotSampler, 7, '0-11')
+  it("samples a redis drop's free set and pending claims from the lab network on the system's vCPUs, by Redis's clock, and reconnects at Redis's address when Redis restarts", () => {
+    const command = slotSamplerCommand(labSlotSampler, 7, '0-11', '172.30.0.2')
 
     expect(runOption(command, '--network')).toBe('szechuan-lab')
+    expect(runOption(command, '--add-host')).toBe('szechuan-lab-redis:172.30.0.2')
     expect(runOption(command, '--cpuset-cpus')).toBe('0-11')
-    expect(command.slice(command.indexOf('redis-cli'))).toEqual([
-      'redis-cli',
+    expect(command.slice(command.indexOf(images.redis) + 1)).toEqual([
+      'sh',
+      '-c',
+      'while :; do redis-cli "$@"; sleep 0.05; done',
+      'sh',
       '-h',
       'szechuan-lab-redis',
+      '-t',
+      '0.1',
       '--json',
       '-r',
       '-1',
@@ -95,6 +106,75 @@ describe('the lab system', () => {
       'drop:7:free',
       'drop:7:pending',
     ])
+  })
+
+  it("records the size and the time of the last write of the AOF's incremental file every 100 ms, beside Redis and on its data volume", () => {
+    const command = aofSamplerCommand(labAofSidecar, '0-11', '172.30.0.2')
+
+    expect(runOption(command, '--add-host')).toBe('szechuan-lab-redis:172.30.0.2')
+    expect(runOption(command, '-v')).toBe('szechuan-lab-redis-data:/data')
+    expect(command.slice(command.indexOf(images.redis) + 1)).toEqual([
+      'sh',
+      '-c',
+      "while :; do stat -c '%s %y' /data/appendonlydir/appendonly.aof.1.incr.aof 2>/dev/null || echo missing; sleep 0.1; done",
+    ])
+  })
+
+  it("keeps a run's Redis data on a labelled volume of its own, created before Redis starts, so a fault can cut or wipe it while Redis is down", async () => {
+    const host = recordingHost()
+    const asked: string[][] = []
+    const watching: Host = {
+      ...host,
+      docker: (args) => {
+        asked.push([...args])
+        return host.docker(args)
+      },
+    }
+
+    await startRedis(watching, '0-11', runRedisSettings, redisData)
+
+    expect(asked[0]).toEqual(['volume', 'create', '--label', 'szechuan-lab', 'szechuan-lab-redis-data'])
+    expect(host.started[0] && runOption(host.started[0], '-v')).toBe('szechuan-lab-redis-data:/data')
+  })
+
+  it("removes a run's Redis, its samplers and its data volume, whether or not each of them was started", async () => {
+    const asked: string[][] = []
+    const host: Host = {
+      local: true,
+      docker: (args) => {
+        asked.push([...args])
+        return Promise.resolve('')
+      },
+      logs: () => Promise.resolve(),
+    }
+
+    await removeRunRedis(host)
+
+    expect(asked).toEqual([
+      ['rm', '-f', 'szechuan-lab-slot-sampler', 'szechuan-lab-aof-sidecar', 'szechuan-lab-redis'],
+      ['volume', 'rm', '-f', 'szechuan-lab-redis-data'],
+    ])
+  })
+
+  it("removes a volume a dead run left behind along with the lab's containers and network, so the next lab starts without it", async () => {
+    const asked: string[][] = []
+    const listed: Record<string, string> = {
+      'ps -a -q --filter label=szechuan-lab': 'c1\n',
+      'network ls -q --filter label=szechuan-lab': 'n1\n',
+      'volume ls -q --filter label=szechuan-lab': 'szechuan-lab-redis-data\n',
+    }
+    const host: Host = {
+      local: true,
+      docker: (args) => {
+        asked.push([...args])
+        return Promise.resolve(listed[args.join(' ')] ?? '')
+      },
+      logs: () => Promise.resolve(),
+    }
+
+    await removeSystem(host)
+
+    expect(asked).toContainEqual(['volume', 'rm', 'szechuan-lab-redis-data'])
   })
 
   it("starts a run's Redis with the AOF on and its automatic rewrite off, so a fault cuts the file it means to", async () => {

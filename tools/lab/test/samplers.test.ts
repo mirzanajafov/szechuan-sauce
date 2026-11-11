@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   childSampler,
   clockRecord,
+  parseAofRecord,
   parseClockReading,
   parseServerSnapshot,
   parseSlotSampleLine,
@@ -246,5 +247,16 @@ describe("a run's wall clock record", () => {
       steps: [],
       sampler: 'stopped',
     })
+  })
+})
+
+describe("the AOF sidecar's records", () => {
+  it("read the incremental file's size and the time of its last write to the microsecond, and skip the lines of a missing file", () => {
+    const record = parseAofRecord('6515 2026-11-08 02:47:25.835777046 +0000', 1_000)
+
+    expect(record?.at).toBe(1_000)
+    expect(record?.size).toBe(6515)
+    expect(record?.modifiedAt).toBeCloseTo(Date.UTC(2026, 10, 8, 2, 47, 25) + 835.777046, 3)
+    expect(parseAofRecord('missing', 1_000)).toBeUndefined()
   })
 })

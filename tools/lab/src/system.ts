@@ -44,6 +44,7 @@ export const containers = {
   slotSampler: `${label}-slot-sampler`,
   clockSampler: `${label}-clock-sampler`,
   toxiproxy: `${label}-toxiproxy`,
+  aofSidecar: `${label}-aof-sidecar`,
 }
 export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
@@ -53,6 +54,17 @@ const labCgroup = `/${label}`
 export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
 export const labClockSampler = { name: containers.clockSampler, label, image: images.python, cgroup: labCgroup }
+export const redisData = `${label}-redis-data`
+export const labAofSidecar = {
+  name: containers.aofSidecar,
+  label,
+  image: images.redis,
+  cgroup: labCgroup,
+  network,
+  redis: containers.redis,
+  volume: redisData,
+  file: '/data/appendonlydir/appendonly.aof.1.incr.aof',
+}
 const volume = `${label}-pgdata`
 const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
@@ -128,10 +140,16 @@ export async function startPostgres(host: Host, cpus?: string, settings = postgr
   await until('Postgres', () => host.docker(['exec', containers.postgres, 'pg_isready', '-h', '127.0.0.1', '-U', postgresUser, '-d', defaultDatabase]))
 }
 
-export async function startRedis(host: Host, cpus?: string, settings: Record<string, string> = redisSettings): Promise<void> {
+export async function startRedis(host: Host, cpus?: string, settings: Record<string, string> = redisSettings, volume?: string): Promise<void> {
   const options = Object.entries(settings).flatMap(([name, value]) => [`--${name}`, value])
-  await host.docker([...detached(host, containers.redis, '256m', cpus), images.redis, 'redis-server', ...options])
+  if (volume) await host.docker(['volume', 'create', '--label', label, volume])
+  await host.docker([...detached(host, containers.redis, '256m', cpus), ...(volume ? ['-v', `${volume}:/data`] : []), images.redis, 'redis-server', ...options])
   await until('Redis', () => redisCli(host, 'ping'))
+}
+
+export async function removeRunRedis(host: Host): Promise<void> {
+  await host.docker(['rm', '-f', containers.slotSampler, containers.aofSidecar, containers.redis])
+  await host.docker(['volume', 'rm', '-f', redisData])
 }
 
 export interface Toxiproxy {
@@ -146,16 +164,20 @@ function ipv4Of(what: string, docker: string): string {
   return address
 }
 
+export async function labAddressOf(host: Host, container: string): Promise<string> {
+  return ipv4Of(
+    `the address of ${container}`,
+    await host.docker(['inspect', '--format', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, container]),
+  )
+}
+
 export async function startToxiproxy(host: Host, cpus?: string): Promise<Toxiproxy> {
   await host.docker([...detached(host, containers.toxiproxy, '128m', cpus), '--publish', '127.0.0.1::8474', '--publish', '127.0.0.1::5432', images.toxiproxy])
   const api = `http://${await publishedAt(host, containers.toxiproxy, 8474)}`
   await until('Toxiproxy', () => toxiproxyVersion(api))
   await createPostgresProxy(api, `${containers.postgres}:5432`)
-  const [listening, address] = await Promise.all([
-    publishedAt(host, containers.toxiproxy, 5432),
-    host.docker(['inspect', '--format', `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`, containers.toxiproxy]),
-  ])
-  return { api, url: `postgresql://${login}@${listening}/postgres`, address: ipv4Of(`the address of ${containers.toxiproxy}`, address) }
+  const [listening, address] = await Promise.all([publishedAt(host, containers.toxiproxy, 5432), labAddressOf(host, containers.toxiproxy)])
+  return { api, url: `postgresql://${login}@${listening}/postgres`, address }
 }
 
 function redisCli(host: Host, ...command: string[]): Promise<string> {

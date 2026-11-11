@@ -21,9 +21,12 @@ import {
   defaultDatabaseConnections,
   freeSlotsOf,
   images,
+  labAddressOf,
   labClockSampler,
   labSlotSampler,
   readRunLogs,
+  redisData,
+  removeRunRedis,
   removeApps,
   runRedisSettings,
   sessionKey,
@@ -298,7 +301,7 @@ async function run(
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
-    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings)
+    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings, redisData)
     const { toxiproxy, injected } = await disturbed(host, cpusets.system, disturbance)
     const route = toxiproxy ? 'proxied' : 'direct'
     await allSucceeded([
@@ -308,7 +311,10 @@ async function run(
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
-    const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system) : undefined
+    const sampler =
+      redisRun && generator.script === 'drop.ts'
+        ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, await labAddressOf(host, containers.redis))
+        : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const wallClockUntil = wallClockOnce(clock, drop.startsAt)
@@ -427,7 +433,7 @@ async function run(
     [
       () => removeApps(host),
       () => host.docker(['rm', '-f', containers.clockSampler]),
-      ...(redisRun ? [() => host.docker(['rm', '-f', containers.slotSampler, containers.redis])] : []),
+      ...(redisRun ? [() => removeRunRedis(host)] : []),
       ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
       () => dropRunDatabase(lab.admin, experiment, database),
       () => clearRuns(lab.admin),

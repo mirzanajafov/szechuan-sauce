@@ -218,18 +218,30 @@ export async function serverSnapshot(server: string, ours: (container: string) =
   return parseServerSnapshot(await run('ssh', [server, snapshotScript]), Date.now(), ours)
 }
 
-interface SlotSamplerContainer extends SamplerContainer {
+interface RedisSamplerContainer extends SamplerContainer {
   network: string
   redis: string
 }
 
-export function slotSamplerCommand(container: SlotSamplerContainer, dropId: number, cpus: string): string[] {
+const reconnectAfterSeconds = 0.05
+const connectTimeoutSeconds = 0.1
+
+function nextToRedis(container: RedisSamplerContainer, redisAddress: string, cpus: string): string[] {
+  return ['--network', container.network, '--add-host', `${container.redis}:${redisAddress}`, '--cpuset-cpus', cpus]
+}
+
+export function slotSamplerCommand(container: RedisSamplerContainer, dropId: number, cpus: string, redisAddress: string): string[] {
   const { free, pending } = redisKeysOf(dropId)
   return [
-    ...samplerRun(container, ['--network', container.network, '--cpuset-cpus', cpus]),
-    'redis-cli',
+    ...samplerRun(container, nextToRedis(container, redisAddress, cpus)),
+    'sh',
+    '-c',
+    `while :; do redis-cli "$@"; sleep ${String(reconnectAfterSeconds)}; done`,
+    'sh',
     '-h',
     container.redis,
+    '-t',
+    String(connectTimeoutSeconds),
     '--json',
     '-r',
     '-1',
@@ -258,10 +270,10 @@ interface SlotSampler {
   firstRejected(): string | undefined
 }
 
-export function startSlotSampler(container: SlotSamplerContainer, dropId: number, cpus: string): SlotSampler {
+export function startSlotSampler(container: RedisSamplerContainer, dropId: number, cpus: string, redisAddress: string): SlotSampler {
   let firstRejected: string | undefined
   let stopping = false
-  const sampler = containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus), (line) => {
+  const sampler = containerSampler('slot', slotSampleEveryMs / 1000, container.name, slotSamplerCommand(container, dropId, cpus, redisAddress), (line) => {
     const sample = parseSlotSampleLine(line)
     if (!sample && !stopping) firstRejected ??= line
     return sample
@@ -275,6 +287,46 @@ export function startSlotSampler(container: SlotSamplerContainer, dropId: number
     failure: () => sampler.failure()?.message,
     firstRejected: () => firstRejected,
   }
+}
+
+interface AofSidecarContainer extends RedisSamplerContainer {
+  volume: string
+  file: string
+}
+
+export interface AofRecord {
+  at: number
+  size: number
+  modifiedAt: number
+}
+
+const aofSampleEveryMs = 100
+
+export function aofSamplerCommand(container: AofSidecarContainer, cpus: string, redisAddress: string): string[] {
+  return [
+    ...samplerRun(container, [...nextToRedis(container, redisAddress, cpus), '-v', `${container.volume}:/data`]),
+    'sh',
+    '-c',
+    `while :; do stat -c '%s %y' ${container.file} 2>/dev/null || echo missing; sleep ${String(aofSampleEveryMs / 1000)}; done`,
+  ]
+}
+
+export function parseAofRecord(line: string, at: number): AofRecord | undefined {
+  const match = /^(\d+) (\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d+)? \+0000$/.exec(line.trim())
+  if (!match) return undefined
+  const [, size = '', day = '', time = '', fraction = ''] = match
+  return { at, size: Number(size), modifiedAt: Date.parse(`${day}T${time}Z`) + Number(fraction || 0) * 1000 }
+}
+
+export interface AofSampler {
+  records: readonly AofRecord[]
+  stop(): Promise<void>
+  failure(): string | undefined
+}
+
+export function startAofSampler(container: AofSidecarContainer, cpus: string, redisAddress: string): AofSampler {
+  const sampler = containerSampler('AOF', aofSampleEveryMs / 1000, container.name, aofSamplerCommand(container, cpus, redisAddress), parseAofRecord)
+  return { records: sampler.samples, stop: () => sampler.stop(), failure: () => sampler.failure()?.message }
 }
 
 export interface ClockRecord {
