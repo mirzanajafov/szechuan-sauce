@@ -209,19 +209,24 @@ describe("a worker's failures during Redis's outage", () => {
   })
   const reconciler = 'reconciling the slots of redis drops'
 
-  it('excuses a task that talks to Redis failing from the outage until two command timeouts after Redis answered, once the task recovered', () => {
+  it("excuses the reconciler failing from the outage until two command timeouts after Redis answered, and the drop job when Redis's client failed it, once the task recovered", () => {
     const inTheWindow = failed(reconciler, '2026-11-11T06:39:34.389502891Z')
-    const dropJob = failed('moving drops along', '2026-11-11T06:39:33.000Z')
+    const dropJob = {
+      ...failed('moving drops along', '2026-11-11T06:39:33.000Z'),
+      failure:
+        'could not flag the end of drop 1 in Redis (Reached the max retries per request limit (which is 1). Refer to "maxRetriesPerRequest" option for details.)',
+    }
 
     expect(excusedByOutage(log, [inTheWindow, dropJob])).toEqual([inTheWindow, dropJob])
   })
 
-  it('excuses no failure that never recovered, came after the window or before the outage, belongs to a task that only talks to Postgres, or came in a run without a Redis outage', () => {
+  it("excuses no failure that never recovered, came after the window or before the outage, belongs to a task that only talks to Postgres, is the drop job's Postgres failure, or came in a run without a Redis outage", () => {
     const failures = [
       failed(reconciler, '2026-11-11T06:39:34.389Z', null),
       failed(reconciler, '2026-11-11T06:39:36.300Z'),
       failed(reconciler, '2026-11-11T06:39:31.000Z'),
       failed('deciding queued purchases', '2026-11-11T06:39:33.000Z'),
+      { ...failed('moving drops along', '2026-11-11T06:39:33.000Z'), failure: 'could not move drop 1 from open to ended (Connection terminated unexpectedly)' },
     ]
 
     expect(excusedByOutage(log, failures)).toEqual([])

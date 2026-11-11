@@ -72,9 +72,16 @@ describe('a Redis restart run', () => {
       recoveredAt: '2026-11-11T06:39:35.392Z',
     }
     const unexplained = { ...aTickFailure('too many clients'), at: '2026-11-11T06:39:34.389Z' }
+    const dropJobOnPostgres = {
+      ...aTickFailure('could not move drop 1 from open to ended (Connection terminated unexpectedly)'),
+      task: 'moving drops along',
+      at: '2026-11-11T06:39:33.000Z',
+      recoveredAt: '2026-11-11T06:39:35.392Z',
+    }
 
-    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures: [explained, unexplained] }), fine)).toEqual([
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures: [explained, unexplained, dropJobOnPostgres] }), fine)).toEqual([
       'szechuan-lab-worker-1 failed sweeping expired holds: too many clients',
+      'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
     ])
   })
 })

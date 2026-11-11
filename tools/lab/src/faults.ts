@@ -36,8 +36,8 @@ const pingEveryMs = 50
 const answerWithinMs = 10_000
 const aofCutShort = /short read while loading the AOF|Truncating the AOF/
 const gracefulStops: readonly Fault[] = ['redis-restarted', 'redis-wiped']
-const redisTasks = ['reconciling the slots of redis drops', 'moving drops along']
 const redisCommandTimeoutMs = 2000
+const redisClientErrors = ['Command timed out', 'Reached the max retries per request limit', 'Connection is closed.']
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
@@ -492,13 +492,17 @@ export function outagesOf({ fault, outage }: FaultLog): Outage[] {
   return [{ stoppedAt: down, answeredAt: outage.answeredAt, lostSince: outage.cut?.cutBackTo ?? null }]
 }
 
+const explainedByRedis = ({ task, failure }: TickFailure) =>
+  task === 'reconciling the slots of redis drops' || (task === 'moving drops along' && redisClientErrors.some((error) => failure.includes(error)))
+
 export function excusedByOutage(log: FaultLog, failures: readonly TickFailure[]): TickFailure[] {
   const [outage] = outagesOf(log)
   if (!outage) return []
   const until = outage.answeredAt + 2 * redisCommandTimeoutMs
-  return failures.filter(
-    ({ task, at, recoveredAt }) => redisTasks.includes(task) && recoveredAt !== null && Date.parse(at) >= outage.stoppedAt && Date.parse(at) <= until,
-  )
+  return failures.filter((failure) => {
+    const at = Date.parse(failure.at)
+    return explainedByRedis(failure) && failure.recoveredAt !== null && at >= outage.stoppedAt && at <= until
+  })
 }
 
 function startedByInjector(log: FaultLog | undefined, { name, startedAt }: ContainerState): boolean {
