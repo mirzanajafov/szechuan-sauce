@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util'
 import { positive } from '@szechuan/loadgen'
-import { type Fault, faults } from './faults.ts'
+import { type Fault, faults, isRedisRestart } from './faults.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
 import { progress } from './output.ts'
@@ -37,7 +37,8 @@ const split = values['eight-client-vcpus'] ? cpuSplit(8) : seriesSplit
 const [kind, approachArg, sizeArg, stockArg, ...rest] = positionals
 const approach = approaches.find((known): known is LabApproach => known === approachArg)
 const fault = faults.find((known): known is Fault => known === values.fault)
-const asDrop = kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined)
+const redisOnly = fault !== undefined && isRedisRestart(fault) && approach !== 'redis'
+const asDrop = kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined) && !redisOnly
 const asCapacity = kind === 'capacity' && approach !== 'naive' && stockArg === undefined && values.fault === undefined && values.proxied === undefined
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)

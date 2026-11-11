@@ -2,7 +2,7 @@ import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUr
 import { randomUUID } from 'node:crypto'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
-import type { Engine } from '../src/engine.ts'
+import type { Engine, Executed } from '../src/engine.ts'
 import { faultProblems, inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
 import { latencyToxics, type Link } from '../src/toxiproxy.ts'
 
@@ -20,9 +20,20 @@ interface RecordingEngineOptions {
   refusesToStart?: string
   onKill?: (name: string) => Promise<unknown>
   timeOf?: () => Promise<number>
+  answer?: (command: readonly string[], calls: readonly string[]) => Executed
+  redisLog?: string
 }
 
-function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesToStart, onKill, timeOf }: RecordingEngineOptions = {}): Engine & {
+function aRecordingEngine({
+  unlabelled,
+  restartedByDocker,
+  failsToRead,
+  refusesToStart,
+  onKill,
+  timeOf,
+  answer = () => ({ exitCode: 0, output: '' }),
+  redisLog = '',
+}: RecordingEngineOptions = {}): Engine & {
   calls: string[]
   startCalledAt: Map<string, number>
 } {
@@ -65,11 +76,11 @@ function aRecordingEngine({ unlabelled, restartedByDocker, failsToRead, refusesT
     },
     exec: (name, command) => {
       calls.push(`exec ${name} ${command.join(' ')}`)
-      return Promise.resolve({ exitCode: 0, output: '' })
+      return Promise.resolve(answer(command, calls))
     },
     logsSince: (name) => {
       calls.push(`logs ${name}`)
-      return Promise.resolve('')
+      return Promise.resolve(redisLog)
     },
   }
 }
@@ -359,5 +370,129 @@ describe("finding the worker that holds a run's drop", () => {
         }),
       ),
     )
+  })
+})
+
+function aRedisSidecar({ refusedPings = 0, truncateFails = false } = {}): (command: readonly string[], calls: readonly string[]) => Executed {
+  let size = 900
+  let pings = 0
+  return ([program, ...args], calls) => {
+    const starts = calls.filter((call) => call === 'start szechuan-lab-redis' || call === 'restart szechuan-lab-redis').length
+    if (program === 'redis-cli' && args.includes('INFO')) return { exitCode: 0, output: `# Server\r\nrun_id:run${String(starts)}\r\n` }
+    if (program === 'redis-cli' && args.includes('PING')) {
+      pings += 1
+      return pings > refusedPings
+        ? { exitCode: 0, output: 'PONG\r\n' }
+        : { exitCode: 1, output: 'Could not connect to Redis at szechuan-lab-redis:6379: Connection refused\r\n' }
+    }
+    if (program === 'stat') return { exitCode: 0, output: `${String(size)}\r\n` }
+    if (program === 'truncate') {
+      if (truncateFails) return { exitCode: 1, output: 'truncate: Permission denied\r\n' }
+      size = Number(args[1])
+    }
+    return { exitCode: 0, output: '' }
+  }
+}
+
+describe('restarting Redis', () => {
+  const sidecar = 'exec szechuan-lab-aof-sidecar'
+  const redisCli = `${sidecar} redis-cli -h szechuan-lab-redis -t 0.1`
+  const noAof = () => []
+
+  it("kills Redis, starts it again at once, and logs Docker's times, its first answer on the database clock, its run ids and its address", async () => {
+    const engine = aRecordingEngine({ answer: aRedisSidecar() })
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine, aof: noAof }, 'redis')
+
+    expect(engine.calls).toEqual([
+      `${redisCli} INFO server`,
+      'inspect szechuan-lab-redis',
+      'kill szechuan-lab-redis',
+      'start szechuan-lab-redis',
+      'inspect szechuan-lab-redis',
+      `${redisCli} PING`,
+      `${redisCli} INFO server`,
+      'logs szechuan-lab-redis',
+    ])
+    expect(log).toMatchObject({
+      failure: null,
+      outage: {
+        stoppedAt: 2000,
+        startedAt: 2000,
+        runIds: { before: 'run0', after: 'run1' },
+        addresses: { before: '172.30.0.2', after: '172.30.0.2' },
+        cut: null,
+        loadWarnings: [],
+      },
+    })
+    expect(log.outage?.answeredAt).toEqual(expect.any(Number))
+  })
+
+  it('cuts the AOF back to the size it had a second before the kill, between the kill and the start, and logs the lost window', async () => {
+    const engine = aRecordingEngine({ answer: aRedisSidecar() })
+    const records = [
+      { at: 540, size: 100, modifiedAt: 500 },
+      { at: 1040, size: 300, modifiedAt: 1000 },
+      { at: 2540, size: 900, modifiedAt: 2500 },
+    ]
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'redis-tail-lost', engine, aof: () => records }, 'redis')
+
+    const file = '/data/appendonlydir/appendonly.aof.1.incr.aof'
+    expect(engine.calls.slice(2, 9)).toEqual([
+      'kill szechuan-lab-redis',
+      'inspect szechuan-lab-redis',
+      `${sidecar} stat -c %s ${file}`,
+      `${sidecar} truncate -s 300 ${file}`,
+      `${sidecar} stat -c %s ${file}`,
+      'start szechuan-lab-redis',
+      'inspect szechuan-lab-redis',
+    ])
+    expect(log).toMatchObject({ failure: null, outage: { cut: { cutBackTo: 1000, lostWindowMs: 1000, sizeBefore: 900, target: 300, sizeAfter: 300 } } })
+  })
+
+  it('stops Redis, empties its data directory and starts it again for a wipe, and restarts it through Docker for a graceful restart', async () => {
+    const wiping = aRecordingEngine({ answer: aRedisSidecar() })
+    const restarting = aRecordingEngine({ answer: aRedisSidecar() })
+
+    const wiped = await inject(admin, aDropLongStarted(), { fault: 'redis-wiped', engine: wiping, aof: noAof }, 'redis')
+    const restarted = await inject(admin, aDropLongStarted(), { fault: 'redis-restarted', engine: restarting, aof: noAof }, 'redis')
+
+    expect(wiping.calls.slice(2, 5)).toEqual([
+      'stop szechuan-lab-redis',
+      `${sidecar} sh -c find /data -mindepth 1 -delete && ls -A /data`,
+      'start szechuan-lab-redis',
+    ])
+    expect(wiped).toMatchObject({ failure: null, outage: { emptied: true, runIds: { before: 'run0', after: 'run1' } } })
+    expect(restarting.calls.slice(2, 4)).toEqual(['restart szechuan-lab-redis', 'inspect szechuan-lab-redis'])
+    expect(restarting.calls).not.toContain('start szechuan-lab-redis')
+    expect(restarted).toMatchObject({ failure: null, outage: { runIds: { before: 'run0', after: 'run1' } } })
+  })
+
+  it('asks Redis every 50 ms until it answers, and starts it again even when the cut failed, logging why', async () => {
+    const refusing = aRecordingEngine({ answer: aRedisSidecar({ refusedPings: 2 }) })
+    const failingCut = aRecordingEngine({ answer: aRedisSidecar({ truncateFails: true }) })
+    const records = [{ at: 1040, size: 300, modifiedAt: 1000 }]
+
+    const answeredLate = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine: refusing, aof: noAof }, 'redis')
+    const cutFailed = await inject(admin, aDropLongStarted(), { fault: 'redis-tail-lost', engine: failingCut, aof: () => records }, 'redis')
+
+    expect(refusing.calls.filter((call) => call.endsWith('PING'))).toHaveLength(3)
+    expect(answeredLate.outage?.answeredAt).toEqual(expect.any(Number))
+    expect(failingCut.calls).toContain('start szechuan-lab-redis')
+    expect(cutFailed.failure).toContain('truncate: Permission denied')
+  })
+
+  it('keeps the lines in which Redis reports loading a cut AOF short of a whole command, and the run is unusable for them', async () => {
+    const truncated = '1:M 08 Nov 2026 02:47:38.689 # !!! Truncating the AOF appendonly.aof.1.incr.aof at offset 8130 !!!'
+    const engine = aRecordingEngine({
+      answer: aRedisSidecar(),
+      redisLog: `1:M 08 Nov 2026 02:47:38.687 * Reading RDB base file on AOF loading...\n${truncated}\n`,
+    })
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'redis-killed', engine, aof: noAof }, 'redis')
+
+    expect(log.outage?.loadWarnings).toEqual([truncated])
+    expect(faultProblems(log)).toContain(`Redis loaded the cut AOF short of a whole command: ${truncated}`)
   })
 })

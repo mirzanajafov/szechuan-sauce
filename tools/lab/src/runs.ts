@@ -6,13 +6,13 @@ import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
 import { localEngine } from './engine.ts'
-import { type Fault, type FaultLog, faultProblems, type Injected, inject, type Kill, unexplainedStarts } from './faults.ts'
+import { type Fault, type FaultLog, faultProblems, faultsLanded, type Injected, inject, isRedisRestart, outagesOf, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
-import { type ClockRecord, rawClockReadings, samplerEnd, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
+import { type ClockRecord, rawClockReadings, samplerEnd, startAofSampler, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -22,6 +22,7 @@ import {
   freeSlotsOf,
   images,
   labAddressOf,
+  labAofSidecar,
   labClockSampler,
   labSlotSampler,
   readRunLogs,
@@ -60,7 +61,7 @@ interface LoadScript {
   size: number
 }
 
-export type Disturbance = { fault?: Kill; proxied?: false } | { fault?: Fault; proxied: true }
+export type Disturbance = { fault?: Exclude<Fault, 'postgres-slowed'>; proxied?: false } | { fault?: Fault; proxied: true }
 
 interface UndisturbedDrop {
   kind: 'drop'
@@ -264,11 +265,17 @@ function recordsOf(outputs: readonly PromiseSettledResult<string>[]): { records:
 }
 
 async function disturbed(host: Host, cpus: string, disturbance: Disturbance): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
-  const killing = async (fault: Kill | undefined) => fault && { fault, engine: await localEngine(host) }
-  if (!disturbance.proxied) return { toxiproxy: undefined, injected: await killing(disturbance.fault) }
+  const fromDocker = async (fault: Exclude<Fault, 'postgres-slowed'> | undefined): Promise<Injected | undefined> => {
+    if (fault === undefined) return undefined
+    const engine = await localEngine(host)
+    if (!isRedisRestart(fault)) return { fault, engine }
+    const aof = startAofSampler(labAofSidecar, cpus, await labAddressOf(host, containers.redis))
+    return { fault, engine, aof: () => aof.records }
+  }
+  if (!disturbance.proxied) return { toxiproxy: undefined, injected: await fromDocker(disturbance.fault) }
   const toxiproxy = await startToxiproxy(host, cpus)
   const { fault } = disturbance
-  return { toxiproxy, injected: fault === 'postgres-slowed' ? { fault, link: toxiproxyLink(toxiproxy.api, toxiproxy.url) } : await killing(fault) }
+  return { toxiproxy, injected: fault === 'postgres-slowed' ? { fault, link: toxiproxyLink(toxiproxy.api, toxiproxy.url) } : await fromDocker(fault) }
 }
 
 async function run(
@@ -368,8 +375,8 @@ async function run(
           redis: {
             freeSlots,
             sampling: sampler ? { from: drop.startsAt, to: settledAt, samples: sampler.samples } : null,
-            faults: faultLog?.downtimes.some((downtime) => downtime.killedAt !== null) ?? false,
-            outages: [],
+            faults: faultLog ? faultsLanded(faultLog) : false,
+            outages: faultLog ? outagesOf(faultLog) : [],
           },
         }),
       })

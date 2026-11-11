@@ -1,18 +1,25 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Client, withClient } from '@szechuan/db'
+import type { Outage } from '@szechuan/invariants'
 import { now, sleepUntil } from '@szechuan/loadgen'
 import { callTimeoutMs, type Engine } from './engine.ts'
 import type { LabApproach } from './runs.ts'
+import type { AofRecord } from './samplers.ts'
 import { allSucceeded } from './settle.ts'
 import { median } from './statistics.ts'
-import { type ContainerState, containers, label } from './system.ts'
+import { type ContainerState, containers, label, labAofSidecar } from './system.ts'
 import { jitterMs, latencyMs, latencyToxics, type Link } from './toxiproxy.ts'
 
 const kills = ['api-killed', 'worker-killed'] as const
-export const faults = [...kills, 'postgres-slowed'] as const
+const redisRestarts = ['redis-restarted', 'redis-killed', 'redis-tail-lost', 'redis-wiped'] as const
+export const faults = [...kills, 'postgres-slowed', ...redisRestarts] as const
 export type Fault = (typeof faults)[number]
 export type Kill = (typeof kills)[number]
-export type Injected = { fault: Kill; engine: Engine } | { fault: 'postgres-slowed'; link: Link }
+export type RedisRestart = (typeof redisRestarts)[number]
+export type Injected =
+  { fault: Kill; engine: Engine } | { fault: 'postgres-slowed'; link: Link } | { fault: RedisRestart; engine: Engine; aof: () => readonly AofRecord[] }
+
+export const isRedisRestart = (fault: Fault): fault is RedisRestart => redisRestarts.some((restart) => restart === fault)
 
 const landingLimitMs = 100
 const restartAfterMs = 5000
@@ -22,6 +29,11 @@ const slowAfterStartMs = 200
 const slowForMs = 10_000
 const probePairs = 5
 const leastAddedMs = 2 * (latencyMs - jitterMs)
+const redisStopAfterStartMs = 500
+const lostMs = 1000
+const pingEveryMs = 50
+const answerWithinMs = 10_000
+const aofCutShort = /short read while loading the AOF|Truncating the AOF/
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
@@ -67,11 +79,32 @@ export interface Slowdown {
   restored: LinkChange
 }
 
+export interface TailCut {
+  cutBackTo: number
+  lostWindowMs: number
+  sizeBefore: number
+  target: number
+  sizeAfter: number | null
+}
+
+export interface RedisOutage {
+  stopScheduledAt: number
+  stoppedAt: number | null
+  startedAt: number | null
+  answeredAt: number | null
+  runIds: { before: string | null; after: string | null }
+  addresses: { before: string | null; after: string | null }
+  cut: TailCut | null
+  emptied: boolean | null
+  loadWarnings: string[] | null
+}
+
 export interface FaultLog {
   fault: Fault
   clockOffsetMs: number | null
   downtimes: Downtime[]
   slowdown: Slowdown | null
+  outage: RedisOutage | null
   failure: string | null
 }
 
@@ -246,8 +279,103 @@ async function slowLink(injection: Injection, link: Link, slowdown: Slowdown): P
   })
 }
 
+export function cutTarget(records: readonly AofRecord[], killedAt: number): AofRecord | undefined {
+  return records
+    .filter(({ modifiedAt }) => modifiedAt <= killedAt - lostMs)
+    .reduce<AofRecord | undefined>((newest, record) => (newest && newest.modifiedAt > record.modifiedAt ? newest : record), undefined)
+}
+
+const redisCli = (engine: Engine, ...command: string[]) => engine.exec(labAofSidecar.name, ['redis-cli', '-h', labAofSidecar.redis, '-t', '0.1', ...command])
+
+async function inSidecar(engine: Engine, command: readonly string[]): Promise<string> {
+  const { exitCode, output } = await engine.exec(labAofSidecar.name, command)
+  if (exitCode !== 0) throw new Error(`${command.join(' ')} in ${labAofSidecar.name} exited with ${String(exitCode)}: ${output.trim()}`)
+  return output
+}
+
+async function runIdOf(engine: Engine): Promise<string | null> {
+  return /^run_id:(\w+)/m.exec((await redisCli(engine, 'INFO', 'server')).output)?.[1] ?? null
+}
+
+const addressOf = async (engine: Engine) => (await engine.inspect(containers.redis)).addresses[0] ?? null
+const aofSize = async (engine: Engine) => Number((await inSidecar(engine, ['stat', '-c', '%s', labAofSidecar.file])).trim())
+
+async function cutTail(engine: Engine, records: readonly AofRecord[], outage: RedisOutage): Promise<void> {
+  const { finishedAt } = await engine.inspect(containers.redis)
+  const target = cutTarget(records, finishedAt)
+  if (!target) throw new Error(`the AOF sidecar recorded no size of ${labAofSidecar.file} from before ${new Date(finishedAt - lostMs).toISOString()}`)
+  outage.cut = {
+    cutBackTo: target.modifiedAt,
+    lostWindowMs: finishedAt - target.modifiedAt,
+    sizeBefore: await aofSize(engine),
+    target: target.size,
+    sizeAfter: null,
+  }
+  await inSidecar(engine, ['truncate', '-s', String(target.size), labAofSidecar.file])
+  outage.cut.sizeAfter = await aofSize(engine)
+}
+
+async function stopRedis({ fault, engine, aof }: RedisInjected, outage: RedisOutage): Promise<void> {
+  if (fault === 'redis-restarted') return engine.restart(containers.redis)
+  if (fault === 'redis-wiped') {
+    await engine.stop(containers.redis)
+    outage.emptied = (await inSidecar(engine, ['sh', '-c', 'find /data -mindepth 1 -delete && ls -A /data'])).trim() === ''
+    return
+  }
+  await engine.kill(containers.redis)
+  if (fault === 'redis-tail-lost') await cutTail(engine, aof(), outage)
+}
+
+async function answered({ db, clock }: Injection, engine: Engine): Promise<number | null> {
+  const deadline = clock.now() + answerWithinMs
+  while (clock.now() < deadline) {
+    if ((await redisCli(engine, 'PING')).output.trim() === 'PONG') return databaseClock(db)
+    await sleep(pingEveryMs)
+  }
+  return null
+}
+
+async function readBack(injection: Injection, engine: Engine, outage: RedisOutage): Promise<void> {
+  const { finishedAt, startedAt, addresses } = await engine.inspect(containers.redis)
+  outage.stoppedAt = finishedAt
+  outage.startedAt = startedAt
+  outage.addresses.after = addresses[0] ?? null
+  outage.answeredAt = await answered(injection, engine)
+  outage.runIds.after = await runIdOf(engine)
+  outage.loadWarnings = (await engine.logsSince(containers.redis, startedAt)).split('\n').filter((line) => aofCutShort.test(line))
+}
+
+type RedisInjected = Extract<Injected, { aof: unknown }>
+
+async function restartRedis(injection: Injection, injected: RedisInjected, outage: RedisOutage): Promise<void> {
+  const { fault, engine } = injected
+  outage.runIds.before = await runIdOf(engine)
+  outage.addresses.before = await addressOf(engine)
+  await injection.clock.until(outage.stopScheduledAt)
+  const stopping = stopRedis(injected, outage)
+  const starting = stopping
+    .catch(() => undefined)
+    .then(async () => {
+      if (fault !== 'redis-restarted') await engine.start(containers.redis)
+      await readBack(injection, engine, outage)
+    })
+  await allSucceeded([stopping, starting])
+}
+
+const redisOutage = (stopScheduledAt: number): RedisOutage => ({
+  stopScheduledAt,
+  stoppedAt: null,
+  startedAt: null,
+  answeredAt: null,
+  runIds: { before: null, after: null },
+  addresses: { before: null, after: null },
+  cut: null,
+  emptied: null,
+  loadWarnings: null,
+})
+
 export async function inject(admin: string, drop: RunDrop, injected: Injected, approach: LabApproach): Promise<FaultLog> {
-  const log: FaultLog = { fault: injected.fault, clockOffsetMs: null, downtimes: [], slowdown: null, failure: null }
+  const log: FaultLog = { fault: injected.fault, clockOffsetMs: null, downtimes: [], slowdown: null, outage: null, failure: null }
   try {
     await withClient(admin, async (db) => {
       const injection = { db, admin, drop, clock: await vmClock(db) }
@@ -256,6 +384,9 @@ export async function inject(admin: string, drop: RunDrop, injected: Injected, a
         const slowedAt = drop.startsAt + slowAfterStartMs
         log.slowdown = { idle: null, slowed: linkChange(slowedAt), restored: linkChange(slowedAt + slowForMs) }
         await slowLink(injection, injected.link, log.slowdown)
+      } else if ('aof' in injected) {
+        log.outage = redisOutage(drop.startsAt + redisStopAfterStartMs)
+        await restartRedis(injection, injected, log.outage)
       } else {
         for (const kill of killsOf(injected.fault, approach)) await injectKill({ ...injection, engine: injected.engine }, kill, log.downtimes)
       }
@@ -297,7 +428,28 @@ function slowdownProblems({ slowed, restored }: Slowdown): string[] {
   ]
 }
 
-export function faultProblems({ downtimes, slowdown, failure }: FaultLog): string[] {
+function cutProblems({ sizeBefore, target, sizeAfter }: TailCut): string[] {
+  return [
+    ...(sizeAfter !== null && sizeAfter !== target ? [`the AOF was ${String(sizeAfter)} bytes after the cut, not ${String(target)}`] : []),
+    ...(target >= sizeBefore ? [`the cut to ${String(target)} bytes kept all ${String(sizeBefore)} bytes of the AOF`] : []),
+  ]
+}
+
+function outageProblems({ stopScheduledAt, stoppedAt, startedAt, answeredAt, runIds, addresses, cut, emptied, loadWarnings }: RedisOutage): string[] {
+  return [
+    ...offSchedule('stop', containers.redis, stopScheduledAt, stoppedAt),
+    ...(startedAt !== null && answeredAt === null ? [`Redis didn't answer within ${String(answerWithinMs / 1000)} s of its start`] : []),
+    ...(runIds.after !== null && runIds.after === runIds.before ? [`Redis kept its run id ${runIds.after}, so it never restarted`] : []),
+    ...(addresses.after !== null && addresses.after !== addresses.before
+      ? [`Redis came back at ${addresses.after}, not at ${String(addresses.before)}, where the slot sampler connects`]
+      : []),
+    ...(cut ? cutProblems(cut) : []),
+    ...(emptied === false ? ["the data directory wasn't empty when Redis started again"] : []),
+    ...(loadWarnings ?? []).map((line) => `Redis loaded the cut AOF short of a whole command: ${line.trim()}`),
+  ]
+}
+
+export function faultProblems({ downtimes, slowdown, outage, failure }: FaultLog): string[] {
   return [
     ...(failure === null ? [] : [`the fault injector failed: ${failure}`]),
     ...downtimes.flatMap((downtime) => [
@@ -305,18 +457,34 @@ export function faultProblems({ downtimes, slowdown, failure }: FaultLog): strin
       ...offSchedule('start', downtime.container, downtime.startScheduledAt, downtime.startedAt),
     ]),
     ...(slowdown ? slowdownProblems(slowdown) : []),
+    ...(outage ? outageProblems(outage) : []),
   ]
 }
 
-function startedByInjector(downtimes: readonly Downtime[], { name, startedAt }: ContainerState): boolean {
-  const byTheCall = ({ startScheduledAt }: Downtime) => startedAt >= startScheduledAt - landingLimitMs && startedAt <= startScheduledAt + callTimeoutMs
-  return downtimes.some((downtime) => downtime.container === name && (downtime.startedAt === null ? byTheCall(downtime) : downtime.startedAt === startedAt))
+export function faultsLanded({ downtimes, outage }: FaultLog): boolean {
+  return downtimes.some((downtime) => downtime.killedAt !== null) || (outage !== null && outage.stoppedAt !== null)
+}
+
+export function outagesOf({ outage }: FaultLog): Outage[] {
+  if (!outage) return []
+  const { stoppedAt, answeredAt, cut } = outage
+  if (stoppedAt === null || answeredAt === null) return []
+  return [{ stoppedAt, answeredAt, lostSince: cut?.cutBackTo ?? null }]
+}
+
+function startedByInjector(log: FaultLog | undefined, { name, startedAt }: ContainerState): boolean {
+  const byTheCall = (scheduledAt: number) => startedAt >= scheduledAt - landingLimitMs && startedAt <= scheduledAt + callTimeoutMs
+  const outage = log?.outage
+  if (outage && name === containers.redis) return outage.startedAt === null ? byTheCall(outage.stopScheduledAt) : outage.startedAt === startedAt
+  return (log?.downtimes ?? []).some(
+    (downtime) => downtime.container === name && (downtime.startedAt === null ? byTheCall(downtime.startScheduledAt) : downtime.startedAt === startedAt),
+  )
 }
 
 export function unexplainedStarts(states: readonly ContainerState[], since: number, log: FaultLog | undefined): string[] {
   return states.flatMap((state) => {
     if (state.restartCount > 0) return [restartedByDocker(state.name, state.restartCount)]
-    if (state.startedAt <= since || startedByInjector(log?.downtimes ?? [], state)) return []
+    if (state.startedAt <= since || startedByInjector(log, state)) return []
     return [`${state.name} started at ${new Date(state.startedAt).toISOString()}, during the run and not by the fault injector`]
   })
 }

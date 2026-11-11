@@ -2,7 +2,7 @@ import type { Verdict, Violation } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
 import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
 import type { RefusedWrite, TickFailure } from '../src/container-logs.ts'
-import type { Downtime, FaultLog, LinkChange, ProbePair, Slowdown } from '../src/faults.ts'
+import type { Downtime, FaultLog, LinkChange, ProbePair, RedisOutage, Slowdown } from '../src/faults.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { ProxyPath } from '../src/proxy-path.ts'
 import type { QuietStats } from '../src/quiet.ts'
@@ -119,7 +119,22 @@ export function aDowntime(overrides: Partial<Downtime> = {}): Downtime {
 }
 
 export function aFaultLog(overrides: Partial<FaultLog> = {}): FaultLog {
-  return { fault: 'worker-killed', clockOffsetMs: 1.4, downtimes: [aDowntime()], slowdown: null, failure: null, ...overrides }
+  return { fault: 'worker-killed', clockOffsetMs: 1.4, downtimes: [aDowntime()], slowdown: null, outage: null, failure: null, ...overrides }
+}
+
+export function aRedisOutage(overrides: Partial<RedisOutage> = {}): RedisOutage {
+  return {
+    stopScheduledAt: 500,
+    stoppedAt: 540,
+    startedAt: 560,
+    answeredAt: 690,
+    runIds: { before: 'a1', after: 'b2' },
+    addresses: { before: '172.30.0.2', after: '172.30.0.2' },
+    cut: null,
+    emptied: null,
+    loadWarnings: [],
+    ...overrides,
+  }
 }
 
 export function aProbe(slowedByMs: number): ProbePair[] {
