@@ -9,6 +9,11 @@ export interface SlotDrop {
   createdAt: Date
 }
 
+export interface LoadedClaim {
+  slot: number
+  idempotencyKey: string
+}
+
 export interface Orphans {
   threshold: number
   slots: number[]
@@ -36,9 +41,9 @@ export class DropSlots {
     }
   }
 
-  async claim(drop: SlotDrop, accountId: string): Promise<Claim> {
+  async claim(drop: SlotDrop, accountId: string, idempotencyKey: string): Promise<Claim> {
     const keys = slotKeys(drop.id)
-    const reply = await this.redis.claimSlot(keys.ready, keys.claims, keys.ended, keys.free, keys.pending, accountId, readyStamp(drop))
+    const reply = await this.redis.claimSlot(keys.ready, keys.claims, keys.ended, keys.free, keys.pending, accountId, readyStamp(drop), idempotencyKey)
     switch (reply[0]) {
       case 'claimed':
       case 'existing':
@@ -61,6 +66,11 @@ export class DropSlots {
     await this.redis.returnSlot(keys.free, keys.pending, String(slot))
   }
 
+  async giveBackClaim(dropId: number, accountId: string, slot: number, idempotencyKey: string): Promise<void> {
+    const keys = slotKeys(dropId)
+    await this.redis.giveBackClaim(keys.free, keys.pending, keys.claims, accountId, String(slot), idempotencyKey)
+  }
+
   async forgetClaim(dropId: number, accountId: string, slot: number): Promise<void> {
     await this.redis.forgetClaim(slotKeys(dropId).claims, accountId, String(slot))
   }
@@ -81,8 +91,9 @@ export class DropSlots {
     await this.redis.unlink(...Object.values(slotKeys(dropId)))
   }
 
-  async addClaims(dropId: number, claims: ReadonlyMap<string, number>): Promise<void> {
-    await this.redis.hset(slotKeys(dropId).claims, claims)
+  async addClaims(dropId: number, claims: ReadonlyMap<string, LoadedClaim>): Promise<void> {
+    const values = new Map([...claims].map(([accountId, { slot, idempotencyKey }]) => [accountId, `${String(slot)} 0 0 ${idempotencyKey}`]))
+    await this.redis.hset(slotKeys(dropId).claims, values)
   }
 
   async markLoaded(drop: SlotDrop): Promise<void> {

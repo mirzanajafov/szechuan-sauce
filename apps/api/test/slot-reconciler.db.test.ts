@@ -112,9 +112,14 @@ describe('loading a redis drop', () => {
 
     await reconciler.tick()
 
-    const { rows } = await db.pool.query<{ account_id: string; slot: number }>('SELECT account_id, slot FROM reservations WHERE drop_id = $1', [dropId])
+    const { rows } = await db.pool.query<{ account_id: string; slot: number; idempotency_key: string }>(
+      'SELECT account_id, slot, idempotency_key FROM reservations WHERE drop_id = $1',
+      [dropId],
+    )
     expect(await freeSlots(redis, dropId)).toEqual([3, 4, 5])
-    expect(await redis.hgetall(slotKeys(dropId).claims)).toEqual(Object.fromEntries(rows.map((row) => [row.account_id, String(row.slot)])))
+    expect(await redis.hgetall(slotKeys(dropId).claims)).toEqual(
+      Object.fromEntries(rows.map((row) => [row.account_id, `${String(row.slot)} 0 0 ${row.idempotency_key}`])),
+    )
     expect(await redis.get(slotKeys(dropId).ready)).toBe(String((await slotDrop(db.pool, dropId)).createdAt.getTime()))
     expect(await redis.exists(slotKeys(dropId).ended)).toBe(0)
   })

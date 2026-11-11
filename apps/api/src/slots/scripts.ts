@@ -4,8 +4,18 @@ type ClaimReply = ['not_loaded' | 'ended' | 'sold_out'] | ['claimed' | 'existing
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
-    claimSlot(ready: string, claims: string, ended: string, free: string, pending: string, accountId: string, stamp: string): Result<ClaimReply, Context>
+    claimSlot(
+      ready: string,
+      claims: string,
+      ended: string,
+      free: string,
+      pending: string,
+      accountId: string,
+      stamp: string,
+      idempotencyKey: string,
+    ): Result<ClaimReply, Context>
     returnSlot(free: string, pending: string, slot: string): Result<number, Context>
+    giveBackClaim(free: string, pending: string, claims: string, accountId: string, slot: string, idempotencyKey: string): Result<number, Context>
     forgetClaim(claims: string, accountId: string, slot: string): Result<number, Context>
     pendingBefore(pending: string, graceMs: string): Result<[number, string[]], Context>
     settleOrphans(free: string, pending: string, threshold: string, ...slotsAndFreedom: string[]): Result<number, Context>
@@ -16,13 +26,33 @@ declare module 'ioredis' {
   }
 }
 
-const claimSlot = `
+const readClaim = `
+local function readClaim(value)
+  return string.match(value, '^(%d+) (%d+) ([01]) (%S+)$')
+end
+local function isLive(pending, slot, stamp)
+  return tonumber(redis.call('ZSCORE', pending, slot)) == tonumber(stamp)
+end
+local function nowMs()
+  local now = redis.call('TIME')
+  return now[1] * 1000 + math.floor(now[2] / 1000)
+end
+`
+
+const claimSlot = `${readClaim}
 if redis.call('GET', KEYS[1]) ~= ARGV[2] then
   return {'not_loaded'}
 end
 local claimed = redis.call('HGET', KEYS[2], ARGV[1])
 if claimed then
-  return {'existing', claimed}
+  local slot, stamp, _, key = readClaim(claimed)
+  if key == ARGV[3] and isLive(KEYS[5], slot, stamp) then
+    local restamped = nowMs()
+    redis.call('ZADD', KEYS[5], restamped, slot)
+    redis.call('HSET', KEYS[2], ARGV[1], slot .. ' ' .. restamped .. ' 1 ' .. key)
+    return {'claimed', slot}
+  end
+  return {'existing', slot}
 end
 if redis.call('EXISTS', KEYS[3]) == 1 then
   return {'ended'}
@@ -31,10 +61,24 @@ local slot = redis.call('SPOP', KEYS[4])
 if not slot then
   return {'sold_out'}
 end
-local now = redis.call('TIME')
-redis.call('HSET', KEYS[2], ARGV[1], slot)
-redis.call('ZADD', KEYS[5], now[1] * 1000 + math.floor(now[2] / 1000), slot)
+local stamp = nowMs()
+redis.call('HSET', KEYS[2], ARGV[1], slot .. ' ' .. stamp .. ' 0 ' .. ARGV[3])
+redis.call('ZADD', KEYS[5], stamp, slot)
 return {'claimed', slot}
+`
+
+const giveBackClaim = `${readClaim}
+local claimed = redis.call('HGET', KEYS[3], ARGV[1])
+if not claimed then
+  return 0
+end
+local slot, stamp, resumed, key = readClaim(claimed)
+if slot ~= ARGV[2] or key ~= ARGV[3] or resumed ~= '0' or not isLive(KEYS[2], slot, stamp) then
+  return 0
+end
+redis.call('SADD', KEYS[1], slot)
+redis.call('ZREM', KEYS[2], slot)
+return redis.call('HDEL', KEYS[3], ARGV[1])
 `
 
 const returnSlot = `
@@ -42,8 +86,9 @@ redis.call('SADD', KEYS[1], ARGV[1])
 return redis.call('ZREM', KEYS[2], ARGV[1])
 `
 
-const forgetClaim = `
-if redis.call('HGET', KEYS[1], ARGV[1]) == ARGV[2] then
+const forgetClaim = `${readClaim}
+local claimed = redis.call('HGET', KEYS[1], ARGV[1])
+if claimed and readClaim(claimed) == ARGV[2] then
   return redis.call('HDEL', KEYS[1], ARGV[1])
 end
 return 0
@@ -122,6 +167,7 @@ return taken
 export function defineSlotScripts(redis: Redis): void {
   redis.defineCommand('claimSlot', { numberOfKeys: 5, lua: claimSlot })
   redis.defineCommand('returnSlot', { numberOfKeys: 2, lua: returnSlot })
+  redis.defineCommand('giveBackClaim', { numberOfKeys: 3, lua: giveBackClaim })
   redis.defineCommand('forgetClaim', { numberOfKeys: 1, lua: forgetClaim })
   redis.defineCommand('pendingBefore', { numberOfKeys: 1, lua: pendingBefore })
   redis.defineCommand('settleOrphans', { numberOfKeys: 2, lua: settleOrphans })
