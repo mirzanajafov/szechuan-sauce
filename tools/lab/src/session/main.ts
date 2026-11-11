@@ -1,12 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { explainedBySteps } from '../clock-steps.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
+import { faultWindow } from '../faults.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
+import { phasesAround } from '../metrics.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
+import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -18,6 +20,7 @@ import {
   cellRole,
   type Attempt,
   clockReference,
+  faultReadings,
   heldAnchor,
   judgedAnchor,
   missingSettleLines,
@@ -76,6 +79,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
+      const window = plan.kind === 'drop' ? faultWindow(plan, run) : null
       const judged = {
         database: run.database,
         problems: found,
@@ -86,6 +90,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
         ...reportedLogs(run),
         ...(run.reconciler !== undefined && { reconciler: run.reconciler }),
+        ...(run.faultLog && { faultLog: run.faultLog }),
+        ...(run.path && { path: run.path }),
+        ...(window && { phases: phasesAround(run.records, window) }),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
@@ -156,6 +163,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       closingAnchor,
       runAgain,
       ...(cellPlans.some((plan) => cellRole(plan) === 'unsampled twin') && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
+      ...(cellPlans.some(isDisturbed) && { faults: runAgain && !rehearsal ? null : faultReadings(ran) }),
       ...(planned.anchor.kind === 'capacity' && {
         capacities: runAgain && !rehearsal ? null : capacities(ran),
         probes: runAgain && !rehearsal ? null : probeReadings(ran),

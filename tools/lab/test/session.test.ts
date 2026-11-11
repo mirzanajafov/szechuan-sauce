@@ -10,6 +10,7 @@ import {
   type Attempt,
   runsUntilSentBack,
   clockReference,
+  faultReadings,
   heldAnchor,
   judgedAnchor,
   missingSettleLines,
@@ -24,7 +25,7 @@ import {
   whySentBack,
 } from '../src/session/rules.ts'
 import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, unsampledRedisDrop, verdictAsExpected } from '../src/runs.ts'
-import { aJudgedRun, aQuietRun, aSettledDrop, aVerdict } from './builders.ts'
+import { aDowntime, aFaultLog, aJudgedRun, aQuietRun, aSettledDrop, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
   session,
@@ -488,5 +489,84 @@ describe("a series' capacities", () => {
   it('leave out the anchors, and give a line that sustained nothing no sustained rate', () => {
     const anchor = { ...aCell(1600, false, 364), role: 'anchor' as const }
     expect(capacities([anchor, aCell(1600, false, 364)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 364 }])
+  })
+})
+
+describe("a session's fault readings", () => {
+  const requests = { count: 10_400, errorShare: 0.01, busyShare: 0.02, rejected: 0 }
+  const phase = { requests, latency: summarize([12, 40]) }
+  const phases = { before: phase, during: phase, after: phase }
+  const killed = { ...dropPlan('redis', 10_000, 1000), fault: 'worker-killed' as const }
+  const baseline = { ...dropPlan('update', 10_000, 1000), proxied: true as const }
+  const faultRun = (plan: DropPlan, attempt: Attempt) => ({ ...aRun(plan, [attempt]), plan, measured: { kind: 'drop' as const, metrics: { requests } } })
+
+  it("give each used disturbed run its errors, phases, takeover gaps, Redis's recoveries, the reconciler's load, orphans and conflicts, and the checker's stuck figures", () => {
+    const faultLog = aFaultLog({
+      downtimes: [
+        aDowntime({ keeper: { pid: 41, statementRunning: false, takenOverAfterMs: 203 } }),
+        aDowntime({ keeper: { pid: 42, statementRunning: true, takenOverAfterMs: null } }),
+      ],
+    })
+    const verdict = {
+      ...reportedVerdict(aVerdict(false)),
+      stuck: 2,
+      longestOverdueMs: 310,
+      longestSlotOutMs: 10_400,
+      unknownOutcomes: 1,
+      recoveries: [{ answerSentAt: 600, heldInSet: 990, missing: 0, matchedAfterMs: 512, committedInLostWindow: null }],
+    }
+    const reconciler = aSettledDrop({ loads: { count: 2, totalMs: 30, longestMs: 18, failed: 0 }, orphans: { givenBack: 1, foundHeld: 2 }, conflicts: 3 })
+    const attempt = { ...anAttempt([]), verdict, faultLog, phases, reconciler }
+
+    expect(faultReadings([faultRun(killed, attempt), faultRun(baseline, { ...anAttempt([]), phases, reconciler: 'no worker logged it' })])).toEqual([
+      {
+        plan: killed,
+        violations: 0,
+        requests,
+        phases,
+        takeoverGapsMs: [203, null],
+        matchedAfterMs: [512],
+        longestLoadMs: 18,
+        stuck: 2,
+        longestOverdueMs: 310,
+        longestSlotOutMs: 10_400,
+        orphans: { givenBack: 1, foundHeld: 2 },
+        conflicts: 3,
+        unknownOutcomes: 1,
+      },
+      {
+        plan: baseline,
+        violations: 0,
+        requests,
+        phases,
+        takeoverGapsMs: [],
+        matchedAfterMs: [],
+        longestLoadMs: null,
+        stuck: 0,
+        longestOverdueMs: 0,
+        longestSlotOutMs: null,
+        orphans: null,
+        conflicts: null,
+        unknownOutcomes: 0,
+      },
+    ])
+  })
+
+  it("give a kill whose victim kept no drop, an API or a counter approach's worker, no takeover gap", () => {
+    const apiKilled = { ...dropPlan('queue', 10_000, 1000), fault: 'api-killed' as const }
+    const [reading] = faultReadings([
+      faultRun(apiKilled, { ...anAttempt([]), faultLog: aFaultLog({ fault: 'api-killed', downtimes: [aDowntime({ container: 'szechuan-lab-api-1' })] }) }),
+    ])
+    expect(reading?.takeoverGapsMs).toEqual([])
+  })
+
+  it('leave out runs that were not used and runs with no fault and no proxy, such as the anchor and the naive control', () => {
+    expect(
+      faultReadings([
+        faultRun(killed, anAttempt(['the clock moved'])),
+        faultRun(dropPlan('update', 10_000, 1000), anAttempt([])),
+        faultRun(dropPlan('naive', 10_000, 1000), anAttempt([], false)),
+      ]),
+    ).toEqual([])
   })
 })

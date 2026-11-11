@@ -98,6 +98,10 @@ interface UnsampledDrop {
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
 
+export function isDisturbed(plan: Plan): boolean {
+  return plan.kind === 'drop' && (plan.fault !== undefined || plan.proxied === true)
+}
+
 export function disturbanceOf(plan: DropPlan): Disturbance {
   if (plan.proxied) return { proxied: true, ...(plan.fault && { fault: plan.fault }) }
   return { ...(plan.fault && { fault: plan.fault }) }

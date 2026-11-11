@@ -1,11 +1,14 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
-import type { CapacityMetrics, DropMetrics } from '../metrics.ts'
+import type { FaultLog } from '../faults.ts'
+import type { CapacityMetrics, DropMetrics, Phases, Requests } from '../metrics.ts'
+import type { ProxyPath } from '../proxy-path.ts'
 import { mean } from '../statistics.ts'
-import type { SettledDrop } from '../container-logs.ts'
+import type { SettledDrop, SettledOrphans } from '../container-logs.ts'
 import type { ClockRecord } from '../samplers.ts'
 import {
   databaseConnectionsOf,
+  isDisturbed,
   type JudgedVerdict,
   type LabApproach,
   type Measured,
@@ -28,6 +31,9 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
 
 export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict {
   reconciler?: SettledDrop | string
+  faultLog?: FaultLog
+  path?: ProxyPath
+  phases?: Phases
   database: string
   problems: string[]
   verdict: ReportedVerdict
@@ -301,5 +307,52 @@ export function probeReadings(runs: readonly MeasuredRun[]): ProbeReading[] {
     if (role !== 'probe' || measured.kind !== 'capacity') return []
     const { offered, achieved, sustained } = measured.metrics
     return [{ approach: plan.approach, databaseConnections: databaseConnectionsOf(plan), offered, achieved, sustained, used }]
+  })
+}
+
+interface FaultReading {
+  plan: Plan
+  violations: number
+  requests: Requests
+  phases: Phases | null
+  takeoverGapsMs: (number | null)[]
+  matchedAfterMs: (number | null)[]
+  longestLoadMs: number | null
+  stuck: number | null
+  longestOverdueMs: number
+  longestSlotOutMs: number | null
+  orphans: SettledOrphans | null
+  conflicts: number | null
+  unknownOutcomes: number | null
+}
+
+type FaultRun = Pick<JudgedRun, 'used' | 'attempts'> & {
+  plan: Plan
+  measured: { kind: 'drop'; metrics: Pick<DropMetrics, 'requests'> } | { kind: 'capacity' }
+}
+
+export function faultReadings(runs: readonly FaultRun[]): FaultReading[] {
+  return runs.flatMap(({ plan, used, attempts, measured }) => {
+    const last = attempts.at(-1)
+    if (!used || !last || !isDisturbed(plan) || measured.kind !== 'drop') return []
+    const { verdict, faultLog, phases } = last
+    const reconciler = typeof last.reconciler === 'object' ? last.reconciler : undefined
+    return [
+      {
+        plan,
+        violations: verdict.violations,
+        requests: measured.metrics.requests,
+        phases: phases ?? null,
+        takeoverGapsMs: faultLog?.downtimes.flatMap(({ keeper }) => (keeper ? [keeper.takenOverAfterMs] : [])) ?? [],
+        matchedAfterMs: verdict.recoveries.map(({ matchedAfterMs }) => matchedAfterMs),
+        longestLoadMs: reconciler?.loads.longestMs ?? null,
+        stuck: verdict.stuck,
+        longestOverdueMs: verdict.longestOverdueMs,
+        longestSlotOutMs: verdict.longestSlotOutMs,
+        orphans: reconciler?.orphans ?? null,
+        conflicts: reconciler?.conflicts ?? null,
+        unknownOutcomes: verdict.unknownOutcomes,
+      },
+    ]
   })
 }
