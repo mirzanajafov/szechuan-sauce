@@ -138,6 +138,9 @@ export interface UncheckedCell {
   records: RequestRecord[]
   stopped: string[]
   restarted: string[]
+  wallClock: ClockRecord
+  tickFailures: TickFailure[]
+  refusedWrites: RefusedWrite[]
 }
 
 class FailedRun extends Error {}
@@ -409,6 +412,7 @@ async function run(
       setup,
       generator,
       databaseConnections,
+      ...(!checked && { unchecked: true }),
       ...(redisRun && { slotSampler: sampled ? 'on' : 'off' }),
       ...disturbance,
       ...measured,
@@ -473,7 +477,20 @@ async function run(
     keep({ ...dropFields, load, records, counters, faultLog, path })
     if (!checked) {
       if (failures.length > 0) throw shardsFailed(failures)
-      return { unchecked: true, database, load, startsAt: drop.startsAt, records, ...(await containerProblems()) }
+      const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
+      const { linesRead, ...fromLogs } = readInFull(await runLogs())
+      const cell: UncheckedCell = {
+        unchecked: true,
+        database,
+        load,
+        startsAt: drop.startsAt,
+        records,
+        ...(await containerProblems()),
+        wallClock: clockRun,
+        ...fromLogs,
+      }
+      keep({ ...dropFields, ...cell, linesRead, counters, wallClockReadings: rawClockReadings(clock.readings) })
+      return cell
     }
     let verdict: Verdict | undefined
     let logs: LogsRead | undefined
@@ -602,15 +619,24 @@ export async function uncheckedCapacityCell(
   host: Host,
   lab: Lab,
   experiment: string,
-  approach: LabApproach,
-  rate: number,
+  plan: CapacityPlan,
 ): Promise<{ cell: UncheckedCell; metrics: CapacityMetrics }> {
-  const cell = await run(host, lab, experiment, capacitySetup(approach, rate), { script: 'capacity.ts', size: rate }, defaultDatabaseConnections, false, false)
-  return { cell, metrics: capacityMetrics(cell.records, cell.startsAt, rate) }
+  const cell = await run(
+    host,
+    lab,
+    experiment,
+    capacitySetup(plan.approach, plan.rate),
+    { script: 'capacity.ts', size: plan.rate },
+    databaseConnectionsOf(plan),
+    false,
+    false,
+  )
+  return { cell, metrics: capacityMetrics(cell.records, cell.startsAt, plan.rate) }
 }
 
 export function uncheckedProblems(cell: UncheckedCell, metrics: Signals): string[] {
-  return [...invalidity(metrics), ...containerLines(cell)]
+  const refused = refusedBy(refusedConstraints(cell.refusedWrites))
+  return [...verdictFreeProblems(cell, metrics), ...(refused === undefined ? [] : [refused])]
 }
 
 function containerLines({ stopped, restarted }: Pick<Run, 'stopped' | 'restarted'>): string[] {
@@ -686,22 +712,29 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
   ]
 }
 
-export function problems(
-  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>,
-  metrics: Signals,
-): string[] {
+type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures'> & Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
+
+function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): string[] {
   const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
-  const { sparseSampling } = run.verdict
-  const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [
     ...invalidity(metrics),
     ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
     ...containerLines(run),
-    ...(sparseSampling ? [sparseSampling] : []),
     ...(run.faultLog ? faultProblems(run.faultLog) : []),
     ...(run.path ? pathProblems(run.path) : []),
-    ...coincidenceLines,
     ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
+  ]
+}
+
+export function problems(
+  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>,
+  metrics: Signals,
+): string[] {
+  const { sparseSampling } = run.verdict
+  return [
+    ...verdictFreeProblems(run, metrics),
+    ...(sparseSampling ? [sparseSampling] : []),
+    ...coincidences(explainedBySteps(run.verdict, run.wallClock.steps)),
   ]
 }
 

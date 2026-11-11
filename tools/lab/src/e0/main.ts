@@ -7,9 +7,9 @@ import { withLab } from '../lab.ts'
 import { type Appendfsync, calibratedReferenceCell, claimScriptCell, createReferenceTable, generatorStep } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, quietLimits } from '../quiet.ts'
+import { capacityPlan, databaseConnectionsOf, uncheckedCapacityCell, uncheckedProblems } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { mean } from '../statistics.ts'
-import { uncheckedCapacityCell, uncheckedProblems } from '../runs.ts'
 import {
   adminUrl,
   apiOrigins,
@@ -37,7 +37,7 @@ const rehearsal = flag === '--rehearsal'
 if (flag !== undefined && !rehearsal) throw new Error(usage)
 
 const pool = { apiInstances: 2, ratePerVcpu: 2000, larger: 1024 }
-const queueWalRate = 4000
+const queuePlan = capacityPlan('queue', 4000)
 
 await refuseUnlessSetUp('e0', "the laptop isn't set up for E0", rehearsal)
 const number = rehearsal ? null : Math.max(0, ...readSummaries('e0', 'e0-').map((summary) => numberIn(summary, 'number'))) + 1
@@ -105,7 +105,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       await restartAt(walLevel)
       const admin = await adminUrl(laptop)
       const measured = await timed(async () => {
-        const { cell, metrics } = await uncheckedCapacityCell(laptop, { ...lab, admin }, 'e0', 'queue', queueWalRate)
+        const { cell, metrics } = await uncheckedCapacityCell(laptop, { ...lab, admin }, 'e0', queuePlan)
         return {
           walLevel,
           achieved: metrics.achieved,
@@ -152,7 +152,13 @@ const passes = await withLab(seriesSplit, async (lab) => {
       g3: generator,
       pool: { ...pools, passes: poolPassed },
       walLevels: { runs: walRuns, replica: atLevel('replica'), logical: atLevel('logical') },
-      queueWalLevels: { rate: queueWalRate, runs: queueRuns, replica: queueWalMeans(queueRuns, 'replica'), logical: queueWalMeans(queueRuns, 'logical') },
+      queueWalLevels: {
+        plan: queuePlan,
+        databaseConnections: databaseConnectionsOf(queuePlan),
+        runs: queueRuns,
+        replica: queueWalMeans(queueRuns, 'replica'),
+        logical: queueWalMeans(queueRuns, 'logical'),
+      },
       claimScriptAppendfsync: { runs: claimRuns, everysec: claimMeans(claimRuns, 'everysec'), always: claimMeans(claimRuns, 'always') },
       passes: plantedPasses && generator.passes && poolPassed && quietSteps && queueCellsUsable,
     }
