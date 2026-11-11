@@ -15,6 +15,7 @@ import {
   routesOf,
   samplesSlots,
   unsampledRedisDrop,
+  withSettleLine,
   verdictAsExpected,
   wrongBecause,
 } from '../src/runs.ts'
@@ -366,9 +367,26 @@ describe("a run's container logs", () => {
         reconciler: settled,
       })
       expect(readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres })).not.toHaveProperty('reconciler')
-      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres }, 2)).toThrow(
-        "the run can't be judged, since no worker logged how the slots of drop 2 settled, though the drop did",
-      )
+      expect(readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres }, 2)).toMatchObject({
+        reconciler: 'no worker logged how the slots of drop 2 settled within 3000 ms of the drop settling',
+      })
+    })
+
+    it("reads the logs again until the line for the drop shows, since Docker may get a worker's line after Postgres has the drop settled, and gives up after the wait", async () => {
+      const settled = {
+        worker: 'szechuan-lab-worker-1',
+        dropId: 1,
+        keeper: 'from its load' as const,
+        passes: { count: 3, totalMs: 4, longestMs: 2 },
+        loads: { count: 1, totalMs: 1, longestMs: 1 },
+        compares: { count: 1, totalMs: 1, longestMs: 1 },
+      }
+      const later = { workers: { 'szechuan-lab-worker-1': { ...started, settledDrops: [settled] } }, postgres }
+      const pending = [{ workers: { 'szechuan-lab-worker-1': started }, postgres }, later]
+      expect(await withSettleLine(() => Promise.resolve(pending.shift() ?? later), 1)).toBe(later)
+      expect(pending).toEqual([])
+      const never = { workers: { 'szechuan-lab-worker-1': started }, postgres }
+      expect(await withSettleLine(() => Promise.resolve(never), 1, 300)).toBe(never)
     })
 
     it("can't judge it when a log could not be read", () => {

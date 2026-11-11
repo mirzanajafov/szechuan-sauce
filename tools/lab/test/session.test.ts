@@ -10,6 +10,7 @@ import {
   clockReference,
   heldAnchor,
   judgedAnchor,
+  missingSettleLines,
   pastSession,
   probeReadings,
   samplerPairs,
@@ -367,6 +368,22 @@ describe('the attempts at a run', () => {
   it("stop at a verdict that isn't its approach's or a refused write, even when the run was noisy, so a retry can't hide a broken approach", () => {
     expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
     expect(tryAgain([{ ...anAttempt(noisy), refusedWrites: 1, refusedConstraints: ['reservations_confirmed_before_expiry'] }], 3)).toBe(false)
+  })
+})
+
+describe("a session's settle lines", () => {
+  it('counts the redis runs whose settle line never showed, which record why instead of their reconciler figures', () => {
+    const settled = {
+      worker: 'szechuan-lab-worker-1',
+      dropId: 1,
+      keeper: 'from its load' as const,
+      passes: { count: 3, totalMs: 4, longestMs: 2 },
+      loads: { count: 1, totalMs: 1, longestMs: 1 },
+      compares: { count: 1, totalMs: 1, longestMs: 1 },
+    }
+    const missing = 'no worker logged how the slots of drop 1 settled within 3000 ms of the drop settling'
+    const withLine = (reconciler: Attempt['reconciler']) => aRun(naivePlan, [{ ...anAttempt([]), ...(reconciler !== undefined && { reconciler }) }])
+    expect(missingSettleLines([withLine(settled), withLine(missing), withLine(missing), withLine(undefined)])).toBe(2)
   })
 })
 

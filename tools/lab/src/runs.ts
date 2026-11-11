@@ -127,7 +127,7 @@ export interface Run {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
-  reconciler?: SettledDrop
+  reconciler?: SettledDrop | string
 }
 
 class FailedRun extends Error {}
@@ -135,6 +135,21 @@ class FailedRun extends Error {}
 function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): FailedRun {
   const after = verdict ? ` after the checker's verdict (violations: ${String(verdict.violations.length)})` : ''
   return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause: error })
+}
+
+const settleLineWaitMs = 3000
+
+function loggedSettling({ workers }: LogsRead, dropId: number): boolean {
+  return Object.values(workers).some((read) => typeof read !== 'string' && read.settledDrops.some((settled) => settled.dropId === dropId))
+}
+
+export async function withSettleLine(read: () => Promise<LogsRead>, dropId: number, withinMs = settleLineWaitMs): Promise<LogsRead> {
+  const deadline = Date.now() + withinMs
+  for (;;) {
+    const logs = await read()
+    if (loggedSettling(logs, dropId) || Date.now() >= deadline) return logs
+    await sleep(250)
+  }
 }
 
 export function readInFull(
@@ -152,8 +167,10 @@ export function readInFull(
   const fromLogs = { tickFailures: read.flatMap(({ tickFailures }) => tickFailures), refusedWrites: postgres.refusedWrites, linesRead: lines }
   if (redisDrop === undefined) return fromLogs
   const reconciler = read.flatMap(({ settledDrops }) => settledDrops).find(({ dropId }) => dropId === redisDrop)
-  if (!reconciler) throw new Error(`the run can't be judged, since no worker logged how the slots of drop ${String(redisDrop)} settled, though the drop did`)
-  return { ...fromLogs, reconciler }
+  return {
+    ...fromLogs,
+    reconciler: reconciler ?? `no worker logged how the slots of drop ${String(redisDrop)} settled within ${String(settleLineWaitMs)} ms of the drop settling`,
+  }
 }
 
 async function databaseNow(admin: string): Promise<Date> {
@@ -439,7 +456,7 @@ async function run(
           },
         }),
       })
-      logs = await runLogs()
+      logs = redisRun ? await withSettleLine(runLogs, drop.id) : await runLogs()
       const { linesRead, ...fromLogs } = readInFull(logs, redisRun ? drop.id : undefined)
       const done = {
         database,

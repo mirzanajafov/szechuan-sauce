@@ -1,6 +1,7 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import type { CapacityMetrics } from '../metrics.ts'
+import type { SettledDrop } from '../container-logs.ts'
 import type { ClockRecord } from '../samplers.ts'
 import {
   databaseConnectionsOf,
@@ -25,6 +26,7 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
 }
 
 export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict {
+  reconciler?: SettledDrop | string
   database: string
   problems: string[]
   verdict: ReportedVerdict
@@ -36,6 +38,10 @@ export interface JudgedRun {
   role: RunRole
   used: boolean
   attempts: readonly Attempt[]
+}
+
+export function missingSettleLines(runs: readonly JudgedRun[]): number {
+  return runs.filter(({ attempts }) => typeof attempts.at(-1)?.reconciler === 'string').length
 }
 
 export function tryAgain(attempts: readonly Attempt[], retries: number): boolean {

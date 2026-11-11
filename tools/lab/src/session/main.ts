@@ -19,6 +19,7 @@ import {
   clockReference,
   heldAnchor,
   judgedAnchor,
+  missingSettleLines,
   type PastSession,
   probeReadings,
   pastSession,
@@ -83,7 +84,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         wallClock: run.wallClock,
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
         ...reportedLogs(run),
-        ...(run.reconciler && { reconciler: run.reconciler }),
+        ...(run.reconciler !== undefined && { reconciler: run.reconciler }),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
@@ -158,6 +159,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         capacities: runAgain && !rehearsal ? null : capacities(ran),
         probes: runAgain && !rehearsal ? null : probeReadings(ran),
       }),
+      ...(ran.some(({ plan }) => plan.approach === 'redis') && { settleLinesMissing: missingSettleLines(ran) }),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,
