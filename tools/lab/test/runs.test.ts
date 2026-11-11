@@ -3,12 +3,14 @@ import { explainedBySteps } from '../src/clock-steps.ts'
 import {
   capacityPlan,
   disturbanceOf,
+  disturbed,
   dropPlan,
   judgedVerdict,
   problems,
   readInFull,
   reportedExplained,
   reportedLogs,
+  routesOf,
   verdictAsExpected,
   wrongBecause,
 } from '../src/runs.ts'
@@ -81,6 +83,30 @@ describe('a Redis restart run', () => {
       'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
       'szechuan-lab-worker-1 failed reconciling the slots of redis drops: could not reconcile drop 1 (Connection terminated unexpectedly)',
     ])
+  })
+})
+
+describe("a run's routes to its stores", () => {
+  it("pins the lab Redis's fixed address for a redis run's APIs and workers, and reaches Postgres through Toxiproxy only in a proxied run", () => {
+    expect(routesOf('redis', false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
+    expect(routesOf('redis', true)).toEqual({ postgres: 'proxied', redisAddress: '10.77.0.10' })
+    expect(routesOf('update', false)).toEqual({ postgres: 'direct' })
+    expect(routesOf('queue', true)).toEqual({ postgres: 'proxied' })
+  })
+
+  it('refuses a Redis restart in a run whose approach has no Redis of its own, before it touches Docker', async () => {
+    const asked: string[][] = []
+    const host = {
+      local: true,
+      docker: (args: readonly string[]) => {
+        asked.push([...args])
+        return Promise.resolve('')
+      },
+      logs: () => Promise.resolve(),
+    }
+
+    await expect(disturbed(host, '0-11', { fault: 'redis-killed' }, 'update')).rejects.toThrow('redis-killed needs a redis run, whose Redis is its own')
+    expect(asked).toEqual([])
   })
 })
 

@@ -50,6 +50,9 @@ export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
 export const defaultDatabase = 'szechuan'
 const network = label
+const networkSubnet = '10.77.0.0/24'
+const dynamicAddresses = '10.77.0.128/25'
+export const labRedisAddress = '10.77.0.10'
 const labCgroup = `/${label}`
 export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
@@ -70,6 +73,13 @@ const appLabel = `${label}.app`
 const systemLabel = `${label}.system`
 const login = `${postgresUser}:${postgresPassword}`
 export type PostgresRoute = 'direct' | 'proxied'
+
+export interface Routes {
+  postgres: PostgresRoute
+  redisAddress?: string
+}
+
+const direct: Routes = { postgres: 'direct' }
 const postgresOn: Record<PostgresRoute, string> = { direct: containers.postgres, proxied: containers.toxiproxy }
 const networkAdminUrl = (route: PostgresRoute) => `postgresql://${login}@${postgresOn[route]}:5432/postgres`
 const networkRedisUrl = `redis://${containers.redis}:6379`
@@ -116,7 +126,7 @@ function detached(host: Host, name: string, memory: string, cpus: string | undef
 }
 
 export async function createNetwork(host: Host): Promise<void> {
-  await host.docker(['network', 'create', '--label', label, network])
+  await host.docker(['network', 'create', '--label', label, '--subnet', networkSubnet, '--ip-range', dynamicAddresses, network])
 }
 
 export async function startPostgres(host: Host, cpus?: string, settings = postgresSettings): Promise<void> {
@@ -147,7 +157,15 @@ export async function startRedis(host: Host, cpus?: string, settings: Record<str
     if (existing.includes(volume)) throw new Error(`the volume ${volume} is left from an earlier run, and its Redis would load that run's AOF`)
     await host.docker(['volume', 'create', '--label', label, volume])
   }
-  await host.docker([...detached(host, containers.redis, '256m', cpus), ...(volume ? ['-v', `${volume}:/data`] : []), images.redis, 'redis-server', ...options])
+  await host.docker([
+    ...detached(host, containers.redis, '256m', cpus),
+    '--ip',
+    labRedisAddress,
+    ...(volume ? ['-v', `${volume}:/data`] : []),
+    images.redis,
+    'redis-server',
+    ...options,
+  ])
   await until('Redis', () => redisCli(host, 'ping'))
 }
 
@@ -201,13 +219,21 @@ export async function untilRedisHas(host: Host, key: string): Promise<void> {
   })
 }
 
-async function startApps(host: Host, app: keyof typeof apps, count: number, environment: Record<string, string>, cpus: string | undefined): Promise<void> {
+async function startApps(
+  host: Host,
+  app: keyof typeof apps,
+  count: number,
+  environment: Record<string, string>,
+  cpus: string | undefined,
+  redisAddress: string | undefined,
+): Promise<void> {
   const { memory, port, command } = apps[app]
   const settings = Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`])
+  const pinned = redisAddress ? ['--add-host', `${containers.redis}:${redisAddress}`] : []
   const health = `fetch('http://127.0.0.1:${String(port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   const names = Array.from({ length: count }, (_, index) => containers[app](index + 1))
   await allSucceeded(
-    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...settings, images.api, ...command])),
+    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...pinned, ...settings, images.api, ...command])),
   )
   await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
 }
@@ -221,19 +247,20 @@ export function startApis(
   database: string,
   cpus?: string,
   databaseConnections = defaultDatabaseConnections,
-  route: PostgresRoute = 'direct',
+  routes: Routes = direct,
 ): Promise<void> {
   const environment = {
-    DATABASE_URL: databaseUrl(networkAdminUrl(route), database),
+    DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
     REDIS_URL: networkRedisUrl,
     SESSION_KEYS: sessionKey,
     DATABASE_POOL_SIZE: String(databaseConnections),
   }
-  return startApps(host, 'api', count, environment, cpus)
+  return startApps(host, 'api', count, environment, cpus, routes.redisAddress)
 }
 
-export function startWorkers(host: Host, count: number, database: string, cpus?: string, route: PostgresRoute = 'direct'): Promise<void> {
-  return startApps(host, 'worker', count, { DATABASE_URL: databaseUrl(networkAdminUrl(route), database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }, cpus)
+export function startWorkers(host: Host, count: number, database: string, cpus?: string, routes: Routes = direct): Promise<void> {
+  const environment = { DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }
+  return startApps(host, 'worker', count, environment, cpus, routes.redisAddress)
 }
 
 async function workerLog(host: Host, worker: string): Promise<WorkerRead> {

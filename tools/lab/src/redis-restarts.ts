@@ -203,7 +203,7 @@ export function outageProblems(fault: RedisRestart, outage: RedisOutage): string
     ...(stopSentAt !== null && addresses.before === null ? ['Docker gave Redis no address before the stop'] : []),
     ...(startedAt !== null && addresses.before !== null && addresses.after === null ? ['Docker gave Redis no address after its start'] : []),
     ...(addresses.after !== null && addresses.after !== addresses.before
-      ? [`Redis came back at ${addresses.after}, not at ${String(addresses.before)}, where the slot sampler connects`]
+      ? [`Redis came back at ${addresses.after}, not at ${String(addresses.before)}, where the APIs, the workers and the samplers reach it`]
       : []),
     ...(cut ? cutProblems(cut) : []),
     ...(emptied === false ? ["the data directory wasn't empty when Redis started again"] : []),

@@ -22,14 +22,15 @@ import {
   defaultDatabaseConnections,
   freeSlotsOf,
   images,
-  labAddressOf,
   labAofSidecar,
+  labRedisAddress,
   labClockSampler,
   labSlotSampler,
   readRunLogs,
   redisData,
   removeRunRedis,
   removeApps,
+  type Routes,
   runRedisSettings,
   sessionKey,
   settleMs,
@@ -265,12 +266,22 @@ function recordsOf(outputs: readonly PromiseSettledResult<string>[]): { records:
   return { records, failures }
 }
 
-async function disturbed(host: Host, cpus: string, disturbance: Disturbance): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
+export function routesOf(approach: LabApproach, proxied: boolean): Routes {
+  return { postgres: proxied ? 'proxied' : 'direct', ...(approach === 'redis' && { redisAddress: labRedisAddress }) }
+}
+
+export async function disturbed(
+  host: Host,
+  cpus: string,
+  disturbance: Disturbance,
+  approach: LabApproach,
+): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
   const fromDocker = async (fault: Exclude<Fault, 'postgres-slowed'> | undefined): Promise<Injected | undefined> => {
     if (fault === undefined) return undefined
+    if (isRedisRestart(fault) && approach !== 'redis') throw new Error(`${fault} needs a redis run, whose Redis is its own`)
     const engine = await localEngine(host)
     if (!isRedisRestart(fault)) return { fault, engine }
-    return { fault, engine, aof: startAofSampler(labAofSidecar, cpus, await labAddressOf(host, containers.redis)) }
+    return { fault, engine, aof: startAofSampler(labAofSidecar, cpus, labRedisAddress) }
   }
   if (!disturbance.proxied) return { toxiproxy: undefined, injected: await fromDocker(disturbance.fault) }
   const toxiproxy = await startToxiproxy(host, cpus)
@@ -309,20 +320,17 @@ async function run(
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings, redisData)
-    const { toxiproxy, injected } = await disturbed(host, cpusets.system, disturbance)
-    const route = toxiproxy ? 'proxied' : 'direct'
+    const { toxiproxy, injected } = await disturbed(host, cpusets.system, disturbance, setup.approach)
+    const routes = routesOf(setup.approach, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     await allSucceeded([
-      startApis(host, apiInstances, database, cpusets.system, databaseConnections, route),
-      startWorkers(host, workers, database, cpusets.system, route),
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes),
+      startWorkers(host, workers, database, cpusets.system, routes),
     ])
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     await createChangeSlot(url, database)
-    const sampler =
-      redisRun && generator.script === 'drop.ts'
-        ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, await labAddressOf(host, containers.redis))
-        : undefined
+    const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const wallClockUntil = wallClockOnce(clock, drop.startsAt)

@@ -111,7 +111,7 @@ describe("a Redis restart's log", () => {
     expect(faultProblems(restartLog(aRedisOutage({ answeredAt: null })))).toEqual(["Redis didn't answer within 10 s of its start"])
     expect(faultProblems(restartLog(aRedisOutage({ runIds: { before: 'a1', after: 'a1' } })))).toEqual(['Redis kept its run id a1, so it never restarted'])
     expect(faultProblems(restartLog(aRedisOutage({ addresses: { before: '172.30.0.2', after: '172.30.0.9' } })))).toEqual([
-      'Redis came back at 172.30.0.9, not at 172.30.0.2, where the slot sampler connects',
+      'Redis came back at 172.30.0.9, not at 172.30.0.2, where the APIs, the workers and the samplers reach it',
     ])
   })
 
