@@ -447,6 +447,8 @@ async function run(
     const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup.approach)
     const routes = routesOf(setup.approach, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
+    const healthRecord = () =>
+      injected && 'health' in injected ? { health: { samples: injected.health.samples, failure: injected.health.failure() ?? null } } : {}
     await allSucceeded([
       startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes),
       startWorkers(host, workers, database, cpusets.system, routes),
@@ -556,6 +558,7 @@ async function run(
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         ...aofRecord(),
+        ...healthRecord(),
       })
       return done
     } catch (error) {
@@ -579,6 +582,7 @@ async function run(
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
         ...aofRecord(),
+        ...healthRecord(),
         failure: String(error),
       })
       throw failedWithLogs(error, logs, verdict)
