@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
+import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
@@ -43,7 +44,6 @@ import {
   type Toxiproxy,
   untilRedisHas,
 } from './system.ts'
-import { type SlotLoad, slotLoadProblems } from './slot-load.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
 import { toxiproxyLink } from './toxiproxy.ts'
@@ -532,6 +532,18 @@ export interface ReportedExplained {
 
 export function reportedExplained(explained: readonly ExplainedViolation[]): ReportedExplained {
   return { explained: explained.length, firstExplained: explained.slice(0, firstReported) }
+}
+
+export interface SlotLoad {
+  dropCreatedAt: number
+  readyBy: number
+}
+
+function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
+  if (readyBy <= startsAt - openingMarginMs) return []
+  return [
+    `the slots weren't ready ${String(openingMarginMs)} ms before the start (ready by ${String(readyBy - startsAt)} ms from it), so the reconciler may compare inside the load`,
+  ]
 }
 
 export function problems(

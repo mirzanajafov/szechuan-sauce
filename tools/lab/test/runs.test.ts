@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { openingMarginMs } from '../src/slot-load.ts'
 import {
   capacityPlan,
   disturbanceOf,

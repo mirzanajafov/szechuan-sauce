@@ -9,9 +9,8 @@ import type { LinkChange, ProbePair, Slowdown } from '../src/slow-link.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { ProxyPath } from '../src/proxy-path.ts'
 import type { QuietStats } from '../src/quiet.ts'
-import type { Run } from '../src/runs.ts'
+import type { Run, SlotLoad } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
-import type { SlotLoad } from '../src/slot-load.ts'
 
 export function aHold(buyer: number) {
   return {
