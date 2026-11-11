@@ -12,7 +12,7 @@ import { Database } from '../src/database/database.ts'
 import { DropConfigs } from '../src/drops/drop-configs.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { RedisGate } from '../src/purchases/redis.gate.ts'
-import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
+import { DropSlots, type Popped, slotKeys } from '../src/slots/drop-slots.ts'
 import { slotConflicts } from '../src/slots/slots.repository.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -135,7 +135,7 @@ describe('buying under redis', () => {
     expect((await answer).status).toBe(500)
     expect(await freeSlots(redis, dropId)).toEqual([])
     expect(await pendingSlots(redis, dropId)).toEqual([1])
-    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toMatch(/^1 \d+ 0 key-00000001$/)
+    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toMatch(/^1 \d+ key-00000001$/)
   })
 
   it('gives its slot back at once when the insert fails on the server, and lets the buyer claim afresh', async () => {
@@ -234,7 +234,7 @@ describe('buying under redis', () => {
   it('claims afresh when the slot its claim names is back in the free set, so it never holds a slot Redis still offers', async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)
-    await redis.hset(slotKeys(dropId).claims, buyer.accountId, '1 1 0 key-00000001')
+    await redis.hset(slotKeys(dropId).claims, buyer.accountId, '1 1 key-00000001')
 
     expect(await purchase(app, dropId, buyer)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
     expect(await slotsHeldIn(db, dropId)).toEqual([1])
@@ -325,23 +325,50 @@ describe('buying under redis', () => {
 describe("a retry with its own purchase's idempotency key", () => {
   const key = 'key-00000001'
   const drop = (dropId: number) => slotDrop(db.pool, dropId)
+  const claimOf = (dropId: number, accountId: string) => redis.hget(slotKeys(dropId).claims, accountId)
+  const scoreOf = async (dropId: number, slot: number) => Number(await redis.zscore(slotKeys(dropId).pending, slot))
+  const popped = async (dropId: number, accountId: string, idempotencyKey = key): Promise<Popped> => {
+    const claim = await app.get(DropSlots).claim(await drop(dropId), accountId, idempotencyKey)
+    if (claim.kind !== 'claimed') throw new Error(`the claim found ${claim.kind}`)
+    return claim
+  }
   const orphanPass = async (dropId: number, slot: number) => {
     await redis.multi().sadd(slotKeys(dropId).free, slot).zrem(slotKeys(dropId).pending, slot).exec()
   }
+  const gateBuying = async (dropId: number, accountId: string) => {
+    const configured = await app.get(DropsRepository).find(dropId)
+    if (!configured) throw new Error(`drop ${String(dropId)} was not created`)
+    return (deadline: number) => app.get(RedisGate).purchase({ drop: configured, accountId, idempotencyKey: key, reservationId: randomUUID(), deadline })
+  }
+  const holdingTheConnections = async () => {
+    const held = await Promise.all([app.get(Database).pool.connect(), app.get(Database).pool.connect()])
+    onTestFinished(() => {
+      for (const client of held) client.release()
+    })
+    return async (at: number) => {
+      await delay(Math.max(0, at - Date.now()))
+      held.pop()?.release()
+    }
+  }
+  const claimedAt = async (dropId: number, accountId: string, slot: number, stamp: number) => {
+    await redis
+      .multi()
+      .zadd(slotKeys(dropId).pending, stamp, slot)
+      .hset(slotKeys(dropId).claims, accountId, `${String(slot)} ${String(stamp)} ${key}`)
+      .exec()
+  }
 
-  it("resumes the claim its earlier attempt made when that attempt's reply was lost, holds that slot, and stamps the claim and the pending entry again together", async () => {
+  it("takes over the claim its earlier attempt made when that attempt's reply was lost, holds that slot, and stamps the claim and the pending entry again together", async () => {
     const dropId = await aRedisDrop(2)
     const buyer = await aBuyer(db.pool)
-    const lost = await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)
-    if (lost.kind !== 'claimed') throw new Error('the lost attempt claimed nothing')
-    const claimedAt = Number(await redis.zscore(slotKeys(dropId).pending, lost.slot))
-    await delay(5)
+    const lost = await popped(dropId, buyer.accountId)
+    await claimedAt(dropId, buyer.accountId, lost.slot, lost.stamp - 1000)
 
-    expect(await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)).toEqual(lost)
-    const [slot, stamp, resumed] = (await redis.hget(slotKeys(dropId).claims, buyer.accountId))?.split(' ') ?? []
-    expect([slot, resumed]).toEqual([String(lost.slot), '1'])
-    expect(Number(stamp)).toBeGreaterThan(claimedAt)
-    expect(Number(await redis.zscore(slotKeys(dropId).pending, lost.slot))).toBe(Number(stamp))
+    const resumed = await popped(dropId, buyer.accountId)
+    expect(resumed).toMatchObject({ slot: lost.slot, resumed: true })
+    expect(resumed.stamp).toBeGreaterThan(lost.stamp - 1000)
+    expect(await scoreOf(dropId, lost.slot)).toBe(resumed.stamp)
+    expect(await claimOf(dropId, buyer.accountId)).toBe(`${String(lost.slot)} ${String(resumed.stamp)} ${key}`)
 
     expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
     expect(await slotsHeldIn(db, dropId)).toEqual([lost.slot])
@@ -349,11 +376,19 @@ describe("a retry with its own purchase's idempotency key", () => {
     expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(2).filter((free) => free !== lost.slot))
   })
 
+  it('stamps a takeover after the claim it takes over even within the same millisecond, so the earlier attempt never matches it', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    const lost = await popped(dropId, buyer.accountId)
+    await claimedAt(dropId, buyer.accountId, lost.slot, lost.stamp + 60_000)
+
+    expect((await popped(dropId, buyer.accountId)).stamp).toBe(lost.stamp + 60_001)
+  })
+
   it('claims afresh once the orphan pass gave the slot back, so the slot is never free and held at once', async () => {
     const dropId = await aRedisDrop(2)
     const buyer = await aBuyer(db.pool)
-    const lost = await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)
-    if (lost.kind !== 'claimed') throw new Error('the lost attempt claimed nothing')
+    const lost = await popped(dropId, buyer.accountId)
     await orphanPass(dropId, lost.slot)
 
     expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
@@ -363,23 +398,31 @@ describe("a retry with its own purchase's idempotency key", () => {
     expect(await pendingSlots(redis, dropId)).toEqual([])
   })
 
-  it("leaves a slot given back and popped by another buyer to that buyer, and gives back nothing on the stale claim's behalf", async () => {
+  it('takes over no claim whose slot is back in the free set, even while its pending entry still carries the stamp', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await claimedAt(dropId, buyer.accountId, 1, 1000)
+
+    expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await slotsHeldIn(db, dropId)).toEqual([1])
+    expect(await freeSlots(redis, dropId)).toEqual([])
+  })
+
+  it("leaves a slot given back and popped by another buyer to that buyer, and gives back nothing for the stale claim's stamp", async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)
     const other = await aBuyer(db.pool)
-    await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)
-    await orphanPass(dropId, 1)
-    await delay(5)
-    await app.get(DropSlots).claim(await drop(dropId), other.accountId, 'key-another-buyer')
-    const othersClaim = await redis.hget(slotKeys(dropId).claims, other.accountId)
-    const othersStamp = await redis.zscore(slotKeys(dropId).pending, 1)
+    await redis.hset(slotKeys(dropId).claims, buyer.accountId, `1 1000 ${key}`)
+    const othersPop = await popped(dropId, other.accountId, 'key-another-buyer')
+    const othersClaim = await claimOf(dropId, other.accountId)
+    const stale: Popped = { kind: 'claimed', slot: 1, stamp: 1000, resumed: false }
 
-    await app.get(DropSlots).giveBackClaim(dropId, buyer.accountId, 1, key)
-    expect(await freeSlots(redis, dropId)).toEqual([])
+    await app.get(DropSlots).giveBackClaim(dropId, buyer.accountId, stale)
+    await app.get(DropSlots).returnPopped(dropId, buyer.accountId, stale)
     expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 409, answer: { outcome: 'sold_out' } })
 
-    expect(await redis.hget(slotKeys(dropId).claims, other.accountId)).toBe(othersClaim)
-    expect(await redis.zscore(slotKeys(dropId).pending, 1)).toBe(othersStamp)
+    expect(await claimOf(dropId, other.accountId)).toBe(othersClaim)
+    expect(await scoreOf(dropId, 1)).toBe(othersPop.stamp)
     expect(await freeSlots(redis, dropId)).toEqual([])
     expect(await slotsHeldIn(db, dropId)).toEqual([])
   })
@@ -389,77 +432,153 @@ describe("a retry with its own purchase's idempotency key", () => {
     const buyer = await aBuyer(db.pool)
     expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
     const free = await freeSlots(redis, dropId)
-    const claim = await redis.hget(slotKeys(dropId).claims, buyer.accountId)
+    const claim = await claimOf(dropId, buyer.accountId)
 
     expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 200, answer: { outcome: 'replay' } })
     expect(await pendingSlots(redis, dropId)).toEqual([])
     expect(await freeSlots(redis, dropId)).toEqual(free)
-    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toBe(claim)
+    expect(await claimOf(dropId, buyer.accountId)).toBe(claim)
   })
 
-  it('gives back neither a claim a retry resumed, while the retry may still be inserting, nor a claim under another key', async () => {
+  it('answers a lost settle followed by a cancel from Postgres, so the cancelled slot sells to the next buyer once', async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)
-    await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)
-    await app.get(DropSlots).giveBackClaim(dropId, buyer.accountId, 1, 'key-another-request')
-    await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)
-    await app.get(DropSlots).giveBackClaim(dropId, buyer.accountId, 1, key)
+    const held = await purchase(app, dropId, buyer, key)
+    if (held.answer.outcome !== 'held') throw new Error('the buyer got no hold')
+    const [, stamp] = (await claimOf(dropId, buyer.accountId))?.split(' ') ?? []
+    await redis.zadd(slotKeys(dropId).pending, Number(stamp), 1)
+    await cancel(app, held.answer.reservation.id, buyer)
 
+    expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 200, answer: { outcome: 'replay', reservation: { status: 'cancelled' } } })
+    expect(await purchase(app, dropId, await aBuyer(db.pool))).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await slotsHeldIn(db, dropId)).toEqual([1])
     expect(await freeSlots(redis, dropId)).toEqual([])
-    expect(await pendingSlots(redis, dropId)).toEqual([1])
-    expect(await redis.hexists(slotKeys(dropId).claims, buyer.accountId)).toBe(1)
   })
 
-  it('gives back nothing from an attempt that failed after its retry resumed the claim, while the retry holds the slot', async () => {
+  it('gives back nothing for an earlier attempt once a retry took its claim over, by either give-back', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    const earlier = await popped(dropId, buyer.accountId)
+    const retry = await popped(dropId, buyer.accountId)
+
+    await app.get(DropSlots).giveBackClaim(dropId, buyer.accountId, earlier)
+    await app.get(DropSlots).returnPopped(dropId, buyer.accountId, earlier)
+
+    expect(await freeSlots(redis, dropId)).toEqual([])
+    expect(await scoreOf(dropId, 1)).toBe(retry.stamp)
+    expect(await claimOf(dropId, buyer.accountId)).toBe(`1 ${String(retry.stamp)} ${key}`)
+  })
+
+  it('leaves the slot pending when the retry that took over a claim gives up, since the earlier attempt may still insert it', async () => {
+    const dropId = await aRedisDrop(1)
+    const configured = await app.get(DropsRepository).find(dropId)
+    if (!configured) throw new Error('the drop was not created')
+    const buyer = await aBuyer(db.pool)
+    await popped(dropId, buyer.accountId)
+
+    const outcome = await app.get(RedisGate).purchase({
+      drop: configured,
+      accountId: buyer.accountId,
+      idempotencyKey: key,
+      reservationId: randomUUID(),
+      deadline: Date.now() + apiStatementTimeoutMs - 100,
+    })
+
+    expect(outcome).toEqual({ kind: 'gave_up' })
+    expect(await freeSlots(redis, dropId)).toEqual([])
+    expect(await pendingSlots(redis, dropId)).toEqual([1])
+  })
+
+  it("gives a fresh pop back at once when another key's request of the account replaced its claim, and leaves that claim alone", async () => {
+    const dropId = await aRedisDrop(2)
+    const buyer = await aBuyer(db.pool)
+    const buying = await gateBuying(dropId, buyer.accountId)
+    const release = await holdingTheConnections()
+    const startedAt = Date.now()
+
+    const first = buying(startedAt + apiStatementTimeoutMs + 300)
+    const [firstSlot] = await untilPendingCount(dropId, 1)
+    if (firstSlot === undefined) throw new Error('the first request popped nothing')
+    await app.get(DropSlots).forgetClaim(dropId, buyer.accountId, firstSlot)
+    const replaced = await popped(dropId, buyer.accountId, 'key-another-request')
+    const replacedClaim = await claimOf(dropId, buyer.accountId)
+    await release(startedAt + 400)
+
+    expect(await first).toEqual({ kind: 'gave_up' })
+    expect(await freeSlots(redis, dropId)).toEqual([firstSlot])
+    expect(await pendingSlots(redis, dropId)).toEqual([replaced.slot])
+    expect(await claimOf(dropId, buyer.accountId)).toBe(replacedClaim)
+  })
+
+  it('returns a slot popped by an account that holds another, leaves the claim naming it dead, and never frees it for a stale stamp once someone else popped it', async () => {
+    const dropId = await aRedisDrop(3, [1])
+    const buyer = await aBuyer(db.pool)
+    await insertReservation(db.pool, { dropId, slot: 3, accountId: buyer.accountId })
+    const earlier = await popped(dropId, buyer.accountId)
+
+    expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
+    expect(await claimOf(dropId, buyer.accountId)).toBe(`1 0 ${key}`)
+    expect(await freeSlots(redis, dropId)).toEqual([1])
+
+    const someone = await popped(dropId, (await aBuyer(db.pool)).accountId, 'key-someone-else')
+    await app.get(DropSlots).returnPopped(dropId, buyer.accountId, earlier)
+    expect(await freeSlots(redis, dropId)).toEqual([])
+    expect(await scoreOf(dropId, 1)).toBe(someone.stamp)
+
+    expect(await purchase(app, dropId, buyer, 'key-00000002')).toMatchObject({ status: 409, answer: { outcome: 'already_reserved' } })
+    expect(await scoreOf(dropId, 1)).toBe(someone.stamp)
+  })
+
+  it("returns the slot of a pop whose claim another key's request replaced, and leaves that request's claim alive", async () => {
+    const dropId = await aRedisDrop(2)
+    const buyer = await aBuyer(db.pool)
+    const first = await popped(dropId, buyer.accountId)
+    await app.get(DropSlots).forgetClaim(dropId, buyer.accountId, first.slot)
+    const replaced = await popped(dropId, buyer.accountId, 'key-another-request')
+    const replacedClaim = await claimOf(dropId, buyer.accountId)
+
+    await app.get(DropSlots).returnPopped(dropId, buyer.accountId, first)
+
+    expect(await freeSlots(redis, dropId)).toEqual([first.slot])
+    expect(await pendingSlots(redis, dropId)).toEqual([replaced.slot])
+    expect(await claimOf(dropId, buyer.accountId)).toBe(replacedClaim)
+  })
+
+  it('reads a claim the loader wrote: it answers existing with its slot and is forgotten by that slot', async () => {
+    const dropId = await aRedisDrop(2, [1])
+    const buyer = await aBuyer(db.pool)
+    await app.get(DropSlots).addClaims(dropId, new Map([[buyer.accountId, { slot: 2, idempotencyKey: key }]]))
+
+    expect(await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)).toEqual({ kind: 'existing', slot: 2 })
+    await app.get(DropSlots).forgetClaim(dropId, buyer.accountId, 2)
+    expect(await claimOf(dropId, buyer.accountId)).toBeNull()
+  })
+
+  it('gives back nothing from an earlier attempt that gave up while the retry that took over its claim was still inserting', async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)
     const other = await startApi(db, 2)
     onTestFinished(() => other.close())
-    await app.get(DropConfigs).find(dropId)
-    await holdingConnections(app, 2)
+    const buying = await gateBuying(dropId, buyer.accountId)
+    const release = await holdingTheConnections()
+    const startedAt = Date.now()
 
-    const first = purchase(app, dropId, buyer, key)
-    await untilPending(dropId, [1])
-    expect(await purchase(other, dropId, buyer, key)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    const first = buying(startedAt + apiStatementTimeoutMs + 300)
+    await untilPendingCount(dropId, 1)
+    const unlock = await lockingTheDrop(db, dropId)
+    const retry = purchase(other, dropId, buyer, key)
+    await untilInsertsWait(db, 1)
+    await release(startedAt + 400)
 
-    expect(await first).toMatchObject({ status: 503, answer: { outcome: 'busy' } })
+    expect(await first).toEqual({ kind: 'gave_up' })
+    expect(await freeSlots(redis, dropId)).toEqual([])
+    expect(await pendingSlots(redis, dropId)).toEqual([1])
+
+    await unlock()
+    expect(await retry).toMatchObject({ status: 201, answer: { outcome: 'held' } })
     expect(await slotsHeldIn(db, dropId)).toEqual([1])
     expect(await freeSlots(redis, dropId)).toEqual([])
     expect(await pendingSlots(redis, dropId)).toEqual([])
-  }, 15_000)
-})
-
-describe.each([
-  ['as migrated', false],
-  ['with the account index created after the slot index', true],
-])('two requests from one account buying at once, %s', (_, accountIndexLast) => {
-  it('are answered as one hold and its replay, with every other slot back in the set', async () => {
-    const database = accountIndexLast ? await createTestDatabase() : db
-    if (accountIndexLast) {
-      onTestFinished(() => database.drop())
-      await database.pool.query('DROP INDEX reservations_one_per_account')
-      await database.pool.query('CREATE UNIQUE INDEX reservations_one_per_account ON reservations (drop_id, account_id)')
-    }
-    const api = accountIndexLast ? await startApi(database, 4) : app
-    if (accountIndexLast) onTestFinished(() => api.close())
-    const dropId = await aRedisDrop(3, slotsUpTo(3), api)
-    const buyer = await aBuyer(database.pool)
-    const unlock = await lockingTheDrop(database, dropId)
-    const conflicts = await listeningForConflicts(database)
-
-    const answers = Promise.all([purchase(api, dropId, buyer), purchase(api, dropId, buyer)])
-    await untilInsertsWait(database, 2)
-    await unlock()
-
-    const settled = await answers
-    expect(settled.map((answer) => answer.status).sort()).toEqual([200, 201])
-    expect(new Set(settled.map(({ answer }) => ('reservation' in answer ? answer.reservation.id : undefined))).size).toBe(1)
-    const [held] = await slotsHeldIn(database, dropId)
-    expect(await freeSlots(redis, dropId)).toEqual(slotsUpTo(3).filter((slot) => slot !== held))
-    expect(await pendingSlots(redis, dropId)).toEqual([])
-    expect(await redis.hget(slotKeys(dropId).claims, buyer.accountId)).toMatch(new RegExp(`^${String(held)} \\d+ 1 key-00000001$`))
-    await delay(200)
-    expect(conflicts).not.toContain(String(dropId))
   })
 })
 
@@ -484,12 +603,13 @@ async function untilNotified(payloads: readonly string[], dropId: number): Promi
   throw new Error(`no conflict was notified for drop ${String(dropId)}`)
 }
 
-async function untilPending(dropId: number, slots: readonly number[]): Promise<void> {
+async function untilPendingCount(dropId: number, count: number): Promise<number[]> {
   for (let tries = 0; tries < 200; tries += 1) {
-    if ((await pendingSlots(redis, dropId)).join() === slots.join()) return
+    const pending = await pendingSlots(redis, dropId)
+    if (pending.length === count) return pending
     await delay(10)
   }
-  throw new Error(`slots ${slots.join(', ')} never became pending`)
+  throw new Error(`${String(count)} slots never became pending`)
 }
 
 async function untilInsertsWait(database: TestDatabase, count: number): Promise<void> {

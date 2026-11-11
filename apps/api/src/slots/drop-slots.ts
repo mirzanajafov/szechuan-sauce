@@ -2,7 +2,13 @@ import { Injectable } from '@nestjs/common'
 import { Redis } from 'ioredis'
 import { defineSlotScripts } from './scripts.ts'
 
-export type Claim = { kind: 'not_loaded' } | { kind: 'sold_out'; final: boolean } | { kind: 'claimed' | 'existing'; slot: number }
+export type Claim =
+  | { kind: 'not_loaded' }
+  | { kind: 'sold_out'; final: boolean }
+  | { kind: 'claimed'; slot: number; stamp: number; resumed: boolean }
+  | { kind: 'existing'; slot: number }
+
+export type Popped = Extract<Claim, { kind: 'claimed' }>
 
 export interface SlotDrop {
   id: number
@@ -46,8 +52,9 @@ export class DropSlots {
     const reply = await this.redis.claimSlot(keys.ready, keys.claims, keys.ended, keys.free, keys.pending, accountId, readyStamp(drop), idempotencyKey)
     switch (reply[0]) {
       case 'claimed':
+        return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: reply[3] === 1 }
       case 'existing':
-        return { kind: reply[0], slot: Number(reply[1]) }
+        return { kind: 'existing', slot: Number(reply[1]) }
       case 'ended':
         return { kind: 'sold_out', final: true }
       case 'sold_out':
@@ -61,14 +68,14 @@ export class DropSlots {
     await this.redis.zrem(slotKeys(dropId).pending, slot)
   }
 
-  async returnPopped(dropId: number, slot: number): Promise<void> {
+  async giveBackClaim(dropId: number, accountId: string, { slot, stamp }: Popped): Promise<void> {
     const keys = slotKeys(dropId)
-    await this.redis.returnSlot(keys.free, keys.pending, String(slot))
+    await this.redis.giveBackClaim(keys.free, keys.pending, keys.claims, accountId, String(slot), String(stamp))
   }
 
-  async giveBackClaim(dropId: number, accountId: string, slot: number, idempotencyKey: string): Promise<void> {
+  async returnPopped(dropId: number, accountId: string, { slot, stamp }: Popped): Promise<void> {
     const keys = slotKeys(dropId)
-    await this.redis.giveBackClaim(keys.free, keys.pending, keys.claims, accountId, String(slot), idempotencyKey)
+    await this.redis.returnPopped(keys.free, keys.pending, keys.claims, accountId, String(slot), String(stamp))
   }
 
   async forgetClaim(dropId: number, accountId: string, slot: number): Promise<void> {
@@ -92,7 +99,7 @@ export class DropSlots {
   }
 
   async addClaims(dropId: number, claims: ReadonlyMap<string, LoadedClaim>): Promise<void> {
-    const values = new Map([...claims].map(([accountId, { slot, idempotencyKey }]) => [accountId, `${String(slot)} 0 0 ${idempotencyKey}`]))
+    const values = new Map([...claims].map(([accountId, { slot, idempotencyKey }]) => [accountId, `${String(slot)} 0 ${idempotencyKey}`]))
     await this.redis.hset(slotKeys(dropId).claims, values)
   }
 

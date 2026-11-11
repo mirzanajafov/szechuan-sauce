@@ -4,7 +4,7 @@ import { apiStatementTimeoutMs } from '../config.ts'
 import { Database, isConnectionEnding, isForeignKeyViolation, isUniqueViolation } from '../database/database.ts'
 import { messageOf } from '../periodic.ts'
 import { insertHeld, isSecondForAccount, type Reservation, type ReservationWithSlot, selectForAccount } from '../reservations/reservations.repository.ts'
-import { type Claim, DropSlots } from '../slots/drop-slots.ts'
+import { type Claim, DropSlots, type Popped } from '../slots/drop-slots.ts'
 import { notifyConflict } from '../slots/slots.repository.ts'
 import type { GateOutcome, Purchase, PurchaseGate } from './purchase-gate.ts'
 
@@ -43,7 +43,7 @@ export class RedisGate implements PurchaseGate {
     try {
       client = await this.db.pool.connect()
     } catch (error) {
-      if (claim.kind === 'claimed') await this.giveBackClaim(purchase, claim.slot)
+      if (claim.kind === 'claimed') await this.giveBackUnused(purchase, claim)
       throw error
     }
     const bookkeeping: Promise<void>[] = []
@@ -66,7 +66,7 @@ export class RedisGate implements PurchaseGate {
       const outcome =
         claim.kind === 'existing'
           ? await this.answerExisting(client, purchase, claim.slot, bookkeeping)
-          : await this.insertPopped(client, purchase, claim.slot, bookkeeping)
+          : await this.insertPopped(client, purchase, claim, bookkeeping)
       if (outcome) return outcome
       await this.slots.forgetClaim(drop.id, accountId, claim.slot)
       if (reclaim === reclaims) return { kind: 'gave_up' }
@@ -84,13 +84,14 @@ export class RedisGate implements PurchaseGate {
     return { kind: 'existing', reservation: existing }
   }
 
-  private async insertPopped(client: pg.PoolClient, purchase: Purchase, slot: number, bookkeeping: Promise<void>[]): Promise<GateOutcome | undefined> {
+  private async insertPopped(client: pg.PoolClient, purchase: Purchase, popped: Popped, bookkeeping: Promise<void>[]): Promise<GateOutcome | undefined> {
+    const { slot } = popped
     if (Date.now() + apiStatementTimeoutMs > purchase.deadline) {
-      bookkeeping.push(this.giveBackClaim(purchase, slot))
+      bookkeeping.push(this.giveBackUnused(purchase, popped))
       return { kind: 'gave_up' }
     }
     const reservation = await this.insert(client, purchase, slot).catch((error: unknown) => {
-      if (isNothingWritten(error)) bookkeeping.push(this.giveBackClaim(purchase, slot))
+      if (isNothingWritten(error)) bookkeeping.push(this.giveBackUnused(purchase, popped))
       throw error
     })
     if (reservation) {
@@ -102,7 +103,7 @@ export class RedisGate implements PurchaseGate {
       if (carries(holder, slot)) {
         bookkeeping.push(this.settle(purchase, slot))
       } else {
-        bookkeeping.push(this.returnPopped(purchase, slot))
+        bookkeeping.push(this.returnPopped(purchase, popped))
         await this.repairable(notifyConflict(client, purchase.drop.id), 'wake the reconciler')
       }
       return { kind: 'existing', reservation: holder }
@@ -126,12 +127,13 @@ export class RedisGate implements PurchaseGate {
     return this.repairable(this.slots.settle(drop.id, slot), 'settle a claim')
   }
 
-  private returnPopped({ drop }: Purchase, slot: number): Promise<void> {
-    return this.repairable(this.slots.returnPopped(drop.id, slot), 'give a slot back')
+  private returnPopped({ drop, accountId }: Purchase, popped: Popped): Promise<void> {
+    return this.repairable(this.slots.returnPopped(drop.id, accountId, popped), 'give a slot back')
   }
 
-  private giveBackClaim({ drop, accountId, idempotencyKey }: Purchase, slot: number): Promise<void> {
-    return this.repairable(this.slots.giveBackClaim(drop.id, accountId, slot, idempotencyKey), 'give a claim back')
+  private async giveBackUnused({ drop, accountId }: Purchase, popped: Popped): Promise<void> {
+    if (popped.resumed) return
+    await this.repairable(this.slots.giveBackClaim(drop.id, accountId, popped), 'give an unused claim back')
   }
 
   private async repairable(write: Promise<void>, what: string): Promise<void> {

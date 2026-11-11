@@ -118,7 +118,7 @@ describe('loading a redis drop', () => {
     )
     expect(await freeSlots(redis, dropId)).toEqual([3, 4, 5])
     expect(await redis.hgetall(slotKeys(dropId).claims)).toEqual(
-      Object.fromEntries(rows.map((row) => [row.account_id, `${String(row.slot)} 0 0 ${row.idempotency_key}`])),
+      Object.fromEntries(rows.map((row) => [row.account_id, `${String(row.slot)} 0 ${row.idempotency_key}`])),
     )
     expect(await redis.get(slotKeys(dropId).ready)).toBe(String((await slotDrop(db.pool, dropId)).createdAt.getTime()))
     expect(await redis.exists(slotKeys(dropId).ended)).toBe(0)
