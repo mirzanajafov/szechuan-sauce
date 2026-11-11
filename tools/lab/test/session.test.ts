@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  afterClosing,
   anchorDrift,
   anchorReasons,
   capacities,
@@ -260,6 +261,18 @@ describe('whether a session has to be run again', () => {
     ).toBe(true)
     expect(runsAgain(held, { numbers: { timeToSellOutMs: 3000 }, why: "it gave a verdict that isn't its approach's" }, [run, run])).toBe(true)
     expect(runsAgain(held, held, [run, aRun(naivePlan, [anAttempt(noisy)])])).toBe(true)
+  })
+
+  it('runs the probes only after a closing anchor that held, or after any in a rehearsal, and says why when the closing anchor sent the session back', () => {
+    const held = { numbers: { achieved: 214 }, drift: [] }
+    const drifted = { numbers: { achieved: 160 }, drift: ["the anchor's achieved moved -25.2% from the opening anchor"] }
+    expect(afterClosing(held, false)).toEqual({ runProbes: true })
+    expect(afterClosing(drifted, false)).toEqual({
+      runProbes: false,
+      sentBack: "the closing anchor sends this session back: the anchor's achieved moved -25.2% from the opening anchor",
+    })
+    expect(afterClosing(drifted, true)).toEqual({ runProbes: true })
+    expect(afterClosing(null, false)).toEqual({ runProbes: false })
   })
 
   it('stands when only a probe stayed unusable, and not when a probe gave the wrong verdict', () => {

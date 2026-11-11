@@ -150,6 +150,14 @@ export function anchorReasons(anchor: JudgedAnchor): string[] {
   return 'why' in anchor ? [anchor.why] : anchor.drift
 }
 
+export type AfterClosing = { runProbes: true } | { runProbes: false; sentBack?: string }
+
+export function afterClosing(closing: JudgedAnchor | null, rehearsal: boolean): AfterClosing {
+  if (closing === null) return { runProbes: false }
+  const reasons = rehearsal ? [] : anchorReasons(closing)
+  return reasons.length === 0 ? { runProbes: true } : { runProbes: false, sentBack: `the closing anchor sends this session back: ${reasons.join('; ')}` }
+}
+
 export interface PlannedRun {
   role: RunRole
   plan: Plan

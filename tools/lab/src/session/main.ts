@@ -11,6 +11,7 @@ import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import {
+  afterClosing,
   anchorNumbers,
   anchorReasons,
   capacities,
@@ -115,11 +116,13 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     }
     if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
     const closingAnchor = closing ? judgedAnchor(numbers, { ...closing, numbers: anchorNumbers(closing.measured) }, 'the opening anchor') : null
-    const closingReasons = closingAnchor ? anchorReasons(closingAnchor) : []
-    if (!rehearsal && closingReasons.length > 0) progress(`the closing anchor sends this session back: ${closingReasons.join('; ')}`)
+    const next = afterClosing(closingAnchor, rehearsal)
+    if (!next.runProbes && next.sentBack !== undefined) {
+      sentBack = next.sentBack
+      progress(`${sentBack}, so the rest of the session doesn't run`)
+    }
     const probePlans = probeOrder(planned, stood)
-    const ranProbes =
-      closing && (rehearsal || closingReasons.length === 0) ? await runsUntilSentBack(probePlans, (plan) => attempt(plan, 'probe'), rehearsal) : null
+    const ranProbes = next.runProbes ? await runsUntilSentBack(probePlans, (plan) => attempt(plan, 'probe'), rehearsal) : null
     const probes = ranProbes?.ran ?? []
     if (ranProbes?.sentBack !== undefined) {
       sentBack = ranProbes.sentBack
