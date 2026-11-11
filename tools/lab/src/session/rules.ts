@@ -1,6 +1,8 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
-import type { CapacityMetrics } from '../metrics.ts'
+import type { CapacityMetrics, DropMetrics } from '../metrics.ts'
+import { mean } from '../statistics.ts'
+import type { SettledDrop } from '../container-logs.ts'
 import type { ClockRecord } from '../samplers.ts'
 import {
   databaseConnectionsOf,
@@ -25,6 +27,7 @@ export function anchorNumbers(measured: Measured): AnchorNumbers {
 }
 
 export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict {
+  reconciler?: SettledDrop | string
   database: string
   problems: string[]
   verdict: ReportedVerdict
@@ -38,12 +41,22 @@ export interface JudgedRun {
   attempts: readonly Attempt[]
 }
 
+export function missingSettleLines(runs: readonly JudgedRun[]): number {
+  return runs.filter(({ attempts }) => typeof attempts.at(-1)?.reconciler === 'string').length
+}
+
 export function tryAgain(attempts: readonly Attempt[], retries: number): boolean {
   const last = attempts.at(-1)
   return last !== undefined && last.problems.length > 0 && wrongBecause(last).length === 0 && attempts.length <= retries
 }
 
-export type RunRole = 'anchor' | 'cell' | 'closing anchor' | 'probe'
+export type RunRole = 'anchor' | 'cell' | 'closing anchor' | 'probe' | 'unsampled twin'
+
+export function cellRole(plan: Plan): 'cell' | 'unsampled twin' {
+  return plan.kind === 'drop' && plan.slotSampler === 'off' ? 'unsampled twin' : 'cell'
+}
+
+const measuredAlone = (role: unknown) => role === 'probe' || role === 'unsampled twin'
 
 export interface PastSession {
   session: number
@@ -72,7 +85,7 @@ function cellClocks(runs: unknown): Map<string, number> {
   const clocks = new Map<string, number>()
   for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
     const { plan, role, attempts, used } = fields(run) ?? {}
-    const cell = role === undefined ? index > 0 : role === 'cell' || (role === 'probe' && used === true)
+    const cell = role === undefined ? index > 0 : role === 'cell' || (measuredAlone(role) && used === true)
     const clock = clockOf(Array.isArray(attempts) ? attempts.at(-1) : undefined)
     if (cell && clock !== undefined) clocks.set(planKey(plan), clock)
   }
@@ -110,7 +123,7 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
-  if (role !== 'cell' && role !== 'probe') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
+  if (role === 'anchor' || role === 'closing anchor') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
@@ -121,7 +134,7 @@ export function whySentBack({ role, used, attempts }: JudgedRun): string | undef
   const last = attempts.at(-1)
   const wrong = last ? wrongBecause(last) : []
   if (wrong.length > 0) return wrong.join('; ')
-  return used || role === 'probe' ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
+  return used || measuredAlone(role) ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
 }
 
 export async function runsUntilSentBack<T extends JudgedRun>(
@@ -178,7 +191,7 @@ export function skippedRuns({
   probePlans: readonly Plan[]
   probesRan: number
 }): PlannedRun[] {
-  const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: 'cell', plan }))
+  const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: cellRole(plan), plan }))
   const probes = probePlans.slice(probesRan).map((plan): PlannedRun => ({ role: 'probe', plan }))
   return [...cells, ...(closingRan ? [] : [{ role: 'closing anchor' as const, plan: anchor }]), ...probes]
 }
@@ -196,7 +209,9 @@ interface LineCapacity {
 
 type StepCapacity = Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'>
 
-type Measurement = { kind: 'drop' } | { kind: 'capacity'; metrics: StepCapacity }
+type DropReading = Pick<DropMetrics, 'timeToSellOutMs'> & { purchase: Pick<DropMetrics['purchase'], 'held' | 'toldNo'> }
+
+type Measurement = { kind: 'drop'; metrics: DropReading } | { kind: 'capacity'; metrics: StepCapacity }
 
 interface MeasuredRun {
   plan: Plan
@@ -223,6 +238,56 @@ export function capacities(runs: readonly MeasuredRun[]): LineCapacity[] {
       return { ...line, sustained: held.at(-1)?.offered ?? null, ceiling: Math.max(...ladder.map(({ achieved }) => achieved)) }
     })
     .toSorted((a, b) => a.approach.localeCompare(b.approach) || a.databaseConnections - b.databaseConnections)
+}
+
+interface PairSide {
+  runs: number
+  used: number
+  timeToSellOutMs: number | null
+  winnersPurchaseP50Ms: number | null
+  losersPurchaseP99Ms: number | null
+  othersCoresMean: number | null
+  outsideVmMeanPercent: number | null
+}
+
+interface SamplerPair {
+  approach: LabApproach
+  burst: number
+  sampled: PairSide
+  unsampled: PairSide
+}
+
+type PairedRun = MeasuredRun & Pick<JudgedRun, 'attempts'>
+
+function sideOf(runs: readonly PairedRun[]): PairSide {
+  const readings = runs.flatMap(({ used, attempts, measured }) => {
+    const quiet = attempts.at(-1)?.quiet
+    return used && quiet && measured.kind === 'drop' ? [{ ...measured.metrics, quiet }] : []
+  })
+  const meanOf = (value: (reading: (typeof readings)[number]) => number | null) => {
+    const values = readings.map(value).filter((one) => one !== null)
+    return values.length === 0 ? null : mean(values)
+  }
+  return {
+    runs: runs.length,
+    used: readings.length,
+    timeToSellOutMs: meanOf((reading) => reading.timeToSellOutMs),
+    winnersPurchaseP50Ms: meanOf((reading) => reading.purchase.held.p50),
+    losersPurchaseP99Ms: meanOf((reading) => reading.purchase.toldNo.p99),
+    othersCoresMean: meanOf((reading) => reading.quiet.othersCoresMean),
+    outsideVmMeanPercent: meanOf((reading) => reading.quiet.outsideVmMeanPercent),
+  }
+}
+
+export function samplerPairs(runs: readonly PairedRun[]): SamplerPair[] {
+  const pairs = new Map<string, { approach: LabApproach; burst: number; stock: number }>()
+  for (const { role, plan } of runs)
+    if (role === 'unsampled twin' && plan.kind === 'drop') pairs.set(JSON.stringify([plan.approach, plan.burst, plan.stock]), plan)
+  return [...pairs.values()].map(({ approach, burst, stock }) => {
+    const sideRuns = (role: RunRole) =>
+      runs.filter(({ plan, ...run }) => run.role === role && plan.kind === 'drop' && plan.approach === approach && plan.burst === burst && plan.stock === stock)
+    return { approach, burst, sampled: sideOf(sideRuns('cell')), unsampled: sideOf(sideRuns('unsampled twin')) }
+  })
 }
 
 interface ProbeReading extends StepCapacity {

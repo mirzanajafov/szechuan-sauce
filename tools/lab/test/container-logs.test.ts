@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { logsSay, parseTickFailures, refusedBy, refusedConstraints, refusedWrite, tickFailureLines } from '../src/container-logs.ts'
+import { logsSay, parseSettledDrops, parseTickFailures, refusedBy, refusedConstraints, refusedWrite, tickFailureLines } from '../src/container-logs.ts'
 
 const worker = 'szechuan-lab-worker-1'
 const workerStdout = [
@@ -49,6 +49,24 @@ describe("a worker's log", () => {
   })
 })
 
+describe("a worker's line for a drop whose slots settled", () => {
+  it('gives the drop, how its keeper came to keep it, and the wall time of its passes, loads and compares', () => {
+    const line =
+      '2026-11-11T17:20:01.000000001Z [Nest] 1  - 11/11/2026, 5:20:01 PM     LOG [SlotReconciler] the slots of drop 7 settled, kept since its load. Wall time: passes 31 in 120.5 ms, longest 9.1 ms, 1 failed. Loads 1 in 40.2 ms, longest 40.2 ms, 1 failed. Compares 2 in 61.0 ms, longest 33.4 ms, 0 failed.'
+    expect(parseSettledDrops(worker, [...workerLog, line])).toEqual([
+      {
+        worker,
+        dropId: 7,
+        since: 'its load',
+        passes: { count: 31, totalMs: 120.5, longestMs: 9.1, failed: 1 },
+        loads: { count: 1, totalMs: 40.2, longestMs: 40.2, failed: 1 },
+        compares: { count: 2, totalMs: 61, longestMs: 33.4, failed: 0 },
+      },
+    ])
+    expect(parseSettledDrops(worker, workerLog)).toEqual([])
+  })
+})
+
 describe("Postgres's log, as captured from a CHECK refusing a write", () => {
   it('gives each write a CHECK refused, with its relation and constraint and not the row, and skips the lines that follow and any other error', () => {
     expect(refusals).toEqual([{ at: '2026-11-07T17:53:53.621095834Z', relation: 'refusal_probe', constraint: 'refusal_probe_positive' }])
@@ -71,8 +89,8 @@ describe("Postgres's log, as captured from a CHECK refusing a write", () => {
 
 describe("what a run's logs say when it fails", () => {
   const postgres = { refusedWrites: refusals, linesRead: postgresLog.length }
-  const failing = { tickFailures: parseTickFailures(worker, workerLog), linesRead: workerLog.length }
-  const quiet = { tickFailures: [], linesRead: 1 }
+  const failing = { tickFailures: parseTickFailures(worker, workerLog), settledDrops: [], linesRead: workerLog.length }
+  const quiet = { tickFailures: [], settledDrops: [], linesRead: 1 }
 
   it('gives the refused writes and the failed ticks', () => {
     expect(logsSay({ workers: { [worker]: failing, 'szechuan-lab-worker-2': quiet }, postgres })).toBe(
@@ -92,7 +110,7 @@ describe("what a run's logs say when it fails", () => {
   })
 
   it('names a worker that logged nothing, rather than saying it had no failed tick', () => {
-    expect(logsSay({ workers: { [worker]: quiet, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres })).toBe(
+    expect(logsSay({ workers: { [worker]: quiet, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], linesRead: 0 } }, postgres })).toBe(
       "its containers' logs say: a write was refused by refusal_probe_positive; szechuan-lab-worker-2 logged nothing",
     )
   })

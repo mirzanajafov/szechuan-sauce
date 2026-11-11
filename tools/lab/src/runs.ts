@@ -5,7 +5,16 @@ import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseReco
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
-import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
+import {
+  type LogsRead,
+  logsSay,
+  refusedBy,
+  refusedConstraints,
+  type RefusedWrite,
+  type SettledDrop,
+  type TickFailure,
+  tickFailureLines,
+} from './container-logs.ts'
 import { localEngine } from './engine.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
@@ -72,9 +81,21 @@ interface UndisturbedDrop {
   burst: number
   stock: number
   databaseConnections?: number
+  slotSampler?: never
 }
 
-export type DropPlan = UndisturbedDrop & Disturbance
+interface UnsampledDrop {
+  kind: 'drop'
+  approach: 'redis'
+  burst: number
+  stock: number
+  databaseConnections?: never
+  slotSampler: 'off'
+  fault?: never
+  proxied?: never
+}
+
+export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
 
 export function disturbanceOf(plan: DropPlan): Disturbance {
   if (plan.proxied) return { proxied: true, ...(plan.fault && { fault: plan.fault }) }
@@ -106,6 +127,7 @@ export interface Run {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
+  reconciler?: SettledDrop | string
 }
 
 class FailedRun extends Error {}
@@ -115,7 +137,25 @@ function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): Fail
   return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause: error })
 }
 
-export function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFailures' | 'refusedWrites'> & { linesRead: Record<string, number> } {
+const settleLineWaitMs = 3000
+
+function loggedSettling({ workers }: LogsRead, dropId: number): boolean {
+  return Object.values(workers).some((read) => typeof read !== 'string' && read.settledDrops.some((settled) => settled.dropId === dropId))
+}
+
+export async function withSettleLine(read: () => Promise<LogsRead>, dropId: number, withinMs = settleLineWaitMs): Promise<LogsRead> {
+  const deadline = Date.now() + withinMs
+  for (;;) {
+    const logs = await read()
+    if (loggedSettling(logs, dropId) || Date.now() >= deadline) return logs
+    await sleep(250)
+  }
+}
+
+export function readInFull(
+  { workers, postgres }: LogsRead,
+  redisDrop?: number,
+): Pick<Run, 'tickFailures' | 'refusedWrites' | 'reconciler'> & { linesRead: Record<string, number> } {
   const read = Object.entries(workers).flatMap(([worker, part]) => (typeof part === 'string' ? [] : [{ worker, ...part }]))
   if (typeof postgres === 'string' || read.length < Object.keys(workers).length) throw new Error("the run can't be judged without every container's log")
   const lines = { ...Object.fromEntries(read.map(({ worker, linesRead }) => [worker, linesRead])), [containers.postgres]: postgres.linesRead }
@@ -124,7 +164,13 @@ export function readInFull({ workers, postgres }: LogsRead): Pick<Run, 'tickFail
     throw new Error(
       `the run can't be judged, since ${silent.join(', ')} logged nothing, though a finished run's workers have always logged their start and Postgres the run's checkpoint`,
     )
-  return { tickFailures: read.flatMap(({ tickFailures }) => tickFailures), refusedWrites: postgres.refusedWrites, linesRead: lines }
+  const fromLogs = { tickFailures: read.flatMap(({ tickFailures }) => tickFailures), refusedWrites: postgres.refusedWrites, linesRead: lines }
+  if (redisDrop === undefined) return fromLogs
+  const reconciler = read.flatMap(({ settledDrops }) => settledDrops).find(({ dropId }) => dropId === redisDrop)
+  return {
+    ...fromLogs,
+    reconciler: reconciler ?? `no worker logged how the slots of drop ${String(redisDrop)} settled within ${String(settleLineWaitMs)} ms of the drop settling`,
+  }
 }
 
 async function databaseNow(admin: string): Promise<Date> {
@@ -200,6 +246,14 @@ function requireHumans(buyers: number): void {
 export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): UndisturbedDrop {
   requireHumans(burstBuyers(burst))
   return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
+}
+
+export function unsampledRedisDrop(burst: number, stock: number): UnsampledDrop {
+  return { kind: 'drop', approach: 'redis', burst, stock, slotSampler: 'off' }
+}
+
+export function samplesSlots(plan: DropPlan | CapacityPlan): boolean {
+  return plan.kind === 'drop' && plan.approach === 'redis' && plan.slotSampler !== 'off'
 }
 
 export function capacityPlan(approach: LabApproach, rate: number, databaseConnections?: number): CapacityPlan {
@@ -298,6 +352,7 @@ async function run(
   setup: DropSettings,
   generator: LoadScript,
   databaseConnections: number,
+  sampled: boolean,
   disturbance: Disturbance = {},
 ): Promise<Run> {
   const { clientVcpus, cpusets } = lab.split
@@ -310,10 +365,19 @@ async function run(
     )
     return rows.map((row) => row.data)
   }
-  const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...disturbance, ...measured })
-  }
   const redisRun = setup.approach === 'redis'
+  const keep = (measured: object) => {
+    writeRaw(experiment, database, {
+      commit: lab.commit,
+      cpusets,
+      setup,
+      generator,
+      databaseConnections,
+      ...(redisRun && { slotSampler: sampled ? 'on' : 'off' }),
+      ...disturbance,
+      ...measured,
+    })
+  }
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
   const runLogs = () => readRunLogs(host, workers, logsFrom)
@@ -334,7 +398,7 @@ async function run(
     const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: (await databaseNow(lab.admin)).getTime() } : undefined
     const dropFields = { dropId: drop.id, startsAt: drop.startsAt, ...(slotLoad && { slotLoad }) }
     await createChangeSlot(url, database)
-    const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
+    const sampler = sampled ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
     const wallClockUntil = wallClockOnce(clock, drop.startsAt)
@@ -392,8 +456,8 @@ async function run(
           },
         }),
       })
-      logs = await runLogs()
-      const { linesRead, ...fromLogs } = readInFull(logs)
+      logs = redisRun ? await withSettleLine(runLogs, drop.id) : await runLogs()
+      const { linesRead, ...fromLogs } = readInFull(logs, redisRun ? drop.id : undefined)
       const done = {
         database,
         ...dropFields,
@@ -462,7 +526,16 @@ async function run(
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
-  const done = await run(host, lab, experiment, setup, { script: 'drop.ts', size: plan.burst }, databaseConnectionsOf(plan), disturbanceOf(plan))
+  const done = await run(
+    host,
+    lab,
+    experiment,
+    setup,
+    { script: 'drop.ts', size: plan.burst },
+    databaseConnectionsOf(plan),
+    samplesSlots(plan),
+    disturbanceOf(plan),
+  )
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
@@ -473,7 +546,7 @@ async function capacityCell(host: Host, lab: Lab, experiment: string, plan: Capa
     holdSeconds: 30,
     sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
   }
-  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan))
+  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan), samplesSlots(plan))
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
 }
 

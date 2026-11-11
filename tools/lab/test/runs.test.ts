@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
 import {
   capacityPlan,
   disturbanceOf,
+  type DropPlan,
   disturbed,
   dropPlan,
   judgedVerdict,
@@ -12,6 +13,9 @@ import {
   reportedExplained,
   reportedLogs,
   routesOf,
+  samplesSlots,
+  unsampledRedisDrop,
+  withSettleLine,
   verdictAsExpected,
   wrongBecause,
 } from '../src/runs.ts'
@@ -43,6 +47,23 @@ describe('a drop plan', () => {
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), proxied: true, fault: 'postgres-slowed' })).toEqual({ proxied: true, fault: 'postgres-slowed' })
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), fault: 'worker-killed' })).toEqual({ fault: 'worker-killed' })
     expect(disturbanceOf(dropPlan('update', 2500, 1000, 4))).toEqual({})
+  })
+})
+
+describe("a run's slot sampler", () => {
+  it('samples the slots of a redis drop, unless the plan turns the sampler off, and of nothing else', () => {
+    expect(samplesSlots(dropPlan('redis', 10_000, 1000))).toBe(true)
+    expect(samplesSlots(unsampledRedisDrop(10_000, 1000))).toBe(false)
+    expect(samplesSlots(capacityPlan('redis', 3200))).toBe(false)
+    expect(samplesSlots(dropPlan('update', 10_000, 1000))).toBe(false)
+  })
+
+  it('is turned off only in an undisturbed redis drop plan, so a fault never runs without the samples that check it', () => {
+    expect(unsampledRedisDrop(10_000, 1000)).toEqual({ kind: 'drop', approach: 'redis', burst: 10_000, stock: 1000, slotSampler: 'off' })
+    expect(disturbanceOf(unsampledRedisDrop(10_000, 1000))).toEqual({})
+    expectTypeOf<Extract<DropPlan, { slotSampler: 'off' }>['approach']>().toEqualTypeOf<'redis'>()
+    expectTypeOf<Extract<DropPlan, { slotSampler: 'off' }>['fault']>().toEqualTypeOf<undefined>()
+    expectTypeOf<Extract<DropPlan, { slotSampler: 'off' }>['proxied']>().toEqualTypeOf<undefined>()
   })
 })
 
@@ -316,17 +337,56 @@ describe("a run's container logs", () => {
   })
 
   describe('of a finished run', () => {
-    const started = { tickFailures: [], linesRead: 16 }
+    const started = { tickFailures: [], settledDrops: [], linesRead: 16 }
     const postgres = { refusedWrites: [refusal], linesRead: 141 }
 
     it('judge it from every container, with how many lines each gave', () => {
       expect(
-        readInFull({ workers: { 'szechuan-lab-worker-1': { tickFailures: [timedOut], linesRead: 18 }, 'szechuan-lab-worker-2': started }, postgres }),
+        readInFull({
+          workers: { 'szechuan-lab-worker-1': { tickFailures: [timedOut], settledDrops: [], linesRead: 18 }, 'szechuan-lab-worker-2': started },
+          postgres,
+        }),
       ).toEqual({
         tickFailures: [timedOut],
         refusedWrites: [refusal],
         linesRead: { 'szechuan-lab-worker-1': 18, 'szechuan-lab-worker-2': 16, 'szechuan-lab-postgres': 141 },
       })
+    })
+
+    it("takes a redis run's reconciler figures from whichever worker settled its drop, and can't judge the run when none logged it", () => {
+      const settled = {
+        worker: 'szechuan-lab-worker-2',
+        dropId: 1,
+        since: 'its load' as const,
+        passes: { count: 31, totalMs: 120.5, longestMs: 9.1, failed: 0 },
+        loads: { count: 1, totalMs: 40.2, longestMs: 40.2, failed: 0 },
+        compares: { count: 2, totalMs: 61, longestMs: 33.4, failed: 0 },
+      }
+      const keeping = { ...started, settledDrops: [settled] }
+      expect(readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres }, 1)).toMatchObject({
+        reconciler: settled,
+      })
+      expect(readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres })).not.toHaveProperty('reconciler')
+      expect(readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': keeping }, postgres }, 2)).toMatchObject({
+        reconciler: 'no worker logged how the slots of drop 2 settled within 3000 ms of the drop settling',
+      })
+    })
+
+    it("reads the logs again until the line for the drop shows, since Docker may get a worker's line after Postgres has the drop settled, and gives up after the wait", async () => {
+      const settled = {
+        worker: 'szechuan-lab-worker-1',
+        dropId: 1,
+        since: 'its load' as const,
+        passes: { count: 3, totalMs: 4, longestMs: 2, failed: 0 },
+        loads: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
+        compares: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
+      }
+      const later = { workers: { 'szechuan-lab-worker-1': { ...started, settledDrops: [settled] } }, postgres }
+      const pending = [{ workers: { 'szechuan-lab-worker-1': started }, postgres }, later]
+      expect(await withSettleLine(() => Promise.resolve(pending.shift() ?? later), 1)).toBe(later)
+      expect(pending).toEqual([])
+      const never = { workers: { 'szechuan-lab-worker-1': started }, postgres }
+      expect(await withSettleLine(() => Promise.resolve(never), 1, 300)).toBe(never)
     })
 
     it("can't judge it when a log could not be read", () => {
@@ -340,7 +400,7 @@ describe("a run's container logs", () => {
 
     it("can't judge it from a worker that logged nothing, since a finished run's workers passed their health check and a healthy worker has always logged its start", () => {
       expect(() =>
-        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], linesRead: 0 } }, postgres }),
+        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], linesRead: 0 } }, postgres }),
       ).toThrow("the run can't be judged, since szechuan-lab-worker-2 logged nothing")
     })
 

@@ -10,6 +10,7 @@ import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
 import { SlotReconciler } from '../src/slots/slot-reconciler.ts'
 import { notifyConflict, slotChunk } from '../src/slots/slots.repository.ts'
+import { parseSettledDrops } from '../../../tools/lab/src/container-logs.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -93,6 +94,10 @@ async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise
     await delay(20)
   }
   throw new Error('the reconciler never got there')
+}
+
+function loggedLines(calls: readonly unknown[][]): string[] {
+  return calls.map(([message]) => String(message))
 }
 
 async function tickFor(ms: number): Promise<void> {
@@ -391,6 +396,63 @@ describe("the reconciler's full compare", () => {
 })
 
 describe('settling a redis drop', () => {
+  it('logs the wall time of its passes, loads and compares when the drop settles, counted since its load', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aLoadedDrop(2)
+    await endDrop(dropId, 8000)
+
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    const [settled, ...more] = parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))
+    if (!settled) throw new Error(`no line said how the slots of drop ${String(dropId)} settled`)
+    expect(more).toEqual([])
+    expect(settled).toMatchObject({ dropId, since: 'its load', passes: { failed: 0 }, loads: { count: 1, failed: 0 }, compares: { failed: 0 } })
+    expect(settled.loads.totalMs).toBeGreaterThan(0)
+    expect(settled.passes.count).toBeGreaterThanOrEqual(2)
+    expect(settled.compares.count).toBeGreaterThanOrEqual(1)
+    for (const { totalMs, longestMs } of [settled.passes, settled.loads, settled.compares]) expect(longestMs).toBeLessThanOrEqual(totalMs)
+  })
+
+  it('counts a load that failed apart from the one that finished', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aRedisDrop(2)
+    await insertReservation(db.pool, { dropId, slot: 1, status: 'confirmed', confirmedAfter: '1 second' })
+    const addClaims = vi.spyOn(worker.get(DropSlots), 'addClaims').mockRejectedValueOnce(new Error('Redis went away'))
+    onTestFinished(() => {
+      addClaims.mockRestore()
+    })
+    await expect(reconciler.tick()).rejects.toThrow('Redis went away')
+    await endDrop(dropId, 8000)
+
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
+      { dropId, since: 'its load', passes: { failed: 1 }, loads: { count: 1, failed: 1 } },
+    ])
+  })
+
+  it('says a keeper that found the drop already loaded counted only since a later pass', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aRedisDrop(2)
+    await loadSlots(db.pool, redis, dropId, [1, 2])
+    await endDrop(dropId, 8000)
+
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
+      { dropId, since: 'a later pass', loads: { count: 0, totalMs: 0, longestMs: 0 } },
+    ])
+  })
+
   it('settles once the drop has ended, no hold can still commit, nothing is pending and a full compare finds the stores equal', async () => {
     const dropId = await aLoadedDrop(2)
     await redis.srem(slotKeys(dropId).free, 2)

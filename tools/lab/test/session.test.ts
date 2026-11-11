@@ -1,17 +1,21 @@
+import { summarize } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import {
   afterClosing,
   anchorDrift,
   anchorReasons,
   capacities,
+  cellRole,
   type AnchorNumbers,
   type Attempt,
   runsUntilSentBack,
   clockReference,
   heldAnchor,
   judgedAnchor,
+  missingSettleLines,
   pastSession,
   probeReadings,
+  samplerPairs,
   referenceAnchor,
   type RunRole,
   runsAgain,
@@ -19,7 +23,7 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
-import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, verdictAsExpected } from '../src/runs.ts'
+import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, unsampledRedisDrop, verdictAsExpected } from '../src/runs.ts'
 import { aJudgedRun, aQuietRun, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
@@ -177,6 +181,14 @@ describe("the clock a run's clock is compared with", () => {
     expect(referenceFor(past, 'probe', naivePlan)).toEqual({ clock: 166, from: 'the same probe in session 2' })
   })
 
+  it("holds an unsampled twin to its own clock, never to its sampled twin's, whose plan it shares but for the sampler", () => {
+    const twin = unsampledRedisDrop(10_000, 1000)
+    const sampled = dropPlan('redis', 10_000, 1000)
+    const runs = [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(sampled, usedAt(171)), aRun(twin, usedAt(158), 'unsampled twin')]
+    expect(referenceFor([standing(1, runs)], 'unsampled twin', twin)).toEqual({ clock: 158, from: 'the same unsampled twin in session 1' })
+    expect(referenceFor([standing(1, runs)], 'cell', sampled)).toEqual({ clock: 171, from: 'the same cell in session 1' })
+  })
+
   it("is always this session's first clean run for the closing anchor, whose clock, like its numbers, is judged within the evening", () => {
     const runs = [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(anchorPlan, usedAt(155), 'closing anchor')]
     expect(referenceFor([standing(1, runs)], 'closing anchor', anchorPlan)).toEqual({ clock: 149, from: "this session's first clean run" })
@@ -235,6 +247,13 @@ describe('whether a session has to be run again', () => {
       { role: 'closing anchor', plan: anchorPlan },
     ])
     expect(skippedRuns({ cellPlans: [naivePlan, update], cellsRan: 2, anchor: anchorPlan, closingRan: true, probePlans: [], probesRan: 0 })).toEqual([])
+  })
+
+  it('lists a skipped unsampled twin under its own role', () => {
+    const twin = unsampledRedisDrop(10_000, 1000)
+    expect(skippedRuns({ cellPlans: [naivePlan, twin], cellsRan: 1, anchor: anchorPlan, closingRan: true, probePlans: [], probesRan: 0 })).toEqual([
+      { role: 'unsampled twin', plan: twin },
+    ])
   })
 
   it('lists the probes after the closing anchor, and the ones after a probe that sent it back', () => {
@@ -306,6 +325,14 @@ describe('why a run sends its session back', () => {
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000)))).toBe(wrong)
   })
 
+  it('is nothing for an unsampled twin that stayed unusable, which only measures the sampler, but its wrong verdict still is', () => {
+    const twin = unsampledRedisDrop(10_000, 1000)
+    expect(cellRole(twin)).toBe('unsampled twin')
+    expect(cellRole(dropPlan('redis', 10_000, 1000))).toBe('cell')
+    expect(whySentBack(aRun(twin, [anAttempt(noisy), anAttempt(noisy)], 'unsampled twin'))).toBeUndefined()
+    expect(whySentBack(aRun(twin, [anAttempt([], false)], 'unsampled twin'))).toBe("it gave a verdict that isn't its approach's")
+  })
+
   it("is nothing for a probe that stayed unusable, which is recorded without costing the session, but a probe's wrong verdict still is", () => {
     expect(whySentBack(aRun(naivePlan, [anAttempt(noisy), anAttempt(noisy)], 'probe'))).toBeUndefined()
     expect(whySentBack(aRun(naivePlan, [anAttempt([], false)], 'probe'))).toBe("it gave a verdict that isn't its approach's")
@@ -366,6 +393,60 @@ describe('the attempts at a run', () => {
   it("stop at a verdict that isn't its approach's or a refused write, even when the run was noisy, so a retry can't hide a broken approach", () => {
     expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
     expect(tryAgain([{ ...anAttempt(noisy), refusedWrites: 1, refusedConstraints: ['reservations_confirmed_before_expiry'] }], 3)).toBe(false)
+  })
+})
+
+describe("a session's settle lines", () => {
+  it('counts the redis runs whose settle line never showed, which record why instead of their reconciler figures', () => {
+    const settled = {
+      worker: 'szechuan-lab-worker-1',
+      dropId: 1,
+      since: 'its load' as const,
+      passes: { count: 3, totalMs: 4, longestMs: 2, failed: 0 },
+      loads: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
+      compares: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
+    }
+    const missing = 'no worker logged how the slots of drop 1 settled within 3000 ms of the drop settling'
+    const withLine = (reconciler: Attempt['reconciler']) => aRun(naivePlan, [{ ...anAttempt([]), ...(reconciler !== undefined && { reconciler }) }])
+    expect(missingSettleLines([withLine(settled), withLine(missing), withLine(missing), withLine(undefined)])).toBe(2)
+  })
+})
+
+describe("a session's sampler pairs", () => {
+  const sampled = dropPlan('redis', 10_000, 1000)
+  const unsampled = unsampledRedisDrop(10_000, 1000)
+  const aDropRun = (plan: DropPlan, timeToSellOutMs: number, othersCoresMean: number, used = true) => ({
+    ...aRun(plan, [{ ...anAttempt(used ? [] : noisy), quiet: aQuietRun({ othersCoresMean, outsideVmMeanPercent: 3.4 }) }], cellRole(plan)),
+    plan,
+    used,
+    measured: { kind: 'drop' as const, metrics: { timeToSellOutMs, purchase: { held: summarize([140]), toldNo: summarize([610]) } } },
+  })
+  const side = (runs: number, used: number, timeToSellOutMs: number | null, othersCoresMean: number | null) => ({
+    runs,
+    used,
+    timeToSellOutMs,
+    winnersPurchaseP50Ms: used === 0 ? null : 140,
+    losersPurchaseP99Ms: used === 0 ? null : 610,
+    othersCoresMean,
+    outsideVmMeanPercent: used === 0 ? null : 3.4,
+  })
+
+  it('give each side of an ABBA pair the means of its used runs, apart from every other run', () => {
+    const runs = [
+      aDropRun(dropPlan('update', 10_000, 1000), 3000, 0.1),
+      aDropRun(sampled, 610, 0.3),
+      aDropRun(unsampled, 590, 0.2),
+      aDropRun(unsampled, 570, 0.2),
+      aDropRun(sampled, 630, 0.5),
+    ]
+    expect(samplerPairs(runs)).toEqual([{ approach: 'redis', burst: 10_000, sampled: side(2, 2, 620, 0.4), unsampled: side(2, 2, 580, 0.2) }])
+  })
+
+  it('leave an unusable run out of its side, give a side with none used no means, and report none in a series without a pair', () => {
+    expect(samplerPairs([aDropRun(sampled, 610, 0.3), aDropRun(sampled, 900, 0.9, false), aDropRun(unsampled, 590, 0.2, false)])).toEqual([
+      { approach: 'redis', burst: 10_000, sampled: side(2, 1, 610, 0.3), unsampled: side(1, 0, null, null) },
+    ])
+    expect(samplerPairs([aDropRun(sampled, 610, 0.3)])).toEqual([])
   })
 })
 

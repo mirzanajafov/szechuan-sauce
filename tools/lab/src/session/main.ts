@@ -15,10 +15,12 @@ import {
   anchorNumbers,
   anchorReasons,
   capacities,
+  cellRole,
   type Attempt,
   clockReference,
   heldAnchor,
   judgedAnchor,
+  missingSettleLines,
   type PastSession,
   probeReadings,
   pastSession,
@@ -26,6 +28,7 @@ import {
   type RunRole,
   runsAgain,
   runsUntilSentBack,
+  samplerPairs,
   skippedRuns,
   tryAgain,
 } from './rules.ts'
@@ -82,6 +85,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         wallClock: run.wallClock,
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
         ...reportedLogs(run),
+        ...(run.reconciler !== undefined && { reconciler: run.reconciler }),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
@@ -106,7 +110,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const anchorStands = anchorReasons(opening).length === 0
     const stood = past.filter((session) => session.stood).length
     const cellPlans = cellOrder(planned, stood)
-    const ranCells = anchorStands || rehearsal ? await runsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
+    const ranCells = anchorStands || rehearsal ? await runsUntilSentBack(cellPlans, (plan) => attempt(plan, cellRole(plan)), rehearsal) : null
     const cells = ranCells?.ran ?? []
     let closing: typeof anchor | undefined
     if (ranCells === null) {
@@ -151,10 +155,12 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       anchor: { ...opening, first, firstOf: anchorSeries },
       closingAnchor,
       runAgain,
+      ...(cellPlans.some((plan) => cellRole(plan) === 'unsampled twin') && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
       ...(planned.anchor.kind === 'capacity' && {
         capacities: runAgain && !rehearsal ? null : capacities(ran),
         probes: runAgain && !rehearsal ? null : probeReadings(ran),
       }),
+      ...(ran.some(({ plan }) => plan.approach === 'redis') && { settleLinesMissing: missingSettleLines(ran) }),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,

@@ -1,4 +1,4 @@
-import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
 import { openingMarginMs, orphanGraceMs } from '../config.ts'
 import { Database, databaseNow } from '../database/database.ts'
 import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
@@ -13,14 +13,47 @@ export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 const releaseMarginMs = 5000
 const releaseSettleMs = 1000
 
+interface WallTime {
+  count: number
+  totalMs: number
+  longestMs: number
+  failed: number
+}
+
 interface Reconciling {
   compareWanted: boolean
   compareDueAt: Date | undefined
   lastPassAt: Date | undefined
   reconnected: boolean
+  sinceLoad: boolean | undefined
+  passes: WallTime
+  loads: WallTime
+  compares: WallTime
 }
 
 type Keeper = DropKeeper<Reconciling>
+
+const noWallTime = (): WallTime => ({ count: 0, totalMs: 0, longestMs: 0, failed: 0 })
+
+async function timed<T>(wall: WallTime, work: () => Promise<T>): Promise<T> {
+  const began = performance.now()
+  const done = await work().catch((error: unknown) => {
+    wall.failed += 1
+    throw error
+  })
+  const took = performance.now() - began
+  wall.count += 1
+  wall.totalMs += took
+  wall.longestMs = Math.max(wall.longestMs, took)
+  return done
+}
+
+function settledLine(dropId: number, { sinceLoad, passes, loads, compares }: Reconciling): string {
+  const spent = (kind: string, { count, totalMs, longestMs, failed }: WallTime) =>
+    `${kind} ${String(count)} in ${totalMs.toFixed(1)} ms, longest ${longestMs.toFixed(1)} ms, ${String(failed)} failed`
+  const since = sinceLoad ? 'its load' : 'a later pass'
+  return `the slots of drop ${String(dropId)} settled, kept since ${since}. Wall time: ${spent('passes', passes)}. ${spent('Loads', loads)}. ${spent('Compares', compares)}.`
+}
 
 function compareDueAfter(drop: KeptDrop, startedAt: Date): Date | undefined {
   const beforeOpening = startedAt.getTime() <= drop.startsAt.getTime() - openingMarginMs
@@ -33,6 +66,7 @@ function chunks<T>(items: readonly T[]): T[][] {
 
 @Injectable()
 export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShutdown {
+  private readonly logger = new Logger(SlotReconciler.name)
   private readonly periodic: Periodic
   private readonly keepers: DropKeepers<Reconciling>
   private readonly stopWatchingReconnects: () => void
@@ -47,7 +81,16 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     this.keepers = new DropKeepers<Reconciling>(db, {
       lock: 'slots',
       channel: slotConflicts,
-      fresh: () => ({ compareWanted: true, compareDueAt: undefined, lastPassAt: undefined, reconnected: false }),
+      fresh: () => ({
+        compareWanted: true,
+        compareDueAt: undefined,
+        lastPassAt: undefined,
+        reconnected: false,
+        sinceLoad: undefined,
+        passes: noWallTime(),
+        loads: noWallTime(),
+        compares: noWallTime(),
+      }),
       notified: (keeper) => {
         keeper.compareWanted = true
       },
@@ -75,20 +118,25 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     await this.keepers.keepOnly(new Set(drops.map((drop) => drop.id)))
     const failures: string[] = []
     for (const drop of drops) {
-      const failure = await this.keepers.keep(drop.id, (keeper) => this.pass(drop, keeper))
+      const failure = await this.keepers.keep(drop.id, async (keeper) => {
+        if (await timed(keeper.passes, () => this.pass(drop, keeper))) this.logger.log(settledLine(drop.id, keeper))
+      })
       if (failure) failures.push(failure)
     }
     if (failures.length > 0) throw new Error(`could not reconcile ${failures.join(', ')}`)
   }
 
-  private async pass(drop: KeptDrop, keeper: Keeper): Promise<void> {
+  private async pass(drop: KeptDrop, keeper: Keeper): Promise<boolean> {
     const startedAt = await databaseNow(keeper.client)
     if (keeper.reconnected) {
       keeper.reconnected = false
       keeper.compareDueAt = compareDueAfter(drop, startedAt)
     }
-    if (!(await this.slots.isLoaded(drop))) {
-      await this.load(drop, keeper, startedAt)
+    const loaded = await this.slots.isLoaded(drop)
+    keeper.sinceLoad ??= !loaded
+    let settled = false
+    if (!loaded) {
+      await timed(keeper.loads, () => this.load(drop, keeper, startedAt))
     } else {
       if (drop.status === 'ended') await whileHeld(keeper, () => this.slots.markEnded(drop.id))
       await this.settleOrphans(drop, keeper)
@@ -97,11 +145,12 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
       const compareDue = keeper.compareDueAt !== undefined && startedAt >= keeper.compareDueAt
       if (keeper.compareWanted || compareDue || settling) {
         if (compareDue) keeper.compareDueAt = undefined
-        const changes = await this.compare(drop, keeper)
-        if (settling && changes === 0 && !keeper.compareWanted) await this.drops.advance(drop.id, 'ended', 'settled', keeper.client)
+        const changes = await timed(keeper.compares, () => this.compare(drop, keeper))
+        settled = settling && changes === 0 && !keeper.compareWanted && (await this.drops.advance(drop.id, 'ended', 'settled', keeper.client))
       }
     }
     keeper.lastPassAt = startedAt
+    return settled
   }
 
   private async load(drop: KeptDrop, keeper: Keeper, startedAt: Date): Promise<void> {

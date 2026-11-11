@@ -12,8 +12,25 @@ export interface RefusedWrite {
   constraint: string
 }
 
+export interface WallTime {
+  count: number
+  totalMs: number
+  longestMs: number
+  failed: number
+}
+
+export interface SettledDrop {
+  worker: string
+  dropId: number
+  since: 'its load' | 'a later pass'
+  passes: WallTime
+  loads: WallTime
+  compares: WallTime
+}
+
 export interface WorkerRead {
   tickFailures: TickFailure[]
+  settledDrops: SettledDrop[]
   linesRead: number
 }
 
@@ -30,6 +47,11 @@ export interface LogsRead {
 const tickFailedBetween = ' failed, and the same failure is retried quietly: '
 const tickRecoveredAtEnd = ' works again'
 const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check constraint "([^"]+)"/
+const wallTime = (kind: string) =>
+  String.raw`(?<${kind}Count>\d+) in (?<${kind}Total>[\d.]+) ms, longest (?<${kind}Longest>[\d.]+) ms, (?<${kind}Failed>\d+) failed`
+const settled = new RegExp(
+  String.raw`the slots of drop (?<dropId>\d+) settled, kept since (?<since>its load|a later pass)\. Wall time: passes ${wallTime('passes')}\. Loads ${wallTime('loads')}\. Compares ${wallTime('compares')}\.`,
+)
 
 export function parseTickFailures(worker: string, lines: readonly string[]): TickFailure[] {
   const failures: TickFailure[] = []
@@ -43,6 +65,21 @@ export function parseTickFailures(worker: string, lines: readonly string[]): Tic
     }
   }
   return failures
+}
+
+export function parseSettledDrops(worker: string, lines: readonly string[]): SettledDrop[] {
+  return lines.flatMap((line) => {
+    const groups = settled.exec(line)?.groups
+    if (!groups) return []
+    const wall = (kind: string): WallTime => ({
+      count: Number(groups[`${kind}Count`]),
+      totalMs: Number(groups[`${kind}Total`]),
+      longestMs: Number(groups[`${kind}Longest`]),
+      failed: Number(groups[`${kind}Failed`]),
+    })
+    const since = groups.since === 'its load' ? 'its load' : 'a later pass'
+    return [{ worker, dropId: Number(groups.dropId), since, passes: wall('passes'), loads: wall('loads'), compares: wall('compares') }]
+  })
 }
 
 export function refusedWrite(line: string): RefusedWrite | undefined {
