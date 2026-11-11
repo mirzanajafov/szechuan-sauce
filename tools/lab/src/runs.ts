@@ -43,6 +43,7 @@ import {
   type Toxiproxy,
   untilRedisHas,
 } from './system.ts'
+import { type SlotLoad, slotLoadProblems } from './slot-load.ts'
 import { labTemplate } from './template.ts'
 import type { Timed } from './timed.ts'
 import { toxiproxyLink } from './toxiproxy.ts'
@@ -92,6 +93,7 @@ export interface Run {
   dropId: number
   load: Timed
   startsAt: number
+  slotLoad?: SlotLoad
   endedAt: number
   settledAt: number
   records: RequestRecord[]
@@ -131,11 +133,6 @@ async function databaseNow(admin: string): Promise<Date> {
   } = await withClient(admin, (db) => db.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
   if (!read) throw new Error('reading the database clock returned no row')
   return read.now
-}
-
-async function slotsReadyBy(host: Host, admin: string, dropId: number): Promise<number> {
-  await untilRedisHas(host, redisKeysOf(dropId).ready)
-  return (await databaseNow(admin)).getTime()
 }
 
 const apiInstances = 2
@@ -313,9 +310,6 @@ async function run(
     )
     return rows.map((row) => row.data)
   }
-  const keep = (measured: object) => {
-    writeRaw(experiment, database, { commit: lab.commit, cpusets, setup, generator, databaseConnections, ...disturbance, ...measured })
-  }
   const redisRun = setup.approach === 'redis'
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
@@ -333,7 +327,22 @@ async function run(
       startWorkers(host, workers, database, cpusets.system, routes),
     ])
     const drop = await createDrop(url, setup)
-    const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: await slotsReadyBy(host, lab.admin, drop.id) } : undefined
+    if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
+    const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: (await databaseNow(lab.admin)).getTime() } : undefined
+    const keep = (measured: object) => {
+      writeRaw(experiment, database, {
+        commit: lab.commit,
+        cpusets,
+        setup,
+        generator,
+        databaseConnections,
+        ...disturbance,
+        dropId: drop.id,
+        startsAt: drop.startsAt,
+        slotLoad,
+        ...measured,
+      })
+    }
     await createChangeSlot(url, database)
     const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
@@ -371,7 +380,7 @@ async function run(
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
-    keep({ dropId: drop.id, load, startsAt: drop.startsAt, slotLoad, records, counters, faultLog, path })
+    keep({ load, records, counters, faultLog, path })
     let verdict: Verdict | undefined
     let logs: LogsRead | undefined
     try {
@@ -400,6 +409,7 @@ async function run(
         dropId: drop.id,
         load,
         startsAt: drop.startsAt,
+        ...(slotLoad && { slotLoad }),
         endedAt,
         settledAt,
         records,
@@ -413,7 +423,6 @@ async function run(
       }
       keep({
         ...done,
-        slotLoad,
         linesRead,
         counters,
         wallClockReadings: rawClockReadings(clock.readings),
@@ -427,10 +436,7 @@ async function run(
       const { stopped, restarted } = await containerProblems().catch((reason: unknown) => ({ stopped: unread(reason), restarted: unread(reason) }))
       logs ??= await runLogs()
       keep({
-        dropId: drop.id,
         load,
-        startsAt: drop.startsAt,
-        slotLoad,
         records,
         verdict,
         changes: await changes().catch(unread),
@@ -539,12 +545,16 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
   return { explained: explained.length, firstExplained: explained.slice(0, firstReported) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
+export function problems(
+  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>,
+  metrics: Signals,
+): string[] {
   const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
   const { sparseSampling } = run.verdict
   const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [
     ...invalidity(metrics),
+    ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
     ...run.stopped.map((state) => `container ${state}`),
     ...run.restarted.map((start) => `container ${start}`),
     ...(sparseSampling ? [sparseSampling] : []),
