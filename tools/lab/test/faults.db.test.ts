@@ -4,7 +4,8 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine, Executed } from '../src/engine.ts'
 import type { AofRecord, AofSampler } from '../src/samplers.ts'
-import { faultProblems, inject, lockHolder, takeoverPollMs } from '../src/faults.ts'
+import { faultProblems, inject } from '../src/faults.ts'
+import { lockHolder, takeoverPollMs } from '../src/kills.ts'
 import { latencyToxics, type Link } from '../src/toxiproxy.ts'
 
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {

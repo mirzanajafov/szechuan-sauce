@@ -6,20 +6,11 @@ import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
 import { localEngine } from './engine.ts'
-import {
-  excusedByOutage,
-  type Fault,
-  type FaultLog,
-  faultProblems,
-  faultsForCheck,
-  type Injected,
-  inject,
-  isRedisRestart,
-  unexplainedStarts,
-} from './faults.ts'
+import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
+import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
 import { type ClockRecord, rawClockReadings, samplerEnd, startAofSampler, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
@@ -534,7 +525,7 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
 }
 
 export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
-  const excused = run.faultLog ? excusedByOutage(run.faultLog, run.tickFailures) : []
+  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
   const { sparseSampling } = run.verdict
   const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [

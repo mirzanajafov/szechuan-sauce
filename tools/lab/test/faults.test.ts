@@ -1,30 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { cutTarget, excusedByOutage, faultProblems, faultsForCheck, firstWriteAfter, killsOf, shutdownMsOf, unexplainedStarts } from '../src/faults.ts'
-import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown, aTickFailure } from './builders.ts'
-
-describe('the kills of a fault', () => {
-  it('kill the first API at start + 0.3 s', () => {
-    expect(killsOf('api-killed', 'update')).toEqual([{ afterStartMs: 300, victim: { kind: 'container', name: 'szechuan-lab-api-1' } }])
-  })
-
-  it("kill whichever worker holds the drop's lock under redis and queue, at start + 1 s and + 12 s, since which one holds it is a race at the start", () => {
-    for (const approach of ['redis', 'queue'] as const) {
-      expect(killsOf('worker-killed', approach)).toEqual([
-        { afterStartMs: 1000, victim: { kind: 'lock holder' } },
-        { afterStartMs: 12_000, victim: { kind: 'lock holder' } },
-      ])
-    }
-  })
-
-  it('kill worker 1 and then worker 2 under the counter approaches, where both workers run the drop job and the sweeper without a lock', () => {
-    for (const approach of ['update', 'for_update', 'optimistic'] as const) {
-      expect(killsOf('worker-killed', approach)).toEqual([
-        { afterStartMs: 1000, victim: { kind: 'container', name: 'szechuan-lab-worker-1' } },
-        { afterStartMs: 12_000, victim: { kind: 'container', name: 'szechuan-lab-worker-2' } },
-      ])
-    }
-  })
-})
+import { faultProblems, faultsForCheck, unexplainedStarts } from '../src/faults.ts'
+import { shutdownMsOf } from '../src/redis-restarts.ts'
+import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown } from './builders.ts'
 
 describe("a fault run's log", () => {
   it('leaves the run usable when every kill and start landed within 100 ms of its schedule', () => {
@@ -118,25 +95,6 @@ describe("a slowed link's log", () => {
   })
 })
 
-describe("cutting the AOF's tail", () => {
-  const recorded = (size: number, modifiedAt: number) => ({ at: modifiedAt + 40, size, modifiedAt })
-
-  it('cuts back to the newest size recorded at or before a second before the kill, and to nothing when no size is that old', () => {
-    const records = [recorded(100, 500), recorded(300, 1000), recorded(300, 1000), recorded(900, 1800)]
-
-    expect(cutTarget(records, 2000)).toEqual(recorded(300, 1000))
-    expect(cutTarget(records, 1999)).toEqual(recorded(100, 500))
-    expect(cutTarget(records, 1400)).toBeUndefined()
-  })
-
-  it('finds the first write the cut lost, as the earliest time of a last write recorded after the one it cut back to, and none when nothing was written since', () => {
-    const records = [recorded(100, 500), recorded(300, 1000), recorded(300, 1000), recorded(600, 1500), recorded(900, 1800)]
-
-    expect(firstWriteAfter(records, 1000)).toBe(1500)
-    expect(firstWriteAfter(records, 1800)).toBeNull()
-  })
-})
-
 describe("a Redis restart's log", () => {
   const restartLog = (outage = aRedisOutage()) => aFaultLog({ fault: 'redis-killed', downtimes: [], outage })
   const cut = { cutBackTo: 0, lostWindowMs: 1040, firstLostWriteAt: 40, lostWritesMs: 500, sizeBefore: 9000, target: 6000, sizeAfter: 6000 }
@@ -221,48 +179,5 @@ describe("a Redis restart's log", () => {
 
     expect(unexplainedStarts(redisStartedAt(560), 100, restartLog())).toEqual([])
     expect(unexplainedStarts(redisStartedAt(4000), 100, restartLog())).toHaveLength(1)
-  })
-})
-
-describe("a worker's failures during Redis's outage", () => {
-  const at = (iso: string) => Date.parse(`2026-11-11T06:39:${iso}Z`)
-  const log = aFaultLog({
-    fault: 'redis-killed',
-    downtimes: [],
-    outage: aRedisOutage({ stopSentAt: at('31.440'), stoppedAt: at('31.462'), answeredAt: at('32.173') }),
-  })
-  const reconciler = 'reconciling the slots of redis drops'
-  const dropJob = 'moving drops along'
-  const maxRetries = 'Reached the max retries per request limit (which is 1). Refer to "maxRetriesPerRequest" option for details.'
-  const failed = (task: string, failure: string, failedAt: string, recoveredAt: string | null = '2026-11-11T06:39:35.392Z') => ({
-    ...aTickFailure(failure),
-    task,
-    at: `2026-11-11T06:39:${failedAt}Z`,
-    recoveredAt,
-  })
-
-  it("excuses the reconciler and the drop job failing on Redis's client from the stop's send until two command timeouts after Redis answered, once they recovered inside that window", () => {
-    const excused = [
-      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389502891'),
-      failed(dropJob, `could not flag the end of drop 1 in Redis (${maxRetries})`, '33.000'),
-      failed(reconciler, 'could not reconcile drop 1 (Connection is closed.)', '31.450'),
-    ]
-
-    expect(excusedByOutage(log, excused)).toEqual(excused)
-  })
-
-  it('excuses no Postgres failure of either task, no failure that recovered late or never, none from before the send or after the window, none of a task that only talks to Postgres, and none in a run without a Redis outage', () => {
-    const failures = [
-      failed(reconciler, 'could not reconcile drop 1 (Connection terminated unexpectedly)', '33.000'),
-      failed(dropJob, 'could not move drop 1 from open to ended (Connection terminated unexpectedly)', '33.000'),
-      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389', null),
-      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389', '2026-11-11T06:39:36.300Z'),
-      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '31.430'),
-      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '36.300'),
-      failed('deciding queued purchases', 'Command timed out', '33.000'),
-    ]
-
-    expect(excusedByOutage(log, failures)).toEqual([])
-    expect(excusedByOutage(aFaultLog(), [failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389')])).toEqual([])
   })
 })
