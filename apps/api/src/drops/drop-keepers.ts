@@ -56,8 +56,8 @@ export class DropKeepers<State> {
     }
   }
 
-  notifyAll(): void {
-    for (const keeper of this.keepers.values()) this.keeping.notified(keeper)
+  each(visit: (keeper: DropKeeper<State>) => void): void {
+    for (const keeper of this.keepers.values()) visit(keeper)
   }
 
   holds(dropId: number): boolean {

@@ -13,7 +13,7 @@ import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertReservation } from './support/fixtures.ts'
-import { freeSlots, pendingSlots, slotDrop } from './support/slots.ts'
+import { freeSlots, loadSlots, pendingSlots, slotDrop } from './support/slots.ts'
 
 let db: TestDatabase
 let worker: NestFastifyApplication
@@ -256,7 +256,7 @@ describe("the reconciler's full compare", () => {
     await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '2,3')
   })
 
-  it("runs when the worker's Redis client is ready again after losing its connection, as after a Redis restart, so a set a lost AOF tail left wrong is repaired with no conflict", async () => {
+  it("runs on the first pass after the worker's Redis client is ready again, as after a Redis restart, where a steady pass left the set wrong", async () => {
     const dropId = await aLoadedDrop(3)
     await reconciler.tick()
     await heldOutsideRedis(dropId, 1)
@@ -271,6 +271,22 @@ describe("the reconciler's full compare", () => {
     await reconciler.tick()
     expect(await freeSlots(redis, dropId)).toEqual([2, 3])
   })
+
+  it('runs again once the purchases in flight at a reconnect can no longer commit, so a hold committed after the first compare leaves the set with no pop', async () => {
+    const dropId = await aRedisDrop(3)
+    await loadSlots(db.pool, redis, dropId, [1, 2, 3])
+    await reconciler.tick()
+    const ready = once(redis, 'ready')
+    redis.disconnect(true)
+    await ready
+    await reconciler.tick()
+    expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
+
+    await insertReservation(db.pool, { dropId, slot: 2 })
+    await reconciler.tick()
+    expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
+    await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1,3', orphanGraceMs + 3000)
+  }, 30_000)
 
   it('compares again on the next pass when a compare fails halfway, without letting the drop go', async () => {
     const dropId = await aLoadedDrop(3)
@@ -327,6 +343,29 @@ describe('settling a redis drop', () => {
     await reconciler.tick()
     expect(await statusOf(dropId)).toBe('ended')
     expect(await freeSlots(redis, dropId)).toEqual([1, 2])
+
+    await reconciler.tick()
+    expect(await statusOf(dropId)).toBe('settled')
+  })
+
+  it('does not settle on a compare a reconnect interrupted, and compares again on the next pass', async () => {
+    const dropId = await aLoadedDrop(2)
+    await endDrop(dropId, 8000)
+    const slots = worker.get(DropSlots)
+    const missingBetween = slots.missingBetween.bind(slots)
+    const read = vi.spyOn(slots, 'missingBetween').mockImplementationOnce(async (...args) => {
+      const ready = once(redis, 'ready')
+      redis.disconnect(true)
+      await ready
+      return missingBetween(...args)
+    })
+    onTestFinished(() => {
+      read.mockRestore()
+    })
+
+    await reconciler.tick()
+    expect(read).toHaveBeenCalled()
+    expect(await statusOf(dropId)).toBe('ended')
 
     await reconciler.tick()
     expect(await statusOf(dropId)).toBe('settled')
