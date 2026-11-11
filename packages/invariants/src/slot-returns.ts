@@ -1,10 +1,10 @@
 import { longestGap } from './gaps.ts'
 import { type ClockCause, type ClockInversion, inversion, longestPurchaseMs, millisecondStampUs, overrun, type Violation } from './model.ts'
 import type { SlotChange } from './replay.ts'
-import { anyRunBoundMs, type Outage, type SlotSample, type SlotSampling, sparseSlotSamples } from './slot-samples.ts'
+import { anyRunBoundMs, type Outage, type SlotSample, type SlotSampling, slotSampleEveryMs, sparseSlotSamples } from './slot-samples.ts'
 
 export interface Recovery {
-  answeredAt: number
+  answerSentAt: number
   heldInSet: number
   missing: number
   matchedAfterMs: number | null
@@ -33,6 +33,7 @@ interface OutInterval {
 interface Recovering {
   outage: Outage
   sampled: boolean
+  unconfirmed: { at: number; returning: number[] } | undefined
   recovery: Recovery
 }
 
@@ -70,7 +71,7 @@ export function checkSlotReturns(
     }
   }
 
-  const recovering = outages.map((outage): Recovering => ({ outage, sampled: false, recovery: recoveryFrom(outage, changes) }))
+  const recovering = outages.map((outage): Recovering => ({ outage, sampled: false, unconfirmed: undefined, recovery: recoveryFrom(outage, changes) }))
   const ordered = [...samples].sort((a, b) => a.at - b.at)
   let previousAt = from
   for (const sample of ordered) {
@@ -105,14 +106,23 @@ export function checkSlotReturns(
       track.out.lastSeenAt = sample.at
     }
     for (const open of recovering) {
-      if (sample.at < open.outage.answeredAt || open.recovery.matchedAfterMs !== null) continue
-      const wrong = mismatchedIn(tracks, sample)
+      const { answerSentAt, answeredAt } = open.outage
+      if (sample.at < answerSentAt || open.recovery.matchedAfterMs !== null) continue
+      const { unconfirmed } = open
+      open.unconfirmed = undefined
+      if (unconfirmed?.returning.every((slot) => tracks.get(slot)?.live === true || !missingFrom(sample, slot))) {
+        open.recovery.matchedAfterMs = unconfirmed.at - answerSentAt
+        continue
+      }
+      const { wrong, returning } = assessed(tracks, sample, answeredAt)
       if (!open.sampled) {
         open.sampled = true
         open.recovery.heldInSet = [...wrong].filter((slot) => tracks.get(slot)?.live).length
         open.recovery.missing = wrong.size - open.recovery.heldInSet
       }
-      if (wrong.size === 0) open.recovery.matchedAfterMs = sample.at - open.outage.answeredAt
+      if (wrong.size > 0) continue
+      if (returning.length === 0) open.recovery.matchedAfterMs = sample.at - answerSentAt
+      else open.unconfirmed = { at: sample.at, returning }
     }
   }
 
@@ -123,19 +133,24 @@ export function checkSlotReturns(
   return { violations, longestOutMs, longestGapMs, sparse: sparseSlotSamples(times, from, to, outages), recoveries: recovering.map(({ recovery }) => recovery) }
 }
 
-function recoveryFrom({ downSince, answeredAt, lostSince }: Outage, changes: readonly SlotChange[]): Recovery {
+function recoveryFrom({ downSince, answerSentAt, lostSince }: Outage, changes: readonly SlotChange[]): Recovery {
   const committedInLostWindow =
     lostSince === null ? null : changes.filter(({ live, at }) => live && at.getTime() > lostSince && at.getTime() <= downSince).length
-  return { answeredAt, heldInSet: 0, missing: 0, matchedAfterMs: null, committedInLostWindow }
+  return { answerSentAt, heldInSet: 0, missing: 0, matchedAfterMs: null, committedInLostWindow }
 }
 
-function mismatchedIn(tracks: ReadonlyMap<number, SlotTrack>, sample: SlotSample): Set<number> {
-  const mismatched = new Set<number>()
-  for (const [slot, { live, out }] of tracks) {
-    const returning = out?.kind === 'release' && out.samplesOut <= 1
-    if (live ? sample.free.has(slot) : !sample.free.has(slot) && !sample.pending.has(slot) && !returning) mismatched.add(slot)
+const missingFrom = (sample: SlotSample, slot: number) => !sample.free.has(slot) && !sample.pending.has(slot)
+
+function assessed(tracks: ReadonlyMap<number, SlotTrack>, sample: SlotSample, answeredAt: number): { wrong: Set<number>; returning: number[] } {
+  const wrong = new Set<number>()
+  const returning: number[] = []
+  for (const [slot, { live, releasedAt }] of tracks) {
+    if (live ? !sample.free.has(slot) : !missingFrom(sample, slot)) continue
+    const onItsWay = !live && releasedAt !== null && releasedAt >= answeredAt && releasedAt > sample.at - slotSampleEveryMs
+    if (onItsWay) returning.push(slot)
+    else wrong.add(slot)
   }
-  return mismatched
+  return { wrong, returning }
 }
 
 const seenBy = (change: { at: number; live: boolean }, sampledAt: number) => change.at < sampledAt || (change.at === sampledAt && change.live)

@@ -435,6 +435,7 @@ describe('restarting Redis', () => {
       },
     })
     expect(log.outage?.answeredAt).toEqual(expect.any(Number))
+    expect(log.outage?.answerSentAt ?? Infinity).toBeLessThanOrEqual(log.outage?.answeredAt ?? -Infinity)
   })
 
   it('cuts the AOF back to the size it had a second before the kill, between the kill and the start, and logs the lost window', async () => {

@@ -122,7 +122,9 @@ describe("a Redis restart's log", () => {
     expect(faultProblems(graceful({ stopSentAt: 650, stoppedAt: 700 }))).toEqual([
       'the stop of szechuan-lab-redis landed 150 ms late, more than 100 ms off its schedule',
     ])
-    expect(faultsForCheck(graceful({ stopSentAt: 510, stoppedAt: 700 })).outages).toEqual([{ downSince: 510, answeredAt: 690, lostSince: null }])
+    expect(faultsForCheck(graceful({ stopSentAt: 510, stoppedAt: 700 })).outages).toEqual([
+      { downSince: 510, answerSentAt: 600, answeredAt: 690, lostSince: null },
+    ])
   })
 
   it('makes the run unusable when nothing shows Redis exited after the stop was sent, or a graceful stop took longer than a second to exit', () => {
@@ -166,7 +168,10 @@ describe("a Redis restart's log", () => {
   })
 
   it("hands the checker a Redis kill's outage from Docker's stop to Redis's first answer with the time the cut went back to, as a fault that landed, and nothing for a run without a fault", () => {
-    expect(faultsForCheck(restartLog(aRedisOutage({ cut })))).toEqual({ faults: true, outages: [{ downSince: 540, answeredAt: 690, lostSince: 0 }] })
+    expect(faultsForCheck(restartLog(aRedisOutage({ cut })))).toEqual({
+      faults: true,
+      outages: [{ downSince: 540, answerSentAt: 600, answeredAt: 690, lostSince: 0 }],
+    })
     expect(faultsForCheck(restartLog(aRedisOutage({ answeredAt: null })))).toEqual({ faults: true, outages: [] })
     expect(faultsForCheck(restartLog(aRedisOutage({ stoppedAt: null })))).toEqual({ faults: false, outages: [] })
     expect(faultsForCheck(aFaultLog({ fault: 'worker-killed', downtimes: [aDowntime({ killedAt: 1100 })] }))).toEqual({ faults: true, outages: [] })

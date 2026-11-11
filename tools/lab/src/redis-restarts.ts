@@ -38,6 +38,7 @@ export interface RedisOutage {
   stopSentAt: number | null
   stoppedAt: number | null
   startedAt: number | null
+  answerSentAt: number | null
   answeredAt: number | null
   runIds: { before: string | null; after: string | null }
   addresses: { before: string | null; after: string | null }
@@ -110,10 +111,11 @@ async function stopRedis({ fault, engine, aof }: RedisInjected, outage: RedisOut
   if (fault === 'redis-tail-lost') await cutTail(engine, aof, outage)
 }
 
-async function answered({ db, clock }: Injection, engine: Engine): Promise<number | null> {
+async function answered({ db, clock }: Injection, engine: Engine): Promise<{ sentAt: number; answeredAt: number } | null> {
   const deadline = clock.now() + answerWithinMs
   while (clock.now() < deadline) {
-    if ((await redisCli(engine, 'PING')).output.trim() === 'PONG') return databaseClock(db)
+    const sentAt = await databaseClock(db)
+    if ((await redisCli(engine, 'PING')).output.trim() === 'PONG') return { sentAt, answeredAt: await databaseClock(db) }
     await sleep(pingEveryMs)
   }
   return null
@@ -124,7 +126,9 @@ async function readBack(injection: Injection, engine: Engine, outage: RedisOutag
   outage.stoppedAt = finishedAt
   outage.startedAt = startedAt
   outage.addresses.after = addresses[0] ?? null
-  outage.answeredAt = await answered(injection, engine)
+  const answer = await answered(injection, engine)
+  outage.answerSentAt = answer?.sentAt ?? null
+  outage.answeredAt = answer?.answeredAt ?? null
   outage.runIds.after = await runIdOf(engine)
   outage.loadWarnings = (await engine.logsSince(containers.redis, startedAt)).split('\n').filter((line) => aofCutShort.test(line))
 }
@@ -150,6 +154,7 @@ export const plannedOutage = (startsAt: number): RedisOutage => ({
   stopSentAt: null,
   stoppedAt: null,
   startedAt: null,
+  answerSentAt: null,
   answeredAt: null,
   runIds: { before: null, after: null },
   addresses: { before: null, after: null },
@@ -201,8 +206,9 @@ export function outageProblems(fault: RedisRestart, outage: RedisOutage): string
 
 export function outagesOf(fault: RedisRestart, outage: RedisOutage): Outage[] {
   const down = downSince(fault, outage)
-  if (down === null || outage.answeredAt === null) return []
-  return [{ downSince: down, answeredAt: outage.answeredAt, lostSince: outage.cut?.cutBackTo ?? null }]
+  const { answerSentAt, answeredAt, cut } = outage
+  if (down === null || answerSentAt === null || answeredAt === null) return []
+  return [{ downSince: down, answerSentAt, answeredAt, lostSince: cut?.cutBackTo ?? null }]
 }
 
 const failedOnRedis = ({ task, failure }: TickFailure) => redisTasks.includes(task) && redisClientErrors.some((error) => failure.includes(error))

@@ -27,7 +27,12 @@ describe('slot samples too sparse to judge by', () => {
   const at = (...ms: number[]) => ms.map((offset) => t0 + offset)
   const every100Until = (untilMs: number, ...holes: [number, number][]) =>
     at(...Array.from({ length: untilMs / 100 + 1 }, (_, index) => index * 100).filter((ms) => !holes.some(([after, before]) => ms > after && ms < before)))
-  const anOutage = (downMs: number, answeredMs: number) => ({ downSince: t0 + downMs, answeredAt: t0 + answeredMs, lostSince: null })
+  const anOutage = (downMs: number, answeredMs: number) => ({
+    downSince: t0 + downMs,
+    answerSentAt: t0 + answeredMs,
+    answeredAt: t0 + answeredMs,
+    lostSince: null,
+  })
 
   it('are ones with a gap past one missed sample, at the start of the window, between samples or at its end, since a longer gap stretches the release bound', () => {
     expect(sparseSlotSamples(at(0, 200, 450, 700), t0, t0 + 900, [])).toBeNull()
@@ -59,6 +64,10 @@ describe('slot samples too sparse to judge by', () => {
     expect(sparseSlotSamples(every100Until(3000, [1000, 1600], [1600, 2200]), t0, t0 + 3000, [anOutage(1050, 2050)])).toBe(
       'the slot sampler went 600 ms without a sample, more than the one missed sample the release bound allows',
     )
+  })
+
+  it("leave an outage's excuse to the long gap across it, however many short gaps touch the outage first", () => {
+    expect(sparseSlotSamples(every100Until(3000, [1100, 2200]), t0, t0 + 3000, [anOutage(1050, 2050)])).toBeNull()
   })
 
   it("hold a gap that misses every outage to one missed sample, even while an outage's excuse is still unused", () => {

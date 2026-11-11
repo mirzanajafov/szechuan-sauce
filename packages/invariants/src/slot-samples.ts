@@ -17,6 +17,7 @@ export const slotSampleScript =
 
 export interface Outage {
   downSince: number
+  answerSentAt: number
   answeredAt: number
   lostSince: number | null
 }

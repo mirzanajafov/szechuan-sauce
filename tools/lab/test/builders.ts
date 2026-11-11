@@ -131,6 +131,7 @@ export function aRedisOutage(overrides: Partial<RedisOutage> = {}): RedisOutage 
     stopSentAt: 520,
     stoppedAt: 540,
     startedAt: 560,
+    answerSentAt: 600,
     answeredAt: 690,
     runIds: { before: 'a1', after: 'b2' },
     addresses: { before: '172.30.0.2', after: '172.30.0.2' },
