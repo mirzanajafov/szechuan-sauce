@@ -147,6 +147,9 @@ describe("step 14's series", () => {
       [capacityPlan('queue', 6400), capacityPlan('redis', 6400)],
     ])
     expect(cellOrder(all, 0).some((plan) => plan.kind === 'capacity' && plan.rate === 6400)).toBe(false)
-    for (const name of ['e1a', 'e1b', 'e1b-all', 'e1b-all-20k']) expect(probeOrder(planned(name), 0)).toEqual([])
+    for (const [name, other] of series) {
+      if (name === 'e1a-all') continue
+      for (const stood of [0, 1, 2]) expect(probeOrder(other, stood)).toEqual([])
+    }
   })
 })
