@@ -3,6 +3,7 @@ import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
+import { fields } from '@szechuan/loadgen'
 import { type ClockReading, type ClockStep, clockSteps } from './clock-steps.ts'
 import { run } from './host.ts'
 
@@ -192,6 +193,66 @@ function containerSampler<T extends { at: number }>(
       await closed
     }
   })
+}
+
+export interface HealthTarget {
+  name: string
+  url: string
+}
+
+export interface HealthSample {
+  target: string
+  sentAt: number
+  at: number
+  ok: boolean
+  error: string | null
+}
+
+export interface HealthProbe {
+  samples: readonly HealthSample[]
+  failure(): string | undefined
+  stop(): Promise<void>
+}
+
+const healthPollMs = 50
+const healthTimeoutMs = 250
+
+const healthScript = `const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const poll = async ({ name, url }) => {
+  for (;;) {
+    const sentAt = Date.now()
+    let ok = false
+    let error = null
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(${String(healthTimeoutMs)}) })
+      ok = response.ok
+      await response.arrayBuffer()
+    } catch (failure) {
+      error = String(failure?.cause?.code ?? failure?.name ?? failure)
+    }
+    console.log(JSON.stringify({ target: name, sentAt, receivedAt: Date.now(), ok, error }))
+    await pause(${String(healthPollMs)})
+  }
+}
+for (const target of JSON.parse(process.argv[1])) void poll(target)`
+
+export function healthProbeCommand(container: SamplerContainer & { network: string }, cpus: string, targets: readonly HealthTarget[]): string[] {
+  return [...samplerRun(container, ['--network', container.network, '--cpuset-cpus', cpus]), 'node', '-e', healthScript, JSON.stringify(targets)]
+}
+
+export function parseHealthSample(line: string): HealthSample | undefined {
+  try {
+    const { target, sentAt, receivedAt, ok, error } = fields(JSON.parse(line)) ?? {}
+    if (typeof target !== 'string' || typeof sentAt !== 'number' || typeof receivedAt !== 'number' || typeof ok !== 'boolean') return undefined
+    return { target, sentAt, at: receivedAt, ok, error: typeof error === 'string' ? error : null }
+  } catch {
+    return undefined
+  }
+}
+
+export function startHealthProbe(container: SamplerContainer & { network: string }, cpus: string, targets: readonly HealthTarget[]): HealthProbe {
+  const sampler = containerSampler('health', healthPollMs / 1000, container.name, healthProbeCommand(container, cpus, targets), parseHealthSample)
+  return { samples: sampler.samples, failure: () => sampler.failure()?.message, stop: () => sampler.stop() }
 }
 
 export function startVmSampler(container: SamplerContainer, intervalSeconds: number): Sampler<VmReading> {

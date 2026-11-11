@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest'
 import {
   childSampler,
   clockRecord,
+  healthProbeCommand,
   parseAofRecord,
   parseClockReading,
+  parseHealthSample,
   parseServerSnapshot,
   parseSlotSampleLine,
   parseTypeperf,
@@ -258,5 +260,32 @@ describe("the AOF sidecar's records", () => {
     expect(record?.size).toBe(6515)
     expect(record?.modifiedAt).toBeCloseTo(Date.UTC(2026, 10, 8, 2, 47, 25) + 835.777046, 3)
     expect(parseAofRecord('missing', 1_000)).toBeUndefined()
+  })
+})
+
+describe('the health probe', () => {
+  it("reads each poll's target, send time, answer time and outcome, and skips a line it can't read", () => {
+    expect(parseHealthSample('{"target":"szechuan-lab-api-1","sentAt":1000,"receivedAt":1004,"ok":true,"error":null}')).toEqual({
+      target: 'szechuan-lab-api-1',
+      sentAt: 1000,
+      at: 1004,
+      ok: true,
+      error: null,
+    })
+    expect(parseHealthSample('{"target":"szechuan-lab-api-1","sentAt":1000,"receivedAt":1250,"ok":false,"error":"TimeoutError"}')).toMatchObject({
+      ok: false,
+      error: 'TimeoutError',
+    })
+    expect(parseHealthSample('{"target":"szechuan-lab-api-1","receivedAt":1004,"ok":true}')).toBeUndefined()
+    expect(parseHealthSample('node: warning')).toBeUndefined()
+  })
+
+  it("runs as one process on the lab network and the clients' cpuset, polling every target by address from outside the containers it watches", () => {
+    const targets = [{ name: 'szechuan-lab-api-1', url: 'http://10.77.0.21:3150/health' }]
+    const command = healthProbeCommand({ name: 'probe', label: 'lab', image: 'api', cgroup: '/lab', network: 'lab-net' }, '12-15', targets)
+    expect(command.slice(0, 2)).toEqual(['run', '--rm'])
+    expect(command).toEqual(expect.arrayContaining(['--network', 'lab-net', '--cpuset-cpus', '12-15', 'api', 'node', '-e']))
+    expect(command.at(-1)).toBe(JSON.stringify(targets))
+    expect(command.at(-2)).toContain('AbortSignal.timeout(250)')
   })
 })

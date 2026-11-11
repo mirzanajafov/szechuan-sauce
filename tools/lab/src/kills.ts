@@ -4,14 +4,15 @@ import type { Engine } from './engine.ts'
 import { type Injection, labContainer } from './injection.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
-import { type App, containers, healthProbe, label } from './system.ts'
+import type { HealthProbe, HealthTarget } from './samplers.ts'
+import { containers, healthUrl, label } from './system.ts'
 
 export const kills = ['api-killed', 'worker-killed'] as const
 export type Kill = (typeof kills)[number]
 
 const restartAfterMs = 5000
-const servedWithinMs = 5000
-const servePollMs = 50
+const servedByMs = 60_000
+const servedCheckMs = 100
 export const takeoverPollMs = 100
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
@@ -21,7 +22,6 @@ export type Victim = { kind: 'container'; name: string } | { kind: 'lock holder'
 export interface PlannedKill {
   afterStartMs: number
   victim: Victim
-  app: App
 }
 
 export interface Holder {
@@ -39,19 +39,31 @@ export interface Downtime {
   startScheduledAt: number
   startedAt: number | null
   servedAt: number | null
+  servedAnsweredAt: number | null
+  lastProbeError: string | null
   keeper: Keeper | null
 }
 
 const container = (name: string): Victim => ({ kind: 'container', name })
 
 export function killsOf(fault: Kill, approach: LabApproach): PlannedKill[] {
-  if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container(containers.api(1)), app: 'api' }]
-  if (keeperApproaches.includes(approach))
-    return [1000, 12_000].map((afterStartMs): PlannedKill => ({ afterStartMs, victim: { kind: 'lock holder' }, app: 'worker' }))
+  if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container(containers.api(1)) }]
+  if (keeperApproaches.includes(approach)) return [1000, 12_000].map((afterStartMs): PlannedKill => ({ afterStartMs, victim: { kind: 'lock holder' } }))
   return [
-    { afterStartMs: 1000, victim: container(containers.worker(1)), app: 'worker' },
-    { afterStartMs: 12_000, victim: container(containers.worker(2)), app: 'worker' },
+    { afterStartMs: 1000, victim: container(containers.worker(1)) },
+    { afterStartMs: 12_000, victim: container(containers.worker(2)) },
   ]
+}
+
+export function healthTargets(fault: Kill): HealthTarget[] {
+  if (fault === 'api-killed') return [{ name: containers.api(1), url: healthUrl('api', 1) }]
+  return [1, 2].map((index) => ({ name: containers.worker(index), url: healthUrl('worker', index) }))
+}
+
+export interface KillInjected {
+  fault: Kill
+  engine: Engine
+  health: HealthProbe
 }
 
 export async function lockHolder(db: Client, database: string, dropId: number): Promise<Holder | undefined> {
@@ -100,26 +112,42 @@ async function killAndRead({ engine, db }: KillInjection, downtime: Downtime): P
   return finishedAt
 }
 
-async function startOnTime({ engine, clock }: KillInjection, downtime: Downtime, app: App): Promise<void> {
+async function startOnTime({ engine, clock }: KillInjection, downtime: Downtime): Promise<void> {
   await clock.until(downtime.startScheduledAt)
   await engine.start(downtime.container)
   downtime.startedAt = (await engine.inspect(downtime.container)).startedAt
-  const deadline = clock.now() + servedWithinMs
-  for (;;) {
-    const served = await engine.exec(downtime.container, healthProbe(app)).then(
-      ({ exitCode }) => exitCode === 0,
-      () => false,
-    )
-    if (served) {
-      downtime.servedAt = clock.now()
-      return
-    }
-    if (clock.now() > deadline) throw new Error(`${downtime.container} did not answer its health check within ${String(servedWithinMs)} ms of its start`)
-    await sleep(servePollMs)
-  }
 }
 
-export async function injectKill(injection: KillInjection, { afterStartMs, victim, app }: PlannedKill, downtimes: Downtime[]): Promise<void> {
+function firstServed(health: HealthProbe, downtime: Downtime): void {
+  const since = downtime.startedAt ?? downtime.startScheduledAt
+  const served = health.samples.find(({ target, ok, sentAt }) => target === downtime.container && ok && sentAt >= since)
+  if (!served) return
+  downtime.servedAt = served.sentAt
+  downtime.servedAnsweredAt = served.at
+}
+
+export async function servedAgain({ clock, drop }: Injection, health: HealthProbe, downtimes: readonly Downtime[]): Promise<void> {
+  const deadline = drop.startsAt + servedByMs
+  for (;;) {
+    for (const downtime of downtimes) if (downtime.servedAt === null) firstServed(health, downtime)
+    if (downtimes.every(({ servedAt }) => servedAt !== null) || clock.now() >= deadline) break
+    await sleep(servedCheckMs)
+  }
+  for (const downtime of downtimes) {
+    if (downtime.servedAt !== null) continue
+    downtime.lastProbeError = health.samples.findLast(({ target }) => target === downtime.container)?.error ?? health.failure() ?? 'the probe never answered'
+  }
+  await health.stop()
+}
+
+export function servingProblems({ container, startedAt, servedAt, lastProbeError }: Downtime): string[] {
+  if (startedAt === null || servedAt !== null) return []
+  return [
+    `${container} never answered its health check within ${String(servedByMs / 1000)} s of the drop's start, the last probe saying ${lastProbeError ?? 'nothing'}`,
+  ]
+}
+
+export async function injectKill(injection: KillInjection, { afterStartMs, victim }: PlannedKill, downtimes: Downtime[]): Promise<void> {
   const killScheduledAt = injection.drop.startsAt + afterStartMs
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
@@ -131,6 +159,8 @@ export async function injectKill(injection: KillInjection, { afterStartMs, victi
     startScheduledAt: killScheduledAt + restartAfterMs,
     startedAt: null,
     servedAt: null,
+    servedAnsweredAt: null,
+    lastProbeError: null,
     keeper,
   }
   downtimes.push(downtime)
@@ -141,6 +171,6 @@ export async function injectKill(injection: KillInjection, { afterStartMs, victi
     },
     () => undefined,
   )
-  const starting = killing.catch(() => undefined).then(() => startOnTime(injection, downtime, app))
+  const starting = killing.catch(() => undefined).then(() => startOnTime(injection, downtime))
   await allSucceeded([killing, watching, starting])
 }

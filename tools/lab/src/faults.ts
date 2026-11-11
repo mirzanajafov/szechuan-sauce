@@ -1,8 +1,8 @@
 import { withClient } from '@szechuan/db'
 import type { Outage } from '@szechuan/invariants'
-import { callTimeoutMs, type Engine } from './engine.ts'
+import { callTimeoutMs } from './engine.ts'
 import { landingLimitMs, offSchedule, restartedByDocker, type RunDrop, vmClock } from './injection.ts'
-import { type Downtime, injectKill, type Kill, kills, killsOf } from './kills.ts'
+import { type Downtime, injectKill, type KillInjected, kills, killsOf, servedAgain, servingProblems } from './kills.ts'
 import {
   isRedisRestart,
   outageProblems,
@@ -21,7 +21,7 @@ import type { Link } from './toxiproxy.ts'
 
 export const faults = [...kills, 'postgres-slowed', ...redisRestarts] as const
 export type Fault = (typeof faults)[number]
-export type Injected = { fault: Kill; engine: Engine } | { fault: 'postgres-slowed'; link: Link } | RedisInjected
+export type Injected = KillInjected | { fault: 'postgres-slowed'; link: Link } | RedisInjected
 
 export interface FaultLog {
   fault: Fault
@@ -45,7 +45,11 @@ export async function inject(admin: string, drop: RunDrop, injected: Injected, a
         log.outage = plannedOutage(drop.startsAt)
         await restartRedis(injection, injected, log.outage)
       } else {
-        for (const kill of killsOf(injected.fault, approach)) await injectKill({ ...injection, engine: injected.engine }, kill, log.downtimes)
+        try {
+          for (const kill of killsOf(injected.fault, approach)) await injectKill({ ...injection, engine: injected.engine }, kill, log.downtimes)
+        } finally {
+          await servedAgain(injection, injected.health, log.downtimes)
+        }
       }
     })
   } catch (error) {
@@ -60,6 +64,7 @@ export function faultProblems({ fault, downtimes, slowdown, outage, failure }: F
     ...downtimes.flatMap((downtime) => [
       ...offSchedule('kill', downtime.container, downtime.killScheduledAt, downtime.killedAt),
       ...offSchedule('start', downtime.container, downtime.startScheduledAt, downtime.startedAt),
+      ...servingProblems(downtime),
     ]),
     ...(slowdown ? slowdownProblems(slowdown) : []),
     ...(outage && isRedisRestart(fault) ? outageProblems(fault, outage) : []),

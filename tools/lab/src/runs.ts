@@ -19,12 +19,23 @@ import { localEngine } from './engine.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import { numberIn } from './json.ts'
+import { healthTargets } from './kills.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
-import { type ClockRecord, rawClockReadings, samplerEnd, startAofSampler, startClockSampler, startSlotSampler, stopOutcome, wallClockOnce } from './samplers.ts'
+import {
+  type ClockRecord,
+  rawClockReadings,
+  samplerEnd,
+  startAofSampler,
+  startClockSampler,
+  startHealthProbe,
+  startSlotSampler,
+  stopOutcome,
+  wallClockOnce,
+} from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
@@ -36,6 +47,7 @@ import {
   labAofSidecar,
   labRedisAddress,
   labClockSampler,
+  labHealthProbe,
   labSlotSampler,
   readRunLogs,
   redisData,
@@ -351,7 +363,7 @@ export function routesOf(approach: LabApproach, proxied: boolean): Routes {
 
 export async function disturbed(
   host: Host,
-  cpus: string,
+  cpus: { system: string; clients: string },
   disturbance: Disturbance,
   approach: LabApproach,
 ): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
@@ -359,11 +371,11 @@ export async function disturbed(
     if (fault === undefined) return undefined
     if (isRedisRestart(fault) && approach !== 'redis') throw new Error(`${fault} needs a redis run, whose Redis is its own`)
     const engine = await localEngine(host)
-    if (!isRedisRestart(fault)) return { fault, engine }
-    return { fault, engine, aof: startAofSampler(labAofSidecar, cpus, labRedisAddress) }
+    if (!isRedisRestart(fault)) return { fault, engine, health: startHealthProbe(labHealthProbe, cpus.clients, healthTargets(fault)) }
+    return { fault, engine, aof: startAofSampler(labAofSidecar, cpus.system, labRedisAddress) }
   }
   if (!disturbance.proxied) return { toxiproxy: undefined, injected: await fromDocker(disturbance.fault) }
-  const toxiproxy = await startToxiproxy(host, cpus)
+  const toxiproxy = await startToxiproxy(host, cpus.system)
   const { fault } = disturbance
   return { toxiproxy, injected: fault === 'postgres-slowed' ? { fault, link: toxiproxyLink(toxiproxy.api, toxiproxy.url) } : await fromDocker(fault) }
 }
@@ -432,7 +444,7 @@ async function run(
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (redisRun) await startRedis(host, cpusets.system, runRedisSettings, redisData)
-    const { toxiproxy, injected } = await disturbed(host, cpusets.system, disturbance, setup.approach)
+    const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup.approach)
     const routes = routesOf(setup.approach, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     await allSucceeded([

@@ -117,6 +117,8 @@ export function aDowntime(overrides: Partial<Downtime> = {}): Downtime {
     startScheduledAt: 6000,
     startedAt: 6040,
     servedAt: 6900,
+    servedAnsweredAt: 6905,
+    lastProbeError: null,
     keeper: null,
     ...overrides,
   }
