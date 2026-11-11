@@ -17,6 +17,7 @@ export interface Series {
   blocks: Plan[][]
   blockTurn?: number
   innerTurn?: number
+  orders?: Plan[][]
   probes?: Plan[][]
 }
 
@@ -35,17 +36,22 @@ const e1bAllCell = (approach: LabApproach, burst: number): Plan[] =>
 
 const e3Burst = 10_000
 const e3Drop = (approach: LabApproach, disturbance: Disturbance = {}): DropPlan => ({ ...dropPlan(approach, e3Burst, stock), ...disturbance })
-const e3Block = (approach: LabApproach): Plan[] => {
-  if (approach === 'naive') return [e3Drop(approach)]
-  const rows = [
-    e3Drop(approach, { fault: 'api-killed' }),
-    e3Drop(approach, { fault: 'worker-killed' }),
-    e3Drop(approach, { proxied: true }),
-    e3Drop(approach, { fault: 'postgres-slowed', proxied: true }),
+const e3Units = (approach: LabApproach): Plan[][] => {
+  if (approach === 'naive') return [[e3Drop(approach)]]
+  const units = [
+    [e3Drop(approach, { fault: 'api-killed' })],
+    [e3Drop(approach, { fault: 'worker-killed' })],
+    [e3Drop(approach, { proxied: true }), e3Drop(approach, { fault: 'postgres-slowed', proxied: true })],
   ]
-  return approach === 'redis' ? [...rows, ...redisRestarts.map((fault) => e3Drop(approach, { fault }))] : rows
+  return approach === 'redis' ? [...units, ...redisRestarts.map((fault) => [e3Drop(approach, { fault })])] : units
 }
-const e3: Series = { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: approaches.map(e3Block), blockTurn: 2, innerTurn: 1 }
+const e3BlockStarts = [5, 4, 2]
+const e3: Series = {
+  anchor: e1b.anchor,
+  anchorFrom: 'e1b-all',
+  blocks: approaches.map((approach) => e3Units(approach).flat()),
+  orders: e3BlockStarts.map((start, session) => turned(approaches, start).flatMap((approach) => turned(e3Units(approach), session).flat())),
+}
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
@@ -87,7 +93,10 @@ function inTurn(blocks: readonly Plan[][], { blockTurn = 1, innerTurn = 0 }: Ser
 }
 
 export function cellOrder(planned: Series, sessionsStood: number): Plan[] {
-  return inTurn(planned.blocks, planned, sessionsStood)
+  if (!planned.orders) return inTurn(planned.blocks, planned, sessionsStood)
+  const order = planned.orders[sessionsStood % planned.orders.length]
+  if (!order) throw new Error('a series with orders needs at least one')
+  return order
 }
 
 export function probeOrder(planned: Series, sessionsStood: number): Plan[] {

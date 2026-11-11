@@ -143,20 +143,15 @@ describe("step 14's series", () => {
     }
   })
 
-  it.each(['e1b-all', 'e3'])(
-    "puts each of %s's approaches in one third of the evening's blocks per session, and in each third once over three sessions",
-    (name) => {
-      const all = planned(name)
-      const blockOf = (plan: Plan) => all.blocks.findIndex((block) => block.some((cell) => JSON.stringify(cell) === JSON.stringify(plan)))
-      const blockOrder = (stood: number) => [...new Set(cellOrder(all, stood).map(blockOf))]
-      const thirdsOf = (stood: number, approach: string) => [
-        ...new Set(
-          blockOrder(stood).flatMap((block, place) => (all.blocks[block]?.[0]?.approach === approach ? [Math.floor((place * 3) / all.blocks.length)] : [])),
-        ),
-      ]
-      for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
-    },
-  )
+  it("puts each of e1b-all's approaches in one third of the evening's blocks per session, and in each third once over three sessions", () => {
+    const all = planned('e1b-all')
+    const blockOf = (plan: Plan) => all.blocks.findIndex((block) => block.some((cell) => JSON.stringify(cell) === JSON.stringify(plan)))
+    const blockOrder = (stood: number) => [...new Set(cellOrder(all, stood).map(blockOf))]
+    const thirdsOf = (stood: number, approach: string) => [
+      ...new Set(blockOrder(stood).flatMap((block, place) => (all.blocks[block]?.[0]?.approach === approach ? [Math.floor(place / 6)] : []))),
+    ]
+    for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
+  })
 
   it("runs all six approaches in e1b-all-20k at 20,000, held to e1b-all's anchor", () => {
     const larger = planned('e1b-all-20k')
@@ -212,15 +207,42 @@ describe('e3', () => {
     ).toBe(true)
   })
 
+  it("runs its blocks in three orders, chosen so the centre of each approach's runs falls in each third of the evening once over three sessions", () => {
+    const approachOrder = (stood: number) => [...new Set(cellOrder(e3, stood).map((plan) => plan.approach))]
+    expect([0, 1, 2].map(approachOrder)).toEqual([
+      ['queue', 'naive', 'update', 'for_update', 'optimistic', 'redis'],
+      ['redis', 'queue', 'naive', 'update', 'for_update', 'optimistic'],
+      ['for_update', 'optimistic', 'redis', 'queue', 'naive', 'update'],
+    ])
+    for (const approach of approaches) {
+      const thirds = [0, 1, 2].map((stood) => {
+        const order = cellOrder(e3, stood)
+        const places = order.flatMap((plan, place) => (plan.approach === approach ? [place] : []))
+        const centre = (Math.min(...places) + Math.max(...places) + 1) / 2
+        return Math.floor((centre * 3) / order.length)
+      })
+      expect(thirds.toSorted()).toEqual([0, 1, 2])
+    }
+  })
+
+  it('comes back to its first order after three sessions that stood', () => {
+    expect(cellOrder(e3, 3)).toEqual(cellOrder(e3, 0))
+  })
+
   it('turns the rows inside every block, so no row runs first in its block in all three sessions', () => {
     for (const block of e3.blocks.filter((rows) => rows.length > 1)) {
-      const firsts = [0, 1, 2].map((stood) => cellOrder(e3, stood).find((plan) => block.includes(plan)))
+      const rows = block.map(rowOf)
+      const firsts = [0, 1, 2].map((stood) =>
+        cellOrder(e3, stood)
+          .map(rowOf)
+          .find((row) => rows.includes(row)),
+      )
       expect(new Set(firsts).size).toBe(3)
     }
   })
 
-  it('keeps every proxied baseline right before its slowed run in each of three sessions', () => {
-    for (const stood of [0, 1, 2]) {
+  it('keeps every proxied baseline right before its slowed run in every order a session can reach', () => {
+    for (const stood of [0, 1, 2, 3, 4, 5]) {
       const rows = cellOrder(e3, stood).map(rowOf)
       for (const approach of ['update', 'for_update', 'optimistic', 'redis', 'queue'])
         expect(rows[rows.indexOf(`${approach} 10000 proxied`) + 1]).toBe(`${approach} 10000 postgres-slowed`)
