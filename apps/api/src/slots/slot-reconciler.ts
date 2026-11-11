@@ -25,7 +25,7 @@ interface Reconciling {
   compareDueAt: Date | undefined
   lastPassAt: Date | undefined
   reconnected: boolean
-  tookOver: boolean | undefined
+  sinceLoad: boolean | undefined
   passes: WallTime
   loads: WallTime
   compares: WallTime
@@ -48,11 +48,11 @@ async function timed<T>(wall: WallTime, work: () => Promise<T>): Promise<T> {
   return done
 }
 
-function settledLine(dropId: number, { tookOver, passes, loads, compares }: Reconciling): string {
+function settledLine(dropId: number, { sinceLoad, passes, loads, compares }: Reconciling): string {
   const spent = (kind: string, { count, totalMs, longestMs, failed }: WallTime) =>
     `${kind} ${String(count)} in ${totalMs.toFixed(1)} ms, longest ${longestMs.toFixed(1)} ms, ${String(failed)} failed`
-  const keeper = tookOver ? 'after a takeover' : 'from its load'
-  return `the slots of drop ${String(dropId)} settled, kept ${keeper}. Wall time: ${spent('passes', passes)}. ${spent('Loads', loads)}. ${spent('Compares', compares)}.`
+  const since = sinceLoad ? 'its load' : 'a later pass'
+  return `the slots of drop ${String(dropId)} settled, kept since ${since}. Wall time: ${spent('passes', passes)}. ${spent('Loads', loads)}. ${spent('Compares', compares)}.`
 }
 
 function compareDueAfter(drop: KeptDrop, startedAt: Date): Date | undefined {
@@ -86,7 +86,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
         compareDueAt: undefined,
         lastPassAt: undefined,
         reconnected: false,
-        tookOver: undefined,
+        sinceLoad: undefined,
         passes: noWallTime(),
         loads: noWallTime(),
         compares: noWallTime(),
@@ -133,7 +133,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
       keeper.compareDueAt = compareDueAfter(drop, startedAt)
     }
     const loaded = await this.slots.isLoaded(drop)
-    keeper.tookOver ??= loaded
+    keeper.sinceLoad ??= !loaded
     let settled = false
     if (!loaded) {
       await timed(keeper.loads, () => this.load(drop, keeper, startedAt))

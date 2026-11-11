@@ -401,7 +401,7 @@ describe("a session's settle lines", () => {
     const settled = {
       worker: 'szechuan-lab-worker-1',
       dropId: 1,
-      keeper: 'from its load' as const,
+      since: 'its load' as const,
       passes: { count: 3, totalMs: 4, longestMs: 2, failed: 0 },
       loads: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
       compares: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },

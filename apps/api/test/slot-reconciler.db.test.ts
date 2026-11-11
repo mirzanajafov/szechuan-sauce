@@ -396,7 +396,7 @@ describe("the reconciler's full compare", () => {
 })
 
 describe('settling a redis drop', () => {
-  it('logs the wall time of its passes, loads and compares when the drop settles, and that its keeper loaded the drop', async () => {
+  it('logs the wall time of its passes, loads and compares when the drop settles, counted since its load', async () => {
     const logged = vi.spyOn(Logger.prototype, 'log')
     onTestFinished(() => {
       logged.mockRestore()
@@ -408,7 +408,7 @@ describe('settling a redis drop', () => {
 
     const [settled, ...more] = parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))
     expect(more).toEqual([])
-    expect(settled).toMatchObject({ dropId, keeper: 'from its load', loads: { count: 1 } })
+    expect(settled).toMatchObject({ dropId, since: 'its load', loads: { count: 1 } })
     expect(settled?.passes.count).toBeGreaterThanOrEqual(2)
     expect(settled?.compares.count).toBeGreaterThanOrEqual(1)
     expect(settled?.passes.totalMs).toBeGreaterThanOrEqual(settled?.compares.totalMs ?? Infinity)
@@ -431,11 +431,11 @@ describe('settling a redis drop', () => {
     await tickUntil(async () => (await statusOf(dropId)) === 'settled')
 
     expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
-      { dropId, keeper: 'from its load', passes: { failed: 1 }, loads: { count: 1, failed: 1 } },
+      { dropId, since: 'its load', passes: { failed: 1 }, loads: { count: 1, failed: 1 } },
     ])
   })
 
-  it('says a keeper that found the drop already loaded kept it after a takeover', async () => {
+  it('says a keeper that found the drop already loaded counted only since a later pass', async () => {
     const logged = vi.spyOn(Logger.prototype, 'log')
     onTestFinished(() => {
       logged.mockRestore()
@@ -447,7 +447,7 @@ describe('settling a redis drop', () => {
     await tickUntil(async () => (await statusOf(dropId)) === 'settled')
 
     expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
-      { dropId, keeper: 'after a takeover', loads: { count: 0, totalMs: 0, longestMs: 0 } },
+      { dropId, since: 'a later pass', loads: { count: 0, totalMs: 0, longestMs: 0 } },
     ])
   })
 
