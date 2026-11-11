@@ -20,7 +20,10 @@ const aofCutShort = /short read while loading the AOF|Truncating the AOF/
 const gracefulStops: readonly RedisRestart[] = ['redis-restarted', 'redis-wiped']
 const shutdownWithinMs = 1000
 const redisCommandTimeoutMs = 2000
-const redisTasks = ['reconciling the slots of redis drops', 'moving drops along']
+const redisTaskTickMs: ReadonlyMap<string, number> = new Map([
+  ['reconciling the slots of redis drops', 1000],
+  ['moving drops along', 200],
+])
 const redisClientErrors = ['Command timed out', 'Reached the max retries per request limit', 'Connection is closed.']
 
 export interface TailCut {
@@ -211,13 +214,15 @@ export function outagesOf(fault: RedisRestart, outage: RedisOutage): Outage[] {
   return [{ downSince: down, answerSentAt, answeredAt, lostSince: cut?.cutBackTo ?? null }]
 }
 
-const failedOnRedis = ({ task, failure }: TickFailure) => redisTasks.includes(task) && redisClientErrors.some((error) => failure.includes(error))
-
 export function excusedByOutage(outage: RedisOutage | null, failures: readonly TickFailure[]): TickFailure[] {
   const from = outage?.stopSentAt ?? null
   const answeredAt = outage?.answeredAt ?? null
   if (from === null || answeredAt === null) return []
   const until = answeredAt + 2 * redisCommandTimeoutMs
-  const inWindow = (at: string) => Date.parse(at) >= from && Date.parse(at) <= until
-  return failures.filter((failure) => failedOnRedis(failure) && inWindow(failure.at) && failure.recoveredAt !== null && inWindow(failure.recoveredAt))
+  return failures.filter(({ task, failure, at, recoveredAt }) => {
+    const tickMs = redisTaskTickMs.get(task)
+    if (tickMs === undefined || recoveredAt === null || !redisClientErrors.some((error) => failure.includes(error))) return false
+    const failedAt = Date.parse(at)
+    return failedAt >= from && failedAt <= until && Date.parse(recoveredAt) <= until + tickMs
+  })
 }

@@ -34,11 +34,13 @@ describe("a worker's failures during Redis's outage", () => {
     recoveredAt,
   })
 
-  it("excuses the reconciler and the drop job failing on Redis's client from the stop's send until two command timeouts after Redis answered, once they recovered inside that window", () => {
+  it("excuses the reconciler and the drop job failing on Redis's client from the stop's send until two command timeouts after Redis answered, once they recovered by the task's next tick after that", () => {
     const excused = [
       failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389502891'),
       failed(dropJob, `could not flag the end of drop 1 in Redis (${maxRetries})`, '33.000'),
       failed(reconciler, 'could not reconcile drop 1 (Connection is closed.)', '31.450'),
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '36.100', '2026-11-11T06:39:37.150Z'),
+      failed(dropJob, `could not flag the end of drop 1 in Redis (${maxRetries})`, '36.100', '2026-11-11T06:39:36.350Z'),
     ]
 
     expect(excusedByOutage(outage, excused)).toEqual(excused)
@@ -49,7 +51,8 @@ describe("a worker's failures during Redis's outage", () => {
       failed(reconciler, 'could not reconcile drop 1 (Connection terminated unexpectedly)', '33.000'),
       failed(dropJob, 'could not move drop 1 from open to ended (Connection terminated unexpectedly)', '33.000'),
       failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389', null),
-      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389', '2026-11-11T06:39:36.300Z'),
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389', '2026-11-11T06:39:37.200Z'),
+      failed(dropJob, `could not flag the end of drop 1 in Redis (${maxRetries})`, '36.100', '2026-11-11T06:39:36.400Z'),
       failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '31.430'),
       failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '36.300'),
       failed('deciding queued purchases', 'Command timed out', '33.000'),
