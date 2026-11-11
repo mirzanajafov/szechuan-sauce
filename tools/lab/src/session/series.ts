@@ -1,4 +1,4 @@
-import { capacityPlan, dropPlan, type Plan, postgresApproaches } from '../runs.ts'
+import { approaches, capacityPlan, dropPlan, type LabApproach, type Plan, postgresApproaches } from '../runs.ts'
 
 export interface Series {
   anchor: Plan
@@ -6,28 +6,45 @@ export interface Series {
   blocks: Plan[][]
   blockTurn?: number
   innerTurn?: number
+  probes?: Plan[]
 }
 
 const stock = 1000
 const e1bBursts = [2500, 5000, 10_000]
-const cellsAt = (bursts: readonly number[]) => postgresApproaches.flatMap((approach) => bursts.map((burst) => [dropPlan(approach, burst, stock)]))
+const cellsOf = (lineup: readonly LabApproach[], bursts: readonly number[]) =>
+  lineup.flatMap((approach) => bursts.map((burst) => [dropPlan(approach, burst, stock)]))
 const naiveWith = (databaseConnections: number) => e1bBursts.map((burst) => dropPlan('naive', burst, stock, databaseConnections))
-const e1b: Series = { anchor: dropPlan('update', 10_000, stock), blocks: cellsAt(e1bBursts) }
+const e1b: Series = { anchor: dropPlan('update', 10_000, stock), blocks: cellsOf(postgresApproaches, e1bBursts) }
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
-const e1aBlock = (rate: number): Plan[] => [
+const probeRates = [6400, 12_800]
+const e1aAnchor = capacityPlan('update', 1600)
+const e1aLines = (rate: number): Plan[] => [
   capacityPlan('update', rate),
   capacityPlan('for_update', rate),
   capacityPlan('optimistic', rate),
   capacityPlan('update', rate, 8),
   capacityPlan('update', rate, 64),
 ]
+const fastLines = (rate: number): Plan[] => [capacityPlan('redis', rate), capacityPlan('queue', rate)]
+const ladder = (lines: (rate: number) => Plan[]) => ({
+  blocks: e1aRates.map(lines),
+  blockTurn: 2,
+  innerTurn: 1,
+})
 
 export const series = new Map<string, Series>([
   ['e1b', e1b],
-  ['e1b-20k', { anchor: e1b.anchor, anchorFrom: 'e1b', blocks: cellsAt([20_000]) }],
+  ['e1b-20k', { anchor: e1b.anchor, anchorFrom: 'e1b', blocks: cellsOf(postgresApproaches, [20_000]) }],
   ['e1b-naive', { anchor: e1b.anchor, blocks: [20, 1, 4].map(naiveWith) }],
-  ['e1a', { anchor: capacityPlan('update', 1600), blocks: e1aRates.map(e1aBlock), blockTurn: 2, innerTurn: 1 }],
+  ['e1a', { anchor: e1aAnchor, ...ladder(e1aLines) }],
+  ['e1b-all', { anchor: e1b.anchor, blocks: cellsOf(approaches, e1bBursts) }],
+  ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(approaches, [20_000]) }],
+  [
+    'e1a-redis-queue',
+    { anchor: e1aAnchor, anchorFrom: 'e1a', ...ladder((rate) => [capacityPlan('update', rate), ...fastLines(rate)]), probes: probeRates.flatMap(fastLines) },
+  ],
+  ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: probeRates.flatMap(fastLines) }],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {
@@ -35,6 +52,7 @@ function turned<T>(items: readonly T[], by: number): T[] {
   return [...items.slice(start), ...items.slice(0, start)]
 }
 
-export function cellOrder({ blocks, blockTurn = 1, innerTurn = 0 }: Series, sessionsStood: number): Plan[] {
-  return turned(blocks, sessionsStood * blockTurn).flatMap((block) => turned(block, sessionsStood * innerTurn))
+export function cellOrder({ blocks, blockTurn = 1, innerTurn = 0, probes = [] }: Series, sessionsStood: number): Plan[] {
+  const steps = turned(blocks, sessionsStood * blockTurn).flatMap((block) => turned(block, sessionsStood * innerTurn))
+  return [...steps, ...turned(probes, sessionsStood * innerTurn)]
 }
