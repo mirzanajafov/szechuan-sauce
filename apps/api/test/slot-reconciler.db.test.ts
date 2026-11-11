@@ -407,11 +407,13 @@ describe('settling a redis drop', () => {
     await tickUntil(async () => (await statusOf(dropId)) === 'settled')
 
     const [settled, ...more] = parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))
+    if (!settled) throw new Error(`no line said how the slots of drop ${String(dropId)} settled`)
     expect(more).toEqual([])
-    expect(settled).toMatchObject({ dropId, since: 'its load', loads: { count: 1 } })
-    expect(settled?.passes.count).toBeGreaterThanOrEqual(2)
-    expect(settled?.compares.count).toBeGreaterThanOrEqual(1)
-    expect(settled?.passes.totalMs).toBeGreaterThanOrEqual(settled?.compares.totalMs ?? Infinity)
+    expect(settled).toMatchObject({ dropId, since: 'its load', passes: { failed: 0 }, loads: { count: 1, failed: 0 }, compares: { failed: 0 } })
+    expect(settled.loads.totalMs).toBeGreaterThan(0)
+    expect(settled.passes.count).toBeGreaterThanOrEqual(2)
+    expect(settled.compares.count).toBeGreaterThanOrEqual(1)
+    for (const { totalMs, longestMs } of [settled.passes, settled.loads, settled.compares]) expect(longestMs).toBeLessThanOrEqual(totalMs)
   })
 
   it('counts a load that failed apart from the one that finished', async () => {
