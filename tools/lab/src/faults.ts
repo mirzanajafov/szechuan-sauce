@@ -13,9 +13,10 @@ import {
   redisRestarts,
   restartRedis,
 } from './redis-restarts.ts'
-import type { LabApproach } from './runs.ts'
+import type { DropPlan, LabApproach, Run } from './runs.ts'
 import { plannedSlowdown, type Slowdown, slowdownProblems, slowLink } from './slow-link.ts'
 import { type ContainerState, containers } from './system.ts'
+import type { Timed } from './timed.ts'
 import type { Link } from './toxiproxy.ts'
 
 export const faults = [...kills, 'postgres-slowed', ...redisRestarts] as const
@@ -90,4 +91,23 @@ export function unexplainedStarts(states: readonly ContainerState[], since: numb
     if (state.startedAt <= since || startedByInjector(log, state)) return []
     return [`${state.name} started at ${new Date(state.startedAt).toISOString()}, during the run and not by the fault injector`]
   })
+}
+
+function spanning(startedAt: number, endedAt: number | null): Timed | null {
+  return endedAt === null ? null : { startedAt, endedAt }
+}
+
+export function faultWindow(plan: DropPlan, { faultLog, startsAt }: Pick<Run, 'faultLog' | 'startsAt'>): Timed | null {
+  if (plan.fault === undefined) {
+    if (!plan.proxied) return null
+    const { slowed, restored } = plannedSlowdown(startsAt)
+    return { startedAt: slowed.scheduledAt, endedAt: restored.scheduledAt }
+  }
+  if (!faultLog) return null
+  const { downtimes, slowdown, outage } = faultLog
+  if (slowdown) return spanning(slowdown.slowed.scheduledAt, slowdown.restored.answeredAt)
+  if (outage) return spanning(outage.stopScheduledAt, outage.answeredAt)
+  const started = downtimes.flatMap(({ startedAt }) => (startedAt === null ? [] : [startedAt]))
+  if (downtimes.length === 0 || started.length < downtimes.length) return null
+  return { startedAt: Math.min(...downtimes.map(({ killScheduledAt }) => killScheduledAt)), endedAt: Math.max(...started) }
 }

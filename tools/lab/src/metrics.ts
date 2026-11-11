@@ -11,6 +11,7 @@ import {
   type RequestRecord,
   summarize,
 } from '@szechuan/loadgen'
+import type { Timed } from './timed.ts'
 
 export interface Fairness {
   earlierLoserShare: number | null
@@ -39,6 +40,17 @@ export interface DropMetrics {
   polls: Requests
   scheduleLagP99Ms: number
   fairness: { arrival: Fairness; firstRequest: Fairness }
+}
+
+export interface Phase {
+  requests: Requests
+  latency: LatencySummary
+}
+
+export interface Phases {
+  before: Phase
+  during: Phase
+  after: Phase
 }
 
 export interface CapacityMetrics {
@@ -225,4 +237,17 @@ export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals):
     ...(lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]),
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),
   ]
+}
+
+export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
+  const purchases = records.filter((record) => record.type === 'purchase')
+  const phase = (inside: (scheduledAt: number) => boolean): Phase => {
+    const scheduled = purchases.filter((record) => inside(record.scheduledAt))
+    return { requests: requests(scheduled), latency: latencies(scheduled) }
+  }
+  return {
+    before: phase((at) => at < startedAt),
+    during: phase((at) => at >= startedAt && at < endedAt),
+    after: phase((at) => at >= endedAt),
+  }
 }

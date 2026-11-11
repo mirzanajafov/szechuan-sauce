@@ -1,6 +1,6 @@
 import { capacityWindow, summarize } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
-import { capacityMetrics, dropMetrics, invalidity } from '../src/metrics.ts'
+import { capacityMetrics, dropMetrics, invalidity, phasesAround } from '../src/metrics.ts'
 import { aConfirmation, aHold, aPayment, aPoll, aRecord, notStarted, queued, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
@@ -349,5 +349,28 @@ describe('a run that cannot be used', () => {
     expect(invalidity(dropMetrics(records, 0, 0, 1000))).toEqual([
       'the API refused 1 requests as malformed, unauthorized or not found, so the harness sent something wrong',
     ])
+  })
+})
+
+describe('the phases around a fault', () => {
+  it('split the purchases by their scheduled send time into before, during and after the window, and leave pays and polls out', () => {
+    const purchase = (buyer: number, scheduledAt: number, tookMs: number, status = 201) =>
+      aRecord({ buyer, scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt: scheduledAt + tookMs, status })
+    const records = [
+      purchase(1, 100, 10),
+      purchase(2, 1000, 400),
+      purchase(3, 1999, 600, 503),
+      purchase(4, 2000, 20),
+      aPayment(1, 'confirmed', { scheduledAt: 1500, endedAt: 1600 }),
+      aPoll(5, 200, queued(5).answer, { scheduledAt: 1500, endedAt: 1550 }),
+    ]
+
+    const { before, during, after } = phasesAround(records, { startedAt: 1000, endedAt: 2000 })
+
+    expect([before.requests.count, during.requests.count, after.requests.count]).toEqual([1, 2, 1])
+    expect(before.latency).toEqual(summarize([10]))
+    expect(during.latency).toEqual(summarize([400, 600]))
+    expect(during.requests.busyShare).toBe(0.5)
+    expect(after.latency).toEqual(summarize([20]))
   })
 })

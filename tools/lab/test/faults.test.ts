@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { faultProblems, faultsForCheck, unexplainedStarts } from '../src/faults.ts'
+import { faultProblems, faultsForCheck, faultWindow, unexplainedStarts } from '../src/faults.ts'
 import { shutdownMsOf } from '../src/redis-restarts.ts'
+import { dropPlan } from '../src/runs.ts'
 import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown } from './builders.ts'
 
 describe("a fault run's log", () => {
@@ -189,5 +190,42 @@ describe("a Redis restart's log", () => {
 
     expect(unexplainedStarts(redisStartedAt(560), 100, restartLog())).toEqual([])
     expect(unexplainedStarts(redisStartedAt(4000), 100, restartLog())).toHaveLength(1)
+  })
+})
+
+describe("a fault's window", () => {
+  const plan = dropPlan('queue', 10_000, 1000)
+  const startsAt = 0
+
+  it("runs from the first scheduled kill to the last container's start, gaps between downtimes and all", () => {
+    const faultLog = aFaultLog({
+      downtimes: [
+        aDowntime({ killScheduledAt: 1000, startedAt: 6040 }),
+        aDowntime({ container: 'szechuan-lab-worker-2', killScheduledAt: 12_000, startedAt: 17_035 }),
+      ],
+    })
+    expect(faultWindow({ ...plan, fault: 'worker-killed' }, { faultLog, startsAt })).toEqual({ startedAt: 1000, endedAt: 17_035 })
+  })
+
+  it('runs from the scheduled slowdown to the answer that the link was restored', () => {
+    const faultLog = aFaultLog({ fault: 'postgres-slowed', downtimes: [], slowdown: aSlowdown() })
+    expect(faultWindow({ ...plan, fault: 'postgres-slowed', proxied: true }, { faultLog, startsAt })).toEqual({ startedAt: 200, endedAt: 10_215 })
+  })
+
+  it("runs from Redis's scheduled stop to its first answer", () => {
+    const faultLog = aFaultLog({ fault: 'redis-killed', downtimes: [], outage: aRedisOutage() })
+    expect(faultWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog, startsAt })).toEqual({ startedAt: 500, endedAt: 690 })
+  })
+
+  it("gives a proxied run with no fault the slowdown's planned window, so it reads phase for phase against the slowed run", () => {
+    expect(faultWindow({ ...plan, proxied: true }, { startsAt: 5000 })).toEqual({ startedAt: 5200, endedAt: 15_200 })
+  })
+
+  it("is none for an undisturbed run, or for a fault whose end its log can't give", () => {
+    expect(faultWindow(plan, { startsAt })).toBeNull()
+    expect(
+      faultWindow({ ...plan, fault: 'worker-killed' }, { faultLog: aFaultLog({ downtimes: [aDowntime(), aDowntime({ startedAt: null })] }), startsAt }),
+    ).toBeNull()
+    expect(faultWindow({ ...plan, fault: 'worker-killed' }, { startsAt })).toBeNull()
   })
 })
