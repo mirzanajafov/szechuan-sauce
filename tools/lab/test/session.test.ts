@@ -11,6 +11,7 @@ import {
   heldAnchor,
   judgedAnchor,
   pastSession,
+  probeReadings,
   referenceAnchor,
   type RunRole,
   runsAgain,
@@ -394,11 +395,20 @@ describe("a series' capacities", () => {
     expect(capacities(runs.toReversed())).toEqual(capacities(runs))
   })
 
-  it('count a probe that was used as a step of its line, and leave out one that stayed unusable', () => {
-    const probe = (used: boolean) => ({ ...aCell(6400, false, 2900), role: 'probe' as const, used })
-    expect(capacities([aCell(3200, true, 3190), probe(true)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: 3200, ceiling: 3190 }])
-    expect(capacities([aCell(3200, false, 2700), probe(true)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 2900 }])
-    expect(capacities([aCell(3200, false, 2700), probe(false)])).toEqual([{ approach: 'update', databaseConnections: 20, sustained: null, ceiling: 2700 }])
+  it('count only cells that were used, and leave the probes out, since no anchor brackets them', () => {
+    const probe = (used: boolean) => ({ ...aCell(6400, true, 6300), role: 'probe' as const, used })
+    const unused = { ...aCell(1600, true, 1590), used: false }
+    expect(capacities([aCell(800, true, 799), unused, probe(true), probe(false)])).toEqual([
+      { approach: 'update', databaseConnections: 20, sustained: 800, ceiling: 799 },
+    ])
+  })
+
+  it('report each probe on its own, with whether it was used, in the order it ran', () => {
+    const probe = (rate: number, achieved: number, used: boolean) => ({ ...aCell(rate, false, achieved), role: 'probe' as const, used })
+    expect(probeReadings([aCell(3200, true, 3190), probe(6400, 2922, true), probe(12_800, 2164, false)])).toEqual([
+      { approach: 'update', databaseConnections: 20, offered: 6400, achieved: 2922, sustained: false, used: true },
+      { approach: 'update', databaseConnections: 20, offered: 12_800, achieved: 2164, sustained: false, used: false },
+    ])
   })
 
   it('leave out the anchors, and give a line that sustained nothing no sustained rate', () => {

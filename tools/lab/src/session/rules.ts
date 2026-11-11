@@ -198,11 +198,17 @@ type StepCapacity = Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'>
 
 type Measurement = { kind: 'drop' } | { kind: 'capacity'; metrics: StepCapacity }
 
-export function capacities(runs: readonly { plan: Plan; role: RunRole; used: boolean; measured: Measurement }[]): LineCapacity[] {
+interface MeasuredRun {
+  plan: Plan
+  role: RunRole
+  used: boolean
+  measured: Measurement
+}
+
+export function capacities(runs: readonly MeasuredRun[]): LineCapacity[] {
   const lines = new Map<string, { approach: LabApproach; databaseConnections: number; steps: StepCapacity[] }>()
   for (const { plan, role, used, measured } of runs) {
-    const ladderOrProbe = role === 'cell' || (role === 'probe' && used)
-    if (!ladderOrProbe || measured.kind !== 'capacity') continue
+    if (role !== 'cell' || !used || measured.kind !== 'capacity') continue
     const databaseConnections = databaseConnectionsOf(plan)
     const key = `${plan.approach} ${String(databaseConnections)}`
     const line = lines.get(key) ?? { approach: plan.approach, databaseConnections, steps: [] }
@@ -217,4 +223,18 @@ export function capacities(runs: readonly { plan: Plan; role: RunRole; used: boo
       return { ...line, sustained: held.at(-1)?.offered ?? null, ceiling: Math.max(...ladder.map(({ achieved }) => achieved)) }
     })
     .toSorted((a, b) => a.approach.localeCompare(b.approach) || a.databaseConnections - b.databaseConnections)
+}
+
+interface ProbeReading extends StepCapacity {
+  approach: LabApproach
+  databaseConnections: number
+  used: boolean
+}
+
+export function probeReadings(runs: readonly MeasuredRun[]): ProbeReading[] {
+  return runs.flatMap(({ plan, role, used, measured }) => {
+    if (role !== 'probe' || measured.kind !== 'capacity') return []
+    const { offered, achieved, sustained } = measured.metrics
+    return [{ approach: plan.approach, databaseConnections: databaseConnectionsOf(plan), offered, achieved, sustained, used }]
+  })
 }
