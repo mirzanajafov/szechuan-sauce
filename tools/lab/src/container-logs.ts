@@ -47,9 +47,10 @@ export interface LogsRead {
 const tickFailedBetween = ' failed, and the same failure is retried quietly: '
 const tickRecoveredAtEnd = ' works again'
 const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check constraint "([^"]+)"/
-const wallTime = String.raw`(\d+) in ([\d.]+) ms, longest ([\d.]+) ms, (\d+) failed`
+const wallTime = (kind: string) =>
+  String.raw`(?<${kind}Count>\d+) in (?<${kind}Total>[\d.]+) ms, longest (?<${kind}Longest>[\d.]+) ms, (?<${kind}Failed>\d+) failed`
 const settled = new RegExp(
-  String.raw`the slots of drop (\d+) settled, kept since (its load|a later pass)\. Wall time: passes ${wallTime}\. Loads ${wallTime}\. Compares ${wallTime}\.`,
+  String.raw`the slots of drop (?<dropId>\d+) settled, kept since (?<since>its load|a later pass)\. Wall time: passes ${wallTime('passes')}\. Loads ${wallTime('loads')}\. Compares ${wallTime('compares')}\.`,
 )
 
 export function parseTickFailures(worker: string, lines: readonly string[]): TickFailure[] {
@@ -68,17 +69,16 @@ export function parseTickFailures(worker: string, lines: readonly string[]): Tic
 
 export function parseSettledDrops(worker: string, lines: readonly string[]): SettledDrop[] {
   return lines.flatMap((line) => {
-    const found = settled.exec(line)
-    if (!found) return []
-    const [dropId, since, ...numbers] = found.slice(1)
-    const [passes, loads, compares] = [0, 4, 8].map((at) => ({
-      count: Number(numbers[at]),
-      totalMs: Number(numbers[at + 1]),
-      longestMs: Number(numbers[at + 2]),
-      failed: Number(numbers[at + 3]),
-    }))
-    if (!passes || !loads || !compares || (since !== 'its load' && since !== 'a later pass')) return []
-    return [{ worker, dropId: Number(dropId), since, passes, loads, compares }]
+    const groups = settled.exec(line)?.groups
+    if (!groups) return []
+    const wall = (kind: string): WallTime => ({
+      count: Number(groups[`${kind}Count`]),
+      totalMs: Number(groups[`${kind}Total`]),
+      longestMs: Number(groups[`${kind}Longest`]),
+      failed: Number(groups[`${kind}Failed`]),
+    })
+    const since = groups.since === 'its load' ? 'its load' : 'a later pass'
+    return [{ worker, dropId: Number(groups.dropId), since, passes: wall('passes'), loads: wall('loads'), compares: wall('compares') }]
   })
 }
 
