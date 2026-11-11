@@ -513,9 +513,10 @@ describe("a session's fault readings", () => {
   const phases = { all: phase, before: phase, during: null, after: phase }
   const killed = { ...dropPlan('redis', 10_000, 1000), fault: 'worker-killed' as const }
   const baseline = { ...dropPlan('update', 10_000, 1000), proxied: true as const }
-  const faultRun = (plan: DropPlan, attempt: Attempt) => ({ ...aRun(plan, [attempt]), plan })
+  const requests = { count: 12_000, errorShare: 0.02, busyShare: 0.01, rejected: 0 }
+  const faultRun = (plan: DropPlan, attempt: Attempt) => ({ ...aRun(plan, [attempt]), plan, measured: { kind: 'drop' as const, metrics: { requests } } })
 
-  it("give each used disturbed run its windows, phases, takeover gaps, Redis's recoveries, the reconciler's load, orphans and conflicts, and the checker's stuck figures", () => {
+  it("give each used disturbed run its windows, its whole-run requests with pays, its phases, takeover gaps, Redis's recoveries, the reconciler's load, orphans and conflicts, and the checker's stuck figures", () => {
     const faultLog = aFaultLog({
       downtimes: [
         aDowntime({ keeper: { pid: 41, statementRunning: false, takenOverAfterMs: 203 } }),
@@ -543,6 +544,7 @@ describe("a session's fault readings", () => {
         violations: 0,
         faultWindow,
         landed: { startedAt: 1020, endedAt: 6900 },
+        requests,
         phases,
         takeoverGapsMs: [203, null],
         matchedAfterMs: [512],
@@ -559,6 +561,7 @@ describe("a session's fault readings", () => {
         violations: 0,
         faultWindow: planned,
         landed: null,
+        requests,
         phases,
         takeoverGapsMs: [],
         matchedAfterMs: [],
