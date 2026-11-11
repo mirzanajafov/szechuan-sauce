@@ -50,6 +50,9 @@ export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
 export const defaultDatabase = 'szechuan'
 const network = label
+const networkSubnet = '10.77.0.0/24'
+const dynamicAddresses = '10.77.0.128/25'
+export const labRedisAddress = '10.77.0.10'
 const labCgroup = `/${label}`
 export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
@@ -123,7 +126,7 @@ function detached(host: Host, name: string, memory: string, cpus: string | undef
 }
 
 export async function createNetwork(host: Host): Promise<void> {
-  await host.docker(['network', 'create', '--label', label, network])
+  await host.docker(['network', 'create', '--label', label, '--subnet', networkSubnet, '--ip-range', dynamicAddresses, network])
 }
 
 export async function startPostgres(host: Host, cpus?: string, settings = postgresSettings): Promise<void> {
@@ -154,7 +157,15 @@ export async function startRedis(host: Host, cpus?: string, settings: Record<str
     if (existing.includes(volume)) throw new Error(`the volume ${volume} is left from an earlier run, and its Redis would load that run's AOF`)
     await host.docker(['volume', 'create', '--label', label, volume])
   }
-  await host.docker([...detached(host, containers.redis, '256m', cpus), ...(volume ? ['-v', `${volume}:/data`] : []), images.redis, 'redis-server', ...options])
+  await host.docker([
+    ...detached(host, containers.redis, '256m', cpus),
+    '--ip',
+    labRedisAddress,
+    ...(volume ? ['-v', `${volume}:/data`] : []),
+    images.redis,
+    'redis-server',
+    ...options,
+  ])
   await until('Redis', () => redisCli(host, 'ping'))
 }
 

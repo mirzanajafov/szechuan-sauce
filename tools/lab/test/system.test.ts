@@ -8,6 +8,7 @@ import { aofSamplerCommand, clockSamplerCommand, slotSamplerCommand, vmSamplerCo
 import {
   clientCommand,
   cpuSplit,
+  createNetwork,
   defaultDatabase,
   dockerTime,
   images,
@@ -215,6 +216,24 @@ describe('the lab system', () => {
       '--auto-aof-rewrite-percentage',
       '0',
     ])
+  })
+
+  it("makes the lab network on a subnet of its own and starts every lab Redis at a fixed address below the dynamic range, so a restart can't move it", async () => {
+    const asked: string[][] = []
+    const host = recordingHost()
+    const watching: Host = {
+      ...host,
+      docker: (args) => {
+        asked.push([...args])
+        return host.docker(args)
+      },
+    }
+
+    await createNetwork(watching)
+    await startRedis(watching, '0-11')
+
+    expect(asked[0]).toEqual(['network', 'create', '--label', 'szechuan-lab', '--subnet', '10.77.0.0/24', '--ip-range', '10.77.0.128/25', 'szechuan-lab'])
+    expect(host.started[0] && runOption(host.started[0], '--ip')).toBe('10.77.0.10')
   })
 
   it('keeps the logs of Postgres, Redis, the APIs and the workers', async () => {
