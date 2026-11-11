@@ -30,6 +30,7 @@ function chunks<T>(items: readonly T[]): T[][] {
 export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly periodic: Periodic
   private readonly keepers: DropKeepers<Reconciling>
+  private readonly stopComparingOnReconnect: () => void
 
   constructor(
     db: Database,
@@ -46,6 +47,9 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
         keeper.compareWanted = true
       },
     })
+    this.stopComparingOnReconnect = slots.onReady(() => {
+      this.keepers.notifyAll()
+    })
   }
 
   onApplicationBootstrap(): void {
@@ -53,6 +57,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
   }
 
   async onApplicationShutdown(): Promise<void> {
+    this.stopComparingOnReconnect()
     await this.periodic.stop()
     await this.keepers.letGoAll()
   }

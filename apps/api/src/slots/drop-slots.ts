@@ -29,6 +29,13 @@ export class DropSlots {
     defineSlotScripts(redis)
   }
 
+  onReady(listener: () => void): () => void {
+    this.redis.on('ready', listener)
+    return () => {
+      this.redis.off('ready', listener)
+    }
+  }
+
   async claim(drop: SlotDrop, accountId: string): Promise<Claim> {
     const keys = slotKeys(drop.id)
     const reply = await this.redis.claimSlot(keys.ready, keys.claims, keys.ended, keys.free, keys.pending, accountId, readyStamp(drop))

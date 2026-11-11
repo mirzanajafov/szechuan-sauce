@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
@@ -253,6 +254,22 @@ describe("the reconciler's full compare", () => {
 
     await notifyConflict(db.pool, dropId)
     await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '2,3')
+  })
+
+  it("runs when the worker's Redis client is ready again after losing its connection, as after a Redis restart, so a set a lost AOF tail left wrong is repaired with no conflict", async () => {
+    const dropId = await aLoadedDrop(3)
+    await reconciler.tick()
+    await heldOutsideRedis(dropId, 1)
+    await redis.sadd(slotKeys(dropId).free, 1)
+
+    await reconciler.tick()
+    expect(await freeSlots(redis, dropId)).toEqual([1, 2, 3])
+
+    const ready = once(redis, 'ready')
+    redis.disconnect(true)
+    await ready
+    await reconciler.tick()
+    expect(await freeSlots(redis, dropId)).toEqual([2, 3])
   })
 
   it('compares again on the next pass when a compare fails halfway, without letting the drop go', async () => {

@@ -56,6 +56,10 @@ export class DropKeepers<State> {
     }
   }
 
+  notifyAll(): void {
+    for (const keeper of this.keepers.values()) this.keeping.notified(keeper)
+  }
+
   holds(dropId: number): boolean {
     return this.keepers.get(dropId)?.owner === true
   }
