@@ -19,6 +19,11 @@ export interface WallTime {
   failed: number
 }
 
+export interface SettledOrphans {
+  givenBack: number
+  foundHeld: number
+}
+
 export interface SettledDrop {
   worker: string
   dropId: number
@@ -26,7 +31,7 @@ export interface SettledDrop {
   passes: WallTime
   loads: WallTime
   compares: WallTime
-  orphans: { givenBack: number; foundHeld: number }
+  orphans: SettledOrphans
   conflicts: number
 }
 
