@@ -353,24 +353,49 @@ describe('a run that cannot be used', () => {
 })
 
 describe('the phases around a fault', () => {
-  it('split the purchases by their scheduled send time into before, during and after the window, and leave pays and polls out', () => {
-    const purchase = (buyer: number, scheduledAt: number, tookMs: number, status = 201) =>
-      aRecord({ buyer, scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt: scheduledAt + tookMs, status })
+  const window = { startedAt: 1000, endedAt: 2000 }
+  const purchase = (buyer: number, scheduledAt: number, endedAt: number, status = 201) =>
+    aRecord({ buyer, scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt, status })
+
+  it('put a purchase in the phase its whole span overlaps: before when answered before the window, during when it overlaps it, after when sent from its end', () => {
     const records = [
-      purchase(1, 100, 10),
-      purchase(2, 1000, 400),
-      purchase(3, 1999, 600, 503),
-      purchase(4, 2000, 20),
+      purchase(1, 100, 110),
+      purchase(2, 900, 1400),
+      purchase(3, 1500, 2100, 503),
+      purchase(4, 2000, 2020),
       aPayment(1, 'confirmed', { scheduledAt: 1500, endedAt: 1600 }),
-      aPoll(5, 200, queued(5).answer, { scheduledAt: 1500, endedAt: 1550 }),
     ]
 
-    const { before, during, after } = phasesAround(records, { startedAt: 1000, endedAt: 2000 })
+    const { all, before, during, after } = phasesAround(records, window)
 
-    expect([before.requests.count, during.requests.count, after.requests.count]).toEqual([1, 2, 1])
-    expect(before.latency).toEqual(summarize([10]))
-    expect(during.latency).toEqual(summarize([400, 600]))
-    expect(during.requests.busyShare).toBe(0.5)
-    expect(after.latency).toEqual(summarize([20]))
+    expect([all?.requests.count, before?.requests.count, during?.requests.count, after?.requests.count]).toEqual([4, 1, 2, 1])
+    expect(before?.latency).toEqual(summarize([10]))
+    expect(during?.latency).toEqual(summarize([500, 600]))
+    expect(during?.requests.busyShare).toBe(0.5)
+    expect(after?.latency).toEqual(summarize([20]))
+  })
+
+  it("follow a queued purchase through its buyer's polls to the final answer, and place it by that whole span", () => {
+    const records = [
+      queued(1, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 510 }),
+      aPoll(1, 202, queued(1).answer, { scheduledAt: 700, sentAt: 700, endedAt: 710 }),
+      aPoll(1, 200, aHold(1), { scheduledAt: 1500, sentAt: 1500, endedAt: 1600 }),
+      aPoll(1, 200, aHold(1), { scheduledAt: 1800, sentAt: 1800, endedAt: 1810 }),
+      queued(2, { scheduledAt: 2500, sentAt: 2500, leftQueueAt: 2500, endedAt: 2510 }),
+      aPoll(2, 503, { error: 'busy' }, { scheduledAt: 2700, sentAt: 2700, endedAt: 2800 }),
+    ]
+
+    const { before, during, after } = phasesAround(records, window)
+
+    expect(before).toBeNull()
+    expect(during?.latency).toEqual(summarize([1100]))
+    expect(during?.requests.busyShare).toBe(0)
+    expect(after?.latency).toEqual(summarize([300]))
+    expect(after?.requests.busyShare).toBe(1)
+  })
+
+  it('give a phase with no purchase no figures rather than zeros that would read as a perfect phase', () => {
+    expect(phasesAround([purchase(1, 2500, 2510)], window)).toMatchObject({ before: null, during: null })
+    expect(phasesAround([], window)).toEqual({ all: null, before: null, during: null, after: null })
   })
 })

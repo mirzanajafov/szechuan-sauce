@@ -93,21 +93,33 @@ export function unexplainedStarts(states: readonly ContainerState[], since: numb
   })
 }
 
-function spanning(startedAt: number, endedAt: number | null): Timed | null {
-  return endedAt === null ? null : { startedAt, endedAt }
+function spanning(startedAt: number | null, endedAt: number | null): Timed | null {
+  return startedAt === null || endedAt === null ? null : { startedAt, endedAt }
 }
 
-export function faultWindow(plan: DropPlan, { faultLog, startsAt }: Pick<Run, 'faultLog' | 'startsAt'>): Timed | null {
-  if (plan.fault === undefined) {
-    if (!plan.proxied) return null
+function allLanded(times: readonly (number | null)[]): number[] | null {
+  const landed = times.filter((time) => time !== null)
+  return times.length > 0 && landed.length === times.length ? landed : null
+}
+
+function killSpan(downtimes: readonly Downtime[], startOf: (downtime: Downtime) => number | null): Timed | null {
+  const started = allLanded(downtimes.map(startOf))
+  const served = allLanded(downtimes.map(({ servedAt }) => servedAt))
+  return started && served ? { startedAt: Math.min(...started), endedAt: Math.max(...served) } : null
+}
+
+export function phaseWindow(plan: DropPlan, { faultLog, startsAt }: Pick<Run, 'faultLog' | 'startsAt'>): Timed | null {
+  if (plan.fault === 'postgres-slowed' || (plan.fault === undefined && plan.proxied)) {
     const { slowed, restored } = plannedSlowdown(startsAt)
     return { startedAt: slowed.scheduledAt, endedAt: restored.scheduledAt }
   }
-  if (!faultLog) return null
-  const { downtimes, slowdown, outage } = faultLog
-  if (slowdown) return spanning(slowdown.slowed.scheduledAt, slowdown.restored.answeredAt)
-  if (outage) return spanning(outage.stopScheduledAt, outage.answeredAt)
-  const started = downtimes.flatMap(({ startedAt }) => (startedAt === null ? [] : [startedAt]))
-  if (downtimes.length === 0 || started.length < downtimes.length) return null
-  return { startedAt: Math.min(...downtimes.map(({ killScheduledAt }) => killScheduledAt)), endedAt: Math.max(...started) }
+  if (plan.fault === undefined || !faultLog) return null
+  const { downtimes, outage } = faultLog
+  return outage ? spanning(outage.stopScheduledAt, outage.answeredAt) : killSpan(downtimes, ({ killScheduledAt }) => killScheduledAt)
+}
+
+export function landedWindow({ downtimes, slowdown, outage }: FaultLog): Timed | null {
+  if (slowdown) return spanning(slowdown.slowed.answeredAt, slowdown.restored.answeredAt)
+  if (outage) return spanning(outage.stoppedAt, outage.answeredAt)
+  return killSpan(downtimes, ({ killedAt }) => killedAt)
 }

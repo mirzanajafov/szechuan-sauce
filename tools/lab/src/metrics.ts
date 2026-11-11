@@ -48,9 +48,10 @@ export interface Phase {
 }
 
 export interface Phases {
-  before: Phase
-  during: Phase
-  after: Phase
+  all: Phase | null
+  before: Phase | null
+  during: Phase | null
+  after: Phase | null
 }
 
 export interface CapacityMetrics {
@@ -239,15 +240,39 @@ export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals):
   ]
 }
 
-export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
-  const purchases = records.filter((record) => record.type === 'purchase')
-  const phase = (inside: (scheduledAt: number) => boolean): Phase => {
-    const scheduled = purchases.filter((record) => inside(record.scheduledAt))
-    return { requests: requests(scheduled), latency: latencies(scheduled) }
-  }
+interface FinalAnswer {
+  scheduledAt: number
+  answered: RequestRecord
+}
+
+function finalAnswers(records: readonly RequestRecord[]): FinalAnswer[] {
+  const polls = Map.groupBy(
+    records.filter((record) => record.type === 'poll'),
+    (record) => record.buyer,
+  )
+  return records.flatMap((record) => {
+    if (record.type !== 'purchase') return []
+    if (answerOf(record)?.outcome !== 'queued') return [{ scheduledAt: record.scheduledAt, answered: record }]
+    const later = (polls.get(record.buyer) ?? []).filter((poll) => poll.scheduledAt >= record.scheduledAt).sort((a, b) => a.sentAt - b.sentAt)
+    const answered = later.find((poll) => isHold(answerOf(poll))) ?? later.find(finalNo) ?? later.at(-1) ?? record
+    return [{ scheduledAt: record.scheduledAt, answered }]
+  })
+}
+
+function phaseOf(answers: readonly FinalAnswer[]): Phase | null {
+  if (answers.length === 0) return null
   return {
-    before: phase((at) => at < startedAt),
-    during: phase((at) => at >= startedAt && at < endedAt),
-    after: phase((at) => at >= endedAt),
+    requests: requests(answers.map(({ answered }) => answered)),
+    latency: summarize(answers.map(({ scheduledAt, answered }) => answered.endedAt - scheduledAt)),
+  }
+}
+
+export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
+  const answers = finalAnswers(records)
+  return {
+    all: phaseOf(answers),
+    before: phaseOf(answers.filter(({ answered }) => answered.endedAt < startedAt)),
+    during: phaseOf(answers.filter(({ scheduledAt, answered }) => scheduledAt < endedAt && answered.endedAt >= startedAt)),
+    after: phaseOf(answers.filter(({ scheduledAt }) => scheduledAt >= endedAt)),
   }
 }

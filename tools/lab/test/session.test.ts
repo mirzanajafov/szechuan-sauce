@@ -509,14 +509,13 @@ describe("a series' capacities", () => {
 })
 
 describe("a session's fault readings", () => {
-  const requests = { count: 10_400, errorShare: 0.01, busyShare: 0.02, rejected: 0 }
-  const phase = { requests, latency: summarize([12, 40]) }
-  const phases = { before: phase, during: phase, after: phase }
+  const phase = { requests: { count: 10_400, errorShare: 0.01, busyShare: 0.02, rejected: 0 }, latency: summarize([12, 40]) }
+  const phases = { all: phase, before: phase, during: null, after: phase }
   const killed = { ...dropPlan('redis', 10_000, 1000), fault: 'worker-killed' as const }
   const baseline = { ...dropPlan('update', 10_000, 1000), proxied: true as const }
-  const faultRun = (plan: DropPlan, attempt: Attempt) => ({ ...aRun(plan, [attempt]), plan, measured: { kind: 'drop' as const, metrics: { requests } } })
+  const faultRun = (plan: DropPlan, attempt: Attempt) => ({ ...aRun(plan, [attempt]), plan })
 
-  it("give each used disturbed run its errors, phases, takeover gaps, Redis's recoveries, the reconciler's load, orphans and conflicts, and the checker's stuck figures", () => {
+  it("give each used disturbed run its windows, phases, takeover gaps, Redis's recoveries, the reconciler's load, orphans and conflicts, and the checker's stuck figures", () => {
     const faultLog = aFaultLog({
       downtimes: [
         aDowntime({ keeper: { pid: 41, statementRunning: false, takenOverAfterMs: 203 } }),
@@ -532,13 +531,18 @@ describe("a session's fault readings", () => {
       recoveries: [{ answerSentAt: 600, heldInSet: 990, missing: 0, matchedAfterMs: 512, committedInLostWindow: null }],
     }
     const reconciler = aSettledDrop({ loads: { count: 2, totalMs: 30, longestMs: 18, failed: 0 }, orphans: { givenBack: 1, foundHeld: 2 }, conflicts: 3 })
-    const attempt = { ...anAttempt([]), verdict, faultLog, phases, reconciler }
+    const faultWindow = { startedAt: 1000, endedAt: 6900 }
+    const planned = { startedAt: 200, endedAt: 10_200 }
+    const attempt = { ...anAttempt([]), verdict, faultLog, faultWindow, phases, reconciler }
 
-    expect(faultReadings([faultRun(killed, attempt), faultRun(baseline, { ...anAttempt([]), phases, reconciler: 'no worker logged it' })])).toEqual([
+    expect(
+      faultReadings([faultRun(killed, attempt), faultRun(baseline, { ...anAttempt([]), faultWindow: planned, phases, reconciler: 'no worker logged it' })]),
+    ).toEqual([
       {
         plan: killed,
         violations: 0,
-        requests,
+        faultWindow,
+        landed: { startedAt: 1020, endedAt: 6900 },
         phases,
         takeoverGapsMs: [203, null],
         matchedAfterMs: [512],
@@ -553,7 +557,8 @@ describe("a session's fault readings", () => {
       {
         plan: baseline,
         violations: 0,
-        requests,
+        faultWindow: planned,
+        landed: null,
         phases,
         takeoverGapsMs: [],
         matchedAfterMs: [],
@@ -570,10 +575,12 @@ describe("a session's fault readings", () => {
 
   it("give a kill whose victim kept no drop, an API or a counter approach's worker, no takeover gap", () => {
     const apiKilled = { ...dropPlan('queue', 10_000, 1000), fault: 'api-killed' as const }
-    const [reading] = faultReadings([
+    const workerKilled = { ...dropPlan('update', 10_000, 1000), fault: 'worker-killed' as const }
+    const readings = faultReadings([
       faultRun(apiKilled, { ...anAttempt([]), faultLog: aFaultLog({ fault: 'api-killed', downtimes: [aDowntime({ container: 'szechuan-lab-api-1' })] }) }),
+      faultRun(workerKilled, { ...anAttempt([]), faultLog: aFaultLog({ downtimes: [aDowntime(), aDowntime({ container: 'szechuan-lab-worker-2' })] }) }),
     ])
-    expect(reading?.takeoverGapsMs).toEqual([])
+    expect(readings.map(({ takeoverGapsMs }) => takeoverGapsMs)).toEqual([[], []])
   })
 
   it('leave out runs that were not used and runs with no fault and no proxy, such as the anchor and the naive control', () => {

@@ -1,11 +1,12 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
-import type { FaultLog } from '../faults.ts'
-import type { CapacityMetrics, DropMetrics, Phases, Requests } from '../metrics.ts'
+import { type FaultLog, landedWindow } from '../faults.ts'
+import type { CapacityMetrics, DropMetrics, Phases } from '../metrics.ts'
 import type { ProxyPath } from '../proxy-path.ts'
 import { mean } from '../statistics.ts'
 import type { SettledDrop, SettledOrphans } from '../container-logs.ts'
 import type { ClockRecord } from '../samplers.ts'
+import type { Timed } from '../timed.ts'
 import {
   databaseConnectionsOf,
   isDisturbed,
@@ -33,6 +34,7 @@ export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict 
   reconciler?: SettledDrop | string
   faultLog?: FaultLog
   path?: ProxyPath
+  faultWindow?: Timed
   phases?: Phases
   database: string
   problems: string[]
@@ -323,7 +325,8 @@ export function probeReadings(runs: readonly MeasuredRun[]): ProbeReading[] {
 interface FaultReading {
   plan: Plan
   violations: number
-  requests: Requests
+  faultWindow: Timed | null
+  landed: Timed | null
   phases: Phases | null
   takeoverGapsMs: (number | null)[]
   matchedAfterMs: (number | null)[]
@@ -336,22 +339,20 @@ interface FaultReading {
   unknownOutcomes: number | null
 }
 
-type FaultRun = Pick<JudgedRun, 'used' | 'attempts'> & {
-  plan: Plan
-  measured: { kind: 'drop'; metrics: Pick<DropMetrics, 'requests'> } | { kind: 'capacity' }
-}
+type FaultRun = Pick<JudgedRun, 'used' | 'attempts'> & { plan: Plan }
 
 export function faultReadings(runs: readonly FaultRun[]): FaultReading[] {
-  return runs.flatMap(({ plan, used, attempts, measured }) => {
+  return runs.flatMap(({ plan, used, attempts }) => {
     const last = attempts.at(-1)
-    if (!used || !last || !isDisturbed(plan) || measured.kind !== 'drop') return []
-    const { verdict, faultLog, phases } = last
+    if (!used || !last || !isDisturbed(plan)) return []
+    const { verdict, faultLog, faultWindow, phases } = last
     const reconciler = typeof last.reconciler === 'object' ? last.reconciler : undefined
     return [
       {
         plan,
         violations: verdict.violations,
-        requests: measured.metrics.requests,
+        faultWindow: faultWindow ?? null,
+        landed: faultLog ? landedWindow(faultLog) : null,
         phases: phases ?? null,
         takeoverGapsMs: faultLog?.downtimes.flatMap(({ keeper }) => (keeper ? [keeper.takenOverAfterMs] : [])) ?? [],
         matchedAfterMs: verdict.recoveries.map(({ matchedAfterMs }) => matchedAfterMs),

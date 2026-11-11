@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { faultProblems, faultsForCheck, faultWindow, unexplainedStarts } from '../src/faults.ts'
+import { faultProblems, faultsForCheck, landedWindow, phaseWindow, unexplainedStarts } from '../src/faults.ts'
 import { shutdownMsOf } from '../src/redis-restarts.ts'
 import { dropPlan } from '../src/runs.ts'
 import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown } from './builders.ts'
@@ -196,36 +196,47 @@ describe("a Redis restart's log", () => {
 describe("a fault's window", () => {
   const plan = dropPlan('queue', 10_000, 1000)
   const startsAt = 0
-
-  it("runs from the first scheduled kill to the last container's start, gaps between downtimes and all", () => {
-    const faultLog = aFaultLog({
-      downtimes: [
-        aDowntime({ killScheduledAt: 1000, startedAt: 6040 }),
-        aDowntime({ container: 'szechuan-lab-worker-2', killScheduledAt: 12_000, startedAt: 17_035 }),
-      ],
-    })
-    expect(faultWindow({ ...plan, fault: 'worker-killed' }, { faultLog, startsAt })).toEqual({ startedAt: 1000, endedAt: 17_035 })
+  const twoKills = aFaultLog({
+    downtimes: [
+      aDowntime({ killScheduledAt: 1000, killedAt: 1020, startedAt: 6040, servedAt: 6900 }),
+      aDowntime({ container: 'szechuan-lab-worker-2', killScheduledAt: 12_000, killedAt: 12_030, startedAt: 17_035, servedAt: 17_800 }),
+    ],
   })
 
-  it('runs from the scheduled slowdown to the answer that the link was restored', () => {
-    const faultLog = aFaultLog({ fault: 'postgres-slowed', downtimes: [], slowdown: aSlowdown() })
-    expect(faultWindow({ ...plan, fault: 'postgres-slowed', proxied: true }, { faultLog, startsAt })).toEqual({ startedAt: 200, endedAt: 10_215 })
+  it('runs from the first scheduled kill until the last restarted container serves again, gaps between downtimes and all, and landed from the first kill Docker reports', () => {
+    expect(phaseWindow({ ...plan, fault: 'worker-killed' }, { faultLog: twoKills, startsAt })).toEqual({ startedAt: 1000, endedAt: 17_800 })
+    expect(landedWindow(twoKills)).toEqual({ startedAt: 1020, endedAt: 17_800 })
   })
 
-  it("runs from Redis's scheduled stop to its first answer", () => {
+  it("runs from Redis's scheduled stop to its first answer, and landed from the stop Docker reports", () => {
     const faultLog = aFaultLog({ fault: 'redis-killed', downtimes: [], outage: aRedisOutage() })
-    expect(faultWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog, startsAt })).toEqual({ startedAt: 500, endedAt: 690 })
+    expect(phaseWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog, startsAt })).toEqual({ startedAt: 500, endedAt: 690 })
+    expect(landedWindow(faultLog)).toEqual({ startedAt: 540, endedAt: 690 })
   })
 
-  it("gives a proxied run with no fault the slowdown's planned window, so it reads phase for phase against the slowed run", () => {
-    expect(faultWindow({ ...plan, proxied: true }, { startsAt: 5000 })).toEqual({ startedAt: 5200, endedAt: 15_200 })
+  it('gives the slowed run and its proxied baseline the same planned window, so they read phase for phase, and keeps the slowdown as it landed apart', () => {
+    const faultLog = aFaultLog({ fault: 'postgres-slowed', downtimes: [], slowdown: aSlowdown() })
+    const planned = { startedAt: 5200, endedAt: 15_200 }
+    expect(phaseWindow({ ...plan, fault: 'postgres-slowed', proxied: true }, { faultLog, startsAt: 5000 })).toEqual(planned)
+    expect(phaseWindow({ ...plan, proxied: true }, { startsAt: 5000 })).toEqual(planned)
+    expect(landedWindow(faultLog)).toEqual({ startedAt: 230, endedAt: 10_215 })
   })
 
   it("is none for an undisturbed run, or for a fault whose end its log can't give", () => {
-    expect(faultWindow(plan, { startsAt })).toBeNull()
-    expect(
-      faultWindow({ ...plan, fault: 'worker-killed' }, { faultLog: aFaultLog({ downtimes: [aDowntime(), aDowntime({ startedAt: null })] }), startsAt }),
-    ).toBeNull()
-    expect(faultWindow({ ...plan, fault: 'worker-killed' }, { startsAt })).toBeNull()
+    const killed = { ...plan, fault: 'worker-killed' as const }
+    const unserved = aFaultLog({ downtimes: [aDowntime(), aDowntime({ servedAt: null })] })
+    const unanswered = aFaultLog({ fault: 'redis-killed', downtimes: [], outage: aRedisOutage({ answeredAt: null }) })
+    const unrestored = aFaultLog({
+      fault: 'postgres-slowed',
+      downtimes: [],
+      slowdown: aSlowdown({ restored: aLinkChange({ scheduledAt: 10_200, answeredAt: null }) }),
+    })
+    expect(phaseWindow(plan, { startsAt })).toBeNull()
+    expect(phaseWindow(killed, { startsAt })).toBeNull()
+    expect(phaseWindow(killed, { faultLog: unserved, startsAt })).toBeNull()
+    expect(landedWindow(unserved)).toBeNull()
+    expect(phaseWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog: unanswered, startsAt })).toBeNull()
+    expect(landedWindow(unanswered)).toBeNull()
+    expect(landedWindow(unrestored)).toBeNull()
   })
 })
