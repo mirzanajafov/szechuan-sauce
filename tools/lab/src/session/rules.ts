@@ -49,7 +49,13 @@ export function tryAgain(attempts: readonly Attempt[], retries: number): boolean
   return last !== undefined && last.problems.length > 0 && wrongBecause(last).length === 0 && attempts.length <= retries
 }
 
-export type RunRole = 'anchor' | 'cell' | 'closing anchor' | 'probe'
+export type RunRole = 'anchor' | 'cell' | 'closing anchor' | 'probe' | 'unsampled twin'
+
+export function cellRole(plan: Plan): 'cell' | 'unsampled twin' {
+  return plan.kind === 'drop' && plan.slotSampler === 'off' ? 'unsampled twin' : 'cell'
+}
+
+const measuredAlone = (role: unknown) => role === 'probe' || role === 'unsampled twin'
 
 export interface PastSession {
   session: number
@@ -78,7 +84,7 @@ function cellClocks(runs: unknown): Map<string, number> {
   const clocks = new Map<string, number>()
   for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
     const { plan, role, attempts, used } = fields(run) ?? {}
-    const cell = role === undefined ? index > 0 : role === 'cell' || (role === 'probe' && used === true)
+    const cell = role === undefined ? index > 0 : role === 'cell' || (measuredAlone(role) && used === true)
     const clock = clockOf(Array.isArray(attempts) ? attempts.at(-1) : undefined)
     if (cell && clock !== undefined) clocks.set(planKey(plan), clock)
   }
@@ -116,7 +122,7 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
-  if (role !== 'cell' && role !== 'probe') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
+  if (role === 'anchor' || role === 'closing anchor') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
@@ -127,7 +133,7 @@ export function whySentBack({ role, used, attempts }: JudgedRun): string | undef
   const last = attempts.at(-1)
   const wrong = last ? wrongBecause(last) : []
   if (wrong.length > 0) return wrong.join('; ')
-  return used || role === 'probe' ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
+  return used || measuredAlone(role) ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
 }
 
 export async function runsUntilSentBack<T extends JudgedRun>(
@@ -184,7 +190,7 @@ export function skippedRuns({
   probePlans: readonly Plan[]
   probesRan: number
 }): PlannedRun[] {
-  const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: 'cell', plan }))
+  const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: cellRole(plan), plan }))
   const probes = probePlans.slice(probesRan).map((plan): PlannedRun => ({ role: 'probe', plan }))
   return [...cells, ...(closingRan ? [] : [{ role: 'closing anchor' as const, plan: anchor }]), ...probes]
 }
@@ -271,10 +277,10 @@ function pairSide({ used, attempts, measured }: DropRun): PairSide | null {
 
 export function samplerPairs(runs: readonly DropRun[]): SamplerPair[] {
   const cells = runs.filter((run) => run.role === 'cell')
-  return cells.flatMap((run) => {
+  return runs.flatMap((run) => {
     const { plan } = run
     const unsampled = pairSide(run)
-    if (plan.kind !== 'drop' || plan.slotSampler !== 'off' || !unsampled) return []
+    if (run.role !== 'unsampled twin' || plan.kind !== 'drop' || !unsampled) return []
     const twin = cells.find(
       ({ plan: other }) =>
         other.kind === 'drop' &&

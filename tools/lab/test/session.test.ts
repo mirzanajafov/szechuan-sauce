@@ -4,6 +4,7 @@ import {
   anchorDrift,
   anchorReasons,
   capacities,
+  cellRole,
   type AnchorNumbers,
   type Attempt,
   runsUntilSentBack,
@@ -179,6 +180,14 @@ describe("the clock a run's clock is compared with", () => {
     expect(referenceFor(past, 'probe', naivePlan)).toEqual({ clock: 166, from: 'the same probe in session 2' })
   })
 
+  it("holds an unsampled twin to its own clock, never to its sampled twin's, whose plan it shares but for the sampler", () => {
+    const twin = unsampledRedisDrop(10_000, 1000)
+    const sampled = dropPlan('redis', 10_000, 1000)
+    const runs = [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(sampled, usedAt(171)), aRun(twin, usedAt(158), 'unsampled twin')]
+    expect(referenceFor([standing(1, runs)], 'unsampled twin', twin)).toEqual({ clock: 158, from: 'the same unsampled twin in session 1' })
+    expect(referenceFor([standing(1, runs)], 'cell', sampled)).toEqual({ clock: 171, from: 'the same cell in session 1' })
+  })
+
   it("is always this session's first clean run for the closing anchor, whose clock, like its numbers, is judged within the evening", () => {
     const runs = [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(anchorPlan, usedAt(155), 'closing anchor')]
     expect(referenceFor([standing(1, runs)], 'closing anchor', anchorPlan)).toEqual({ clock: 149, from: "this session's first clean run" })
@@ -237,6 +246,13 @@ describe('whether a session has to be run again', () => {
       { role: 'closing anchor', plan: anchorPlan },
     ])
     expect(skippedRuns({ cellPlans: [naivePlan, update], cellsRan: 2, anchor: anchorPlan, closingRan: true, probePlans: [], probesRan: 0 })).toEqual([])
+  })
+
+  it('lists a skipped unsampled twin under its own role', () => {
+    const twin = unsampledRedisDrop(10_000, 1000)
+    expect(skippedRuns({ cellPlans: [naivePlan, twin], cellsRan: 1, anchor: anchorPlan, closingRan: true, probePlans: [], probesRan: 0 })).toEqual([
+      { role: 'unsampled twin', plan: twin },
+    ])
   })
 
   it('lists the probes after the closing anchor, and the ones after a probe that sent it back', () => {
@@ -306,6 +322,14 @@ describe('why a run sends its session back', () => {
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 1)))).toBeUndefined()
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000, 20)))).toBe(wrong)
     expect(whySentBack(soldExactly(dropPlan('naive', 2500, 1000)))).toBe(wrong)
+  })
+
+  it('is nothing for an unsampled twin that stayed unusable, which only measures the sampler, but its wrong verdict still is', () => {
+    const twin = unsampledRedisDrop(10_000, 1000)
+    expect(cellRole(twin)).toBe('unsampled twin')
+    expect(cellRole(dropPlan('redis', 10_000, 1000))).toBe('cell')
+    expect(whySentBack(aRun(twin, [anAttempt(noisy), anAttempt(noisy)], 'unsampled twin'))).toBeUndefined()
+    expect(whySentBack(aRun(twin, [anAttempt([], false)], 'unsampled twin'))).toBe("it gave a verdict that isn't its approach's")
   })
 
   it("is nothing for a probe that stayed unusable, which is recorded without costing the session, but a probe's wrong verdict still is", () => {
@@ -406,13 +430,14 @@ describe("a session's sampler pairs", () => {
   })
 
   it('report each unsampled cell next to its sampled twin, apart from every other run', () => {
-    const runs = [aDropCell(dropPlan('update', 10_000, 1000), 3000), aDropCell(sampled, 610), aDropCell(unsampled, 590)]
+    const runs = [aDropCell(dropPlan('update', 10_000, 1000), 3000), aDropCell(sampled, 610), { ...aDropCell(unsampled, 590), role: 'unsampled twin' as const }]
     expect(samplerPairs(runs)).toEqual([{ approach: 'redis', burst: 10_000, sampled: side(610), unsampled: side(590) }])
   })
 
   it('keep an unsampled cell whose twin is missing or unusable, saying so, and report none in a series without one', () => {
-    expect(samplerPairs([aDropCell(unsampled, 590)])).toEqual([{ approach: 'redis', burst: 10_000, sampled: null, unsampled: side(590) }])
-    expect(samplerPairs([aDropCell(sampled, 610, false), aDropCell(unsampled, 590)])).toEqual([
+    const twin = { ...aDropCell(unsampled, 590), role: 'unsampled twin' as const }
+    expect(samplerPairs([twin])).toEqual([{ approach: 'redis', burst: 10_000, sampled: null, unsampled: side(590) }])
+    expect(samplerPairs([aDropCell(sampled, 610, false), twin])).toEqual([
       { approach: 'redis', burst: 10_000, sampled: side(610, false), unsampled: side(590) },
     ])
     expect(samplerPairs([aDropCell(sampled, 610)])).toEqual([])
