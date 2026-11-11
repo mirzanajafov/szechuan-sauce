@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
 import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
+import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import { type LogsRead, logsSay, refusedBy, refusedConstraints, type RefusedWrite, type TickFailure, tickFailureLines } from './container-logs.ts'
@@ -92,6 +93,7 @@ export interface Run {
   dropId: number
   load: Timed
   startsAt: number
+  slotLoad?: SlotLoad
   endedAt: number
   settledAt: number
   records: RequestRecord[]
@@ -329,6 +331,8 @@ async function run(
     ])
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
+    const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: (await databaseNow(lab.admin)).getTime() } : undefined
+    const dropFields = { dropId: drop.id, startsAt: drop.startsAt, ...(slotLoad && { slotLoad }) }
     await createChangeSlot(url, database)
     const sampler = redisRun && generator.script === 'drop.ts' ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
@@ -366,7 +370,7 @@ async function run(
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
-    keep({ dropId: drop.id, load, startsAt: drop.startsAt, records, counters, faultLog, path })
+    keep({ ...dropFields, load, records, counters, faultLog, path })
     let verdict: Verdict | undefined
     let logs: LogsRead | undefined
     try {
@@ -392,9 +396,8 @@ async function run(
       const { linesRead, ...fromLogs } = readInFull(logs)
       const done = {
         database,
-        dropId: drop.id,
+        ...dropFields,
         load,
-        startsAt: drop.startsAt,
         endedAt,
         settledAt,
         records,
@@ -421,9 +424,8 @@ async function run(
       const { stopped, restarted } = await containerProblems().catch((reason: unknown) => ({ stopped: unread(reason), restarted: unread(reason) }))
       logs ??= await runLogs()
       keep({
-        dropId: drop.id,
+        ...dropFields,
         load,
-        startsAt: drop.startsAt,
         records,
         verdict,
         changes: await changes().catch(unread),
@@ -532,12 +534,28 @@ export function reportedExplained(explained: readonly ExplainedViolation[]): Rep
   return { explained: explained.length, firstExplained: explained.slice(0, firstReported) }
 }
 
-export function problems(run: Pick<Run, 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>, metrics: Signals): string[] {
+export interface SlotLoad {
+  dropCreatedAt: number
+  readyBy: number
+}
+
+function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
+  if (readyBy <= startsAt - openingMarginMs) return []
+  return [
+    `the slots weren't ready ${String(openingMarginMs)} ms before the start (ready by ${String(readyBy - startsAt)} ms from it), so the reconciler may compare inside the load`,
+  ]
+}
+
+export function problems(
+  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>,
+  metrics: Signals,
+): string[] {
   const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
   const { sparseSampling } = run.verdict
   const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [
     ...invalidity(metrics),
+    ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
     ...run.stopped.map((state) => `container ${state}`),
     ...run.restarted.map((start) => `container ${start}`),
     ...(sparseSampling ? [sparseSampling] : []),

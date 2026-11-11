@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
 import {
   capacityPlan,
@@ -26,6 +27,7 @@ import {
   aVerdict,
   committedAfterTheEnd,
   committedBeforeTheStart,
+  labStart,
   runStartMicros,
 } from './builders.ts'
 
@@ -48,6 +50,18 @@ describe('a capacity plan', () => {
   it('names its database connections only when it asks for some, as a drop plan does', () => {
     expect(capacityPlan('update', 800)).toEqual({ kind: 'capacity', approach: 'update', rate: 800 })
     expect(capacityPlan('update', 800, 64)).toEqual({ kind: 'capacity', approach: 'update', rate: 800, databaseConnections: 64 })
+  })
+})
+
+describe("a redis run's slot load", () => {
+  it("makes the run unusable unless the slots were ready the reconciler's opening margin before the start, since a later load may be followed by a compare inside the load", () => {
+    const fine = { scheduleLagP99Ms: 3, requests: { count: 1000, errorShare: 0, busyShare: 0, rejected: 0 } }
+    const readyAt = (fromStart: number) => aJudgedRun(aVerdict(false), { slotLoad: { dropCreatedAt: labStart - 15_000, readyBy: labStart + fromStart } })
+    expect(problems(readyAt(-openingMarginMs), fine)).toEqual([])
+    expect(problems(readyAt(-openingMarginMs + 1), fine)).toEqual([
+      `the slots weren't ready 5000 ms before the start (ready by -4999 ms from it), so the reconciler may compare inside the load`,
+    ])
+    expect(problems(aJudgedRun(aVerdict(false)), fine)).toEqual([])
   })
 })
 

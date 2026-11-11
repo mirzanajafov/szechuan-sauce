@@ -11,23 +11,25 @@ import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import {
+  afterClosing,
   anchorNumbers,
   anchorReasons,
   capacities,
   type Attempt,
-  cellsUntilSentBack,
   clockReference,
   heldAnchor,
   judgedAnchor,
   type PastSession,
+  probeReadings,
   pastSession,
   referenceAnchor,
   type RunRole,
   runsAgain,
+  runsUntilSentBack,
   skippedRuns,
   tryAgain,
 } from './rules.ts'
-import { cellOrder, type Series, series } from './series.ts'
+import { cellOrder, probeOrder, type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
 const [name = '', flag] = process.argv.slice(2)
@@ -102,8 +104,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const first = held ?? referenceAnchor(past, numbers)
     const opening = judgedAnchor(first, { ...anchor, numbers }, `${anchorSeries}'s first session`)
     const anchorStands = anchorReasons(opening).length === 0
-    const cellPlans = cellOrder(planned, past.filter(({ stood }) => stood).length)
-    const ranCells = anchorStands || rehearsal ? await cellsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
+    const stood = past.filter((session) => session.stood).length
+    const cellPlans = cellOrder(planned, stood)
+    const ranCells = anchorStands || rehearsal ? await runsUntilSentBack(cellPlans, (plan) => attempt(plan, 'cell'), rehearsal) : null
     const cells = ranCells?.ran ?? []
     let closing: typeof anchor | undefined
     if (ranCells === null) {
@@ -113,12 +116,29 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       if (sentBack === undefined) closing = await attempt(planned.anchor, 'closing anchor')
     }
     if (sentBack !== undefined) progress(`${sentBack}, so the rest of the session doesn't run`)
-    const skipped = skippedRuns({ cellPlans, cellsRan: cells.length, anchor: planned.anchor, closingRan: closing !== undefined })
     const closingAnchor = closing ? judgedAnchor(numbers, { ...closing, numbers: anchorNumbers(closing.measured) }, 'the opening anchor') : null
-    const closingReasons = closingAnchor ? anchorReasons(closingAnchor) : []
-    if (!rehearsal && closingReasons.length > 0) progress(`the closing anchor sends this session back: ${closingReasons.join('; ')}`)
+    const next = afterClosing(closingAnchor, rehearsal)
+    if (!next.runProbes && next.sentBack !== undefined) {
+      sentBack = next.sentBack
+      progress(`${sentBack}, so the rest of the session doesn't run`)
+    }
+    const probePlans = probeOrder(planned, stood)
+    const ranProbes = next.runProbes ? await runsUntilSentBack(probePlans, (plan) => attempt(plan, 'probe'), rehearsal) : null
+    const probes = ranProbes?.ran ?? []
+    if (ranProbes?.sentBack !== undefined) {
+      sentBack = ranProbes.sentBack
+      progress(`${sentBack}, so the rest of the session doesn't run`)
+    }
+    const skipped = skippedRuns({
+      cellPlans,
+      cellsRan: cells.length,
+      anchor: planned.anchor,
+      closingRan: closing !== undefined,
+      probePlans,
+      probesRan: probes.length,
+    })
 
-    const ran = [anchor, ...cells, ...(closing ? [closing] : [])]
+    const ran = [anchor, ...cells, ...(closing ? [closing] : []), ...probes]
     const runs = ran.map(({ measured: { metrics }, ...run }) => ({ ...run, metrics }))
     const runAgain = runsAgain(opening, closingAnchor, runs)
     const summary = {
@@ -131,7 +151,10 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       anchor: { ...opening, first, firstOf: anchorSeries },
       closingAnchor,
       runAgain,
-      ...(planned.anchor.kind === 'capacity' && { capacities: runAgain && !rehearsal ? null : capacities(ran) }),
+      ...(planned.anchor.kind === 'capacity' && {
+        capacities: runAgain && !rehearsal ? null : capacities(ran),
+        probes: runAgain && !rehearsal ? null : probeReadings(ran),
+      }),
       stoppedBy: sentBack ?? null,
       runs,
       skipped,

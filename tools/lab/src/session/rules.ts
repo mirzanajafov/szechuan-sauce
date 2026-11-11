@@ -33,6 +33,7 @@ export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict 
 }
 
 export interface JudgedRun {
+  role: RunRole
   used: boolean
   attempts: readonly Attempt[]
 }
@@ -42,7 +43,7 @@ export function tryAgain(attempts: readonly Attempt[], retries: number): boolean
   return last !== undefined && last.problems.length > 0 && wrongBecause(last).length === 0 && attempts.length <= retries
 }
 
-export type RunRole = 'anchor' | 'cell' | 'closing anchor'
+export type RunRole = 'anchor' | 'cell' | 'closing anchor' | 'probe'
 
 export interface PastSession {
   session: number
@@ -70,8 +71,8 @@ function clockOf(attempt: unknown): number | undefined {
 function cellClocks(runs: unknown): Map<string, number> {
   const clocks = new Map<string, number>()
   for (const [index, run] of (Array.isArray(runs) ? runs : []).entries()) {
-    const { plan, role, attempts } = fields(run) ?? {}
-    const cell = role === undefined ? index > 0 : role === 'cell'
+    const { plan, role, attempts, used } = fields(run) ?? {}
+    const cell = role === undefined ? index > 0 : role === 'cell' || (role === 'probe' && used === true)
     const clock = clockOf(Array.isArray(attempts) ? attempts.at(-1) : undefined)
     if (cell && clock !== undefined) clocks.set(planKey(plan), clock)
   }
@@ -109,21 +110,21 @@ export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: 
 }
 
 export function clockReference(past: readonly PastSession[], role: RunRole, plan: Plan, sessionClock: number | undefined): ClockReference | null {
-  if (role !== 'cell') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
+  if (role !== 'cell' && role !== 'probe') return sessionClock === undefined ? null : { clock: sessionClock, from: "this session's first clean run" }
   const key = planKey(plan)
   const earliest = firstThatStood(past.filter(({ clocks }) => clocks.has(key)))
   const clock = earliest?.clocks.get(key)
-  return earliest && clock !== undefined ? { clock, from: `the same cell in session ${String(earliest.session)}` } : null
+  return earliest && clock !== undefined ? { clock, from: `the same ${role} in session ${String(earliest.session)}` } : null
 }
 
-export function whySentBack({ used, attempts }: JudgedRun): string | undefined {
+export function whySentBack({ role, used, attempts }: JudgedRun): string | undefined {
   const last = attempts.at(-1)
   const wrong = last ? wrongBecause(last) : []
   if (wrong.length > 0) return wrong.join('; ')
-  return used ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
+  return used || role === 'probe' ? undefined : `it stayed unusable after its retries: ${last?.problems.join('; ') ?? ''}`
 }
 
-export async function cellsUntilSentBack<T extends JudgedRun>(
+export async function runsUntilSentBack<T extends JudgedRun>(
   plans: readonly Plan[],
   run: (plan: Plan) => Promise<T>,
   rehearsal: boolean,
@@ -149,6 +150,14 @@ export function anchorReasons(anchor: JudgedAnchor): string[] {
   return 'why' in anchor ? [anchor.why] : anchor.drift
 }
 
+export type AfterClosing = { runProbes: true } | { runProbes: false; sentBack?: string }
+
+export function afterClosing(closing: JudgedAnchor | null, rehearsal: boolean): AfterClosing {
+  if (closing === null) return { runProbes: false }
+  const reasons = rehearsal ? [] : anchorReasons(closing)
+  return reasons.length === 0 ? { runProbes: true } : { runProbes: false, sentBack: `the closing anchor sends this session back: ${reasons.join('; ')}` }
+}
+
 export interface PlannedRun {
   role: RunRole
   plan: Plan
@@ -159,14 +168,19 @@ export function skippedRuns({
   cellsRan,
   anchor,
   closingRan,
+  probePlans,
+  probesRan,
 }: {
   cellPlans: readonly Plan[]
   cellsRan: number
   anchor: Plan
   closingRan: boolean
+  probePlans: readonly Plan[]
+  probesRan: number
 }): PlannedRun[] {
   const cells = cellPlans.slice(cellsRan).map((plan): PlannedRun => ({ role: 'cell', plan }))
-  return closingRan ? cells : [...cells, { role: 'closing anchor', plan: anchor }]
+  const probes = probePlans.slice(probesRan).map((plan): PlannedRun => ({ role: 'probe', plan }))
+  return [...cells, ...(closingRan ? [] : [{ role: 'closing anchor' as const, plan: anchor }]), ...probes]
 }
 
 export function runsAgain(opening: JudgedAnchor, closing: JudgedAnchor | null, runs: readonly JudgedRun[]): boolean {
@@ -184,10 +198,17 @@ type StepCapacity = Pick<CapacityMetrics, 'offered' | 'achieved' | 'sustained'>
 
 type Measurement = { kind: 'drop' } | { kind: 'capacity'; metrics: StepCapacity }
 
-export function capacities(runs: readonly { plan: Plan; role: RunRole; measured: Measurement }[]): LineCapacity[] {
+interface MeasuredRun {
+  plan: Plan
+  role: RunRole
+  used: boolean
+  measured: Measurement
+}
+
+export function capacities(runs: readonly MeasuredRun[]): LineCapacity[] {
   const lines = new Map<string, { approach: LabApproach; databaseConnections: number; steps: StepCapacity[] }>()
-  for (const { plan, role, measured } of runs) {
-    if (role !== 'cell' || measured.kind !== 'capacity') continue
+  for (const { plan, role, used, measured } of runs) {
+    if (role !== 'cell' || !used || measured.kind !== 'capacity') continue
     const databaseConnections = databaseConnectionsOf(plan)
     const key = `${plan.approach} ${String(databaseConnections)}`
     const line = lines.get(key) ?? { approach: plan.approach, databaseConnections, steps: [] }
@@ -202,4 +223,18 @@ export function capacities(runs: readonly { plan: Plan; role: RunRole; measured:
       return { ...line, sustained: held.at(-1)?.offered ?? null, ceiling: Math.max(...ladder.map(({ achieved }) => achieved)) }
     })
     .toSorted((a, b) => a.approach.localeCompare(b.approach) || a.databaseConnections - b.databaseConnections)
+}
+
+interface ProbeReading extends StepCapacity {
+  approach: LabApproach
+  databaseConnections: number
+  used: boolean
+}
+
+export function probeReadings(runs: readonly MeasuredRun[]): ProbeReading[] {
+  return runs.flatMap(({ plan, role, used, measured }) => {
+    if (role !== 'probe' || measured.kind !== 'capacity') return []
+    const { offered, achieved, sustained } = measured.metrics
+    return [{ approach: plan.approach, databaseConnections: databaseConnectionsOf(plan), offered, achieved, sustained, used }]
+  })
 }

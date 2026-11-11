@@ -4,8 +4,8 @@ import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { orphanGraceMs } from '../src/config.ts'
-import { Database } from '../src/database/database.ts'
+import { openingMarginMs, orphanGraceMs } from '../src/config.ts'
+import { Database, databaseNow } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
 import { SlotReconciler } from '../src/slots/slot-reconciler.ts'
@@ -43,6 +43,10 @@ function keptForThisTest(dropId: number): number {
 
 async function aRedisDrop(stock: number, drops = worker.get(DropsRepository)): Promise<number> {
   return keptForThisTest(await drops.create(aDrop({ approach: 'redis', stock })))
+}
+
+async function aRedisDropOpeningAt(startsAt: Date): Promise<number> {
+  return keptForThisTest(await worker.get(DropsRepository).create(aDrop({ approach: 'redis', stock: 3, startsAt })))
 }
 
 async function aLoadedDrop(stock: number): Promise<number> {
@@ -89,6 +93,14 @@ async function tickUntil(done: () => Promise<boolean>, withinMs = 2000): Promise
     await delay(20)
   }
   throw new Error('the reconciler never got there')
+}
+
+async function tickFor(ms: number): Promise<void> {
+  const deadline = Date.now() + ms
+  while (Date.now() < deadline) {
+    await reconciler.tick()
+    await delay(100)
+  }
 }
 
 async function tickUntilItFails(): Promise<Error> {
@@ -139,6 +151,44 @@ describe('loading a redis drop', () => {
     expect(await freeSlots(redis, dropId)).toEqual([1, 3])
     await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1', orphanGraceMs + 3000)
   }, 30_000)
+
+  it('compares after a load that begins inside the margin before the opening, and after none that begins outside it, since no purchase can be in flight then', async () => {
+    const now = (await databaseNow(db.pool)).getTime()
+    const outside = await aRedisDropOpeningAt(new Date(now + openingMarginMs + 3000))
+    const inside = await aRedisDropOpeningAt(new Date(now + openingMarginMs - 3000))
+    await reconciler.tick()
+    await insertReservation(db.pool, { dropId: outside, slot: 2 })
+    await insertReservation(db.pool, { dropId: inside, slot: 2 })
+
+    await tickUntil(async () => (await freeSlots(redis, inside)).join() === '1,3', orphanGraceMs + 3000)
+    await reconciler.tick()
+    expect(await freeSlots(redis, outside)).toEqual([1, 2, 3])
+
+    await notifyConflict(db.pool, outside)
+    await tickUntil(async () => (await freeSlots(redis, outside)).join() === '1,3')
+  }, 30_000)
+
+  it('compares after neither a reload nor a reconnect before the opening, and after a reload once the drop is open as before', async () => {
+    const open = await aRedisDrop(3)
+    const reloaded = await aRedisDropOpeningAt(new Date(Date.now() + 60_000))
+    const reconnected = await aRedisDropOpeningAt(new Date(Date.now() + 60_000))
+    await reconciler.tick()
+    await redis.unlink(...Object.values(slotKeys(open)), ...Object.values(slotKeys(reloaded)))
+    const ready = once(redis, 'ready')
+    redis.disconnect(true)
+    await ready
+    await reconciler.tick()
+    for (const dropId of [open, reloaded, reconnected]) await insertReservation(db.pool, { dropId, slot: 2 })
+
+    await tickUntil(async () => (await freeSlots(redis, open)).join() === '1,3', orphanGraceMs + 3000)
+    await tickFor(orphanGraceMs)
+    expect(await freeSlots(redis, reloaded)).toEqual([1, 2, 3])
+    expect(await freeSlots(redis, reconnected)).toEqual([1, 2, 3])
+
+    await notifyConflict(db.pool, reloaded)
+    await notifyConflict(db.pool, reconnected)
+    await tickUntil(async () => (await freeSlots(redis, reloaded)).join() === '1,3' && (await freeSlots(redis, reconnected)).join() === '1,3')
+  }, 45_000)
 
   it('loads an ended drop with its ended flag, so no claim pops a slot after the end', async () => {
     const dropId = await aRedisDrop(2)
