@@ -18,6 +18,7 @@ import {
 import { localEngine } from './engine.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
+import { numberIn } from './json.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
@@ -128,6 +129,20 @@ export interface Run {
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
   reconciler?: SettledDrop | string
+}
+
+export interface UncheckedCell {
+  unchecked: true
+  database: string
+  load: Timed
+  startsAt: number
+  records: RequestRecord[]
+  stopped: string[]
+  restarted: string[]
+  wallClock: ClockRecord
+  tickFailures: TickFailure[]
+  refusedWrites: RefusedWrite[]
+  loadWalBytes: number
 }
 
 class FailedRun extends Error {}
@@ -305,6 +320,10 @@ async function generate(host: Host, clientVcpus: readonly number[], { script, si
   return Promise.allSettled(shards)
 }
 
+function shardsFailed(failures: readonly unknown[]): AggregateError {
+  return new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
+}
+
 function recordsOf(outputs: readonly PromiseSettledResult<string>[]): { records: RequestRecord[]; failures: unknown[] } {
   const records: RequestRecord[] = []
   const failures: unknown[] = []
@@ -345,6 +364,27 @@ export async function disturbed(
   return { toxiproxy, injected: fault === 'postgres-slowed' ? { fault, link: toxiproxyLink(toxiproxy.api, toxiproxy.url) } : await fromDocker(fault) }
 }
 
+function run(
+  host: Host,
+  lab: Lab,
+  experiment: string,
+  setup: DropSettings,
+  generator: LoadScript,
+  databaseConnections: number,
+  sampled: boolean,
+  checked: true,
+  disturbance?: Disturbance,
+): Promise<Run>
+function run(
+  host: Host,
+  lab: Lab,
+  experiment: string,
+  setup: DropSettings,
+  generator: LoadScript,
+  databaseConnections: number,
+  sampled: boolean,
+  checked: false,
+): Promise<UncheckedCell>
 async function run(
   host: Host,
   lab: Lab,
@@ -353,8 +393,9 @@ async function run(
   generator: LoadScript,
   databaseConnections: number,
   sampled: boolean,
+  checked: boolean,
   disturbance: Disturbance = {},
-): Promise<Run> {
+): Promise<Run | UncheckedCell> {
   const { clientVcpus, cpusets } = lab.split
   const template = await labTemplate(lab.admin)
   const database = uniqueDatabaseName(runPrefix)
@@ -373,6 +414,7 @@ async function run(
       setup,
       generator,
       databaseConnections,
+      ...(!checked && { unchecked: true }),
       ...(redisRun && { slotSampler: sampled ? 'on' : 'off' }),
       ...disturbance,
       ...measured,
@@ -381,7 +423,7 @@ async function run(
   const capacityRun = generator.script === 'capacity.ts'
   const logsFrom = (await databaseNow(lab.admin)).toISOString()
   const runLogs = () => readRunLogs(host, workers, logsFrom)
-  const body = async (): Promise<Run> => {
+  const body = async (): Promise<Run | UncheckedCell> => {
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
@@ -397,7 +439,7 @@ async function run(
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
     const slotLoad = redisRun ? { dropCreatedAt: drop.createdAt, readyBy: (await databaseNow(lab.admin)).getTime() } : undefined
     const dropFields = { dropId: drop.id, startsAt: drop.startsAt, ...(slotLoad && { slotLoad }) }
-    await createChangeSlot(url, database)
+    if (checked) await createChangeSlot(url, database)
     const sampler = sampled ? startSlotSampler(labSlotSampler, drop.id, cpusets.system, labRedisAddress) : undefined
     const stopSampler = sampler ? stoppedOnce(() => sampler.stop()) : () => Promise.resolve(undefined)
     const clock = startClockSampler(labClockSampler, cpusets.system)
@@ -435,10 +477,28 @@ async function run(
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
     keep({ ...dropFields, load, records, counters, faultLog, path })
+    if (!checked) {
+      if (failures.length > 0) throw shardsFailed(failures)
+      const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
+      const { linesRead, ...fromLogs } = readInFull(await runLogs())
+      const cell: UncheckedCell = {
+        unchecked: true,
+        database,
+        load,
+        startsAt: drop.startsAt,
+        records,
+        ...(await containerProblems()),
+        wallClock: clockRun,
+        ...fromLogs,
+        loadWalBytes: numberIn(counters?.load.after, 'wal', 'wal_bytes') - numberIn(counters?.load.before, 'wal', 'wal_bytes'),
+      }
+      keep({ ...dropFields, ...cell, linesRead, counters, wallClockReadings: rawClockReadings(clock.readings) })
+      return cell
+    }
     let verdict: Verdict | undefined
     let logs: LogsRead | undefined
     try {
-      if (failures.length > 0) throw new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
+      if (failures.length > 0) throw shardsFailed(failures)
       const { endedAt, settledAt } = await settled(url, drop.id)
       const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(() => Promise.resolve(settledAt))])
@@ -534,20 +594,56 @@ async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan)
     { script: 'drop.ts', size: plan.burst },
     databaseConnectionsOf(plan),
     samplesSlots(plan),
+    true,
     disturbanceOf(plan),
   )
   return { run: done, metrics: dropMetrics(done.records, done.startsAt, done.verdict.soldOutAt?.getTime() ?? null, done.endedAt) }
 }
 
 async function capacityCell(host: Host, lab: Lab, experiment: string, plan: CapacityPlan): Promise<{ run: Run; metrics: CapacityMetrics }> {
-  const setup = {
-    approach: plan.approach,
-    stock: Math.ceil((1.2 * plan.rate * capacityMs) / 1000),
-    holdSeconds: 30,
-    sellingSeconds: (capacityMs + requestTimeoutMs) / 1000,
-  }
-  const done = await run(host, lab, experiment, setup, { script: 'capacity.ts', size: plan.rate }, databaseConnectionsOf(plan), samplesSlots(plan))
+  const done = await run(
+    host,
+    lab,
+    experiment,
+    capacitySetup(plan.approach, plan.rate),
+    { script: 'capacity.ts', size: plan.rate },
+    databaseConnectionsOf(plan),
+    samplesSlots(plan),
+    true,
+  )
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
+}
+
+function capacitySetup(approach: LabApproach, rate: number): DropSettings {
+  return { approach, stock: Math.ceil((1.2 * rate * capacityMs) / 1000), holdSeconds: 30, sellingSeconds: (capacityMs + requestTimeoutMs) / 1000 }
+}
+
+export async function uncheckedCapacityCell(
+  host: Host,
+  lab: Lab,
+  experiment: string,
+  plan: CapacityPlan,
+): Promise<{ cell: UncheckedCell; metrics: CapacityMetrics }> {
+  const cell = await run(
+    host,
+    lab,
+    experiment,
+    capacitySetup(plan.approach, plan.rate),
+    { script: 'capacity.ts', size: plan.rate },
+    databaseConnectionsOf(plan),
+    false,
+    false,
+  )
+  return { cell, metrics: capacityMetrics(cell.records, cell.startsAt, plan.rate) }
+}
+
+export function uncheckedProblems(cell: UncheckedCell, metrics: Signals): string[] {
+  const refused = refusedBy(refusedConstraints(cell.refusedWrites))
+  return [...verdictFreeProblems(cell, metrics), ...(refused === undefined ? [] : [refused])]
+}
+
+function containerLines({ stopped, restarted }: Pick<Run, 'stopped' | 'restarted'>): string[] {
+  return [...stopped.map((state) => `container ${state}`), ...restarted.map((start) => `container ${start}`)]
 }
 
 export type Plan = DropPlan | CapacityPlan
@@ -619,23 +715,29 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
   ]
 }
 
+type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures'> & Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
+
+function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): string[] {
+  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
+  return [
+    ...invalidity(metrics),
+    ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
+    ...containerLines(run),
+    ...(run.faultLog ? faultProblems(run.faultLog) : []),
+    ...(run.path ? pathProblems(run.path) : []),
+    ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
+  ]
+}
+
 export function problems(
   run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>,
   metrics: Signals,
 ): string[] {
-  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
   const { sparseSampling } = run.verdict
-  const coincidenceLines = coincidences(explainedBySteps(run.verdict, run.wallClock.steps))
   return [
-    ...invalidity(metrics),
-    ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
-    ...run.stopped.map((state) => `container ${state}`),
-    ...run.restarted.map((start) => `container ${start}`),
+    ...verdictFreeProblems(run, metrics),
     ...(sparseSampling ? [sparseSampling] : []),
-    ...(run.faultLog ? faultProblems(run.faultLog) : []),
-    ...(run.path ? pathProblems(run.path) : []),
-    ...coincidenceLines,
-    ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
+    ...coincidences(explainedBySteps(run.verdict, run.wallClock.steps)),
   ]
 }
 

@@ -50,7 +50,7 @@ export function sparseSlotSamples(times: readonly number[], from: number, to: nu
 
 export function redisKeysOf(dropId: number) {
   const drop = `drop:${String(dropId)}`
-  return { ready: `${drop}:ready`, free: `${drop}:free`, pending: `${drop}:pending` }
+  return { ready: `${drop}:ready`, free: `${drop}:free`, claims: `${drop}:claims`, pending: `${drop}:pending`, ended: `${drop}:ended` }
 }
 
 function isWholeNumbers(value: unknown): value is string[] {

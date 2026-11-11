@@ -203,7 +203,7 @@ export async function startToxiproxy(host: Host, cpus?: string): Promise<Toxipro
   return { api, url: `postgresql://${login}@${listening}/postgres`, address }
 }
 
-function redisCli(host: Host, ...command: string[]): Promise<string> {
+export function redisCli(host: Host, ...command: string[]): Promise<string> {
   return host.docker(['exec', containers.redis, 'redis-cli', ...command])
 }
 

@@ -1,8 +1,25 @@
+import { redisKeysOf } from '@szechuan/invariants'
 import { summarize } from '@szechuan/loadgen'
+import { apiStatementTimeoutMs, claimOwnedMs } from '../../../apps/api/src/config.ts'
+import { claimSlot } from '../../../apps/api/src/slots/scripts.ts'
 import { type Host, quote } from './host.ts'
 import { constantRateScript, parseK6Run } from './k6.ts'
 import { parseRateSummary } from './rate-run.ts'
-import { apiOrigin, client, containers, defaultDatabase, images, postgresPassword, postgresUser, psql } from './system.ts'
+import {
+  apiOrigin,
+  client,
+  containers,
+  defaultDatabase,
+  images,
+  postgresPassword,
+  postgresUser,
+  psql,
+  redisCli,
+  redisData,
+  removeRunRedis,
+  runRedisSettings,
+  startRedis,
+} from './system.ts'
 import { type Timed, timed } from './timed.ts'
 
 const update = 'UPDATE reference SET n = n + 1 WHERE id = 1;'
@@ -92,13 +109,72 @@ export function parseLatencyLog(log: string): Latency & { count: number } {
   return { count, p50Ms: p50 / 1000, p99Ms: p99 / 1000 }
 }
 
-export function parseRedisRoundTrip(csv: string): number {
+export function parseRedisRate(csv: string): number {
   const [header = '', ...rows] = csv.trim().split('\n')
   const cells = (row: string) => [...row.matchAll(/"([^"]*)"/g)].map((match) => match[1] ?? '')
   const column = cells(header).indexOf('rps')
   const perSecond = Number.parseFloat(cells(rows.at(-1) ?? '')[column] ?? '')
-  if (column < 0 || !(perSecond > 0)) throw new Error(`redis-benchmark printed no rate: ${csv}`)
-  return 1000 / perSecond
+  if (!(perSecond > 0)) throw new Error(`redis-benchmark printed no rate: ${csv}`)
+  return perSecond
+}
+
+export function parseRedisRoundTrip(csv: string): number {
+  return 1000 / parseRedisRate(csv)
+}
+
+export type Appendfsync = 'everysec' | 'always'
+
+export const claimBench = { slots: 240_000, closedLoopClaims: 100_000, roundTripClaims: 20_000, clients: 50, keyspace: 1_000_000_000, stamp: '1', strays: 50 }
+
+export function claimBenchmarkCommand(sha: string, clients: number, claims: number): string[] {
+  const { ready, claims: claimed, ended, free, pending } = redisKeysOf(1)
+  return [
+    'redis-benchmark',
+    '-h',
+    containers.redis,
+    '-c',
+    String(clients),
+    '-n',
+    String(claims),
+    '-r',
+    String(claimBench.keyspace),
+    '--csv',
+    'EVALSHA',
+    sha,
+    '5',
+    ready,
+    claimed,
+    ended,
+    free,
+    pending,
+    'acct:__rand_int__',
+    claimBench.stamp,
+    'key-__rand_int__',
+    String(claimOwnedMs),
+    String(apiStatementTimeoutMs),
+  ]
+}
+
+export function strayClaims(slotsLeft: number): number {
+  return slotsLeft - (claimBench.slots - claimBench.closedLoopClaims - claimBench.roundTripClaims)
+}
+
+export async function claimScriptCell(host: Host, cpus: { system: string; clients: string }, appendfsync: Appendfsync) {
+  await startRedis(host, cpus.system, { ...runRedisSettings, appendfsync }, redisData)
+  try {
+    const { ready, free } = redisKeysOf(1)
+    await redisCli(host, 'SET', ready, claimBench.stamp)
+    await redisCli(host, 'EVAL', "for slot = 1, tonumber(ARGV[1]) do redis.call('SADD', KEYS[1], slot) end", '1', free, String(claimBench.slots))
+    const sha = (await redisCli(host, 'SCRIPT', 'LOAD', claimSlot)).trim()
+    const benchmark = (clients: number, claims: number) => client(host, cpus.clients, images.redis, claimBenchmarkCommand(sha, clients, claims))
+    const claimsPerSecond = parseRedisRate(await benchmark(claimBench.clients, claimBench.closedLoopClaims))
+    const roundTripMs = parseRedisRoundTrip(await benchmark(1, claimBench.roundTripClaims))
+    const strays = strayClaims(Number((await redisCli(host, 'SCARD', free)).trim()))
+    if (strays > claimBench.strays) throw new Error(`${String(strays)} claims popped no slot, so the benchmark measured replies other than fresh claims`)
+    return { appendfsync, claimsPerSecond, roundTripMs, strays }
+  } finally {
+    await removeRunRedis(host)
+  }
 }
 
 export async function fsyncFloor(host: Host, secondsPerTest: number): Promise<Fsync> {

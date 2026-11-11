@@ -1,9 +1,15 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
+import type { CapacityMetrics } from '../src/metrics.ts'
 import {
   capacityPlan,
   disturbanceOf,
+  type Outcome,
+  type Run,
+  type UncheckedCell,
+  uncheckedCapacityCell,
+  uncheckedProblems,
   type DropPlan,
   disturbed,
   dropPlan,
@@ -47,6 +53,39 @@ describe('a drop plan', () => {
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), proxied: true, fault: 'postgres-slowed' })).toEqual({ proxied: true, fault: 'postgres-slowed' })
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), fault: 'worker-killed' })).toEqual({ fault: 'worker-killed' })
     expect(disturbanceOf(dropPlan('update', 2500, 1000, 4))).toEqual({})
+  })
+})
+
+describe('an unchecked capacity cell', () => {
+  it("can't stand in for a checked run anywhere a series reads one, since it has no verdict", () => {
+    expectTypeOf<UncheckedCell>().not.toExtend<Run>()
+    expectTypeOf<Outcome['run']>().toEqualTypeOf<Run>()
+    expectTypeOf<UncheckedCell>().not.toExtend<Parameters<typeof problems>[0]>()
+    expectTypeOf(uncheckedCapacityCell).returns.resolves.toEqualTypeOf<{ cell: UncheckedCell; metrics: CapacityMetrics }>()
+  })
+
+  it("is held to every rule that needs no verdict: the generator, its containers, its workers' ticks and refused writes", () => {
+    const fine = { scheduleLagP99Ms: 3, requests: { count: 1000, errorShare: 0, busyShare: 0, rejected: 0 } }
+    const cell: UncheckedCell = {
+      unchecked: true,
+      database: 'szechuan_run_1',
+      load: { startedAt: labStart, endedAt: labStart + 13_000 },
+      startsAt: labStart,
+      records: [],
+      stopped: [],
+      restarted: [],
+      wallClock: aJudgedRun(aVerdict(false)).wallClock,
+      tickFailures: [],
+      refusedWrites: [],
+      loadWalBytes: 70_000_000,
+    }
+    expect(uncheckedProblems(cell, fine)).toEqual([])
+    expect(uncheckedProblems(cell, { ...fine, scheduleLagP99Ms: 25 })).toHaveLength(1)
+    expect(uncheckedProblems({ ...cell, stopped: ['szechuan-lab-api-1 exited'] }, fine)).toEqual(['container szechuan-lab-api-1 exited'])
+    expect(uncheckedProblems({ ...cell, tickFailures: [aTickFailure('canceling statement due to statement timeout')] }, fine)).toHaveLength(1)
+    expect(uncheckedProblems({ ...cell, refusedWrites: [aRefusedWrite('reservations_confirmed_before_expiry')] }, fine)).toEqual([
+      'a write was refused by reservations_confirmed_before_expiry',
+    ])
   })
 })
 
