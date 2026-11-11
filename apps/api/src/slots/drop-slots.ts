@@ -28,6 +28,11 @@ export interface Orphans {
   slots: number[]
 }
 
+export interface SettledOrphans {
+  givenBack: number
+  foundHeld: number
+}
+
 export function slotKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
   return { ready: `${drop}:ready`, free: `${drop}:free`, claims: `${drop}:claims`, pending: `${drop}:pending`, ended: `${drop}:ended` }
@@ -132,9 +137,15 @@ export class DropSlots {
     return { threshold, slots: slots.map(Number) }
   }
 
-  async settleOrphans(dropId: number, { threshold, slots }: Orphans, held: ReadonlySet<number>): Promise<number> {
+  async settleOrphans(dropId: number, { threshold, slots }: Orphans, held: ReadonlySet<number>): Promise<SettledOrphans> {
     const keys = slotKeys(dropId)
-    return this.redis.settleOrphans(keys.free, keys.pending, String(threshold), ...slots.flatMap((slot) => [String(slot), held.has(slot) ? 'held' : 'free']))
+    const [givenBack, foundHeld] = await this.redis.settleOrphans(
+      keys.free,
+      keys.pending,
+      String(threshold),
+      ...slots.flatMap((slot) => [String(slot), held.has(slot) ? 'held' : 'free']),
+    )
+    return { givenBack, foundHeld }
   }
 
   async returnLost(dropId: number, slots: readonly number[]): Promise<number> {

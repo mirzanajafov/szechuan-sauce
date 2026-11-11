@@ -1,7 +1,7 @@
 import type { Verdict, Violation } from '@szechuan/invariants'
 import type { RequestRecord } from '@szechuan/loadgen'
 import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
-import type { RefusedWrite, TickFailure } from '../src/container-logs.ts'
+import type { RefusedWrite, SettledDrop, TickFailure } from '../src/container-logs.ts'
 import type { FaultLog } from '../src/faults.ts'
 import type { Downtime } from '../src/kills.ts'
 import type { RedisOutage } from '../src/redis-restarts.ts'
@@ -236,4 +236,18 @@ export function aTickFailure(failure: string, worker = 'szechuan-lab-worker-1'):
 
 export function aRefusedWrite(constraint: string): RefusedWrite {
   return { at: '2026-11-07T19:21:03.123456789Z', relation: 'reservations', constraint }
+}
+
+export function aSettledDrop(overrides: Partial<SettledDrop> = {}): SettledDrop {
+  return {
+    worker: 'szechuan-lab-worker-1',
+    dropId: 1,
+    since: 'its load',
+    passes: { count: 3, totalMs: 4, longestMs: 2, failed: 0 },
+    loads: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
+    compares: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
+    orphans: { givenBack: 0, foundHeld: 0 },
+    conflicts: 0,
+    ...overrides,
+  }
 }

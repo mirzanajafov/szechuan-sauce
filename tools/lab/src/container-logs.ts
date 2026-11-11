@@ -19,6 +19,11 @@ export interface WallTime {
   failed: number
 }
 
+export interface SettledOrphans {
+  givenBack: number
+  foundHeld: number
+}
+
 export interface SettledDrop {
   worker: string
   dropId: number
@@ -26,6 +31,8 @@ export interface SettledDrop {
   passes: WallTime
   loads: WallTime
   compares: WallTime
+  orphans: SettledOrphans
+  conflicts: number
 }
 
 export interface WorkerRead {
@@ -50,7 +57,7 @@ const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check co
 const wallTime = (kind: string) =>
   String.raw`(?<${kind}Count>\d+) in (?<${kind}Total>[\d.]+) ms, longest (?<${kind}Longest>[\d.]+) ms, (?<${kind}Failed>\d+) failed`
 const settled = new RegExp(
-  String.raw`the slots of drop (?<dropId>\d+) settled, kept since (?<since>its load|a later pass)\. Wall time: passes ${wallTime('passes')}\. Loads ${wallTime('loads')}\. Compares ${wallTime('compares')}\.`,
+  String.raw`the slots of drop (?<dropId>\d+) settled, kept since (?<since>its load|a later pass)\. Wall time: passes ${wallTime('passes')}\. Loads ${wallTime('loads')}\. Compares ${wallTime('compares')}\. Orphans (?<givenBack>\d+) given back, (?<foundHeld>\d+) found held\. Conflicts (?<conflicts>\d+)\.`,
 )
 
 export function parseTickFailures(worker: string, lines: readonly string[]): TickFailure[] {
@@ -78,7 +85,18 @@ export function parseSettledDrops(worker: string, lines: readonly string[]): Set
       failed: Number(groups[`${kind}Failed`]),
     })
     const since = groups.since === 'its load' ? 'its load' : 'a later pass'
-    return [{ worker, dropId: Number(groups.dropId), since, passes: wall('passes'), loads: wall('loads'), compares: wall('compares') }]
+    return [
+      {
+        worker,
+        dropId: Number(groups.dropId),
+        since,
+        passes: wall('passes'),
+        loads: wall('loads'),
+        compares: wall('compares'),
+        orphans: { givenBack: Number(groups.givenBack), foundHeld: Number(groups.foundHeld) },
+        conflicts: Number(groups.conflicts),
+      },
+    ]
   })
 }
 

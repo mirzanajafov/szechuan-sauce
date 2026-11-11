@@ -20,7 +20,7 @@ declare module 'ioredis' {
     returnPopped(free: string, pending: string, claims: string, accountId: string, slot: string, stamp: string): Result<number, Context>
     forgetClaim(claims: string, accountId: string, slot: string, stamp: string): Result<number, Context>
     pendingBefore(pending: string, graceMs: string): Result<[number, string[]], Context>
-    settleOrphans(free: string, pending: string, threshold: string, ...slotsAndFreedom: string[]): Result<number, Context>
+    settleOrphans(free: string, pending: string, threshold: string, ...slotsAndFreedom: string[]): Result<[number, number], Context>
     missingAmong(free: string, pending: string, ...slots: string[]): Result<string[], Context>
     missingBetween(free: string, pending: string, first: string, last: string): Result<string[], Context>
     returnLost(free: string, pending: string, ...slots: string[]): Result<number, Context>
@@ -128,18 +128,20 @@ return {threshold, redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', '(' .. threshold
 
 const settleOrphans = `
 local threshold = tonumber(ARGV[1])
-local settled = 0
+local givenBack, foundHeld = 0, 0
 for i = 2, #ARGV, 2 do
   local score = redis.call('ZSCORE', KEYS[2], ARGV[i])
   if score and tonumber(score) < threshold then
     if ARGV[i + 1] == 'free' then
       redis.call('SADD', KEYS[1], ARGV[i])
+      givenBack = givenBack + 1
+    else
+      foundHeld = foundHeld + 1
     end
     redis.call('ZREM', KEYS[2], ARGV[i])
-    settled = settled + 1
   end
 end
-return settled
+return {givenBack, foundHeld}
 `
 
 const isMissing = `

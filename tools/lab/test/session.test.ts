@@ -24,7 +24,7 @@ import {
   whySentBack,
 } from '../src/session/rules.ts'
 import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, unsampledRedisDrop, verdictAsExpected } from '../src/runs.ts'
-import { aJudgedRun, aQuietRun, aVerdict } from './builders.ts'
+import { aJudgedRun, aQuietRun, aSettledDrop, aVerdict } from './builders.ts'
 
 const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
   session,
@@ -398,14 +398,7 @@ describe('the attempts at a run', () => {
 
 describe("a session's settle lines", () => {
   it('counts the redis runs whose settle line never showed, which record why instead of their reconciler figures', () => {
-    const settled = {
-      worker: 'szechuan-lab-worker-1',
-      dropId: 1,
-      since: 'its load' as const,
-      passes: { count: 3, totalMs: 4, longestMs: 2, failed: 0 },
-      loads: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
-      compares: { count: 1, totalMs: 1, longestMs: 1, failed: 0 },
-    }
+    const settled = aSettledDrop()
     const missing = 'no worker logged how the slots of drop 1 settled within 3000 ms of the drop settling'
     const withLine = (reconciler: Attempt['reconciler']) => aRun(naivePlan, [{ ...anAttempt([]), ...(reconciler !== undefined && { reconciler }) }])
     expect(missingSettleLines([withLine(settled), withLine(missing), withLine(missing), withLine(undefined)])).toBe(2)
