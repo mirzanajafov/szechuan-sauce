@@ -11,6 +11,7 @@ import { heldAmong, heldBetween, readForLoading, releasedBetween, slotChunk, slo
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
 const releaseMarginMs = 5000
+const openingMarginMs = 5000
 const releaseSettleMs = 1000
 
 interface Reconciling {
@@ -110,7 +111,8 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     )
     if (ended) await whileHeld(keeper, () => this.slots.markEnded(drop.id))
     await whileHeld(keeper, () => this.slots.markLoaded(drop))
-    keeper.compareDueAt = new Date(startedAt.getTime() + orphanGraceMs)
+    const beforeOpening = startedAt.getTime() <= drop.startsAt.getTime() - openingMarginMs
+    keeper.compareDueAt = beforeOpening ? undefined : new Date(startedAt.getTime() + orphanGraceMs)
   }
 
   private async settleOrphans(drop: KeptDrop, keeper: Keeper): Promise<void> {

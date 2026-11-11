@@ -140,6 +140,23 @@ describe('loading a redis drop', () => {
     await tickUntil(async () => (await freeSlots(redis, dropId)).join() === '1', orphanGraceMs + 3000)
   }, 30_000)
 
+  it('compares after no load that began more than the margin before the drop opened, since no purchase can be in flight then, and after one inside it as before', async () => {
+    const opening = async (inMs: number) =>
+      keptForThisTest(await worker.get(DropsRepository).create(aDrop({ approach: 'redis', stock: 3, startsAt: new Date(Date.now() + inMs) })))
+    const later = await opening(60_000)
+    const soon = await opening(1000)
+    await reconciler.tick()
+    await insertReservation(db.pool, { dropId: later, slot: 2 })
+    await insertReservation(db.pool, { dropId: soon, slot: 2 })
+
+    await tickUntil(async () => (await freeSlots(redis, soon)).join() === '1,3', orphanGraceMs + 3000)
+    await reconciler.tick()
+    expect(await freeSlots(redis, later)).toEqual([1, 2, 3])
+
+    await notifyConflict(db.pool, later)
+    await tickUntil(async () => (await freeSlots(redis, later)).join() === '1,3')
+  }, 30_000)
+
   it('loads an ended drop with its ended flag, so no claim pops a slot after the end', async () => {
     const dropId = await aRedisDrop(2)
     await endDrop(dropId, 0)

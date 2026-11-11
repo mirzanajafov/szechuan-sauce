@@ -38,6 +38,7 @@ export interface KeptDrop {
   id: number
   status: DropStatus
   createdAt: Date
+  startsAt: Date
   endsAt: Date
   endedAt: Date | null
   stock: number
@@ -75,6 +76,7 @@ interface KeptRow {
   id: string
   status: DropStatus
   created_at: Date
+  starts_at: Date
   ends_at: Date
   ended_at: Date | null
   stock: number
@@ -169,7 +171,7 @@ export class DropsRepository {
   async redisDropsToKeep(): Promise<KeptDrop[]> {
     const { rows } = await this.db.pool.query<KeptRow>(
       `WITH c AS (SELECT clock_timestamp() AS now)
-       SELECT d.id, d.status, d.created_at, d.ends_at, d.ended_at, d.stock, c.now,
+       SELECT d.id, d.status, d.created_at, d.starts_at, d.ends_at, d.ended_at, d.stock, c.now,
          EXISTS (SELECT 1 FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS has_live_holds
        FROM drops d CROSS JOIN c
        WHERE d.approach = 'redis' AND d.status <> 'settled' AND EXISTS (SELECT 1 FROM drop_slots s WHERE s.drop_id = d.id)
@@ -179,6 +181,7 @@ export class DropsRepository {
       id: Number(row.id),
       status: row.status,
       createdAt: row.created_at,
+      startsAt: row.starts_at,
       endsAt: row.ends_at,
       endedAt: row.ended_at,
       stock: row.stock,
