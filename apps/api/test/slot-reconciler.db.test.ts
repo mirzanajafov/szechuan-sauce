@@ -414,6 +414,27 @@ describe('settling a redis drop', () => {
     expect(settled?.passes.totalMs).toBeGreaterThanOrEqual(settled?.compares.totalMs ?? Infinity)
   })
 
+  it('counts a load that failed apart from the one that finished', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aRedisDrop(2)
+    await insertReservation(db.pool, { dropId, slot: 1, status: 'confirmed', confirmedAfter: '1 second' })
+    const addClaims = vi.spyOn(worker.get(DropSlots), 'addClaims').mockRejectedValueOnce(new Error('Redis went away'))
+    onTestFinished(() => {
+      addClaims.mockRestore()
+    })
+    await expect(reconciler.tick()).rejects.toThrow('Redis went away')
+    await endDrop(dropId, 8000)
+
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    expect(parseSettledDrops('szechuan-lab-worker-1', loggedLines(logged.mock.calls))).toMatchObject([
+      { dropId, keeper: 'from its load', passes: { failed: 1 }, loads: { count: 1, failed: 1 } },
+    ])
+  })
+
   it('says a keeper that found the drop already loaded kept it after a takeover', async () => {
     const logged = vi.spyOn(Logger.prototype, 'log')
     onTestFinished(() => {

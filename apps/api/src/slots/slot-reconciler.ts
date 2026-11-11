@@ -17,6 +17,7 @@ interface WallTime {
   count: number
   totalMs: number
   longestMs: number
+  failed: number
 }
 
 interface Reconciling {
@@ -32,23 +33,24 @@ interface Reconciling {
 
 type Keeper = DropKeeper<Reconciling>
 
-const noWallTime = (): WallTime => ({ count: 0, totalMs: 0, longestMs: 0 })
+const noWallTime = (): WallTime => ({ count: 0, totalMs: 0, longestMs: 0, failed: 0 })
 
 async function timed<T>(wall: WallTime, work: () => Promise<T>): Promise<T> {
   const began = performance.now()
-  try {
-    return await work()
-  } finally {
-    const took = performance.now() - began
-    wall.count += 1
-    wall.totalMs += took
-    wall.longestMs = Math.max(wall.longestMs, took)
-  }
+  const done = await work().catch((error: unknown) => {
+    wall.failed += 1
+    throw error
+  })
+  const took = performance.now() - began
+  wall.count += 1
+  wall.totalMs += took
+  wall.longestMs = Math.max(wall.longestMs, took)
+  return done
 }
 
 function settledLine(dropId: number, { tookOver, passes, loads, compares }: Reconciling): string {
-  const spent = (kind: string, { count, totalMs, longestMs }: WallTime) =>
-    `${kind} ${String(count)} in ${totalMs.toFixed(1)} ms, longest ${longestMs.toFixed(1)} ms`
+  const spent = (kind: string, { count, totalMs, longestMs, failed }: WallTime) =>
+    `${kind} ${String(count)} in ${totalMs.toFixed(1)} ms, longest ${longestMs.toFixed(1)} ms, ${String(failed)} failed`
   const keeper = tookOver ? 'after a takeover' : 'from its load'
   return `the slots of drop ${String(dropId)} settled, kept ${keeper}. Wall time: ${spent('passes', passes)}. ${spent('Loads', loads)}. ${spent('Compares', compares)}.`
 }

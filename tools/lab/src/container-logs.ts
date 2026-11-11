@@ -16,6 +16,7 @@ export interface WallTime {
   count: number
   totalMs: number
   longestMs: number
+  failed: number
 }
 
 export interface SettledDrop {
@@ -46,7 +47,7 @@ export interface LogsRead {
 const tickFailedBetween = ' failed, and the same failure is retried quietly: '
 const tickRecoveredAtEnd = ' works again'
 const checkRefusal = /ERROR: {2}new row for relation "([^"]+)" violates check constraint "([^"]+)"/
-const wallTime = String.raw`(\d+) in ([\d.]+) ms, longest ([\d.]+) ms`
+const wallTime = String.raw`(\d+) in ([\d.]+) ms, longest ([\d.]+) ms, (\d+) failed`
 const settled = new RegExp(
   String.raw`the slots of drop (\d+) settled, kept (from its load|after a takeover)\. Wall time: passes ${wallTime}\. Loads ${wallTime}\. Compares ${wallTime}\.`,
 )
@@ -70,10 +71,11 @@ export function parseSettledDrops(worker: string, lines: readonly string[]): Set
     const found = settled.exec(line)
     if (!found) return []
     const [dropId, keeper, ...numbers] = found.slice(1)
-    const [passes, loads, compares] = [0, 3, 6].map((at) => ({
+    const [passes, loads, compares] = [0, 4, 8].map((at) => ({
       count: Number(numbers[at]),
       totalMs: Number(numbers[at + 1]),
       longestMs: Number(numbers[at + 2]),
+      failed: Number(numbers[at + 3]),
     }))
     if (!passes || !loads || !compares || (keeper !== 'from its load' && keeper !== 'after a takeover')) return []
     return [{ worker, dropId: Number(dropId), keeper, passes, loads, compares }]
