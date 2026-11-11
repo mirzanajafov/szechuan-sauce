@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
-import { orphanGraceMs } from '../config.ts'
+import { openingMarginMs, orphanGraceMs } from '../config.ts'
 import { Database, databaseNow } from '../database/database.ts'
 import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
 import { holdsMayStillCommit } from '../drops/drop-status.ts'
@@ -11,7 +11,6 @@ import { heldAmong, heldBetween, readForLoading, releasedBetween, slotChunk, slo
 export const RECONCILE_TICK_MS = Symbol('RECONCILE_TICK_MS')
 
 const releaseMarginMs = 5000
-const openingMarginMs = 5000
 const releaseSettleMs = 1000
 
 interface Reconciling {
@@ -22,6 +21,11 @@ interface Reconciling {
 }
 
 type Keeper = DropKeeper<Reconciling>
+
+function compareDueAfter(drop: KeptDrop, startedAt: Date): Date | undefined {
+  const beforeOpening = startedAt.getTime() <= drop.startsAt.getTime() - openingMarginMs
+  return beforeOpening ? undefined : new Date(startedAt.getTime() + orphanGraceMs)
+}
 
 function chunks<T>(items: readonly T[]): T[][] {
   return Array.from({ length: Math.ceil(items.length / slotChunk) }, (_, index) => items.slice(index * slotChunk, (index + 1) * slotChunk))
@@ -81,7 +85,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     const startedAt = await databaseNow(keeper.client)
     if (keeper.reconnected) {
       keeper.reconnected = false
-      keeper.compareDueAt = new Date(startedAt.getTime() + orphanGraceMs)
+      keeper.compareDueAt = compareDueAfter(drop, startedAt)
     }
     if (!(await this.slots.isLoaded(drop))) {
       await this.load(drop, keeper, startedAt)
@@ -111,8 +115,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     )
     if (ended) await whileHeld(keeper, () => this.slots.markEnded(drop.id))
     await whileHeld(keeper, () => this.slots.markLoaded(drop))
-    const beforeOpening = startedAt.getTime() <= drop.startsAt.getTime() - openingMarginMs
-    keeper.compareDueAt = beforeOpening ? undefined : new Date(startedAt.getTime() + orphanGraceMs)
+    keeper.compareDueAt = compareDueAfter(drop, startedAt)
   }
 
   private async settleOrphans(drop: KeptDrop, keeper: Keeper): Promise<void> {
