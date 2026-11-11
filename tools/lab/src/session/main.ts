@@ -42,8 +42,9 @@ const [name = '', flag] = process.argv.slice(2)
 const chosen = series.get(name)
 const rehearsal = flag === '--rehearsal'
 if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
-const anchorSeries = chosen.anchorFrom ?? name
-const held = chosen.anchorFrom === undefined ? undefined : heldAnchor(chosen.anchorFrom, readSummaries(chosen.anchorFrom, 'session-').map(pastSession))
+const lender = chosen.anchorFrom
+const held = lender === undefined ? undefined : heldAnchor(lender, readSummaries(lender, 'session-').map(pastSession), rehearsal)
+const anchorSeries = lender !== undefined && held !== undefined ? lender : name
 
 const retries = rehearsal ? 0 : 3
 

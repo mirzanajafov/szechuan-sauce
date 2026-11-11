@@ -114,10 +114,11 @@ export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers
   return firstThatStood(past)?.anchor ?? now
 }
 
-export function heldAnchor(series: string, past: readonly PastSession[]): AnchorNumbers {
+export function heldAnchor(series: string, past: readonly PastSession[], rehearsal: boolean): AnchorNumbers | undefined {
   const first = firstThatStood(past)
-  if (!first) throw new Error(`the anchor is held to ${series}'s first session that stood, and ${series} has none`)
-  return first.anchor
+  if (first) return first.anchor
+  if (rehearsal) return undefined
+  throw new Error(`the anchor is held to ${series}'s first session that stood, and ${series} has none`)
 }
 
 export function anchorDrift(reference: AnchorNumbers, now: AnchorNumbers, from: string): string[] {

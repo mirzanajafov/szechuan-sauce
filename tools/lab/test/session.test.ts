@@ -114,11 +114,16 @@ describe('the anchor', () => {
   })
 
   it("holds a series that borrows its anchor to the other series' earliest session that stood", () => {
-    expect(heldAnchor('e1b', [aPastSession(2, true, 1100), aPastSession(1, false, 700), aPastSession(3, true, 1200)])).toEqual({ timeToSellOutMs: 1100 })
+    expect(heldAnchor('e1b', [aPastSession(2, true, 1100), aPastSession(1, false, 700), aPastSession(3, true, 1200)], false)).toEqual({ timeToSellOutMs: 1100 })
   })
 
   it('refuses a borrowed anchor while the other series has no session that stood, instead of judging a session by itself', () => {
-    expect(() => heldAnchor('e1b', [aPastSession(1, false, 700)])).toThrow("the anchor is held to e1b's first session that stood, and e1b has none")
+    expect(() => heldAnchor('e1b', [aPastSession(1, false, 700)], false)).toThrow("the anchor is held to e1b's first session that stood, and e1b has none")
+  })
+
+  it('lets a rehearsal judge its anchor against itself while the other series has no session that stood, since a rehearsal never counts', () => {
+    expect(heldAnchor('e1b-all', [aPastSession(1, false, 700)], true)).toBeUndefined()
+    expect(heldAnchor('e1b-all', [aPastSession(1, true, 1100)], true)).toEqual({ timeToSellOutMs: 1100 })
   })
 })
 
