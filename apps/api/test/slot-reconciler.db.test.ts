@@ -391,6 +391,38 @@ describe("the reconciler's full compare", () => {
 })
 
 describe('settling a redis drop', () => {
+  it('logs the wall time of its passes, loads and compares when the drop settles, and that its keeper loaded the drop', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aLoadedDrop(2)
+    await endDrop(dropId, 8000)
+
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    const lines = logged.mock.calls.map(([message]) => String(message)).filter((message) => message.startsWith(`the slots of drop ${String(dropId)} `))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(
+      /^the slots of drop \d+ settled, kept from its load\. Wall time: passes [2-9]\d* in [\d.]+ ms, longest [\d.]+ ms\. Loads 1 in [\d.]+ ms, longest [\d.]+ ms\. Compares [1-9]\d* in [\d.]+ ms, longest [\d.]+ ms\.$/,
+    )
+  })
+
+  it('says a keeper that found the drop already loaded kept it after a takeover', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aRedisDrop(2)
+    await loadSlots(db.pool, redis, dropId, [1, 2])
+    await endDrop(dropId, 8000)
+
+    await tickUntil(async () => (await statusOf(dropId)) === 'settled')
+
+    const line = logged.mock.calls.map(([message]) => String(message)).find((message) => message.startsWith(`the slots of drop ${String(dropId)} `))
+    expect(line).toMatch(/kept after a takeover\. Wall time: passes \d+ in [\d.]+ ms, longest [\d.]+ ms\. Loads 0 in 0\.0 ms, longest 0\.0 ms\./)
+  })
+
   it('settles once the drop has ended, no hold can still commit, nothing is pending and a full compare finds the stores equal', async () => {
     const dropId = await aLoadedDrop(2)
     await redis.srem(slotKeys(dropId).free, 2)
