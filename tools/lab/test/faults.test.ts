@@ -225,38 +225,44 @@ describe("a Redis restart's log", () => {
 })
 
 describe("a worker's failures during Redis's outage", () => {
-  const outageFrom = (stoppedAtIso: string, answeredAtIso: string) =>
-    aFaultLog({ fault: 'redis-killed', downtimes: [], outage: aRedisOutage({ stoppedAt: Date.parse(stoppedAtIso), answeredAt: Date.parse(answeredAtIso) }) })
-  const log = outageFrom('2026-11-11T06:39:31.462Z', '2026-11-11T06:39:32.173Z')
-  const failed = (task: string, at: string, recoveredAt: string | null = '2026-11-11T06:39:35.392Z') => ({
-    ...aTickFailure('Command timed out'),
-    task,
-    at,
-    recoveredAt,
+  const at = (iso: string) => Date.parse(`2026-11-11T06:39:${iso}Z`)
+  const log = aFaultLog({
+    fault: 'redis-killed',
+    downtimes: [],
+    outage: aRedisOutage({ stopSentAt: at('31.440'), stoppedAt: at('31.462'), answeredAt: at('32.173') }),
   })
   const reconciler = 'reconciling the slots of redis drops'
-
-  it("excuses the reconciler failing from the outage until two command timeouts after Redis answered, and the drop job when Redis's client failed it, once the task recovered", () => {
-    const inTheWindow = failed(reconciler, '2026-11-11T06:39:34.389502891Z')
-    const dropJob = {
-      ...failed('moving drops along', '2026-11-11T06:39:33.000Z'),
-      failure:
-        'could not flag the end of drop 1 in Redis (Reached the max retries per request limit (which is 1). Refer to "maxRetriesPerRequest" option for details.)',
-    }
-
-    expect(excusedByOutage(log, [inTheWindow, dropJob])).toEqual([inTheWindow, dropJob])
+  const dropJob = 'moving drops along'
+  const maxRetries = 'Reached the max retries per request limit (which is 1). Refer to "maxRetriesPerRequest" option for details.'
+  const failed = (task: string, failure: string, failedAt: string, recoveredAt: string | null = '2026-11-11T06:39:35.392Z') => ({
+    ...aTickFailure(failure),
+    task,
+    at: `2026-11-11T06:39:${failedAt}Z`,
+    recoveredAt,
   })
 
-  it("excuses no failure that never recovered, came after the window or before the outage, belongs to a task that only talks to Postgres, is the drop job's Postgres failure, or came in a run without a Redis outage", () => {
+  it("excuses the reconciler and the drop job failing on Redis's client from the stop's send until two command timeouts after Redis answered, once they recovered inside that window", () => {
+    const excused = [
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389502891'),
+      failed(dropJob, `could not flag the end of drop 1 in Redis (${maxRetries})`, '33.000'),
+      failed(reconciler, 'could not reconcile drop 1 (Connection is closed.)', '31.450'),
+    ]
+
+    expect(excusedByOutage(log, excused)).toEqual(excused)
+  })
+
+  it('excuses no Postgres failure of either task, no failure that recovered late or never, none from before the send or after the window, none of a task that only talks to Postgres, and none in a run without a Redis outage', () => {
     const failures = [
-      failed(reconciler, '2026-11-11T06:39:34.389Z', null),
-      failed(reconciler, '2026-11-11T06:39:36.300Z'),
-      failed(reconciler, '2026-11-11T06:39:31.000Z'),
-      failed('deciding queued purchases', '2026-11-11T06:39:33.000Z'),
-      { ...failed('moving drops along', '2026-11-11T06:39:33.000Z'), failure: 'could not move drop 1 from open to ended (Connection terminated unexpectedly)' },
+      failed(reconciler, 'could not reconcile drop 1 (Connection terminated unexpectedly)', '33.000'),
+      failed(dropJob, 'could not move drop 1 from open to ended (Connection terminated unexpectedly)', '33.000'),
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389', null),
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389', '2026-11-11T06:39:36.300Z'),
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '31.430'),
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '36.300'),
+      failed('deciding queued purchases', 'Command timed out', '33.000'),
     ]
 
     expect(excusedByOutage(log, failures)).toEqual([])
-    expect(excusedByOutage(aFaultLog(), [failed(reconciler, '2026-11-11T06:39:34.389Z')])).toEqual([])
+    expect(excusedByOutage(aFaultLog(), [failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389')])).toEqual([])
   })
 })

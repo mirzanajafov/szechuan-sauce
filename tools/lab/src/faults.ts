@@ -38,6 +38,7 @@ const aofCutShort = /short read while loading the AOF|Truncating the AOF/
 const gracefulStops: readonly RedisRestart[] = ['redis-restarted', 'redis-wiped']
 const shutdownWithinMs = 1000
 const redisCommandTimeoutMs = 2000
+const redisTasks = ['reconciling the slots of redis drops', 'moving drops along']
 const redisClientErrors = ['Command timed out', 'Reached the max retries per request limit', 'Connection is closed.']
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
@@ -515,17 +516,15 @@ export function outagesOf({ fault, outage }: FaultLog): Outage[] {
   return [{ downSince: down, answeredAt: outage.answeredAt, lostSince: outage.cut?.cutBackTo ?? null }]
 }
 
-const explainedByRedis = ({ task, failure }: TickFailure) =>
-  task === 'reconciling the slots of redis drops' || (task === 'moving drops along' && redisClientErrors.some((error) => failure.includes(error)))
+const failedOnRedis = ({ task, failure }: TickFailure) => redisTasks.includes(task) && redisClientErrors.some((error) => failure.includes(error))
 
-export function excusedByOutage(log: FaultLog, failures: readonly TickFailure[]): TickFailure[] {
-  const [outage] = outagesOf(log)
-  if (!outage) return []
-  const until = outage.answeredAt + 2 * redisCommandTimeoutMs
-  return failures.filter((failure) => {
-    const at = Date.parse(failure.at)
-    return explainedByRedis(failure) && failure.recoveredAt !== null && at >= outage.downSince && at <= until
-  })
+export function excusedByOutage({ outage }: FaultLog, failures: readonly TickFailure[]): TickFailure[] {
+  const from = outage?.stopSentAt ?? null
+  const answeredAt = outage?.answeredAt ?? null
+  if (from === null || answeredAt === null) return []
+  const until = answeredAt + 2 * redisCommandTimeoutMs
+  const inWindow = (at: string) => Date.parse(at) >= from && Date.parse(at) <= until
+  return failures.filter((failure) => failedOnRedis(failure) && inWindow(failure.at) && failure.recoveredAt !== null && inWindow(failure.recoveredAt))
 }
 
 function startedByInjector(log: FaultLog | undefined, { name, startedAt }: ContainerState): boolean {

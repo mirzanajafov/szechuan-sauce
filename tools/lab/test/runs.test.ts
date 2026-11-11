@@ -63,25 +63,23 @@ describe('a saturated capacity cell', () => {
 describe('a Redis restart run', () => {
   it("leaves out of its problems a Redis task's failure that the outage explains, and keeps every other failure", () => {
     const stoppedAt = Date.parse('2026-11-11T06:39:31.462Z')
-    const outage = aRedisOutage({ stopScheduledAt: stoppedAt, stoppedAt, answeredAt: Date.parse('2026-11-11T06:39:32.173Z') })
+    const outage = aRedisOutage({ stopScheduledAt: stoppedAt, stopSentAt: stoppedAt - 20, stoppedAt, answeredAt: Date.parse('2026-11-11T06:39:32.173Z') })
     const faultLog = aFaultLog({ fault: 'redis-killed', downtimes: [], outage })
-    const explained = {
-      ...aTickFailure('Command timed out'),
-      task: 'reconciling the slots of redis drops',
+    const failed = (task: string, failure: string) => ({
+      ...aTickFailure(failure),
+      task,
       at: '2026-11-11T06:39:34.389Z',
       recoveredAt: '2026-11-11T06:39:35.392Z',
-    }
+    })
+    const explained = failed('reconciling the slots of redis drops', 'could not reconcile drop 1 (Command timed out)')
     const unexplained = { ...aTickFailure('too many clients'), at: '2026-11-11T06:39:34.389Z' }
-    const dropJobOnPostgres = {
-      ...aTickFailure('could not move drop 1 from open to ended (Connection terminated unexpectedly)'),
-      task: 'moving drops along',
-      at: '2026-11-11T06:39:33.000Z',
-      recoveredAt: '2026-11-11T06:39:35.392Z',
-    }
+    const dropJobOnPostgres = failed('moving drops along', 'could not move drop 1 from open to ended (Connection terminated unexpectedly)')
+    const reconcilerOnPostgres = failed('reconciling the slots of redis drops', 'could not reconcile drop 1 (Connection terminated unexpectedly)')
 
-    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures: [explained, unexplained, dropJobOnPostgres] }), fine)).toEqual([
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures: [explained, unexplained, dropJobOnPostgres, reconcilerOnPostgres] }), fine)).toEqual([
       'szechuan-lab-worker-1 failed sweeping expired holds: too many clients',
       'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
+      'szechuan-lab-worker-1 failed reconciling the slots of redis drops: could not reconcile drop 1 (Connection terminated unexpectedly)',
     ])
   })
 })
