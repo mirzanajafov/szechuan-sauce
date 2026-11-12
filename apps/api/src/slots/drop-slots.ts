@@ -57,6 +57,7 @@ export class DropSlots {
 
   async claim(drop: SlotDrop, accountId: string, idempotencyKey: string): Promise<Claim> {
     const keys = slotKeys(drop.id)
+    const sentAt = Date.now()
     const reply = await this.redis.claimSlot(
       keys.ready,
       keys.claims,
@@ -73,7 +74,7 @@ export class DropSlots {
       case 'claimed':
         return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: false }
       case 'taken_over':
-        return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: true, ownedUntil: Date.now() + reply[3] }
+        return { kind: 'claimed', slot: Number(reply[1]), stamp: reply[2], resumed: true, ownedUntil: sentAt + reply[3] }
       case 'existing':
         return { kind: 'existing', slot: Number(reply[1]), stamp: reply[2] }
       case 'ended':
