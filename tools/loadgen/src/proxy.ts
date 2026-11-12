@@ -28,6 +28,7 @@ export type Delivery = Answered | Failed | { kind: 'dropped'; endedAt: number } 
 type Attempt = Answered | Failed | 'next'
 
 interface Waiter {
+  sentAt: number
   grant: () => void
   move: () => void
   gaveUp: boolean
@@ -38,7 +39,19 @@ class Line {
   private head = 0
 
   join(waiter: Waiter): void {
-    this.waiters.push(waiter)
+    const last = this.waiters.at(-1)
+    if (!last || last.sentAt <= waiter.sentAt) {
+      this.waiters.push(waiter)
+      return
+    }
+    let low = this.head
+    let high = this.waiters.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if ((this.waiters[middle]?.sentAt ?? -Infinity) <= waiter.sentAt) low = middle + 1
+      else high = middle
+    }
+    this.waiters.splice(low, 0, waiter)
   }
 
   next(): Waiter | undefined {
@@ -121,12 +134,13 @@ export class ProxyLayer {
   }
 
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {
+    const sentAt = now()
     const first = this.turn
     this.turn = (this.turn + 1) % this.instances.length
     for (let tried = 0; tried < this.instances.length; tried += 1) {
       const instance = this.instances[(first + tried) % this.instances.length]
       if (!instance || instance.watching) continue
-      const delivery = await this.sendTo(instance, exchange, deadline, onLate)
+      const delivery = await this.sendTo(instance, exchange, sentAt, deadline, onLate)
       if (delivery !== 'next') return delivery
     }
     return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
@@ -188,8 +202,8 @@ export class ProxyLayer {
     })
   }
 
-  private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'next'> {
-    const turn = now() < deadline ? await this.acquire(instance, deadline) : 'gave_up'
+  private async sendTo(instance: Instance, exchange: Exchange, sentAt: number, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'next'> {
+    const turn = now() < deadline ? await this.acquire(instance, sentAt, deadline) : 'gave_up'
     if (turn === 'moved') return 'next'
     if (turn === 'gave_up') return { kind: 'dropped', endedAt: now() }
     const leftQueueAt = now()
@@ -230,13 +244,14 @@ export class ProxyLayer {
     }
   }
 
-  private async acquire(instance: Instance, deadline: number): Promise<'granted' | 'gave_up' | 'moved'> {
+  private async acquire(instance: Instance, sentAt: number, deadline: number): Promise<'granted' | 'gave_up' | 'moved'> {
     if (instance.inFlight < this.connections) {
       instance.inFlight += 1
       return 'granted'
     }
     return new Promise((resolve) => {
       const waiter: Waiter = {
+        sentAt,
         gaveUp: false,
         grant: () => {
           clearTimeout(timer)

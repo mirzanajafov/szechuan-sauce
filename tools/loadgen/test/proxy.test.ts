@@ -314,6 +314,34 @@ describe('the proxy layer', () => {
     expect(proxy.balancer[0]).toMatchObject({ failures: 2, markedOut: 1 })
   })
 
+  it('puts a request moved off a failed instance into the next line by when it was sent, ahead of requests that queued there after it', async () => {
+    const failing = await startServer((request) => {
+      if (request.url === '/0') setTimeout(() => request.socket.destroy(), 300)
+      else request.socket.destroy()
+    })
+    onTestFinished(() => failing.close())
+    const servedOrder: string[] = []
+    const busy = await startServer((request, response) => {
+      servedOrder.push(request.url ?? '')
+      setTimeout(
+        () => {
+          reply(response, 200, { ok: true })
+        },
+        request.url === '/1' ? 600 : 0,
+      )
+    })
+    onTestFinished(() => busy.close())
+    const proxy = new ProxyLayer([failing.origin, busy.origin], 1)
+    onTestFinished(() => proxy.close())
+
+    const early = [0, 1, 2].map((index) => proxy.send(numbered(index), now() + 5000, ignoreLate))
+    await sleep(100)
+    const late = proxy.send(numbered(3), now() + 5000, ignoreLate)
+    await Promise.all([...early, late])
+
+    expect(servedOrder.filter((path) => path !== '/health')).toEqual(['/1', '/2', '/3'])
+  })
+
   it('counts against an instance only a connection that could not be opened or that broke, never a slow answer, an abort or a bad request', () => {
     const coded = (code: string) => Object.assign(new Error(code), { code })
 
