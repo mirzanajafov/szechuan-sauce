@@ -6,6 +6,8 @@ import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
 import { aofSamplerCommand, clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
 import {
+  apiOrigins,
+  appOrigin,
   clientCommand,
   cpuSplit,
   createNetwork,
@@ -234,6 +236,22 @@ describe('the lab system', () => {
 
     expect(asked[0]).toEqual(['network', 'create', '--label', 'szechuan-lab', '--subnet', '10.77.0.0/24', '--ip-range', '10.77.0.128/25', 'szechuan-lab'])
     expect(host.started[0] && runOption(host.started[0], '--ip')).toBe('10.77.0.10')
+  })
+
+  it("starts every app at a fixed address, and names exactly those addresses in appOrigin and the generator's API origins", async () => {
+    const host = recordingHost()
+
+    await startApis(host, 2, defaultDatabase)
+    await startWorkers(host, 2, defaultDatabase)
+
+    expect(host.started.map((args) => runOption(args, '--ip'))).toEqual(['10.77.0.21', '10.77.0.22', '10.77.0.31', '10.77.0.32'])
+    expect([appOrigin('api', 1), appOrigin('api', 2), appOrigin('worker', 1), appOrigin('worker', 2)]).toEqual([
+      'http://10.77.0.21:3150',
+      'http://10.77.0.22:3150',
+      'http://10.77.0.31:3151',
+      'http://10.77.0.32:3151',
+    ])
+    expect(apiOrigins(2)).toBe('http://10.77.0.21:3150,http://10.77.0.22:3150')
   })
 
   it('keeps the logs of Postgres, Redis, the APIs and the workers', async () => {

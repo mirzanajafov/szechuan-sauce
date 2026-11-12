@@ -1,3 +1,5 @@
+import { request } from 'node:http'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Pool } from 'undici'
 import { now } from './clock.ts'
 
@@ -17,16 +19,18 @@ export interface Answered {
 
 interface Failed {
   kind: 'failed'
-  leftQueueAt: number
+  leftQueueAt: number | null
   endedAt: number
 }
 
 export type Delivery = Answered | Failed | { kind: 'dropped'; endedAt: number } | { kind: 'timed_out'; leftQueueAt: number; endedAt: number }
 
-type Attempt = Answered | Failed | 'refused'
+type Attempt = Answered | Failed | 'next'
 
 interface Waiter {
+  sentAt: number
   grant: () => void
+  move: () => void
   gaveUp: boolean
 }
 
@@ -35,7 +39,19 @@ class Line {
   private head = 0
 
   join(waiter: Waiter): void {
-    this.waiters.push(waiter)
+    const last = this.waiters.at(-1)
+    if (!last || last.sentAt <= waiter.sentAt) {
+      this.waiters.push(waiter)
+      return
+    }
+    let low = this.head
+    let high = this.waiters.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if ((this.waiters[middle]?.sentAt ?? -Infinity) <= waiter.sentAt) low = middle + 1
+      else high = middle
+    }
+    this.waiters.splice(low, 0, waiter)
   }
 
   next(): Waiter | undefined {
@@ -53,13 +69,26 @@ class Line {
   }
 }
 
-interface Instance {
+export interface BalancerCounts {
+  origin: string
+  failures: number
+  checks: number
+  markedOut: number
+}
+
+interface Instance extends BalancerCounts {
   pool: Pool
   inFlight: number
   waiting: Line
+  failedAt: number
+  checkPassed: boolean
+  watching: Promise<void> | undefined
 }
 
 const connectTimeoutMs = 3000
+const failDurationMs = 500
+const healthIntervalMs = 500
+const healthTimeoutMs = 250
 const lateAnswerLimitMs = 30_000
 export const longestAnswerWaitMs = connectTimeoutMs + lateAnswerLimitMs
 export const connectionsPerInstance = 256
@@ -70,31 +99,55 @@ export function connectionsPerShard(perInstance: number, shards: number): number
 }
 
 const cannotConnect = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
+const connectionLost = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'])
+
+function codeOf(error: unknown): string | undefined {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
+}
+
+export function failsInstance(error: unknown): boolean {
+  const code = codeOf(error)
+  return code !== undefined && (cannotConnect.has(code) || connectionLost.has(code))
+}
 
 export class ProxyLayer {
   private readonly instances: Instance[]
   private readonly connections: number
   private readonly lateAnswers = new Set<Promise<void>>()
+  private readonly closing = new AbortController()
   private turn = 0
 
   constructor(origins: readonly string[], connections: number) {
     this.connections = connections
     this.instances = origins.map((origin) => ({
+      origin,
       pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs, headersTimeout: lateAnswerLimitMs, bodyTimeout: lateAnswerLimitMs }),
       inFlight: 0,
       waiting: new Line(),
+      failures: 0,
+      checks: 0,
+      markedOut: 0,
+      failedAt: -Infinity,
+      checkPassed: true,
+      watching: undefined,
     }))
   }
 
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {
+    const sentAt = now()
     const first = this.turn
     this.turn = (this.turn + 1) % this.instances.length
     for (let tried = 0; tried < this.instances.length; tried += 1) {
       const instance = this.instances[(first + tried) % this.instances.length]
-      const delivery = instance && (await this.sendTo(instance, exchange, deadline, onLate))
-      if (delivery && delivery !== 'refused') return delivery
+      if (!instance || instance.watching) continue
+      const delivery = await this.sendTo(instance, exchange, sentAt, deadline, onLate)
+      if (delivery !== 'next') return delivery
     }
-    return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
+    return { kind: 'failed', leftQueueAt: null, endedAt: now() }
+  }
+
+  get balancer(): BalancerCounts[] {
+    return this.instances.map(({ origin, failures, checks, markedOut }) => ({ origin, failures, checks, markedOut }))
   }
 
   get connectionCount(): number {
@@ -103,11 +156,56 @@ export class ProxyLayer {
 
   async close(): Promise<void> {
     await Promise.all(this.lateAnswers)
+    this.closing.abort()
+    await Promise.all(this.instances.map((instance) => instance.watching).filter((watching) => watching !== undefined))
     await Promise.all(this.instances.map((instance) => instance.pool.close()))
   }
 
-  private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'refused'> {
-    if (now() >= deadline || !(await this.acquire(instance, deadline))) return { kind: 'dropped', endedAt: now() }
+  private countFailure(instance: Instance): void {
+    instance.failedAt = now()
+    instance.failures += 1
+    if (!instance.watching) {
+      instance.markedOut += 1
+      instance.watching = this.watch(instance)
+    }
+    for (let waiter = instance.waiting.next(); waiter; waiter = instance.waiting.next()) waiter.move()
+  }
+
+  private async watch(instance: Instance): Promise<void> {
+    do {
+      const checkedAt = now()
+      const passed = await this.healthOf(instance)
+      instance.checkPassed = passed && checkedAt >= instance.failedAt
+      const nextLook = instance.checkPassed ? instance.failedAt + failDurationMs : checkedAt + healthIntervalMs
+      await sleep(Math.max(0, nextLook - now()), undefined, { signal: this.closing.signal }).catch(() => undefined)
+    } while (!this.closing.signal.aborted && !recovered(instance))
+    instance.watching = undefined
+  }
+
+  private healthOf(instance: Instance): Promise<boolean> {
+    instance.checks += 1
+    return new Promise((resolve) => {
+      const asking = request(`${instance.origin}/health`, { agent: false, signal: AbortSignal.timeout(healthTimeoutMs) }, (response) => {
+        const status = response.statusCode ?? 0
+        response.on('error', () => {
+          resolve(false)
+        })
+        response.on('end', () => {
+          resolve(status >= 200 && status < 300)
+        })
+        response.resume()
+      })
+      asking.on('error', () => {
+        resolve(false)
+      })
+      asking.end()
+    })
+  }
+
+  private async sendTo(instance: Instance, exchange: Exchange, sentAt: number, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'next'> {
+    const turn = now() < deadline ? await this.acquire(instance, sentAt, deadline) : 'gave_up'
+    if (turn === 'moved') return 'next'
+    if (turn === 'gave_up') return { kind: 'dropped', endedAt: now() }
     const leftQueueAt = now()
     const attempt = this.attempt(instance, exchange, leftQueueAt).finally(() => {
       this.release(instance)
@@ -125,7 +223,7 @@ export class ProxyLayer {
     clearTimeout(timer)
     if (first !== 'timed_out') return first
     const lateAnswer = attempt.then((late) => {
-      if (late !== 'refused' && late.kind === 'answered') onLate(late)
+      if (late !== 'next' && late.kind === 'answered') onLate(late)
       this.lateAnswers.delete(lateAnswer)
     })
     this.lateAnswers.add(lateAnswer)
@@ -139,30 +237,36 @@ export class ProxyLayer {
       const endedAt = now()
       return { kind: 'answered', status: response.statusCode, body: parseBody(text), leftQueueAt, endedAt }
     } catch (error) {
-      const code = error instanceof Error && 'code' in error ? error.code : undefined
-      if (typeof code === 'string' && cannotConnect.has(code)) return 'refused'
+      if (failsInstance(error)) this.countFailure(instance)
+      const code = codeOf(error)
+      if (code !== undefined && cannotConnect.has(code)) return 'next'
       return { kind: 'failed', leftQueueAt, endedAt: now() }
     }
   }
 
-  private async acquire(instance: Instance, deadline: number): Promise<boolean> {
+  private async acquire(instance: Instance, sentAt: number, deadline: number): Promise<'granted' | 'gave_up' | 'moved'> {
     if (instance.inFlight < this.connections) {
       instance.inFlight += 1
-      return true
+      return 'granted'
     }
-    return new Promise<boolean>((resolve) => {
+    return new Promise((resolve) => {
       const waiter: Waiter = {
+        sentAt,
         gaveUp: false,
         grant: () => {
           clearTimeout(timer)
           instance.inFlight += 1
-          resolve(true)
+          resolve('granted')
+        },
+        move: () => {
+          clearTimeout(timer)
+          resolve('moved')
         },
       }
       const timer = setTimeout(
         () => {
           waiter.gaveUp = true
-          resolve(false)
+          resolve('gave_up')
         },
         Math.max(0, deadline - now()),
       )
@@ -174,6 +278,10 @@ export class ProxyLayer {
     instance.inFlight -= 1
     instance.waiting.next()?.grant()
   }
+}
+
+function recovered(instance: Instance): boolean {
+  return instance.checkPassed && now() - instance.failedAt >= failDurationMs
 }
 
 function parseBody(text: string): unknown {

@@ -5,9 +5,9 @@ export interface TestServer {
   close(): Promise<void>
 }
 
-export async function startServer(handle: (request: IncomingMessage, response: ServerResponse) => void): Promise<TestServer> {
+export async function startServer(handle: (request: IncomingMessage, response: ServerResponse) => void, port = 0): Promise<TestServer> {
   const server = createServer(handle)
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve))
   const address = server.address()
   if (typeof address !== 'object' || address === null) throw new Error('the test server has no port')
   return {

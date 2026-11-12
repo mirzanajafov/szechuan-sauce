@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { g3Report } from '../src/e0/g3.ts'
 import { abba, levelMeans, namedLoops, poolPasses, walBytesPerPurchase } from '../src/e0/rules.ts'
+import type { K6Run } from '../src/k6.ts'
 import type { ClockReference } from '../src/quiet.ts'
+import type { RateRun } from '../src/rate-run.ts'
 import { aGeneratorStep, aRecord, queued } from './builders.ts'
 
 describe('the planted Windows load', () => {
@@ -18,10 +21,32 @@ describe('the planted Windows load', () => {
 })
 
 describe('the proxy pool', () => {
-  it('passes 256 when no request waited a millisecond for a connection and none failed', () => {
+  it('passes 256 when no request waited a millisecond for a connection, none failed and the balancer marked no instance out', () => {
     expect(poolPasses(aGeneratorStep({ worstQueueWaitP99Ms: 0.02 }))).toBe(true)
     expect(poolPasses(aGeneratorStep({ worstQueueWaitP99Ms: 1 }))).toBe(false)
     expect(poolPasses(aGeneratorStep({ failures: 1 }))).toBe(false)
+    expect(poolPasses(aGeneratorStep({ markedOut: 1, healthChecks: 2 }))).toBe(false)
+  })
+})
+
+describe('G3', () => {
+  it("passes only when the generator's balancer kept the API in turn through the constant-rate run and the planted stall", () => {
+    const k6: K6Run = { medianMs: 0.6, p99Ms: 1.2, failed: 0, dropped: 0 }
+    const run = (overrides: Partial<RateRun> = {}): RateRun => ({
+      medianMs: 0.6,
+      failures: 0,
+      scheduleLagP99Ms: 2,
+      queueWaitP99Ms: 0.02,
+      markedOut: 0,
+      healthChecks: 0,
+      records: [],
+      ...overrides,
+    })
+    const stall = run({ records: Array.from({ length: 280 }, (_, index): [number, number] => [index, 1000 + (index % 50)]) })
+
+    expect(g3Report('/drops/1', k6, run(), stall).passes).toBe(true)
+    expect(g3Report('/drops/1', k6, run({ markedOut: 1, healthChecks: 2 }), stall).passes).toBe(false)
+    expect(g3Report('/drops/1', k6, run(), { ...stall, markedOut: 1, healthChecks: 1 }).passes).toBe(false)
   })
 })
 

@@ -4,7 +4,7 @@ import { now, sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
 import { type LabBuyer, labTokens } from './lab-buyers.ts'
 import { connectionsPerInstance, connectionsPerShard, ProxyLayer } from './proxy.ts'
-import { Recorder } from './records.ts'
+import { Recorder, type ShardOutput } from './records.ts'
 import { constantArrivals } from './schedule.ts'
 
 const warmUpRate = 250
@@ -72,5 +72,6 @@ export async function runShard(usage: string, plan: (context: ShardContext) => S
   const recorder = new Recorder(proxy)
   await send(recorder)
   await proxy.close()
-  process.stdout.write(JSON.stringify(recorder.records))
+  const output: ShardOutput = { records: recorder.records, balancer: proxy.balancer }
+  process.stdout.write(JSON.stringify(output))
 }
