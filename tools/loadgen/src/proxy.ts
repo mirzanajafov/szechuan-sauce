@@ -1,4 +1,4 @@
-import { Pool } from 'undici'
+import { Agent, Pool, request } from 'undici'
 import { now } from './clock.ts'
 
 export interface Exchange {
@@ -54,12 +54,19 @@ class Line {
 }
 
 interface Instance {
+  origin: string
   pool: Pool
   inFlight: number
   waiting: Line
+  failedAt: number
+  checkPassed: boolean
+  checking: NodeJS.Timeout | undefined
 }
 
 const connectTimeoutMs = 3000
+const failDurationMs = 500
+const healthIntervalMs = 500
+const healthTimeoutMs = 250
 const lateAnswerLimitMs = 30_000
 export const longestAnswerWaitMs = connectTimeoutMs + lateAnswerLimitMs
 export const connectionsPerInstance = 256
@@ -75,24 +82,31 @@ export class ProxyLayer {
   private readonly instances: Instance[]
   private readonly connections: number
   private readonly lateAnswers = new Set<Promise<void>>()
+  private readonly checks = new Set<Promise<void>>()
+  private readonly checker = new Agent({ connectTimeout: healthTimeoutMs })
   private turn = 0
 
   constructor(origins: readonly string[], connections: number) {
     this.connections = connections
     this.instances = origins.map((origin) => ({
+      origin,
       pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs, headersTimeout: lateAnswerLimitMs, bodyTimeout: lateAnswerLimitMs }),
       inFlight: 0,
       waiting: new Line(),
+      failedAt: -Infinity,
+      checkPassed: true,
+      checking: undefined,
     }))
   }
 
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {
     const first = this.turn
     this.turn = (this.turn + 1) % this.instances.length
-    for (let tried = 0; tried < this.instances.length; tried += 1) {
-      const instance = this.instances[(first + tried) % this.instances.length]
-      const delivery = instance && (await this.sendTo(instance, exchange, deadline, onLate))
-      if (delivery && delivery !== 'refused') return delivery
+    const inTurn = [...this.instances.slice(first), ...this.instances.slice(0, first)]
+    const available = inTurn.filter((instance) => this.available(instance))
+    for (const instance of available.length > 0 ? available : inTurn) {
+      const delivery = await this.sendTo(instance, exchange, deadline, onLate)
+      if (delivery !== 'refused') return delivery
     }
     return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
   }
@@ -103,7 +117,40 @@ export class ProxyLayer {
 
   async close(): Promise<void> {
     await Promise.all(this.lateAnswers)
-    await Promise.all(this.instances.map((instance) => instance.pool.close()))
+    for (const instance of this.instances) clearInterval(instance.checking)
+    await Promise.all(this.checks)
+    await Promise.all([...this.instances.map((instance) => instance.pool.close()), this.checker.close()])
+  }
+
+  private available(instance: Instance): boolean {
+    return instance.checkPassed && now() - instance.failedAt >= failDurationMs
+  }
+
+  private countFailure(instance: Instance): void {
+    instance.failedAt = now()
+    if (instance.checking) return
+    this.check(instance)
+    instance.checking = setInterval(() => {
+      if (!this.available(instance)) this.check(instance)
+      else {
+        clearInterval(instance.checking)
+        instance.checking = undefined
+      }
+    }, healthIntervalMs)
+  }
+
+  private check(instance: Instance): void {
+    const check = request(`${instance.origin}/health`, { dispatcher: this.checker, signal: AbortSignal.timeout(healthTimeoutMs) })
+      .then(async (response) => {
+        await response.body.dump()
+        return response.statusCode >= 200 && response.statusCode < 300
+      })
+      .catch(() => false)
+      .then((passed) => {
+        instance.checkPassed = passed
+        this.checks.delete(check)
+      })
+    this.checks.add(check)
   }
 
   private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'refused'> {
@@ -139,6 +186,7 @@ export class ProxyLayer {
       const endedAt = now()
       return { kind: 'answered', status: response.statusCode, body: parseBody(text), leftQueueAt, endedAt }
     } catch (error) {
+      this.countFailure(instance)
       const code = error instanceof Error && 'code' in error ? error.code : undefined
       if (typeof code === 'string' && cannotConnect.has(code)) return 'refused'
       return { kind: 'failed', leftQueueAt, endedAt: now() }

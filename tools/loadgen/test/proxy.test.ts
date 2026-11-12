@@ -7,6 +7,45 @@ import { reply, startServer } from './server.ts'
 const probe: Exchange = { method: 'GET', path: '/', headers: {} }
 const ignoreLate = (): void => undefined
 
+async function anInstance(port = 0) {
+  const asked: string[] = []
+  let down = false
+  let breaking = 0
+  const server = await startServer((request, response) => {
+    const path = request.url ?? ''
+    asked.push(path)
+    if (path === '/health') reply(response, down ? 503 : 200, { ok: !down })
+    else if (down) request.socket.destroy()
+    else if (breaking > 0) {
+      breaking -= 1
+      request.socket.destroy()
+    } else reply(response, 200, { ok: true })
+  }, port)
+  onTestFinished(() => server.close())
+  return {
+    origin: server.origin,
+    asked,
+    sent: () => asked.filter((path) => path !== '/health'),
+    checks: () => asked.filter((path) => path === '/health').length,
+    goDown: () => (down = true),
+    comeBack: () => (down = false),
+    breakNext: () => (breaking = 1),
+  }
+}
+
+async function aClosedOrigin(): Promise<string> {
+  const closed = await startServer(() => undefined)
+  await closed.close()
+  return closed.origin
+}
+
+const portOf = (origin: string) => Number(new URL(origin).port)
+const numbered = (index: number): Exchange => ({ method: 'GET', path: `/${String(index)}`, headers: {} })
+
+async function sendInTurn(proxy: ProxyLayer, count: number, from = 0): Promise<void> {
+  for (let index = from; index < from + count; index += 1) await proxy.send(numbered(index), now() + 5000, ignoreLate)
+}
+
 async function slowServer(delayMs: number) {
   const server = await startServer((_, response) => {
     setTimeout(() => {
@@ -85,6 +124,105 @@ describe('the proxy layer', () => {
     const delivery = await proxy.send(probe, now() + 5000, ignoreLate)
 
     expect(delivery).toMatchObject({ kind: 'answered', status: 200 })
+  })
+
+  it('sends each request to the instances in turn when none fails, and asks none of them for its health, so a run without failures sends what it sent before', async () => {
+    const instances = [await anInstance(), await anInstance(), await anInstance()]
+    const proxy = new ProxyLayer(
+      instances.map(({ origin }) => origin),
+      4,
+    )
+    onTestFinished(() => proxy.close())
+
+    await sendInTurn(proxy, 9)
+    await sleep(600)
+
+    expect(instances.map(({ asked }) => asked)).toEqual([
+      ['/0', '/3', '/6'],
+      ['/1', '/4', '/7'],
+      ['/2', '/5', '/8'],
+    ])
+  })
+
+  it('keeps an instance out of turn for 500 ms after a request to it breaks, even when its first health check passes', async () => {
+    const [breaking, healthy] = [await anInstance(), await anInstance()]
+    const proxy = new ProxyLayer([breaking.origin, healthy.origin], 4)
+    onTestFinished(() => proxy.close())
+    breaking.breakNext()
+
+    expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
+    await sendInTurn(proxy, 2, 1)
+    await sleep(600)
+    await sendInTurn(proxy, 2, 3)
+
+    expect(breaking.sent()).toEqual(['/0', '/4'])
+    expect(healthy.sent()).toEqual(['/1', '/2', '/3'])
+  })
+
+  it('keeps an instance out of turn after a request to it breaks, asks it for its health every 500 ms while it fails, and gives it its turns again once a check passes', async () => {
+    const [failing, healthy] = [await anInstance(), await anInstance()]
+    const proxy = new ProxyLayer([failing.origin, healthy.origin], 4)
+    onTestFinished(() => proxy.close())
+    failing.goDown()
+
+    expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
+    await sendInTurn(proxy, 4, 1)
+    await sleep(1150)
+    const checksWhileDown = failing.checks()
+    failing.comeBack()
+    await sleep(1100)
+    const checksAfterRecovery = failing.checks()
+    await sendInTurn(proxy, 2, 5)
+    await sleep(600)
+
+    expect(failing.sent()).toEqual(['/0', '/6'])
+    expect(healthy.sent()).toEqual(['/1', '/2', '/3', '/4', '/5'])
+    expect(checksWhileDown).toBe(3)
+    expect(failing.checks()).toBe(checksAfterRecovery)
+  })
+
+  it('counts a refused connection as a failure, and asks the instance for its health until it serves again', async () => {
+    const refusing = await aClosedOrigin()
+    const healthy = await anInstance()
+    const proxy = new ProxyLayer([refusing, healthy.origin], 4)
+    onTestFinished(() => proxy.close())
+
+    expect(await proxy.send(numbered(0), now() + 5000, ignoreLate)).toMatchObject({ kind: 'answered', status: 200 })
+    const back = await anInstance(portOf(refusing))
+    await sleep(600)
+    await sendInTurn(proxy, 2, 1)
+
+    expect(back.asked).toEqual(['/health', '/2'])
+    expect(healthy.sent()).toEqual(['/0', '/1'])
+  })
+
+  it('still tries every instance when all of them have failed', async () => {
+    const [first, second] = [await aClosedOrigin(), await aClosedOrigin()]
+    const proxy = new ProxyLayer([first, second], 4)
+    onTestFinished(() => proxy.close())
+
+    expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
+    const back = await anInstance(portOf(second))
+
+    expect(await proxy.send(numbered(1), now() + 5000, ignoreLate)).toMatchObject({ kind: 'answered', status: 200 })
+    expect(back.sent()).toEqual(['/1'])
+  })
+
+  it('leaves an instance in turn when it answers with an error status, which is an answer and not a failure', async () => {
+    const asked: string[] = []
+    const erring = await startServer((request, response) => {
+      asked.push(request.url ?? '')
+      reply(response, 503, { error: 'unavailable' })
+    })
+    onTestFinished(() => erring.close())
+    const healthy = await anInstance()
+    const proxy = new ProxyLayer([erring.origin, healthy.origin], 4)
+    onTestFinished(() => proxy.close())
+
+    await sendInTurn(proxy, 4)
+    await sleep(600)
+
+    expect(asked).toEqual(['/0', '/2'])
   })
 
   it('answers a connection that breaks mid-request as failed, which the buyer treats as a 502', async () => {
