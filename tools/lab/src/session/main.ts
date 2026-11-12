@@ -1,11 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { explainedBySteps } from '../clock-steps.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
-import { phaseWindow } from '../faults.ts'
+import { faultPhases } from '../faults.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
-import { phasesAround } from '../metrics.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
 import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
@@ -79,7 +78,6 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
-      const faultWindow = plan.kind === 'drop' ? phaseWindow(plan, run) : null
       const judged = {
         database: run.database,
         problems: found,
@@ -92,7 +90,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         ...(run.reconciler !== undefined && { reconciler: run.reconciler }),
         ...(run.faultLog && { faultLog: run.faultLog }),
         ...(run.path && { path: run.path }),
-        ...(faultWindow && { faultWindow, phases: phasesAround(run.records, faultWindow) }),
+        ...faultPhases(plan, run),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })

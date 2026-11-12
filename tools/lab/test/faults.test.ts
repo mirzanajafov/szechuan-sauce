@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { faultProblems, faultsForCheck, landedWindow, phaseWindow, unexplainedStarts } from '../src/faults.ts'
+import { faultPhases, faultProblems, faultsForCheck, landedWindow, phaseWindow, unexplainedStarts } from '../src/faults.ts'
 import { shutdownMsOf } from '../src/redis-restarts.ts'
-import { dropPlan } from '../src/runs.ts'
-import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown } from './builders.ts'
+import { capacityPlan, dropPlan } from '../src/runs.ts'
+import { aDowntime, aFaultLog, aLinkChange, aProbe, aRecord, aRedisOutage, aSlowdown } from './builders.ts'
 
 describe("a fault run's log", () => {
   it('leaves the run usable when the injector sent every kill and start within 20 ms of its schedule and Docker carried each out within 500 ms, however late that made it land', () => {
@@ -248,6 +248,18 @@ describe("a fault's window", () => {
     expect(phaseWindow({ ...plan, fault: 'postgres-slowed', proxied: true }, { faultLog, startsAt: 5000 })).toEqual(planned)
     expect(phaseWindow({ ...plan, proxied: true }, { startsAt: 5000 })).toEqual(planned)
     expect(landedWindow(faultLog)).toEqual({ startedAt: 230, endedAt: 10_215 })
+  })
+
+  it('gives the phases around it to any run that has one, whatever reports them, and none to a capacity cell or an undisturbed run', () => {
+    const records = [aRecord({ buyer: 1, scheduledAt: 500, sentAt: 530, leftQueueAt: 530, endedAt: 600 })]
+    const killed = { ...plan, fault: 'worker-killed' as const }
+
+    expect(faultPhases(killed, { faultLog: twoKills, startsAt, records })).toMatchObject({
+      faultWindow: { startedAt: 1000, endedAt: 17_800 },
+      phases: { before: { requests: { count: 1 } }, scheduleLagP99Ms: { before: 30 } },
+    })
+    expect(faultPhases(plan, { startsAt, records })).toBeNull()
+    expect(faultPhases(capacityPlan('update', 1600), { faultLog: twoKills, startsAt, records })).toBeNull()
   })
 
   it("is none for an undisturbed run, or for a fault whose end its log can't give", () => {
