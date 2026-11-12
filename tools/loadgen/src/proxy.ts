@@ -125,7 +125,7 @@ export class ProxyLayer {
     this.turn = (this.turn + 1) % this.instances.length
     for (let tried = 0; tried < this.instances.length; tried += 1) {
       const instance = this.instances[(first + tried) % this.instances.length]
-      if (!instance || !this.available(instance)) continue
+      if (!instance || instance.watching) continue
       const delivery = await this.sendTo(instance, exchange, deadline, onLate)
       if (delivery !== 'next') return delivery
     }
@@ -147,10 +147,6 @@ export class ProxyLayer {
     await Promise.all(this.instances.map((instance) => instance.pool.close()))
   }
 
-  private available(instance: Instance): boolean {
-    return instance.watching === undefined || recovered(instance)
-  }
-
   private countFailure(instance: Instance): void {
     instance.failedAt = now()
     instance.failures += 1
@@ -164,8 +160,10 @@ export class ProxyLayer {
   private async watch(instance: Instance): Promise<void> {
     do {
       const checkedAt = now()
-      instance.checkPassed = await this.healthOf(instance)
-      await sleep(Math.max(0, checkedAt + healthIntervalMs - now()), undefined, { signal: this.closing.signal }).catch(() => undefined)
+      const passed = await this.healthOf(instance)
+      instance.checkPassed = passed && checkedAt >= instance.failedAt
+      const nextLook = instance.checkPassed ? instance.failedAt + failDurationMs : checkedAt + healthIntervalMs
+      await sleep(Math.max(0, nextLook - now()), undefined, { signal: this.closing.signal }).catch(() => undefined)
     } while (!this.closing.signal.aborted && !recovered(instance))
     instance.watching = undefined
   }

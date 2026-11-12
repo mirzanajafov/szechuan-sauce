@@ -194,23 +194,76 @@ describe('the proxy layer', () => {
     ])
   })
 
-  it('keeps an instance out once its 500 ms are over while the check sent at its failure has not passed, so a dead instance gets no turn while its check hangs', async () => {
+  it('keeps an instance out once its 500 ms are over when it fails again after a pass and its new check hangs, so an old pass never puts a dead instance back', async () => {
     const asked: string[] = []
-    const hanging = await startServer((request) => {
+    let dark = false
+    const flaky = await startServer((request, response) => {
       asked.push(request.url ?? '')
       if (request.url !== '/health') request.socket.destroy()
+      else if (!dark) reply(response, 200, { ok: true })
     })
-    onTestFinished(() => hanging.close())
+    onTestFinished(() => flaky.close())
     const healthy = await anInstance()
-    const proxy = new ProxyLayer([hanging.origin, healthy.origin], 4)
+    const proxy = new ProxyLayer([flaky.origin, healthy.origin], 4)
     onTestFinished(() => proxy.close())
 
     expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
-    await sleep(520)
+    await sleep(600)
+    dark = true
     await sendInTurn(proxy, 2, 1)
+    await sleep(520)
+    await sendInTurn(proxy, 2, 3)
 
-    expect(asked.filter((path) => path !== '/health')).toEqual(['/0'])
-    expect(healthy.sent()).toEqual(['/1', '/2'])
+    expect(asked.filter((path) => path !== '/health')).toEqual(['/0', '/2'])
+    expect(healthy.sent()).toEqual(['/1', '/3', '/4'])
+    expect(proxy.balancer[0]).toMatchObject({ failures: 2, markedOut: 2 })
+  })
+
+  it("doesn't count a pass from a check sent before the instance's latest failure", async () => {
+    const asked: string[] = []
+    let checks = 0
+    const failing = await startServer((request, response) => {
+      asked.push(request.url ?? '')
+      if (request.url === '/health') {
+        checks += 1
+        if (checks === 1)
+          setTimeout(() => {
+            reply(response, 200, { ok: true })
+          }, 200)
+      } else if (request.url === '/0') setTimeout(() => request.socket.destroy(), 100)
+      else request.socket.destroy()
+    })
+    onTestFinished(() => failing.close())
+    const healthy = await anInstance()
+    const proxy = new ProxyLayer([failing.origin, healthy.origin], 4)
+    onTestFinished(() => proxy.close())
+
+    await Promise.all([0, 1, 2].map((index) => proxy.send(numbered(index), now() + 5000, ignoreLate)))
+    await sleep(700)
+    await sendInTurn(proxy, 2, 3)
+
+    expect(asked.filter((path) => path !== '/health')).toEqual(['/0', '/2'])
+    expect(healthy.sent()).toEqual(['/1', '/3', '/4'])
+  })
+
+  it('counts a failure right after an instance is back in turn as a new mark-out, and checks it at once', async () => {
+    const [instance, healthy] = [await anInstance(), await anInstance()]
+    const proxy = new ProxyLayer([instance.origin, healthy.origin], 4)
+    onTestFinished(() => proxy.close())
+    instance.goDown()
+
+    expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
+    await sleep(250)
+    instance.comeBack()
+    await sleep(400)
+    const checksBefore = instance.checks()
+    instance.breakNext()
+    await sendInTurn(proxy, 2, 1)
+    await sleep(60)
+
+    expect(instance.sent()).toEqual(['/0', '/2'])
+    expect(proxy.balancer[0]).toMatchObject({ failures: 2, markedOut: 2 })
+    expect(instance.checks()).toBe(checksBefore + 1)
   })
 
   it('counts a refused connection as a failure, and asks the instance for its health until it serves again', async () => {
