@@ -19,7 +19,7 @@ export interface Answered {
 
 interface Failed {
   kind: 'failed'
-  leftQueueAt: number
+  leftQueueAt: number | null
   endedAt: number
 }
 
@@ -143,7 +143,7 @@ export class ProxyLayer {
       const delivery = await this.sendTo(instance, exchange, sentAt, deadline, onLate)
       if (delivery !== 'next') return delivery
     }
-    return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
+    return { kind: 'failed', leftQueueAt: null, endedAt: now() }
   }
 
   get balancer(): BalancerCounts[] {

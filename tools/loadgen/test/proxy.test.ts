@@ -289,7 +289,7 @@ describe('the proxy layer', () => {
     expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
     const back = await anInstance(portOf(second))
 
-    expect((await proxy.send(numbered(1), now() + 5000, ignoreLate)).kind).toBe('failed')
+    expect(await proxy.send(numbered(1), now() + 5000, ignoreLate)).toMatchObject({ kind: 'failed', leftQueueAt: null })
     expect(back.sent()).toEqual([])
   })
 
