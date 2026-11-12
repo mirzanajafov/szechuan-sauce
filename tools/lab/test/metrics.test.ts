@@ -390,36 +390,40 @@ describe('the phases around a fault', () => {
     expect(before).toBeNull()
     expect(during?.latency).toEqual(summarize([1100]))
     expect(during?.requests.busyShare).toBe(0)
-    expect(after).toMatchObject({ requests: { count: 1, busyShare: 0 }, undecidedShare: 1, latency: { count: 0 } })
+    expect(after).toMatchObject({ requests: { count: 1, busyShare: 1 }, undecidedShare: 0, latency: summarize([300]) })
   })
 
   it("matches each poll to its own queued request, so a buyer's second queued purchase never borrows the first one's hold", () => {
     const records = [
       queued(1, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 510, answer: { outcome: 'queued', requestId: 'first' } }),
       queued(1, { scheduledAt: 520, sentAt: 520, leftQueueAt: 520, endedAt: 530, answer: { outcome: 'queued', requestId: 'second' } }),
-      aPoll(1, 200, aHold(1), { key: 'first', scheduledAt: 700, sentAt: 700, endedAt: 760 }),
-      aPoll(1, 503, { error: 'busy' }, { key: 'second', scheduledAt: 800, sentAt: 800, endedAt: 900 }),
+      aPoll(1, 200, aHold(1), { requestId: 'first', scheduledAt: 700, sentAt: 700, endedAt: 760 }),
+      aPoll(1, 503, { error: 'busy' }, { requestId: 'second', scheduledAt: 800, sentAt: 800, endedAt: 900 }),
     ]
 
     expect(phasesAround(records, { startedAt: 5000, endedAt: 6000 }).before).toEqual({
-      requests: { count: 2, errorShare: 0, busyShare: 0, rejected: 0 },
-      undecidedShare: 0.5,
-      latency: summarize([260]),
+      requests: { count: 2, errorShare: 0, busyShare: 0.5, rejected: 0 },
+      undecidedShare: 0,
+      latency: summarize([260, 380]),
     })
   })
 
-  it('counts a queued purchase whose polls never decided it as undecided, not as a quick success, and places it by its last poll', () => {
+  it('counts a queued purchase whose polls ended still queued as undecided, not as a quick success, and one whose last poll failed or was busy by that answer, as a direct purchase would count', () => {
     const records = [
       queued(1, { scheduledAt: 500, sentAt: 500, leftQueueAt: 500, endedAt: 510 }),
       aPoll(1, 202, queued(1).answer, { scheduledAt: 700, sentAt: 700, endedAt: 1200 }),
       aPoll(1, 202, queued(1).answer, { scheduledAt: 1300, sentAt: 1300, endedAt: 2500 }),
       queued(2, { scheduledAt: 600, sentAt: 600, leftQueueAt: 600, endedAt: 610 }),
+      queued(3, { scheduledAt: 2100, sentAt: 2100, leftQueueAt: 2100, endedAt: 2110 }),
+      aPoll(3, 202, queued(3).answer, { scheduledAt: 2200, sentAt: 2200, endedAt: 2300 }),
+      aPoll(3, 0, null, { scheduledAt: 2400, sentAt: 2400, endedAt: 2900, delivery: 'timed_out', status: null }),
     ]
 
     const { before, during } = phasesAround(records, window)
 
     expect(before).toMatchObject({ requests: { count: 1 }, undecidedShare: 1 })
     expect(during).toMatchObject({ requests: { count: 1, errorShare: 0, busyShare: 0 }, undecidedShare: 1, latency: { count: 0 } })
+    expect(phasesAround(records, window).after).toMatchObject({ requests: { count: 1, errorShare: 1 }, undecidedShare: 0, latency: summarize([800]) })
   })
 
   it('give a phase with no purchase no figures rather than zeros that would read as a perfect phase', () => {
@@ -433,8 +437,13 @@ describe('the phases around a fault', () => {
       aPoll(1, 200, soldOut(1, false).answer, { scheduledAt: 100, sentAt: 100, endedAt: 140 }),
       soldOut(2, false, { scheduledAt: 0, sentAt: 0, endedAt: 20 }),
       soldOut(2, false, { scheduledAt: 61_000, sentAt: 61_000, endedAt: 61_030 }),
+      soldOut(3, false, { scheduledAt: 0, sentAt: 0, endedAt: 25 }),
+      soldOut(3, true, { scheduledAt: 3000, sentAt: 3000, endedAt: 3015 }),
+      soldOut(4, false, { scheduledAt: 0, sentAt: 0, endedAt: 30 }),
+      queued(5, { scheduledAt: 0, sentAt: 0, endedAt: 10 }),
+      aPoll(5, 503, { error: 'busy' }, { scheduledAt: 100, sentAt: 100, endedAt: 120 }),
     ]
 
-    expect(dropMetrics(records, 0, 0, 70_000).purchase.decision).toEqual(summarize([140, 61_030]))
+    expect(dropMetrics(records, 0, 0, 70_000).purchase.decision).toEqual(summarize([140, 3015, 61_030]))
   })
 })

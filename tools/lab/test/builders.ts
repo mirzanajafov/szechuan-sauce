@@ -68,7 +68,7 @@ export function queued(buyer: number, overrides: Partial<RequestRecord> = {}): R
 }
 
 export function aPoll(buyer: number, status: number, answer: unknown, overrides: Partial<RequestRecord> = {}): RequestRecord {
-  return aRecord({ buyer, type: 'poll', key: String(buyer), status, answer, ...overrides })
+  return aRecord({ buyer, type: 'poll', key: null, status, answer, requestId: String(buyer), ...overrides })
 }
 
 export function soldOut(buyer: number, final: boolean, overrides: Partial<RequestRecord> = {}): RequestRecord {

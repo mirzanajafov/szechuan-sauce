@@ -150,22 +150,27 @@ function heardFrom(record: RequestRecord): boolean {
   return gotHold(record) || toldNo(record) || heardAnswerOf(record)?.outcome === 'queued'
 }
 
-type PollsByRequest = ReadonlyMap<string | null, readonly RequestRecord[]>
+type PollsByRequest = ReadonlyMap<string | undefined, readonly RequestRecord[]>
 
 function pollsByRequest(records: readonly RequestRecord[]): PollsByRequest {
   return Map.groupBy(
     records.filter((record) => record.type === 'poll').sort((a, b) => a.sentAt - b.sentAt),
-    (poll) => poll.key,
+    (poll) => poll.requestId,
   )
 }
 
 function finalAnswerOf(purchase: RequestRecord, polls: PollsByRequest): RequestRecord | undefined {
   const answer = answerOf(purchase)
   if (answer?.outcome !== 'queued') return purchase
-  return polls.get(answer.requestId)?.find((poll) => {
-    const polled = answerOf(poll)
-    return isHold(polled) || polled?.outcome === 'sold_out'
-  })
+  const own = polls.get(answer.requestId) ?? []
+  const decided = own.find((poll) => decidesAPoll(poll))
+  const last = own.at(-1)
+  return decided ?? (last && (failed(last) || busy(last)) ? last : undefined)
+}
+
+function decidesAPoll(poll: RequestRecord): boolean {
+  const answer = answerOf(poll)
+  return isHold(answer) || answer?.outcome === 'sold_out'
 }
 
 function decisionLatency(own: readonly RequestRecord[], polls: PollsByRequest): number | undefined {
@@ -176,7 +181,7 @@ function decisionLatency(own: readonly RequestRecord[], polls: PollsByRequest): 
     const answered = finalAnswerOf(purchase, polls)
     const answer = answered && answerOf(answered)
     if (!first || !answered || !answer) continue
-    if (answered.type === 'poll' || isHold(answer) || answer.outcome === 'ended') return answered.endedAt - first.scheduledAt
+    if ((answered.type === 'poll' && decidesAPoll(answered)) || isHold(answer) || answer.outcome === 'ended') return answered.endedAt - first.scheduledAt
     if (answer.outcome !== 'sold_out') continue
     soldOutSince ??= answered.endedAt
     if (answer.final || answered.endedAt - soldOutSince > giveUpOnSoldOutMs) return answered.endedAt - first.scheduledAt
