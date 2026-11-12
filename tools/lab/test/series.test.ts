@@ -2,7 +2,7 @@ import { fields } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { readSummaries } from '../src/output.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
-import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, unsampledRedisDrop } from '../src/runs.ts'
+import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, postgresApproaches, unsampledRedisDrop } from '../src/runs.ts'
 import { cellOrder, probeOrder, type Series, series } from '../src/session/series.ts'
 
 function blocksOf(series: Series): Plan[][] {
@@ -167,17 +167,21 @@ describe("step 14's series", () => {
     for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
   })
 
-  it("runs all six approaches in e1b-all-20k at 20,000, held to e1b-all's anchor", () => {
+  it("runs the four Postgres approaches in e1b-all-20k at 20,000, held to e1b-all's anchor, and probes redis and queue there apart from them, turning which goes first", () => {
     const larger = planned('e1b-all-20k')
     expect(larger.anchorFrom).toBe('e1b-all')
     expect(
       blocksOf(larger)
         .flat()
         .map((plan) => `${plan.approach} ${String(burstOf(plan))}`),
-    ).toEqual(approaches.map((approach) => `${approach} 20000`))
+    ).toEqual(postgresApproaches.map((approach) => `${approach} 20000`))
+    expect([0, 1].map((stood) => probeOrder(larger, stood))).toEqual([
+      [dropPlan('redis', 20_000, 1000), dropPlan('queue', 20_000, 1000)],
+      [dropPlan('queue', 20_000, 1000), dropPlan('redis', 20_000, 1000)],
+    ])
   })
 
-  it('probes redis and queue at 6,400 in e1a-all apart from its ladder, turning which goes first, and probes nothing in the other series', () => {
+  it('probes redis and queue at 6,400 in e1a-all apart from its ladder, turning which goes first, and probes nothing outside e1a-all and e1b-all-20k', () => {
     const all = planned('e1a-all')
     expect([0, 1].map((stood) => probeOrder(all, stood))).toEqual([
       [capacityPlan('redis', 6400), capacityPlan('queue', 6400)],
@@ -185,7 +189,7 @@ describe("step 14's series", () => {
     ])
     expect(cellOrder(all, 0).some((plan) => plan.kind === 'capacity' && plan.rate === 6400)).toBe(false)
     for (const [name, other] of series) {
-      if (name === 'e1a-all') continue
+      if (name === 'e1a-all' || name === 'e1b-all-20k') continue
       for (const stood of [0, 1, 2]) expect(probeOrder(other, stood)).toEqual([])
     }
   })
