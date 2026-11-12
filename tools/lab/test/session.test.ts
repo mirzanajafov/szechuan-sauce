@@ -548,6 +548,7 @@ describe("a session's fault readings", () => {
           {
             container: 'szechuan-lab-worker-1',
             checksLateMs: -100,
+            lookupMs: null,
             killSentLateMs: 2,
             killDockerMs: 18,
             startSentLateMs: 1,
@@ -556,6 +557,7 @@ describe("a session's fault readings", () => {
           {
             container: 'szechuan-lab-worker-1',
             checksLateMs: -100,
+            lookupMs: null,
             killSentLateMs: 2,
             killDockerMs: 18,
             startSentLateMs: 1,

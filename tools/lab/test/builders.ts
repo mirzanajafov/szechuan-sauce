@@ -114,6 +114,7 @@ export function aDowntime(overrides: Partial<Downtime> = {}): Downtime {
     container: 'szechuan-lab-worker-1',
     killScheduledAt: 1000,
     checkedAt: 900,
+    lookupMs: null,
     killSentAt: 1002,
     killedAt: 1020,
     startScheduledAt: 6000,

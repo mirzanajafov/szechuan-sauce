@@ -16,6 +16,7 @@ export function isKill(fault: string): fault is Kill {
 
 const restartAfterMs = 5000
 export const sendLimitMs = 20
+export const lookupLimitMs = 200
 export const dockerLimitMs = 500
 const servedByMs = 60_000
 const servedCheckMs = 100
@@ -43,6 +44,7 @@ export interface Downtime {
   container: string
   killScheduledAt: number
   checkedAt: number
+  lookupMs: number | null
   killSentAt: number | null
   killedAt: number | null
   startScheduledAt: number
@@ -187,6 +189,7 @@ export async function servedAgain({ clock, drop }: Injection, health: HealthProb
 export interface Landing {
   container: string
   checksLateMs: number
+  lookupMs: number | null
   killSentLateMs: number | null
   killDockerMs: number | null
   startSentLateMs: number | null
@@ -196,11 +199,22 @@ export interface Landing {
 const lateBy = (scheduledAt: number, sentAt: number | null) => (sentAt === null ? null : sentAt - scheduledAt)
 const tookDocker = (sentAt: number | null, landedAt: number | null) => (sentAt === null || landedAt === null ? null : landedAt - sentAt)
 
-export function landingOf({ container, killScheduledAt, checkedAt, killSentAt, killedAt, startScheduledAt, startSentAt, startedAt }: Downtime): Landing {
+export function landingOf({
+  container,
+  killScheduledAt,
+  checkedAt,
+  lookupMs,
+  killSentAt,
+  killedAt,
+  startScheduledAt,
+  startSentAt,
+  startedAt,
+}: Downtime): Landing {
   return {
     container,
     checksLateMs: checkedAt - killScheduledAt,
-    killSentLateMs: lateBy(Math.max(killScheduledAt, checkedAt), killSentAt),
+    lookupMs,
+    killSentLateMs: lateBy(Math.max(killScheduledAt, checkedAt) + (lookupMs ?? 0), killSentAt),
     killDockerMs: tookDocker(killSentAt, killedAt),
     startSentLateMs: lateBy(startScheduledAt, startSentAt),
     startDockerMs: tookDocker(startSentAt, startedAt),
@@ -215,13 +229,19 @@ function callProblems(action: 'kill' | 'start', container: string, sentLateMs: n
     ...(dockerMs !== null && dockerMs > dockerLimitMs
       ? [`Docker took ${dockerMs.toFixed(0)} ms to ${action} ${container} after the injector sent it, more than ${String(dockerLimitMs)} ms`]
       : []),
+    ...(dockerMs !== null && dockerMs < 0
+      ? [`Docker's time for the ${action} of ${container} falls ${(-dockerMs).toFixed(0)} ms before the injector sent it, so a clock step hides when it landed`]
+      : []),
   ]
 }
 
 export function landingProblems(downtime: Downtime): string[] {
-  const { container, checksLateMs, killSentLateMs, killDockerMs, startSentLateMs, startDockerMs } = landingOf(downtime)
+  const { container, checksLateMs, lookupMs, killSentLateMs, killDockerMs, startSentLateMs, startDockerMs } = landingOf(downtime)
   return [
     ...(checksLateMs > 0 ? [`the injector's checks before the kill of ${container} ended ${checksLateMs.toFixed(0)} ms after it was due`] : []),
+    ...(lookupMs !== null && lookupMs > lookupLimitMs
+      ? [`looking up the drop's keeper took ${lookupMs.toFixed(0)} ms before the kill of ${container}, more than ${String(lookupLimitMs)} ms`]
+      : []),
     ...callProblems('kill', container, killSentLateMs, killDockerMs),
     ...callProblems('start', container, startSentLateMs, startDockerMs),
   ]
@@ -243,12 +263,15 @@ export async function injectKill(injection: KillInjection, { afterStartMs, victi
   await Promise.all(candidates.map((candidate) => labContainerNeverRestarted(injection.engine, candidate)))
   const checkedAt = injection.clock.now()
   await injection.clock.until(killScheduledAt)
+  const lookupStartedAt = injection.clock.now()
   const { name, keeper } = await victimOf(injection, victim)
+  const lookupMs = victim.kind === 'container' ? null : injection.clock.now() - lookupStartedAt
   if (!injection.watched.includes(name)) throw unwatched(name)
   const downtime: Downtime = {
     container: name,
     killScheduledAt,
     checkedAt,
+    lookupMs,
     killSentAt: null,
     killedAt: null,
     startScheduledAt: killScheduledAt + restartAfterMs,

@@ -7,7 +7,7 @@ import type { Engine, Executed } from '../src/engine.ts'
 import type { AofRecord, AofSampler, HealthProbe, HealthSample } from '../src/samplers.ts'
 import { faultProblems, inject } from '../src/faults.ts'
 import { vmClock } from '../src/injection.ts'
-import { lockHolder, servedAgain, takeoverPollMs } from '../src/kills.ts'
+import { type Downtime, injectKill, lockHolder, servedAgain, takeoverPollMs } from '../src/kills.ts'
 import { latencyToxics, type Link } from '../src/toxiproxy.ts'
 import { aDowntime } from './builders.ts'
 
@@ -247,6 +247,39 @@ describe('injecting a fault', () => {
         ])
         expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
         expect(log.failure).toContain('no worker held the lock of drop 7 when its kill was due')
+      }),
+    )
+  })
+})
+
+describe("a lock holder's kill", () => {
+  it('checks every watched worker before the kill is due, all at once, then looks the keeper up and logs how long that took', async () => {
+    const database = await aDatabase()
+
+    await withClient(admin, (db) =>
+      withClient(database.as('queue 7 szechuan-lab-worker-2'), async (holder) => {
+        await holder.query('SELECT pg_advisory_lock(1)')
+        holder.on('error', () => undefined)
+        const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7), timeOf: () => delay(20).then(() => Date.now()) })
+        const clock = await vmClock(db)
+        const drop = { database: database.name, id: 7, startsAt: clock.now() + 300 - 1000 }
+        const downtimes: Downtime[] = []
+
+        await injectKill(
+          { db, admin, drop, clock, engine, watched: ['szechuan-lab-worker-1', 'szechuan-lab-worker-2'] },
+          { afterStartMs: 1000, victim: { kind: 'lock holder' } },
+          downtimes,
+        )
+
+        const [downtime] = downtimes
+        const [firstChecked, secondChecked] = engine.answers
+        const secondAsked = engine.calledAt[1]
+        if (!downtime || !firstChecked || !secondChecked || secondAsked === undefined) throw new Error('the injector logged no kill')
+        expect(engine.calls.slice(0, 3)).toEqual(['inspect szechuan-lab-worker-1', 'inspect szechuan-lab-worker-2', 'kill szechuan-lab-worker-2'])
+        expect(secondAsked).toBeLessThan(firstChecked.at)
+        expect(Math.max(firstChecked.at, secondChecked.at) + clock.offsetMs).toBeLessThan(downtime.killScheduledAt)
+        expect(downtime.lookupMs).toBeGreaterThan(0)
+        expect(downtime.killSentAt).toBeGreaterThanOrEqual(downtime.killScheduledAt + (downtime.lookupMs ?? 0))
       }),
     )
   })
