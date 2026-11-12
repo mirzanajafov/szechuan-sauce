@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises'
+import { errors } from 'undici'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '../src/clock.ts'
-import { type Answered, type Exchange, ProxyLayer } from '../src/proxy.ts'
+import { type Answered, type Exchange, failsInstance, ProxyLayer } from '../src/proxy.ts'
 import { reply, startServer } from './server.ts'
 
 const probe: Exchange = { method: 'GET', path: '/', headers: {} }
@@ -206,6 +207,25 @@ describe('the proxy layer', () => {
 
     expect(await proxy.send(numbered(1), now() + 5000, ignoreLate)).toMatchObject({ kind: 'answered', status: 200 })
     expect(back.sent()).toEqual(['/1'])
+  })
+
+  it('counts against an instance only a connection that could not be opened or that broke, never a slow answer, an abort or a bad request', () => {
+    const coded = (code: string) => Object.assign(new Error(code), { code })
+
+    expect(
+      [coded('ECONNREFUSED'), coded('EHOSTUNREACH'), new errors.ConnectTimeoutError(), coded('ECONNRESET'), new errors.SocketError('other side closed')].map(
+        (error) => failsInstance(error),
+      ),
+    ).toEqual([true, true, true, true, true])
+    expect(
+      [
+        new errors.HeadersTimeoutError(),
+        new errors.BodyTimeoutError(),
+        new errors.RequestAbortedError(),
+        new DOMException('aborted', 'AbortError'),
+        new errors.InvalidArgumentError('no path'),
+      ].map((error) => failsInstance(error)),
+    ).toEqual([false, false, false, false, false])
   })
 
   it('leaves an instance in turn when it answers with an error status, which is an answer and not a failure', async () => {

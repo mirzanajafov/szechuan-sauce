@@ -77,6 +77,16 @@ export function connectionsPerShard(perInstance: number, shards: number): number
 }
 
 const cannotConnect = new Set(['ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH'])
+const connectionLost = new Set(['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'])
+
+function codeOf(error: unknown): string | undefined {
+  return error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : undefined
+}
+
+export function failsInstance(error: unknown): boolean {
+  const code = codeOf(error)
+  return code !== undefined && (cannotConnect.has(code) || connectionLost.has(code))
+}
 
 export class ProxyLayer {
   private readonly instances: Instance[]
@@ -186,9 +196,9 @@ export class ProxyLayer {
       const endedAt = now()
       return { kind: 'answered', status: response.statusCode, body: parseBody(text), leftQueueAt, endedAt }
     } catch (error) {
-      this.countFailure(instance)
-      const code = error instanceof Error && 'code' in error ? error.code : undefined
-      if (typeof code === 'string' && cannotConnect.has(code)) return 'refused'
+      if (failsInstance(error)) this.countFailure(instance)
+      const code = codeOf(error)
+      if (code !== undefined && cannotConnect.has(code)) return 'refused'
       return { kind: 'failed', leftQueueAt, endedAt: now() }
     }
   }
