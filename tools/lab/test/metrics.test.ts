@@ -449,7 +449,7 @@ describe('the phases around a fault', () => {
 
     const phases = phasesAround(records, window)
 
-    expect(phases.scheduleLagP99Ms).toEqual({ all: 40, before: 40, during: 5, after: 7 })
+    expect(phases.scheduleLagP99Ms).toEqual({ before: 40, during: 5, after: 7 })
     expect([phases.before?.requests.count, phases.during?.requests.count]).toEqual([1, 2])
     expect(phasesAround([sent(2, 900, 40, 1500)], window)).toMatchObject({ before: null, scheduleLagP99Ms: { before: 40, during: null } })
   })
@@ -461,7 +461,7 @@ describe('the phases around a fault', () => {
       before: null,
       during: null,
       after: null,
-      scheduleLagP99Ms: { all: null, before: null, during: null, after: null },
+      scheduleLagP99Ms: { before: null, during: null, after: null },
     })
   })
 

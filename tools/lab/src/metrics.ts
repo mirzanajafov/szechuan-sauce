@@ -50,7 +50,6 @@ export interface Phase {
 }
 
 export interface PhaseLags {
-  all: number | null
   before: number | null
   during: number | null
   after: number | null
@@ -327,7 +326,6 @@ export function phasesAround(records: readonly RequestRecord[], { startedAt, end
     during: phaseOf(purchases.filter((purchase) => purchase.scheduledAt < endedAt && purchase.endedAt >= startedAt)),
     after: phaseOf(purchases.filter((purchase) => purchase.scheduledAt >= endedAt)),
     scheduleLagP99Ms: {
-      all: lagOf(purchases),
       before: lagOf(purchases.filter(({ sentAt }) => sentAt < startedAt)),
       during: lagOf(purchases.filter(({ sentAt }) => sentAt >= startedAt && sentAt < endedAt)),
       after: lagOf(purchases.filter(({ sentAt }) => sentAt >= endedAt)),
