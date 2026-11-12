@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { Redis } from 'ioredis'
-import { apiStatementTimeoutMs, claimOwnedMs, takeoverMarginMs } from '../config.ts'
+import { apiStatementTimeoutMs, claimOwnedMs } from '../config.ts'
 import { defineSlotScripts } from './scripts.ts'
 import type { LoadedClaim } from './slots.repository.ts'
 
@@ -67,7 +67,7 @@ export class DropSlots {
       readyStamp(drop),
       idempotencyKey,
       String(claimOwnedMs),
-      String(apiStatementTimeoutMs + takeoverMarginMs),
+      String(apiStatementTimeoutMs),
     )
     switch (reply[0]) {
       case 'claimed':
