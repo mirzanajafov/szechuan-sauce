@@ -392,6 +392,26 @@ describe("a retry with its own purchase's idempotency key", () => {
     expect((await popped(dropId, buyer.accountId)).stamp).toBe(lost.stamp - 999)
   })
 
+  it("counts a takeover's owned time from when its claim was sent, so a reply held up past the gap gives the insert up instead of letting it outlive the claim", async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await popped(dropId, buyer.accountId)
+    const buying = await gateBuying(dropId, buyer.accountId)
+    await claimedAt(dropId, buyer.accountId, 1, (await redisNow()) - (claimOwnedMs - apiStatementTimeoutMs - 600))
+    const claimSlot = redis.claimSlot.bind(redis)
+    vi.spyOn(redis, 'claimSlot').mockImplementation(async (...args) => {
+      const reply = await claimSlot(...args)
+      await delay(1500)
+      return reply
+    })
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+
+    expect(await buying(Date.now() + 60_000)).toEqual({ kind: 'gave_up' })
+    expect(await slotsHeldIn(db, dropId)).toEqual([])
+  })
+
   it("takes over a claim just inside its window, and owns it for the time the claim had left by Redis's clock, counted on the API's", async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)
