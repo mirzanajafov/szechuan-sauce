@@ -47,7 +47,13 @@ export interface Phase {
   requests: Requests
   undecidedShare: number
   latency: LatencySummary
-  scheduleLagP99Ms: number
+}
+
+export interface PhaseLags {
+  all: number | null
+  before: number | null
+  during: number | null
+  after: number | null
 }
 
 export interface Phases {
@@ -55,6 +61,7 @@ export interface Phases {
   before: Phase | null
   during: Phase | null
   after: Phase | null
+  scheduleLagP99Ms: PhaseLags
 }
 
 export interface CapacityMetrics {
@@ -305,8 +312,11 @@ function phaseOf(purchases: readonly PlacedPurchase[]): Phase | null {
     requests: { count: purchases.length, errorShare: shareOf(failed), busyShare: shareOf(busy), rejected: answered.filter(rejected).length },
     undecidedShare: (purchases.length - answered.length) / purchases.length,
     latency: summarize(purchases.flatMap(({ scheduledAt, answered: final }) => (final ? [final.endedAt - scheduledAt] : []))),
-    scheduleLagP99Ms: scheduleLagP99Ms(purchases),
   }
+}
+
+function lagOf(purchases: readonly PlacedPurchase[]): number | null {
+  return purchases.length === 0 ? null : scheduleLagP99Ms(purchases)
 }
 
 export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
@@ -316,5 +326,11 @@ export function phasesAround(records: readonly RequestRecord[], { startedAt, end
     before: phaseOf(purchases.filter((purchase) => purchase.endedAt < startedAt)),
     during: phaseOf(purchases.filter((purchase) => purchase.scheduledAt < endedAt && purchase.endedAt >= startedAt)),
     after: phaseOf(purchases.filter((purchase) => purchase.scheduledAt >= endedAt)),
+    scheduleLagP99Ms: {
+      all: lagOf(purchases),
+      before: lagOf(purchases.filter(({ sentAt }) => sentAt < startedAt)),
+      during: lagOf(purchases.filter(({ sentAt }) => sentAt >= startedAt && sentAt < endedAt)),
+      after: lagOf(purchases.filter(({ sentAt }) => sentAt >= endedAt)),
+    },
   }
 }

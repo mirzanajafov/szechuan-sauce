@@ -414,7 +414,6 @@ describe('the phases around a fault', () => {
       requests: { count: 2, errorShare: 0, busyShare: 0.5, rejected: 0 },
       undecidedShare: 0,
       latency: summarize([260, 380]),
-      scheduleLagP99Ms: 0,
     })
   })
 
@@ -436,25 +435,34 @@ describe('the phases around a fault', () => {
     expect(phasesAround(records, window).after).toMatchObject({ requests: { count: 1, errorShare: 1 }, undecidedShare: 0, latency: summarize([800]) })
   })
 
-  it("report each phase's schedule lag at p99 over its own purchases' sends, never a poll's, to show where a fault run's lag sat", () => {
+  it("file each purchase's schedule lag by when it was sent, apart from the span that places its other figures, and never by a poll's send, to show where a fault run's lag sat", () => {
     const sent = (buyer: number, scheduledAt: number, lagMs: number, endedAt: number) =>
       aRecord({ buyer, scheduledAt, sentAt: scheduledAt + lagMs, leftQueueAt: scheduledAt + lagMs, endedAt })
     const records = [
       sent(1, 100, 3, 200),
-      sent(2, 1100, 40, 1500),
-      sent(3, 2100, 7, 2200),
-      queued(4, { scheduledAt: 2300, sentAt: 2302, leftQueueAt: 2302, endedAt: 2310 }),
-      aPoll(4, 200, aHold(4), { scheduledAt: 2500, sentAt: 2590, endedAt: 2600 }),
+      sent(2, 900, 40, 1500),
+      sent(3, 1100, 5, 1500),
+      sent(4, 2100, 7, 2200),
+      queued(5, { scheduledAt: 2300, sentAt: 2302, leftQueueAt: 2302, endedAt: 2310 }),
+      aPoll(5, 200, aHold(5), { scheduledAt: 2500, sentAt: 2590, endedAt: 2600 }),
     ]
 
-    const { all, before, during, after } = phasesAround(records, window)
+    const phases = phasesAround(records, window)
 
-    expect([all?.scheduleLagP99Ms, before?.scheduleLagP99Ms, during?.scheduleLagP99Ms, after?.scheduleLagP99Ms]).toEqual([40, 3, 40, 7])
+    expect(phases.scheduleLagP99Ms).toEqual({ all: 40, before: 40, during: 5, after: 7 })
+    expect([phases.before?.requests.count, phases.during?.requests.count]).toEqual([1, 2])
+    expect(phasesAround([sent(2, 900, 40, 1500)], window)).toMatchObject({ before: null, scheduleLagP99Ms: { before: 40, during: null } })
   })
 
   it('give a phase with no purchase no figures rather than zeros that would read as a perfect phase', () => {
     expect(phasesAround([purchase(1, 2500, 2510)], window)).toMatchObject({ before: null, during: null })
-    expect(phasesAround([], window)).toEqual({ all: null, before: null, during: null, after: null })
+    expect(phasesAround([], window)).toEqual({
+      all: null,
+      before: null,
+      during: null,
+      after: null,
+      scheduleLagP99Ms: { all: null, before: null, during: null, after: null },
+    })
   })
 
   it("times a decision by the loadgen's own stopping rule: a poll's sold out ends the wait, and a purchase's sold out only once it is final or the buyer gave up", () => {
