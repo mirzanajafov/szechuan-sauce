@@ -54,9 +54,9 @@ export function missingSettleLines(runs: readonly JudgedRun[]): number {
   return runs.filter(({ attempts }) => typeof attempts.at(-1)?.reconciler === 'string').length
 }
 
-export function tryAgain(attempts: readonly Attempt[], retries: number): boolean {
+export function tryAgain(role: RunRole, attempts: readonly Attempt[], retries: number): boolean {
   const last = attempts.at(-1)
-  return last !== undefined && last.problems.length > 0 && wrongBecause(last).length === 0 && attempts.length <= retries
+  return role !== 'probe' && last !== undefined && last.problems.length > 0 && wrongBecause(last).length === 0 && attempts.length <= retries
 }
 
 export type RunRole = 'anchor' | 'cell' | 'closing anchor' | 'probe' | 'unsampled twin'

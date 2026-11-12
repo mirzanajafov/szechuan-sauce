@@ -80,7 +80,7 @@ export const series = new Map<string, Series>([
     'e1b-all',
     { anchor: e1b.anchor, blocks: approaches.flatMap((approach) => e1bBursts.map((burst) => e1bAllCell(approach, burst))), blockTurn: 6, innerTurn: 2 },
   ],
-  ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(approaches, [20_000]) }],
+  ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(postgresApproaches, [20_000]), probes: cellsOf(['redis', 'queue'], [20_000]) }],
   ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],
   ['e3', e3],
 ])

@@ -399,17 +399,22 @@ describe('the cells of a session', () => {
 
 describe('the attempts at a run', () => {
   it('stop at the first clean attempt', () => {
-    expect(tryAgain([anAttempt(noisy), anAttempt([])], 3)).toBe(false)
+    expect(tryAgain('cell', [anAttempt(noisy), anAttempt([])], 3)).toBe(false)
   })
 
   it('try a noisy run again until the retries are spent', () => {
-    expect(tryAgain([anAttempt(noisy)], 3)).toBe(true)
-    expect(tryAgain([anAttempt(noisy), anAttempt(noisy), anAttempt(noisy), anAttempt(noisy)], 3)).toBe(false)
+    expect(tryAgain('cell', [anAttempt(noisy)], 3)).toBe(true)
+    expect(tryAgain('cell', [anAttempt(noisy), anAttempt(noisy), anAttempt(noisy), anAttempt(noisy)], 3)).toBe(false)
   })
 
   it("stop at a verdict that isn't its approach's or a refused write, even when the run was noisy, so a retry can't hide a broken approach", () => {
-    expect(tryAgain([anAttempt(noisy, false)], 3)).toBe(false)
-    expect(tryAgain([{ ...anAttempt(noisy), refusedWrites: 1, refusedConstraints: ['reservations_confirmed_before_expiry'] }], 3)).toBe(false)
+    expect(tryAgain('cell', [anAttempt(noisy, false)], 3)).toBe(false)
+    expect(tryAgain('cell', [{ ...anAttempt(noisy), refusedWrites: 1, refusedConstraints: ['reservations_confirmed_before_expiry'] }], 3)).toBe(false)
+  })
+
+  it('run a probe once, even with a problem that runs a cell again', () => {
+    expect(tryAgain('probe', [anAttempt(noisy)], 3)).toBe(false)
+    expect(tryAgain('cell', [anAttempt(noisy)], 3)).toBe(true)
   })
 })
 

@@ -99,7 +99,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       if (found.length === 0 && wrong.length === 0) sessionClock ??= quiet.processorPerformanceMean
       const reasons = [...found, ...wrong]
       progress(`${JSON.stringify(plan)}: ${reasons.length === 0 ? 'valid' : reasons.join('; ')}`)
-      if (!tryAgain(attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, measured }
+      if (!tryAgain(role, attempts, retries)) return { plan, role, clockReference: reference, attempts, used: found.length === 0, measured }
       await sleep(settleMs)
     }
   }
