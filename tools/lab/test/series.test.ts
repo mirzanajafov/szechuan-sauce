@@ -1,5 +1,5 @@
 import { fields } from '@szechuan/loadgen'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { readSummaries } from '../src/output.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
 import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, unsampledRedisDrop } from '../src/runs.ts'
@@ -188,6 +188,15 @@ describe("step 14's series", () => {
       if (name === 'e1a-all') continue
       for (const stood of [0, 1, 2]) expect(probeOrder(other, stood)).toEqual([])
     }
+  })
+})
+
+describe('a series', () => {
+  it('has turned blocks or fixed orders, never both, and no turns beside its orders', () => {
+    expectTypeOf<{ anchor: Plan; orders: Plan[][] }>().toExtend<Series>()
+    expectTypeOf<{ anchor: Plan; blocks: Plan[][]; blockTurn: number }>().toExtend<Series>()
+    expectTypeOf<{ anchor: Plan; blocks: Plan[][]; orders: Plan[][] }>().not.toExtend<Series>()
+    expectTypeOf<{ anchor: Plan; orders: Plan[][]; blockTurn: number }>().not.toExtend<Series>()
   })
 })
 

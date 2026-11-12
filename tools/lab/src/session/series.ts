@@ -22,7 +22,7 @@ interface Planned {
   probes?: Plan[][]
 }
 
-export type Series = Planned & ((Turns & { blocks: Plan[][] }) | { orders: Plan[][] })
+export type Series = Planned & ((Turns & { blocks: Plan[][]; orders?: never }) | { orders: Plan[][]; blocks?: never; blockTurn?: never; innerTurn?: never })
 
 const stock = 1000
 const e1bBursts = [2500, 5000, 10_000]
