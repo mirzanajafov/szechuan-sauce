@@ -102,7 +102,7 @@ describe('a simulated human', () => {
     ])
   })
 
-  it('polls again at once after a poll that waited, backs off after one answered queued at once, and stops at sold out', async () => {
+  it('polls again at once after a poll that waited, backs off after one answered queued at once, stops at sold out, and records the request each poll asked about', async () => {
     const polls: [number, unknown, number][] = [
       [202, queuedAnswer, 1100],
       [202, queuedAnswer, 0],
@@ -125,6 +125,12 @@ describe('a simulated human', () => {
     const [, waited, prompt, last] = records
     if (!waited || !prompt || !last) throw new Error(`the human sent ${String(records.length)} requests, not 4`)
     expect(records.map((record) => record.type)).toEqual(['purchase', 'poll', 'poll', 'poll'])
+    expect(records.map((record) => [record.key, record.requestId])).toEqual([
+      [expect.stringMatching(/key-1$/), undefined],
+      [null, '7'],
+      [null, '7'],
+      [null, '7'],
+    ])
     expect(prompt.sentAt - waited.endedAt).toBeLessThan(300)
     expect(last.sentAt - prompt.endedAt).toBeGreaterThanOrEqual(400)
   })

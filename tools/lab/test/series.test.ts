@@ -1,9 +1,15 @@
 import { fields } from '@szechuan/loadgen'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, expectTypeOf, it } from 'vitest'
 import { readSummaries } from '../src/output.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
 import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, unsampledRedisDrop } from '../src/runs.ts'
 import { cellOrder, probeOrder, type Series, series } from '../src/session/series.ts'
+
+function blocksOf(series: Series): Plan[][] {
+  if ('blocks' in series) return series.blocks
+  const [order = []] = series.orders
+  return [...Map.groupBy(order, (plan) => plan.approach).values()]
+}
 
 function planned(name: string): Series {
   const found = series.get(name)
@@ -14,7 +20,7 @@ function planned(name: string): Series {
 describe('the series', () => {
   it.each(['e1b', 'e1b-20k'])("give every cell of %s its clock from the series' committed first session", (name) => {
     const past = readSummaries(name, 'session-').map(pastSession)
-    const cells = planned(name).blocks.flat()
+    const cells = blocksOf(planned(name)).flat()
     expect(cells.map((plan) => clockReference(past, 'cell', plan, 150)?.from)).toEqual(cells.map(() => 'the same cell in session 1'))
   })
 
@@ -32,7 +38,7 @@ describe('the series', () => {
   })
 
   it('come back to the first order once every cell has had its turn first', () => {
-    const cells = planned('e1b').blocks.flat()
+    const cells = blocksOf(planned('e1b')).flat()
     expect(cellOrder(planned('e1b'), cells.length)).toEqual(cells)
   })
 
@@ -50,7 +56,7 @@ describe('the series', () => {
     const naive = planned('e1b-naive')
     expect(naive.anchorFrom).toBeUndefined()
     expect(naive.anchor).toEqual(planned('e1b').anchor)
-    expect(naive.blocks.flat()).toEqual(
+    expect(blocksOf(naive).flat()).toEqual(
       [20, 1, 4].flatMap((databaseConnections) =>
         [2500, 5000, 10_000].map((burst) => ({ kind: 'drop', approach: 'naive', burst, stock: 1000, databaseConnections })),
       ),
@@ -77,8 +83,14 @@ describe('the series', () => {
     })
 
     it('runs every line at every step from 100 to 3,200, with no early stop', () => {
-      expect(ladder.blocks.flat()).toHaveLength(cells)
-      expect(new Set(ladder.blocks.flat().map((plan) => `${lineOf(plan)} ${String(rateOf(plan))}`)).size).toBe(cells)
+      expect(blocksOf(ladder).flat()).toHaveLength(cells)
+      expect(
+        new Set(
+          blocksOf(ladder)
+            .flat()
+            .map((plan) => `${lineOf(plan)} ${String(rateOf(plan))}`),
+        ).size,
+      ).toBe(cells)
     })
 
     it("runs a step's lines back to back, so a comparison at one rate is minutes apart", () => {
@@ -113,15 +125,15 @@ describe("step 14's series", () => {
   const sorted = (plans: readonly Plan[]) => plans.map((plan) => JSON.stringify(plan)).sort()
   const burstOf = (plan: Plan) => (plan.kind === 'drop' ? plan.burst : 0)
 
-  it.each(['e1b-all', 'e1b-all-20k', 'e1a-all'])('run every cell of %s once a session, in every session', (name) => {
-    for (const stood of [0, 1, 2]) expect(sorted(cellOrder(planned(name), stood))).toEqual(sorted(planned(name).blocks.flat()))
+  it.each(['e1b-all', 'e1b-all-20k', 'e1a-all', 'e3'])('run every cell of %s once a session, in every session', (name) => {
+    for (const stood of [0, 1, 2]) expect(sorted(cellOrder(planned(name), stood))).toEqual(sorted(blocksOf(planned(name)).flat()))
   })
 
   it('runs all six approaches in e1b-all at 2,500, 5,000 and 10,000, judged against its own anchor, so the whole comparison is on one floor', () => {
     const all = planned('e1b-all')
     expect(all.anchorFrom).toBeUndefined()
     expect(all.anchor).toEqual(planned('e1b').anchor)
-    expect(all.blocks.map(([plan]) => (plan ? `${plan.approach} ${String(burstOf(plan))}` : 'empty'))).toEqual(
+    expect(blocksOf(all).map(([plan]) => (plan ? `${plan.approach} ${String(burstOf(plan))}` : 'empty'))).toEqual(
       approaches.flatMap((approach) => [2500, 5000, 10_000].map((burst) => `${approach} ${String(burst)}`)),
     )
   })
@@ -129,7 +141,7 @@ describe("step 14's series", () => {
   it("runs e1b-all's redis at 10,000 with and without the slot sampler as ABBA, then BAAB the next session, side by side", () => {
     const [a, b] = [dropPlan('redis', 10_000, 1000), unsampledRedisDrop(10_000, 1000)]
     const all = planned('e1b-all')
-    expect(all.blocks.filter((block) => block.length > 1)).toEqual([[a, b, b, a]])
+    expect(blocksOf(all).filter((block) => block.length > 1)).toEqual([[a, b, b, a]])
     const placed = [0, 1, 2].map((stood) => cellOrder(all, stood).filter((plan) => plan.approach === 'redis' && burstOf(plan) === 10_000))
     expect(placed).toEqual([
       [a, b, b, a],
@@ -145,10 +157,12 @@ describe("step 14's series", () => {
 
   it("puts each of e1b-all's approaches in one third of the evening's blocks per session, and in each third once over three sessions", () => {
     const all = planned('e1b-all')
-    const blockOf = (plan: Plan) => all.blocks.findIndex((block) => block.some((cell) => JSON.stringify(cell) === JSON.stringify(plan)))
+    const blockOf = (plan: Plan) => blocksOf(all).findIndex((block) => block.some((cell) => JSON.stringify(cell) === JSON.stringify(plan)))
     const blockOrder = (stood: number) => [...new Set(cellOrder(all, stood).map(blockOf))]
     const thirdsOf = (stood: number, approach: string) => [
-      ...new Set(blockOrder(stood).flatMap((block, place) => (all.blocks[block]?.[0]?.approach === approach ? [Math.floor(place / 6)] : []))),
+      ...new Set(
+        blockOrder(stood).flatMap((block, place) => (blocksOf(all)[block]?.[0]?.approach === approach ? [Math.floor((place * 3) / blocksOf(all).length)] : [])),
+      ),
     ]
     for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
   })
@@ -156,7 +170,11 @@ describe("step 14's series", () => {
   it("runs all six approaches in e1b-all-20k at 20,000, held to e1b-all's anchor", () => {
     const larger = planned('e1b-all-20k')
     expect(larger.anchorFrom).toBe('e1b-all')
-    expect(larger.blocks.flat().map((plan) => `${plan.approach} ${String(burstOf(plan))}`)).toEqual(approaches.map((approach) => `${approach} 20000`))
+    expect(
+      blocksOf(larger)
+        .flat()
+        .map((plan) => `${plan.approach} ${String(burstOf(plan))}`),
+    ).toEqual(approaches.map((approach) => `${approach} 20000`))
   })
 
   it('probes redis and queue at 6,400 in e1a-all apart from its ladder, turning which goes first, and probes nothing in the other series', () => {
@@ -169,6 +187,96 @@ describe("step 14's series", () => {
     for (const [name, other] of series) {
       if (name === 'e1a-all') continue
       for (const stood of [0, 1, 2]) expect(probeOrder(other, stood)).toEqual([])
+    }
+  })
+})
+
+describe('a series', () => {
+  it('has turned blocks or fixed orders, never both, and no turns beside its orders', () => {
+    expectTypeOf<{ anchor: Plan; orders: Plan[][] }>().toExtend<Series>()
+    expectTypeOf<{ anchor: Plan; blocks: Plan[][]; blockTurn: number }>().toExtend<Series>()
+    expectTypeOf<{ anchor: Plan; blocks: Plan[][]; orders: Plan[][] }>().not.toExtend<Series>()
+    expectTypeOf<{ anchor: Plan; orders: Plan[][]; blockTurn: number }>().not.toExtend<Series>()
+  })
+})
+
+describe('e3', () => {
+  const e3 = planned('e3')
+  const rowOf = (plan: Plan) =>
+    plan.kind === 'drop' ? `${plan.approach} ${String(plan.burst)} ${plan.fault ?? (plan.proxied ? 'proxied' : 'undisturbed')}` : 'capacity'
+  const killedAndSlowed = (approach: string) => [
+    `${approach} 10000 api-killed`,
+    `${approach} 10000 worker-killed`,
+    `${approach} 10000 proxied`,
+    `${approach} 10000 postgres-slowed`,
+  ]
+
+  it("is held to e1b-all's anchor, whose fault-free runs at 10,000 are its other side", () => {
+    expect(e3.anchorFrom).toBe('e1b-all')
+    expect(e3.anchor).toEqual(planned('e1b-all').anchor)
+  })
+
+  it('runs each correct approach killed, slowed and through the proxy without a fault, redis restarted four ways besides, and naive once as the control, at 10,000', () => {
+    expect(blocksOf(e3).map((block) => block.map(rowOf))).toEqual([
+      killedAndSlowed('queue'),
+      ['naive 10000 undisturbed'],
+      killedAndSlowed('update'),
+      killedAndSlowed('for_update'),
+      killedAndSlowed('optimistic'),
+      [...killedAndSlowed('redis'), 'redis 10000 redis-restarted', 'redis 10000 redis-killed', 'redis 10000 redis-tail-lost', 'redis 10000 redis-wiped'],
+    ])
+    expect(
+      blocksOf(e3)
+        .flat()
+        .every((plan) => plan.kind === 'drop' && plan.stock === 1000),
+    ).toBe(true)
+    expect(
+      blocksOf(e3)
+        .flat()
+        .filter((plan) => plan.kind === 'drop' && plan.fault === 'postgres-slowed')
+        .every((plan) => plan.kind === 'drop' && plan.proxied),
+    ).toBe(true)
+  })
+
+  it("runs its blocks in three orders, chosen so the centre of each approach's runs falls in each third of the evening once over three sessions", () => {
+    const approachOrder = (stood: number) => [...new Set(cellOrder(e3, stood).map((plan) => plan.approach))]
+    expect([0, 1, 2].map(approachOrder)).toEqual([
+      ['queue', 'naive', 'update', 'for_update', 'optimistic', 'redis'],
+      ['redis', 'queue', 'naive', 'update', 'for_update', 'optimistic'],
+      ['for_update', 'optimistic', 'redis', 'queue', 'naive', 'update'],
+    ])
+    for (const approach of approaches) {
+      const thirds = [0, 1, 2].map((stood) => {
+        const order = cellOrder(e3, stood)
+        const places = order.flatMap((plan, place) => (plan.approach === approach ? [place] : []))
+        const centre = (Math.min(...places) + Math.max(...places) + 1) / 2
+        return Math.floor((centre * 3) / order.length)
+      })
+      expect(thirds.toSorted()).toEqual([0, 1, 2])
+    }
+  })
+
+  it('comes back to its first order after three sessions that stood', () => {
+    expect(cellOrder(e3, 3)).toEqual(cellOrder(e3, 0))
+  })
+
+  it('turns the rows inside every block, so no row runs first in its block in all three sessions', () => {
+    for (const block of blocksOf(e3).filter((rows) => rows.length > 1)) {
+      const rows = block.map(rowOf)
+      const firsts = [0, 1, 2].map((stood) =>
+        cellOrder(e3, stood)
+          .map(rowOf)
+          .find((row) => rows.includes(row)),
+      )
+      expect(new Set(firsts).size).toBe(3)
+    }
+  })
+
+  it('keeps every proxied baseline right before its slowed run in every order a session can reach', () => {
+    for (const stood of [0, 1, 2, 3, 4, 5]) {
+      const rows = cellOrder(e3, stood).map(rowOf)
+      for (const approach of ['update', 'for_update', 'optimistic', 'redis', 'queue'])
+        expect(rows[rows.indexOf(`${approach} 10000 proxied`) + 1]).toBe(`${approach} 10000 postgres-slowed`)
     }
   })
 })

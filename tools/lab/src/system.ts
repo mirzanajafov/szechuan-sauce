@@ -45,6 +45,7 @@ export const containers = {
   clockSampler: `${label}-clock-sampler`,
   toxiproxy: `${label}-toxiproxy`,
   aofSidecar: `${label}-aof-sidecar`,
+  healthProbe: `${label}-health-probe`,
 }
 export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
@@ -57,6 +58,7 @@ const labCgroup = `/${label}`
 export const labVmSampler = { name: containers.sampler, label, image: images.postgres, cgroup: labCgroup }
 export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
 export const labClockSampler = { name: containers.clockSampler, label, image: images.python, cgroup: labCgroup }
+export const labHealthProbe = { name: containers.healthProbe, label, image: images.api, cgroup: labCgroup, network }
 export const redisData = `${label}-redis-data`
 export const labAofSidecar = {
   name: containers.aofSidecar,
@@ -87,6 +89,22 @@ export const sessionKey = 'lab:bGFiLW9ubHktc2Vzc2lvbi1rZXktbm90LWEtc2VjcmV0IQ=='
 const apps = {
   api: { memory: '256m', port: 3150, command: [] },
   worker: { memory: '192m', port: 3151, command: ['node', 'dist/worker.js'] },
+}
+
+export type App = keyof typeof apps
+
+const firstAddress: Record<App, number> = { api: 20, worker: 30 }
+
+function appAddress(app: App, index: number): string {
+  return `10.77.0.${String(firstAddress[app] + index)}`
+}
+
+export function healthUrl(app: App, index: number): string {
+  return `http://${appAddress(app, index)}:${String(apps[app].port)}/health`
+}
+
+export function healthProbe(app: App): string[] {
+  return ['node', '-e', `fetch('http://127.0.0.1:${String(apps[app].port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`]
 }
 
 export function requireLayout(docker: DockerInfo): void {
@@ -221,21 +239,33 @@ export async function untilRedisHas(host: Host, key: string): Promise<void> {
 
 async function startApps(
   host: Host,
-  app: keyof typeof apps,
+  app: App,
   count: number,
   environment: Record<string, string>,
   cpus: string | undefined,
   redisAddress: string | undefined,
 ): Promise<void> {
-  const { memory, port, command } = apps[app]
+  const { memory, command } = apps[app]
   const settings = Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`])
   const pinned = redisAddress ? ['--add-host', `${containers.redis}:${redisAddress}`] : []
-  const health = `fetch('http://127.0.0.1:${String(port)}/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))`
   const names = Array.from({ length: count }, (_, index) => containers[app](index + 1))
   await allSucceeded(
-    names.map((name) => host.docker([...detached(host, name, memory, cpus), '--init', '--label', appLabel, ...pinned, ...settings, images.api, ...command])),
+    names.map((name, index) =>
+      host.docker([
+        ...detached(host, name, memory, cpus),
+        '--ip',
+        appAddress(app, index + 1),
+        '--init',
+        '--label',
+        appLabel,
+        ...pinned,
+        ...settings,
+        images.api,
+        ...command,
+      ]),
+    ),
   )
-  await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, 'node', '-e', health]))))
+  await allSucceeded(names.map((name) => until(name, () => host.docker(['exec', name, ...healthProbe(app)]))))
 }
 
 export const defaultDatabaseConnections = 20

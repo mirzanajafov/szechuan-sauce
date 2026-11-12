@@ -68,7 +68,7 @@ export function queued(buyer: number, overrides: Partial<RequestRecord> = {}): R
 }
 
 export function aPoll(buyer: number, status: number, answer: unknown, overrides: Partial<RequestRecord> = {}): RequestRecord {
-  return aRecord({ buyer, type: 'poll', key: null, status, answer, ...overrides })
+  return aRecord({ buyer, type: 'poll', key: null, status, answer, requestId: String(buyer), ...overrides })
 }
 
 export function soldOut(buyer: number, final: boolean, overrides: Partial<RequestRecord> = {}): RequestRecord {
@@ -116,6 +116,9 @@ export function aDowntime(overrides: Partial<Downtime> = {}): Downtime {
     killedAt: 1020,
     startScheduledAt: 6000,
     startedAt: 6040,
+    servedAt: 6900,
+    servedAnsweredAt: 6905,
+    lastProbeError: null,
     keeper: null,
     ...overrides,
   }

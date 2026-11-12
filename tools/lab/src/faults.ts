@@ -1,8 +1,8 @@
 import { withClient } from '@szechuan/db'
 import type { Outage } from '@szechuan/invariants'
-import { callTimeoutMs, type Engine } from './engine.ts'
+import { callTimeoutMs } from './engine.ts'
 import { landingLimitMs, offSchedule, restartedByDocker, type RunDrop, vmClock } from './injection.ts'
-import { type Downtime, injectKill, type Kill, kills, killsOf } from './kills.ts'
+import { type Downtime, injectKill, type KillInjected, kills, killsOf, probeStartsAfterMs, servedAgain, servingProblems } from './kills.ts'
 import {
   isRedisRestart,
   outageProblems,
@@ -13,14 +13,15 @@ import {
   redisRestarts,
   restartRedis,
 } from './redis-restarts.ts'
-import type { LabApproach } from './runs.ts'
+import type { DropPlan, LabApproach, Run } from './runs.ts'
 import { plannedSlowdown, type Slowdown, slowdownProblems, slowLink } from './slow-link.ts'
 import { type ContainerState, containers } from './system.ts'
+import type { Timed } from './timed.ts'
 import type { Link } from './toxiproxy.ts'
 
 export const faults = [...kills, 'postgres-slowed', ...redisRestarts] as const
 export type Fault = (typeof faults)[number]
-export type Injected = { fault: Kill; engine: Engine } | { fault: 'postgres-slowed'; link: Link } | RedisInjected
+export type Injected = KillInjected | { fault: 'postgres-slowed'; link: Link } | RedisInjected
 
 export interface FaultLog {
   fault: Fault
@@ -44,7 +45,13 @@ export async function inject(admin: string, drop: RunDrop, injected: Injected, a
         log.outage = plannedOutage(drop.startsAt)
         await restartRedis(injection, injected, log.outage)
       } else {
-        for (const kill of killsOf(injected.fault, approach)) await injectKill({ ...injection, engine: injected.engine }, kill, log.downtimes)
+        const probing = injection.clock.until(drop.startsAt + probeStartsAfterMs(injected.fault, approach)).then(() => injected.startHealth())
+        try {
+          for (const kill of killsOf(injected.fault, approach))
+            await injectKill({ ...injection, engine: injected.engine, watched: injected.watched }, kill, log.downtimes)
+        } finally {
+          await servedAgain(injection, await probing, log.downtimes)
+        }
       }
     })
   } catch (error) {
@@ -59,6 +66,7 @@ export function faultProblems({ fault, downtimes, slowdown, outage, failure }: F
     ...downtimes.flatMap((downtime) => [
       ...offSchedule('kill', downtime.container, downtime.killScheduledAt, downtime.killedAt),
       ...offSchedule('start', downtime.container, downtime.startScheduledAt, downtime.startedAt),
+      ...servingProblems(downtime),
     ]),
     ...(slowdown ? slowdownProblems(slowdown) : []),
     ...(outage && isRedisRestart(fault) ? outageProblems(fault, outage) : []),
@@ -90,4 +98,35 @@ export function unexplainedStarts(states: readonly ContainerState[], since: numb
     if (state.startedAt <= since || startedByInjector(log, state)) return []
     return [`${state.name} started at ${new Date(state.startedAt).toISOString()}, during the run and not by the fault injector`]
   })
+}
+
+function spanning(startedAt: number | null, endedAt: number | null): Timed | null {
+  return startedAt === null || endedAt === null ? null : { startedAt, endedAt }
+}
+
+function allLanded(times: readonly (number | null)[]): number[] | null {
+  const landed = times.filter((time) => time !== null)
+  return times.length > 0 && landed.length === times.length ? landed : null
+}
+
+function killSpan(downtimes: readonly Downtime[], startOf: (downtime: Downtime) => number | null): Timed | null {
+  const started = allLanded(downtimes.map(startOf))
+  const served = allLanded(downtimes.map(({ servedAt }) => servedAt))
+  return started && served ? { startedAt: Math.min(...started), endedAt: Math.max(...served) } : null
+}
+
+export function phaseWindow(plan: DropPlan, { faultLog, startsAt }: Pick<Run, 'faultLog' | 'startsAt'>): Timed | null {
+  if (plan.fault === 'postgres-slowed' || (plan.fault === undefined && plan.proxied)) {
+    const { slowed, restored } = plannedSlowdown(startsAt)
+    return { startedAt: slowed.scheduledAt, endedAt: restored.scheduledAt }
+  }
+  if (plan.fault === undefined || !faultLog) return null
+  const { downtimes, outage } = faultLog
+  return outage ? spanning(outage.stopScheduledAt, outage.answeredAt) : killSpan(downtimes, ({ killScheduledAt }) => killScheduledAt)
+}
+
+export function landedWindow({ downtimes, slowdown, outage }: FaultLog): Timed | null {
+  if (slowdown) return spanning(slowdown.slowed.answeredAt, slowdown.restored.answeredAt)
+  if (outage) return spanning(outage.stoppedAt, outage.answeredAt)
+  return killSpan(downtimes, ({ killedAt }) => killedAt)
 }

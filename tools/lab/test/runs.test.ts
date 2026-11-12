@@ -180,7 +180,9 @@ describe("a run's routes to its stores", () => {
       logs: () => Promise.resolve(),
     }
 
-    await expect(disturbed(host, '0-11', { fault: 'redis-killed' }, 'update')).rejects.toThrow('redis-killed needs a redis run, whose Redis is its own')
+    await expect(disturbed(host, { system: '0-11', clients: '12-15' }, { fault: 'redis-killed' }, 'update')).rejects.toThrow(
+      'redis-killed needs a redis run, whose Redis is its own',
+    )
     expect(asked).toEqual([])
   })
 })

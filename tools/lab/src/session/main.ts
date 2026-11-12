@@ -1,12 +1,14 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { explainedBySteps } from '../clock-steps.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
+import { phaseWindow } from '../faults.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
+import { phasesAround } from '../metrics.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
+import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -18,13 +20,14 @@ import {
   cellRole,
   type Attempt,
   clockReference,
+  faultReadings,
+  firstAnchor,
   heldAnchor,
   judgedAnchor,
   missingSettleLines,
   type PastSession,
   probeReadings,
   pastSession,
-  referenceAnchor,
   type RunRole,
   runsAgain,
   runsUntilSentBack,
@@ -39,8 +42,8 @@ const [name = '', flag] = process.argv.slice(2)
 const chosen = series.get(name)
 const rehearsal = flag === '--rehearsal'
 if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
-const anchorSeries = chosen.anchorFrom ?? name
-const held = chosen.anchorFrom === undefined ? undefined : heldAnchor(chosen.anchorFrom, readSummaries(chosen.anchorFrom, 'session-').map(pastSession))
+const lender = chosen.anchorFrom
+const held = lender === undefined ? undefined : heldAnchor(lender, readSummaries(lender, 'session-').map(pastSession), rehearsal)
 
 const retries = rehearsal ? 0 : 3
 
@@ -76,6 +79,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
+      const faultWindow = plan.kind === 'drop' ? phaseWindow(plan, run) : null
       const judged = {
         database: run.database,
         problems: found,
@@ -86,6 +90,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
         ...reportedLogs(run),
         ...(run.reconciler !== undefined && { reconciler: run.reconciler }),
+        ...(run.faultLog && { faultLog: run.faultLog }),
+        ...(run.path && { path: run.path }),
+        ...(faultWindow && { faultWindow, phases: phasesAround(run.records, faultWindow) }),
       }
       attempts.push(judged)
       tried.push({ plan, role, clockReference: reference, ...judged })
@@ -105,8 +112,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
     const anchor = await attempt(planned.anchor, 'anchor')
     const numbers = anchorNumbers(anchor.measured)
-    const first = held ?? referenceAnchor(past, numbers)
-    const opening = judgedAnchor(first, { ...anchor, numbers }, `${anchorSeries}'s first session`)
+    const first = firstAnchor(name, held, past, numbers)
+    const opening = judgedAnchor(first.numbers, { ...anchor, numbers }, `${first.from}'s first session`)
     const anchorStands = anchorReasons(opening).length === 0
     const stood = past.filter((session) => session.stood).length
     const cellPlans = cellOrder(planned, stood)
@@ -152,10 +159,11 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
-      anchor: { ...opening, first, firstOf: anchorSeries },
+      anchor: { ...opening, first: first.numbers, firstOf: first.from },
       closingAnchor,
       runAgain,
       ...(cellPlans.some((plan) => cellRole(plan) === 'unsampled twin') && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
+      ...(cellPlans.some(isDisturbed) && { faults: runAgain && !rehearsal ? null : faultReadings(ran) }),
       ...(planned.anchor.kind === 'capacity' && {
         capacities: runAgain && !rehearsal ? null : capacities(ran),
         probes: runAgain && !rehearsal ? null : probeReadings(ran),

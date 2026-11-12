@@ -1,13 +1,28 @@
-import { approaches, capacityPlan, dropPlan, type LabApproach, type Plan, postgresApproaches, unsampledRedisDrop } from '../runs.ts'
+import { redisRestarts } from '../redis-restarts.ts'
+import {
+  approaches,
+  capacityPlan,
+  type Disturbance,
+  type DropPlan,
+  dropPlan,
+  type LabApproach,
+  type Plan,
+  postgresApproaches,
+  unsampledRedisDrop,
+} from '../runs.ts'
 
-export interface Series {
-  anchor: Plan
-  anchorFrom?: string
-  blocks: Plan[][]
+interface Turns {
   blockTurn?: number
   innerTurn?: number
+}
+
+interface Planned {
+  anchor: Plan
+  anchorFrom?: string
   probes?: Plan[][]
 }
+
+export type Series = Planned & ((Turns & { blocks: Plan[][]; orders?: never }) | { orders: Plan[][]; blocks?: never; blockTurn?: never; innerTurn?: never })
 
 const stock = 1000
 const e1bBursts = [2500, 5000, 10_000]
@@ -21,6 +36,24 @@ const e1bAllCell = (approach: LabApproach, burst: number): Plan[] =>
   approach === 'redis' && burst === unsampledBurst
     ? samplerPair(dropPlan(approach, burst, stock), unsampledRedisDrop(burst, stock))
     : [dropPlan(approach, burst, stock)]
+
+const e3Burst = 10_000
+const e3Drop = (approach: LabApproach, disturbance: Disturbance = {}): DropPlan => ({ ...dropPlan(approach, e3Burst, stock), ...disturbance })
+const e3Units = (approach: LabApproach): Plan[][] => {
+  if (approach === 'naive') return [[e3Drop(approach)]]
+  const units = [
+    [e3Drop(approach, { fault: 'api-killed' })],
+    [e3Drop(approach, { fault: 'worker-killed' })],
+    [e3Drop(approach, { proxied: true }), e3Drop(approach, { fault: 'postgres-slowed', proxied: true })],
+  ]
+  return approach === 'redis' ? [...units, ...redisRestarts.map((fault) => [e3Drop(approach, { fault })])] : units
+}
+const e3BlockStarts = [5, 4, 2]
+const e3: Series = {
+  anchor: e1b.anchor,
+  anchorFrom: 'e1b-all',
+  orders: e3BlockStarts.map((start, session) => turned(approaches, start).flatMap((approach) => turned(e3Units(approach), session).flat())),
+}
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
@@ -49,6 +82,7 @@ export const series = new Map<string, Series>([
   ],
   ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(approaches, [20_000]) }],
   ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],
+  ['e3', e3],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {
@@ -56,14 +90,17 @@ function turned<T>(items: readonly T[], by: number): T[] {
   return [...items.slice(start), ...items.slice(0, start)]
 }
 
-function inTurn(blocks: readonly Plan[][], { blockTurn = 1, innerTurn = 0 }: Series, sessionsStood: number): Plan[] {
+function inTurn(blocks: readonly Plan[][], { blockTurn = 1, innerTurn = 0 }: Turns, sessionsStood: number): Plan[] {
   return turned(blocks, sessionsStood * blockTurn).flatMap((block) => turned(block, sessionsStood * innerTurn))
 }
 
 export function cellOrder(planned: Series, sessionsStood: number): Plan[] {
-  return inTurn(planned.blocks, planned, sessionsStood)
+  if (!('orders' in planned)) return inTurn(planned.blocks, planned, sessionsStood)
+  const order = planned.orders[sessionsStood % planned.orders.length]
+  if (!order) throw new Error('a series with orders needs at least one')
+  return order
 }
 
 export function probeOrder(planned: Series, sessionsStood: number): Plan[] {
-  return inTurn(planned.probes ?? [], planned, sessionsStood)
+  return inTurn(planned.probes ?? [], 'orders' in planned ? {} : planned, sessionsStood)
 }

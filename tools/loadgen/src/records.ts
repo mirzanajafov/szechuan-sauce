@@ -21,6 +21,7 @@ export interface RequestRecord {
   status: number | null
   answer: unknown
   late: { status: number; answer: unknown } | null
+  requestId?: string
 }
 
 export class Recorder {
@@ -31,7 +32,7 @@ export class Recorder {
     this.proxy = proxy
   }
 
-  async send(buyer: number, type: RequestType, key: string | null, exchange: Exchange, scheduledAt: number): Promise<RequestRecord> {
+  async send(buyer: number, type: RequestType, key: string | null, exchange: Exchange, scheduledAt: number, requestId?: string): Promise<RequestRecord> {
     const sentAt = now()
     const record: RequestRecord = {
       buyer,
@@ -45,6 +46,7 @@ export class Recorder {
       status: null,
       answer: null,
       late: null,
+      ...(requestId !== undefined && { requestId }),
     }
     this.records.push(record)
     const delivery = await this.proxy.send(exchange, scheduledAt + requestTimeoutMs, (late) => {
