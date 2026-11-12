@@ -238,7 +238,7 @@ describe('the lab system', () => {
     expect(host.started[0] && runOption(host.started[0], '--ip')).toBe('10.77.0.10')
   })
 
-  it('sends every client, the generator, k6, G3 and the health probe, to each app at the fixed address it starts on, so no client looks up a name', async () => {
+  it("starts every app at a fixed address, and names exactly those addresses in appOrigin and the generator's API origins", async () => {
     const host = recordingHost()
 
     await startApis(host, 2, defaultDatabase)
