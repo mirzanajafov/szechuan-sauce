@@ -241,7 +241,9 @@ export function calibratedReferenceCell(host: Host, cpus?: string): Promise<Refe
 export async function generatorStep(host: Host, cpus: readonly number[], rate: number, origins: string, connectionsPerProcess: number): Promise<GeneratorStep> {
   const share = String(Math.round(rate / cpus.length))
   const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs), String(connectionsPerProcess)]
-  const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map(parseRateSummary)
+  const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map((output) =>
+    parseRateSummary(output, origins.split(',')),
+  )
   return {
     vcpus: cpus.length,
     rate,

@@ -33,7 +33,7 @@ async function stalledRun(clients: string): Promise<RateRun> {
       await laptop.docker(['unpause', containers.api(1)])
     }
   })
-  return parseRateRun(output)
+  return parseRateRun(output, [appOrigin('api', 1)])
 }
 
 export function g3Report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
@@ -90,7 +90,7 @@ export async function g3(lab: Lab) {
       constantRateScript(rate, warmUpMs, durationMs),
     ),
   )
-  const ours = parseRateRun(await client(laptop, cpusets.clients, images.loadgen, probe(path)))
+  const ours = parseRateRun(await client(laptop, cpusets.clients, images.loadgen, probe(path)), [appOrigin('api', 1)])
   const stall = await stalledRun(cpusets.clients)
   const endedAt = Date.now()
   await removeApps(laptop)

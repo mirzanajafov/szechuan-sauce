@@ -18,8 +18,10 @@ export interface RateRun extends RateSummary {
   records: [number, number][]
 }
 
-function summaryOf(parsed: unknown): RateSummary {
+function summaryOf(parsed: unknown, origins: readonly string[]): RateSummary {
   const balancer = balancerFrom(fields(parsed)?.balancer)
+  const missing = origins.find((origin) => !balancer.some((counts) => counts.origin === origin))
+  if (missing !== undefined) throw new Error(`the generator printed no balancer's counts for ${missing}`)
   return {
     medianMs: numberIn(parsed, 'latencyFromDispatch', 'p50'),
     failures: numberIn(parsed, 'unanswered') + numberIn(parsed, 'notOk'),
@@ -30,16 +32,16 @@ function summaryOf(parsed: unknown): RateSummary {
   }
 }
 
-export function parseRateSummary(output: string): RateSummary {
-  return summaryOf(JSON.parse(output))
+export function parseRateSummary(output: string, origins: readonly string[]): RateSummary {
+  return summaryOf(JSON.parse(output), origins)
 }
 
-export function parseRateRun(output: string): RateRun {
+export function parseRateRun(output: string, origins: readonly string[]): RateRun {
   const parsed: unknown = JSON.parse(output)
   const records = fields(parsed)?.records
   if (!Array.isArray(records)) throw new Error('the generator printed no records')
   return {
-    ...summaryOf(parsed),
+    ...summaryOf(parsed, origins),
     records: records.map((record): [number, number] => [numberIn(record, '0'), numberIn(record, '1')]),
   }
 }
