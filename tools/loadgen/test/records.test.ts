@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '../src/clock.ts'
 import { type Exchange, ProxyLayer } from '../src/proxy.ts'
-import { parseRecords, Recorder, summarize } from '../src/records.ts'
+import { parseShardOutput, Recorder, summarize } from '../src/records.ts'
 import { reply, startServer } from './server.ts'
 
 describe('latency summaries', () => {
@@ -17,8 +17,8 @@ describe('latency summaries', () => {
   })
 })
 
-describe('printed records', () => {
-  it('read back exactly as the generator recorded them, answered or not', async () => {
+describe("a shard's printed output", () => {
+  it("reads back exactly as the generator recorded its requests and its balancer's counts, answered or not", async () => {
     const server = await startServer((_, response) => {
       reply(response, 409, { outcome: 'sold_out', final: true })
     })
@@ -30,10 +30,12 @@ describe('printed records', () => {
     await recorder.send(1, 'purchase', 'buyer-1-key-1', exchange, now())
     await recorder.send(2, 'purchase', 'buyer-2-key-1', exchange, now() - 20_000)
 
-    expect(parseRecords(JSON.stringify(recorder.records))).toEqual(recorder.records)
+    const printed = JSON.stringify({ records: recorder.records, balancer: proxy.balancer })
+
+    expect(parseShardOutput(printed)).toEqual({ records: recorder.records, balancer: proxy.balancer })
   })
 
-  it('refuse a record with a field of the wrong kind', () => {
+  it('refuses a record with a field of the wrong kind', () => {
     const record = {
       buyer: 1,
       type: 'purchase',
@@ -48,6 +50,14 @@ describe('printed records', () => {
       late: null,
     }
 
-    expect(() => parseRecords(JSON.stringify([record]))).toThrow('record 0 is malformed')
+    expect(() => parseShardOutput(JSON.stringify({ records: [record], balancer: [] }))).toThrow('record 0 is malformed')
+  })
+
+  it("refuses an output without the balancer's counts, or with counts of the wrong kind", () => {
+    expect(() => parseShardOutput(JSON.stringify({ records: [] }))).toThrow("no balancer's counts")
+    expect(() => parseShardOutput(JSON.stringify([]))).toThrow("no balancer's counts")
+    expect(() =>
+      parseShardOutput(JSON.stringify({ records: [], balancer: [{ origin: 'http://10.77.0.21:3150', failures: '1', checks: 0, markedOut: 0 }] })),
+    ).toThrow("the balancer's counts are malformed")
   })
 })

@@ -147,6 +147,7 @@ describe('the proxy layer', () => {
       ['/1', '/4', '/7'],
       ['/2', '/5', '/8'],
     ])
+    expect(proxy.balancer).toEqual(instances.map(({ origin }) => ({ origin, failures: 0, checks: 0, markedOut: 0 })))
   })
 
   it('keeps an instance out of turn for 500 ms after a request to it breaks, even when its first health check passes', async () => {
@@ -187,6 +188,10 @@ describe('the proxy layer', () => {
     expect(failing.healthAnswers.slice(0, checksWhileDown)).toEqual(Array.from({ length: checksWhileDown }, () => 503))
     expect(failing.healthAnswers.at(-1)).toBe(200)
     expect(failing.checks()).toBe(checksAfterRecovery)
+    expect(proxy.balancer).toEqual([
+      { origin: failing.origin, failures: 1, checks: failing.checks(), markedOut: 1 },
+      { origin: healthy.origin, failures: 0, checks: 0, markedOut: 0 },
+    ])
   })
 
   it('keeps an instance out once its 500 ms are over while the check sent at its failure has not passed, so a dead instance gets no turn while its check hangs', async () => {
@@ -235,24 +240,25 @@ describe('the proxy layer', () => {
     expect(back.sent()).toEqual([])
   })
 
-  it('moves the requests waiting for a connection to an instance on to the next one in turn the moment that instance fails', async () => {
+  it('moves the requests waiting for a connection to an instance on to the next one in turn the moment that instance fails, and counts it out once however many of its requests break', async () => {
     const asked: string[] = []
     const failing = await startServer((request) => {
       asked.push(request.url ?? '')
-      if (request.url === '/0') setTimeout(() => request.socket.destroy(), 300)
+      if (request.url === '/0' || request.url === '/2') setTimeout(() => request.socket.destroy(), 300)
       else request.socket.destroy()
     })
     onTestFinished(() => failing.close())
     const healthy = await anInstance()
-    const proxy = new ProxyLayer([failing.origin, healthy.origin], 1)
+    const proxy = new ProxyLayer([failing.origin, healthy.origin], 2)
     onTestFinished(() => proxy.close())
 
-    const [first, , waiting] = await Promise.all([0, 1, 2].map((index) => proxy.send(numbered(index), now() + 5000, ignoreLate)))
+    const deliveries = await Promise.all([0, 1, 2, 3, 4].map((index) => proxy.send(numbered(index), now() + 5000, ignoreLate)))
 
-    expect(first?.kind).toBe('failed')
-    expect(waiting).toMatchObject({ kind: 'answered', status: 200 })
-    expect(asked.filter((path) => path !== '/health')).toEqual(['/0'])
-    expect(healthy.sent()).toEqual(['/1', '/2'])
+    expect([deliveries[0]?.kind, deliveries[2]?.kind]).toEqual(['failed', 'failed'])
+    expect(deliveries[4]).toMatchObject({ kind: 'answered', status: 200 })
+    expect(asked.filter((path) => path !== '/health')).toEqual(['/0', '/2'])
+    expect(healthy.sent()).toEqual(['/1', '/3', '/4'])
+    expect(proxy.balancer[0]).toMatchObject({ failures: 2, markedOut: 1 })
   })
 
   it('counts against an instance only a connection that could not be opened or that broke, never a slow answer, an abort or a bad request', () => {

@@ -4,13 +4,22 @@ export { now, sleepUntil } from './clock.ts'
 export { fields } from './json.ts'
 export { giveUpOnSoldOutMs } from './human.ts'
 export { bots, humans, labBuyer, labTokens } from './lab-buyers.ts'
-export { type Answered, connectionsPerInstance, connectionsPerShard, type Delivery, type Exchange, longestAnswerWaitMs, ProxyLayer } from './proxy.ts'
+export {
+  type Answered,
+  type BalancerCounts,
+  connectionsPerInstance,
+  connectionsPerShard,
+  type Delivery,
+  type Exchange,
+  longestAnswerWaitMs,
+  ProxyLayer,
+} from './proxy.ts'
 export { seededRandom } from './random.ts'
 export {
   heardBody,
   latencyFromSchedule,
   type LatencySummary,
-  parseRecords,
+  parseShardOutput,
   queueWait,
   Recorder,
   type RequestRecord,

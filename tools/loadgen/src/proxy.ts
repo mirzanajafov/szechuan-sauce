@@ -55,8 +55,14 @@ class Line {
   }
 }
 
-interface Instance {
+export interface BalancerCounts {
   origin: string
+  failures: number
+  checks: number
+  markedOut: number
+}
+
+interface Instance extends BalancerCounts {
   pool: Pool
   inFlight: number
   waiting: Line
@@ -105,6 +111,9 @@ export class ProxyLayer {
       pool: new Pool(origin, { connections, connectTimeout: connectTimeoutMs, headersTimeout: lateAnswerLimitMs, bodyTimeout: lateAnswerLimitMs }),
       inFlight: 0,
       waiting: new Line(),
+      failures: 0,
+      checks: 0,
+      markedOut: 0,
       failedAt: -Infinity,
       checkPassed: true,
       watching: undefined,
@@ -121,6 +130,10 @@ export class ProxyLayer {
       if (delivery !== 'next') return delivery
     }
     return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
+  }
+
+  get balancer(): BalancerCounts[] {
+    return this.instances.map(({ origin, failures, checks, markedOut }) => ({ origin, failures, checks, markedOut }))
   }
 
   get connectionCount(): number {
@@ -140,7 +153,11 @@ export class ProxyLayer {
 
   private countFailure(instance: Instance): void {
     instance.failedAt = now()
-    instance.watching ??= this.watch(instance)
+    instance.failures += 1
+    if (!instance.watching) {
+      instance.markedOut += 1
+      instance.watching = this.watch(instance)
+    }
     for (let waiter = instance.waiting.next(); waiter; waiter = instance.waiting.next()) waiter.move()
   }
 
@@ -154,6 +171,7 @@ export class ProxyLayer {
   }
 
   private async healthOf(instance: Instance): Promise<boolean> {
+    instance.checks += 1
     try {
       const response = await request(`${instance.origin}/health`, { dispatcher: this.checker, signal: AbortSignal.timeout(healthTimeoutMs) })
       await response.body.dump()

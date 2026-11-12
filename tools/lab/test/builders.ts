@@ -9,7 +9,7 @@ import type { LinkChange, ProbePair, Slowdown } from '../src/slow-link.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { ProxyPath } from '../src/proxy-path.ts'
 import type { QuietStats } from '../src/quiet.ts'
-import type { Run, SlotLoad } from '../src/runs.ts'
+import type { BalancerReading, Run, SlotLoad } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
@@ -202,7 +202,10 @@ export function committedAfterTheEnd(byMicros: number, atMicros = runStartMicros
 
 export const labStart = Date.parse('2026-10-30T12:00:00.000Z')
 
-type JudgedRun = Pick<Run, 'startsAt' | 'slotLoad' | 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped' | 'restarted' | 'faultLog' | 'path'>
+type JudgedRun = Pick<
+  Run,
+  'startsAt' | 'slotLoad' | 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped' | 'restarted' | 'faultLog' | 'path' | 'balancer'
+>
 
 interface JudgedRunParts {
   steps?: ClockStep[]
@@ -213,11 +216,12 @@ interface JudgedRunParts {
   faultLog?: FaultLog
   path?: ProxyPath
   slotLoad?: SlotLoad
+  balancer?: BalancerReading[]
 }
 
 export function aJudgedRun(
   verdict: Verdict,
-  { steps = [], tickFailures = [], refusedWrites = [], stopped = [], restarted = [], faultLog, path, slotLoad }: JudgedRunParts = {},
+  { steps = [], tickFailures = [], refusedWrites = [], stopped = [], restarted = [], faultLog, path, slotLoad, balancer = [] }: JudgedRunParts = {},
 ): JudgedRun {
   return {
     startsAt: labStart,
@@ -227,6 +231,7 @@ export function aJudgedRun(
     refusedWrites,
     stopped,
     restarted,
+    balancer,
     ...(faultLog && { faultLog }),
     ...(path && { path }),
     ...(slotLoad && { slotLoad }),

@@ -1,7 +1,17 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
-import { burstBuyers, capacityWindow, constantCount, humans, labBuyer, parseRecords, type RequestRecord, requestTimeoutMs, toldFrom } from '@szechuan/loadgen'
+import {
+  burstBuyers,
+  capacityWindow,
+  constantCount,
+  humans,
+  labBuyer,
+  parseShardOutput,
+  type RequestRecord,
+  requestTimeoutMs,
+  toldFrom,
+} from '@szechuan/loadgen'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
@@ -40,6 +50,7 @@ import {
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
+  appOrigin,
   client,
   containers,
   defaultDatabaseConnections,
@@ -127,6 +138,13 @@ export interface CapacityPlan {
   databaseConnections?: number
 }
 
+export interface BalancerReading {
+  instance: string
+  failures: number
+  checks: number
+  markedOut: number
+}
+
 export interface Run {
   database: string
   dropId: number
@@ -136,6 +154,7 @@ export interface Run {
   endedAt: number
   settledAt: number
   records: RequestRecord[]
+  balancer: BalancerReading[]
   verdict: Verdict
   changes: string[]
   stopped: string[]
@@ -154,6 +173,7 @@ export interface UncheckedCell {
   load: Timed
   startsAt: number
   records: RequestRecord[]
+  balancer: BalancerReading[]
   stopped: string[]
   restarted: string[]
   wallClock: ClockRecord
@@ -341,8 +361,15 @@ function shardsFailed(failures: readonly unknown[]): AggregateError {
   return new AggregateError(failures, `${String(failures.length)} generator shards failed: ${failures.map(String).join('; ')}`)
 }
 
-function recordsOf(outputs: readonly PromiseSettledResult<string>[]): { records: RequestRecord[]; failures: unknown[] } {
+const apiAt = new Map(Array.from({ length: apiInstances }, (_, index) => [appOrigin('api', index + 1), containers.api(index + 1)]))
+
+export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[]): {
+  records: RequestRecord[]
+  balancer: BalancerReading[]
+  failures: unknown[]
+} {
   const records: RequestRecord[] = []
+  const balancer = new Map<string, BalancerReading>()
   const failures: unknown[] = []
   for (const output of outputs) {
     if (output.status === 'rejected') {
@@ -350,12 +377,22 @@ function recordsOf(outputs: readonly PromiseSettledResult<string>[]): { records:
       continue
     }
     try {
-      for (const record of parseRecords(output.value)) records.push(record)
+      const shard = parseShardOutput(output.value)
+      const counted = [...apiAt].map(([origin, instance]) => {
+        const counts = shard.balancer.find((entry) => entry.origin === origin)
+        if (!counts) throw new Error(`the generator printed no balancer's counts for ${instance}`)
+        return { ...counts, instance }
+      })
+      for (const record of shard.records) records.push(record)
+      for (const { instance, failures: failed, checks, markedOut } of counted) {
+        const sum = balancer.get(instance) ?? { instance, failures: 0, checks: 0, markedOut: 0 }
+        balancer.set(instance, { instance, failures: sum.failures + failed, checks: sum.checks + checks, markedOut: sum.markedOut + markedOut })
+      }
     } catch (error) {
       failures.push(error)
     }
   }
-  return { records, failures }
+  return { records, balancer: [...balancer.values()], failures }
 }
 
 export function routesOf(approach: LabApproach, proxied: boolean): Routes {
@@ -494,7 +531,7 @@ async function run(
     const load = { startedAt: loadStartedAt, endedAt: loadEndedAt }
     const faultLog = await injecting
     const path = await pathing
-    const { records, failures } = recordsOf(outputs)
+    const { records, balancer, failures } = generatorOutputs(outputs)
     const containerProblems = async () => {
       const states = await systemStates(host)
       return { stopped: stoppedOf(states), restarted: unexplainedStarts(states, drop.createdAt, faultLog) }
@@ -502,7 +539,7 @@ async function run(
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: await clusterCounters(lab.admin), clientBackends: await backendsAtWindowEnd } }
       : undefined
-    keep({ ...dropFields, load, records, counters, faultLog, path })
+    keep({ ...dropFields, load, records, balancer, counters, faultLog, path })
     if (!checked) {
       if (failures.length > 0) throw shardsFailed(failures)
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
@@ -513,6 +550,7 @@ async function run(
         load,
         startsAt: drop.startsAt,
         records,
+        balancer,
         ...(await containerProblems()),
         wallClock: clockRun,
         ...fromLogs,
@@ -551,6 +589,7 @@ async function run(
         endedAt,
         settledAt,
         records,
+        balancer,
         verdict,
         changes: await changes(),
         ...(await containerProblems()),
@@ -744,7 +783,16 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
   ]
 }
 
-type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures'> & Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
+type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer'> & Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
+
+function balancerProblems(balancer: readonly BalancerReading[]): string[] {
+  return balancer
+    .filter(({ markedOut, checks }) => markedOut > 0 || checks > 0)
+    .map(
+      ({ instance, failures, checks, markedOut }) =>
+        `the client's balancer marked ${instance} out with no fault (marked out ${String(markedOut)}, failures ${String(failures)}, health checks ${String(checks)})`,
+    )
+}
 
 function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): string[] {
   const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
@@ -752,14 +800,14 @@ function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): strin
     ...invalidity(metrics),
     ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
     ...containerLines(run),
-    ...(run.faultLog ? faultProblems(run.faultLog) : []),
+    ...(run.faultLog ? faultProblems(run.faultLog) : balancerProblems(run.balancer)),
     ...(run.path ? pathProblems(run.path) : []),
     ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
   ]
 }
 
 export function problems(
-  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures'>,
+  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer'>,
   metrics: Signals,
 ): string[] {
   const { sparseSampling } = run.verdict
