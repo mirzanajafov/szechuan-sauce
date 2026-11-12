@@ -10,6 +10,7 @@ export const apiStatementTimeoutMs = 2000
 export const longestPurchaseMs = connectionWaitMs + apiStatementTimeoutMs
 export const orphanGraceMs = longestPurchaseMs + 3000
 export const claimOwnedMs = orphanGraceMs - 1000
+export const takeoverMarginMs = 500
 export const openingMarginMs = 5000
 export const queueWaitMs = 2000
 export const queuePollMs = 5000

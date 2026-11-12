@@ -7,7 +7,7 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
-import { apiStatementTimeoutMs, claimOwnedMs, orphanGraceMs } from '../src/config.ts'
+import { apiStatementTimeoutMs, claimOwnedMs, orphanGraceMs, takeoverMarginMs } from '../src/config.ts'
 import { Database } from '../src/database/database.ts'
 import { DropConfigs } from '../src/drops/drop-configs.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
@@ -341,7 +341,7 @@ describe('buying under redis', () => {
 describe("a retry with its own purchase's idempotency key", () => {
   const key = 'key-00000001'
   const drop = (dropId: number) => slotDrop(db.pool, dropId)
-  const takeoverWindowMs = claimOwnedMs - apiStatementTimeoutMs
+  const takeoverWindowMs = claimOwnedMs - apiStatementTimeoutMs - takeoverMarginMs
   const claimOf = (dropId: number, accountId: string) => redis.hget(slotKeys(dropId).claims, accountId)
   const redisNow = async () => {
     const [seconds, micros] = await redis.time()
@@ -411,6 +411,26 @@ describe("a retry with its own purchase's idempotency key", () => {
     expect(taken.ownedUntil - (first + claimOwnedMs)).toBeLessThanOrEqual(apiAfter - redisBefore)
   })
 
+  it('answers existing for a claim with just over a statement timeout left, since the reply and its scheduling need room before the gate checks the deadline', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await popped(dropId, buyer.accountId)
+    const first = (await redisNow()) - (claimOwnedMs - apiStatementTimeoutMs) + 100
+    await claimedAt(dropId, buyer.accountId, 1, first)
+
+    expect(await app.get(DropSlots).claim(await drop(dropId), buyer.accountId, key)).toEqual({ kind: 'existing', slot: 1, stamp: first })
+  })
+
+  it('takes over a claim with the margin still left and holds its slot', async () => {
+    const dropId = await aRedisDrop(1)
+    const buyer = await aBuyer(db.pool)
+    await popped(dropId, buyer.accountId)
+    await claimedAt(dropId, buyer.accountId, 1, (await redisNow()) - takeoverWindowMs + 100)
+
+    expect(await purchase(app, dropId, buyer, key)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+    expect(await slotsHeldIn(db, dropId)).toEqual([1])
+  })
+
   it('takes over no claim a millisecond past its window, and leaves the slot to the orphan pass while the purchase answers from Postgres', async () => {
     const dropId = await aRedisDrop(1)
     const buyer = await aBuyer(db.pool)
@@ -471,7 +491,7 @@ describe("a retry with its own purchase's idempotency key", () => {
     })
 
     const outcome = buying(Date.now() + 60_000)
-    const tooLateInMs = first + takeoverWindowMs + 500 - (await redisNow())
+    const tooLateInMs = first + claimOwnedMs - apiStatementTimeoutMs + 500 - (await redisNow())
     await release(Date.now() + tooLateInMs)
 
     expect(await outcome).toEqual({ kind: 'gave_up' })
