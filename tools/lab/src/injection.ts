@@ -9,14 +9,9 @@ const clockReads = 20
 export const restartedByDocker = (name: string, count: number) =>
   `${name} has a Docker restart count of ${String(count)}, so Docker restarted it, not the fault injector`
 
-export async function labelledContainer(engine: Engine, name: string): Promise<ContainerInspection> {
+export async function labContainerNeverRestarted(engine: Engine, name: string): Promise<ContainerInspection> {
   const inspection = await engine.inspect(name)
   if (!inspection.labels.includes(label)) throw new Error(`${name} carries no ${label} label, so the injector leaves it alone`)
-  return inspection
-}
-
-export async function labContainer(engine: Engine, name: string): Promise<ContainerInspection> {
-  const inspection = await labelledContainer(engine, name)
   if (inspection.restartCount > 0) throw new Error(restartedByDocker(name, inspection.restartCount))
   return inspection
 }

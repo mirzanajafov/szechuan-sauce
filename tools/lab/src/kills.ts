@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Client } from '@szechuan/db'
 import type { Engine } from './engine.ts'
-import { type Injection, labelledContainer, restartedByDocker } from './injection.ts'
+import { type Injection, labContainerNeverRestarted, restartedByDocker } from './injection.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
 import { type HealthProbe, type HealthSample, type HealthTarget, healthTimeoutMs } from './samplers.ts'
@@ -42,6 +42,7 @@ export type Keeper = Omit<Holder, 'host'> & { takenOverAfterMs: number | null }
 export interface Downtime {
   container: string
   killScheduledAt: number
+  checkedAt: number
   killSentAt: number | null
   killedAt: number | null
   startScheduledAt: number
@@ -96,7 +97,7 @@ export async function lockHolder(db: Client, database: string, dropId: number): 
   return row && { pid: row.pid, host: row.host, statementRunning: row.running }
 }
 
-type KillInjection = Injection & { engine: Engine; watched: readonly string[] }
+export type KillInjection = Injection & { engine: Engine; watched: readonly string[] }
 
 async function victimOf({ db, drop }: Injection, victim: Victim): Promise<{ name: string; keeper: Keeper | null }> {
   if (victim.kind === 'container') return { name: victim.name, keeper: null }
@@ -126,7 +127,14 @@ async function killAndRead({ engine, db, clock }: KillInjection, downtime: Downt
   downtime.killSentAt = clock.now()
   const [running] = await Promise.all([keeper ? statementRunningOf(db, keeper.pid).catch(() => undefined) : undefined, engine.kill(name)])
   if (keeper && running !== undefined) keeper.statementRunning = running
-  const { finishedAt, restartCount } = await engine.inspect(name)
+  const { finishedAt, restartCount } = await engine.inspect(name).catch((error: unknown) => {
+    throw new Error(
+      `Docker hadn't restarted ${name} when the injector checked it before the kill, but reading it after the kill failed, so a restart since can't be ruled out: ${String(error)}`,
+      {
+        cause: error,
+      },
+    )
+  })
   downtime.killedAt = finishedAt
   if (restartCount > 0) throw new Error(restartedByDocker(name, restartCount))
   return finishedAt
@@ -178,6 +186,7 @@ export async function servedAgain({ clock, drop }: Injection, health: HealthProb
 
 export interface Landing {
   container: string
+  checksLateMs: number
   killSentLateMs: number | null
   killDockerMs: number | null
   startSentLateMs: number | null
@@ -187,10 +196,11 @@ export interface Landing {
 const lateBy = (scheduledAt: number, sentAt: number | null) => (sentAt === null ? null : sentAt - scheduledAt)
 const tookDocker = (sentAt: number | null, landedAt: number | null) => (sentAt === null || landedAt === null ? null : landedAt - sentAt)
 
-export function landingOf({ container, killScheduledAt, killSentAt, killedAt, startScheduledAt, startSentAt, startedAt }: Downtime): Landing {
+export function landingOf({ container, killScheduledAt, checkedAt, killSentAt, killedAt, startScheduledAt, startSentAt, startedAt }: Downtime): Landing {
   return {
     container,
-    killSentLateMs: lateBy(killScheduledAt, killSentAt),
+    checksLateMs: checkedAt - killScheduledAt,
+    killSentLateMs: lateBy(Math.max(killScheduledAt, checkedAt), killSentAt),
     killDockerMs: tookDocker(killSentAt, killedAt),
     startSentLateMs: lateBy(startScheduledAt, startSentAt),
     startDockerMs: tookDocker(startSentAt, startedAt),
@@ -200,7 +210,7 @@ export function landingOf({ container, killScheduledAt, killSentAt, killedAt, st
 function callProblems(action: 'kill' | 'start', container: string, sentLateMs: number | null, dockerMs: number | null): string[] {
   return [
     ...(sentLateMs !== null && sentLateMs > sendLimitMs
-      ? [`the injector sent the ${action} of ${container} ${sentLateMs.toFixed(0)} ms after its schedule, more than ${String(sendLimitMs)} ms`]
+      ? [`the injector sent the ${action} of ${container} ${sentLateMs.toFixed(0)} ms late, more than ${String(sendLimitMs)} ms`]
       : []),
     ...(dockerMs !== null && dockerMs > dockerLimitMs
       ? [`Docker took ${dockerMs.toFixed(0)} ms to ${action} ${container} after the injector sent it, more than ${String(dockerLimitMs)} ms`]
@@ -209,8 +219,12 @@ function callProblems(action: 'kill' | 'start', container: string, sentLateMs: n
 }
 
 export function landingProblems(downtime: Downtime): string[] {
-  const { container, killSentLateMs, killDockerMs, startSentLateMs, startDockerMs } = landingOf(downtime)
-  return [...callProblems('kill', container, killSentLateMs, killDockerMs), ...callProblems('start', container, startSentLateMs, startDockerMs)]
+  const { container, checksLateMs, killSentLateMs, killDockerMs, startSentLateMs, startDockerMs } = landingOf(downtime)
+  return [
+    ...(checksLateMs > 0 ? [`the injector's checks before the kill of ${container} ended ${checksLateMs.toFixed(0)} ms after it was due`] : []),
+    ...callProblems('kill', container, killSentLateMs, killDockerMs),
+    ...callProblems('start', container, startSentLateMs, startDockerMs),
+  ]
 }
 
 export function servingProblems({ container, killedAt, startedAt, servedAt, lastProbeError }: Downtime): string[] {
@@ -222,15 +236,19 @@ export function servingProblems({ container, killedAt, startedAt, servedAt, last
 
 export async function injectKill(injection: KillInjection, { afterStartMs, victim }: PlannedKill, downtimes: Downtime[]): Promise<void> {
   const killScheduledAt = injection.drop.startsAt + afterStartMs
+  const unwatched = (name: string) =>
+    new Error(`${name} isn't among the containers the health probe watches (${injection.watched.join(', ')}), so its recovery couldn't be read`)
+  if (victim.kind === 'container' && !injection.watched.includes(victim.name)) throw unwatched(victim.name)
   const candidates = victim.kind === 'container' ? [victim.name] : injection.watched.filter((name) => labWorker.test(name))
-  for (const candidate of candidates) await labelledContainer(injection.engine, candidate)
+  await Promise.all(candidates.map((candidate) => labContainerNeverRestarted(injection.engine, candidate)))
+  const checkedAt = injection.clock.now()
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
-  if (!injection.watched.includes(name))
-    throw new Error(`${name} isn't among the containers the health probe watches (${injection.watched.join(', ')}), so its recovery couldn't be read`)
+  if (!injection.watched.includes(name)) throw unwatched(name)
   const downtime: Downtime = {
     container: name,
     killScheduledAt,
+    checkedAt,
     killSentAt: null,
     killedAt: null,
     startScheduledAt: killScheduledAt + restartAfterMs,

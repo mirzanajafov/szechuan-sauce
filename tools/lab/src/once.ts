@@ -69,7 +69,7 @@ function report(lab: Lab, outcome: Outcome): void {
         wrong,
         verdict: reportedVerdict(run.verdict),
         faultLog: run.faultLog,
-        ...(run.faultLog && run.faultLog.downtimes.length > 0 && { landings: run.faultLog.downtimes.map(landingOf) }),
+        landings: run.faultLog?.downtimes.map(landingOf) ?? [],
         ...(run.faultLog?.outage && { redisShutdownMs: shutdownMsOf(run.faultLog.outage) }),
         excusedTickFailures: excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures),
         path: run.path,

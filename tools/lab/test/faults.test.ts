@@ -16,10 +16,17 @@ describe("a fault run's log", () => {
     const log = aFaultLog({ downtimes: [aDowntime({ killSentAt: 1021, killedAt: 1522, startSentAt: 6021, startedAt: 6522 })] })
 
     expect(faultProblems(log)).toEqual([
-      'the injector sent the kill of szechuan-lab-worker-1 21 ms after its schedule, more than 20 ms',
+      'the injector sent the kill of szechuan-lab-worker-1 21 ms late, more than 20 ms',
       'Docker took 501 ms to kill szechuan-lab-worker-1 after the injector sent it, more than 500 ms',
-      'the injector sent the start of szechuan-lab-worker-1 21 ms after its schedule, more than 20 ms',
+      'the injector sent the start of szechuan-lab-worker-1 21 ms late, more than 20 ms',
       'Docker took 501 ms to start szechuan-lab-worker-1 after the injector sent it, more than 500 ms',
+    ])
+  })
+
+  it('makes checks that ended after the kill was due a problem of their own, and judges the send from their end', () => {
+    expect(faultProblems(aFaultLog({ downtimes: [aDowntime({ checkedAt: 1000 })] }))).toEqual([])
+    expect(faultProblems(aFaultLog({ downtimes: [aDowntime({ checkedAt: 1030, killSentAt: 1050, killedAt: 1100 })] }))).toEqual([
+      "the injector's checks before the kill of szechuan-lab-worker-1 ended 30 ms after it was due",
     ])
   })
 

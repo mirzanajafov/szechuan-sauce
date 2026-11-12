@@ -250,7 +250,7 @@ describe('a run that cannot be used', () => {
     const faultLog = aFaultLog({ downtimes: [aDowntime({ killSentAt: 1250, killedAt: 1300 })] })
 
     expect(problems(aJudgedRun(aVerdict(false), { faultLog }), fine)).toEqual([
-      'the injector sent the kill of szechuan-lab-worker-1 250 ms after its schedule, more than 20 ms',
+      'the injector sent the kill of szechuan-lab-worker-1 250 ms late, more than 20 ms',
     ])
     expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog() }), fine)).toEqual([])
   })
