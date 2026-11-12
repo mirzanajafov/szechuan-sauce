@@ -617,6 +617,7 @@ async function run(
         ...dropFields,
         load,
         records,
+        balancer,
         verdict,
         changes: await changes().catch(unread),
         stopped,
