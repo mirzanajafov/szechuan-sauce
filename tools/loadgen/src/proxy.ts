@@ -1,5 +1,6 @@
+import { request } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { Agent, Pool, request } from 'undici'
+import { Pool } from 'undici'
 import { now } from './clock.ts'
 
 export interface Exchange {
@@ -100,7 +101,6 @@ export class ProxyLayer {
   private readonly instances: Instance[]
   private readonly connections: number
   private readonly lateAnswers = new Set<Promise<void>>()
-  private readonly checker = new Agent({ connectTimeout: healthTimeoutMs })
   private readonly closing = new AbortController()
   private turn = 0
 
@@ -144,7 +144,7 @@ export class ProxyLayer {
     await Promise.all(this.lateAnswers)
     this.closing.abort()
     await Promise.all(this.instances.map((instance) => instance.watching).filter((watching) => watching !== undefined))
-    await Promise.all([...this.instances.map((instance) => instance.pool.close()), this.checker.close()])
+    await Promise.all(this.instances.map((instance) => instance.pool.close()))
   }
 
   private available(instance: Instance): boolean {
@@ -170,15 +170,24 @@ export class ProxyLayer {
     instance.watching = undefined
   }
 
-  private async healthOf(instance: Instance): Promise<boolean> {
+  private healthOf(instance: Instance): Promise<boolean> {
     instance.checks += 1
-    try {
-      const response = await request(`${instance.origin}/health`, { dispatcher: this.checker, signal: AbortSignal.timeout(healthTimeoutMs) })
-      await response.body.dump()
-      return response.statusCode >= 200 && response.statusCode < 300
-    } catch {
-      return false
-    }
+    return new Promise((resolve) => {
+      const asking = request(`${instance.origin}/health`, { agent: false, signal: AbortSignal.timeout(healthTimeoutMs) }, (response) => {
+        const status = response.statusCode ?? 0
+        response.on('error', () => {
+          resolve(false)
+        })
+        response.on('end', () => {
+          resolve(status >= 200 && status < 300)
+        })
+        response.resume()
+      })
+      asking.on('error', () => {
+        resolve(false)
+      })
+      asking.end()
+    })
   }
 
   private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'next'> {
