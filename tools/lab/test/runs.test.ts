@@ -252,8 +252,9 @@ describe('a run that cannot be used', () => {
     const baseline = aJudgedRun(aVerdict(false), { path: { proxy: '172.30.0.3', inBurst: { '172.30.0.3': 40 }, atLoadEnd: { '172.30.0.3': 12 } } })
 
     expect(problems(faultRun, lagged(49.9))).toEqual([])
-    expect(problems(aJudgedRun(aVerdict(false)), lagged(20))).toEqual(["the generator's schedule lag was 20.0 ms at p99, over 20 ms"])
-    expect(problems(baseline, lagged(20))).toEqual(["the generator's schedule lag was 20.0 ms at p99, over 20 ms"])
+    expect(problems(faultRun, lagged(50))).toEqual(["the generator's schedule lag was 50.0 ms at p99, at or over the 50 ms limit for a fault run"])
+    expect(problems(aJudgedRun(aVerdict(false)), lagged(20))).toEqual(["the generator's schedule lag was 20.0 ms at p99, at or over the 20 ms limit"])
+    expect(problems(baseline, lagged(20))).toEqual(["the generator's schedule lag was 20.0 ms at p99, at or over the 20 ms limit"])
   })
 
   it('is one whose injector sent its fault off its schedule', () => {

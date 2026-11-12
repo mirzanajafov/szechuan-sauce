@@ -347,9 +347,9 @@ describe('a run that cannot be used', () => {
       )
 
     expect(invalidity(late(19.9), { faultRun: false })).toEqual([])
-    expect(invalidity(late(20), { faultRun: false })).toEqual(["the generator's schedule lag was 20.0 ms at p99, over 20 ms"])
+    expect(invalidity(late(20), { faultRun: false })).toEqual(["the generator's schedule lag was 20.0 ms at p99, at or over the 20 ms limit"])
     expect(invalidity(late(49.9), { faultRun: true })).toEqual([])
-    expect(invalidity(late(50), { faultRun: true })).toEqual(["the generator's schedule lag was 50.0 ms at p99, over 50 ms, the limit for a fault run"])
+    expect(invalidity(late(50), { faultRun: true })).toEqual(["the generator's schedule lag was 50.0 ms at p99, at or over the 50 ms limit for a fault run"])
   })
 
   it('is one where the API refused requests as malformed, unauthorized or not found, because then the harness sent them wrong', () => {

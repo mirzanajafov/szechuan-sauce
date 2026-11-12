@@ -274,8 +274,8 @@ export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'> & Parti
 function lagProblems(lag: number, faultRun: boolean): string[] {
   const limit = faultRun ? faultLagLimitMs : lagLimitMs
   if (lag < limit) return []
-  const over = `the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(limit)} ms`
-  return [faultRun ? `${over}, the limit for a fault run` : over]
+  const over = `the generator's schedule lag was ${lag.toFixed(1)} ms at p99, at or over the ${String(limit)} ms limit`
+  return [faultRun ? `${over} for a fault run` : over]
 }
 
 export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals, { faultRun }: { faultRun: boolean }): string[] {
