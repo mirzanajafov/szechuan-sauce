@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Client } from '@szechuan/db'
 import type { Engine } from './engine.ts'
-import { type Injection, labContainer } from './injection.ts'
+import { type Injection, labelledContainer, restartedByDocker } from './injection.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
 import { type HealthProbe, type HealthSample, type HealthTarget, healthTimeoutMs } from './samplers.ts'
@@ -40,8 +40,10 @@ export type Keeper = Omit<Holder, 'host'> & { takenOverAfterMs: number | null }
 export interface Downtime {
   container: string
   killScheduledAt: number
+  killSentAt: number | null
   killedAt: number | null
   startScheduledAt: number
+  startSentAt: number | null
   startedAt: number | null
   servedAt: number | null
   servedAnsweredAt: number | null
@@ -117,17 +119,20 @@ async function statementRunningOf(db: Client, pid: number): Promise<boolean | un
   return rows[0]?.running
 }
 
-async function killAndRead({ engine, db }: KillInjection, downtime: Downtime): Promise<number> {
+async function killAndRead({ engine, db, clock }: KillInjection, downtime: Downtime): Promise<number> {
   const { container: name, keeper } = downtime
+  downtime.killSentAt = clock.now()
   const [running] = await Promise.all([keeper ? statementRunningOf(db, keeper.pid).catch(() => undefined) : undefined, engine.kill(name)])
   if (keeper && running !== undefined) keeper.statementRunning = running
-  const { finishedAt } = await engine.inspect(name)
+  const { finishedAt, restartCount } = await engine.inspect(name)
   downtime.killedAt = finishedAt
+  if (restartCount > 0) throw new Error(restartedByDocker(name, restartCount))
   return finishedAt
 }
 
 async function startOnTime({ engine, clock }: KillInjection, downtime: Downtime): Promise<void> {
   await clock.until(downtime.startScheduledAt)
+  downtime.startSentAt = clock.now()
   await engine.start(downtime.container)
   downtime.startedAt = (await engine.inspect(downtime.container)).startedAt
 }
@@ -178,16 +183,19 @@ export function servingProblems({ container, killedAt, startedAt, servedAt, last
 
 export async function injectKill(injection: KillInjection, { afterStartMs, victim }: PlannedKill, downtimes: Downtime[]): Promise<void> {
   const killScheduledAt = injection.drop.startsAt + afterStartMs
+  const candidates = victim.kind === 'container' ? [victim.name] : injection.watched.filter((name) => labWorker.test(name))
+  for (const candidate of candidates) await labelledContainer(injection.engine, candidate)
   await injection.clock.until(killScheduledAt)
   const { name, keeper } = await victimOf(injection, victim)
   if (!injection.watched.includes(name))
     throw new Error(`${name} isn't among the containers the health probe watches (${injection.watched.join(', ')}), so its recovery couldn't be read`)
-  await labContainer(injection.engine, name)
   const downtime: Downtime = {
     container: name,
     killScheduledAt,
+    killSentAt: null,
     killedAt: null,
     startScheduledAt: killScheduledAt + restartAfterMs,
+    startSentAt: null,
     startedAt: null,
     servedAt: null,
     servedAnsweredAt: null,

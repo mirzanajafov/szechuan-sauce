@@ -42,17 +42,24 @@ function aRecordingEngine({
   redisLog = '',
 }: RecordingEngineOptions = {}): Engine & {
   calls: string[]
+  calledAt: number[]
   startCalledAt: Map<string, number>
 } {
   const calls: string[] = []
+  const calledAt: number[] = []
+  const called = (call: string) => {
+    calls.push(call)
+    calledAt.push(now())
+  }
   const startCalledAt = new Map<string, number>()
   let counted = 0
   const reported = timeOf ?? (() => Promise.resolve((counted += 1000)))
   return {
     calls,
+    calledAt,
     startCalledAt,
     inspect: async (name) => {
-      calls.push(`inspect ${name}`)
+      called(`inspect ${name}`)
       const afterItsKill = calls.includes(`kill ${name}`) && !calls.includes(`start ${name}`)
       if (name === failsToRead && afterItsKill) throw new Error(`Docker did not answer for ${name}`)
       const at = await reported()
@@ -65,28 +72,28 @@ function aRecordingEngine({
       }
     },
     kill: async (name) => {
-      calls.push(`kill ${name}`)
+      called(`kill ${name}`)
       await onKill?.(name)
     },
     start: (name) => {
-      calls.push(`start ${name}`)
+      called(`start ${name}`)
       startCalledAt.set(name, now())
       return name === refusesToStart ? Promise.reject(new Error(`Docker refused to start ${name}`)) : Promise.resolve()
     },
     stop: (name) => {
-      calls.push(`stop ${name}`)
+      called(`stop ${name}`)
       return Promise.resolve()
     },
     restart: (name) => {
-      calls.push(`restart ${name}`)
+      called(`restart ${name}`)
       return name === refusesToRestart ? Promise.reject(new Error(`Docker did not answer the restart of ${name}`)) : Promise.resolve()
     },
     exec: (name, command) => {
-      calls.push(`exec ${name} ${command.join(' ')}`)
+      called(`exec ${name} ${command.join(' ')}`)
       return Promise.resolve(answer(command, calls))
     },
     logsSince: (name) => {
-      calls.push(`logs ${name}`)
+      called(`logs ${name}`)
       return Promise.resolve(redisLog)
     },
   }
@@ -216,10 +223,13 @@ describe('injecting a fault', () => {
         const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) }, 'queue')
 
         expect(engine.calls).toEqual([
+          'inspect szechuan-lab-worker-1',
           'inspect szechuan-lab-worker-2',
           'kill szechuan-lab-worker-2',
           'inspect szechuan-lab-worker-2',
           'start szechuan-lab-worker-2',
+          'inspect szechuan-lab-worker-2',
+          'inspect szechuan-lab-worker-1',
           'inspect szechuan-lab-worker-2',
         ])
         expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-2', keeper: { statementRunning: false, takenOverAfterMs: null } }])
@@ -371,13 +381,41 @@ describe('waiting for a restarted container', () => {
 })
 
 describe('choosing what to kill', () => {
-  it('neither kills nor starts a container Docker has restarted, since a start by the injector would reset its restart count', async () => {
+  it("refuses a container Docker restarted on its own by the count it reads after the kill, which a kill doesn't reset, before its own start could reset it", async () => {
     const engine = aRecordingEngine({ restartedByDocker: 'szechuan-lab-worker-1' })
 
     const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) }, 'update')
 
-    expect(engine.calls).toEqual(['inspect szechuan-lab-worker-1'])
+    expect(engine.calls).toEqual([
+      'inspect szechuan-lab-worker-1',
+      'kill szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-1',
+      'start szechuan-lab-worker-1',
+      'inspect szechuan-lab-worker-1',
+    ])
     expect(log.failure).toContain('szechuan-lab-worker-1 has a Docker restart count of 1')
+    expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-worker-1', killedAt: 2000 }])
+  })
+
+  it('checks the label before the kill is due, so the kill is the first call to Docker once it is, and logs when the kill and the start were sent', async () => {
+    const engine = aRecordingEngine()
+    const startsAt = (await withClient(admin, databaseClock)) + 300
+
+    const log = await inject(admin, { database: 'szechuan_none', id: 7, startsAt }, { fault: 'api-killed', engine, ...probedBy(aHealthProbe()) }, 'update')
+
+    const kill = engine.calls.indexOf('kill szechuan-lab-api-1')
+    const [downtime] = log.downtimes
+    const [checkedAt] = engine.calledAt
+    const killCalledAt = engine.calledAt[kill]
+    const startCalledAt = engine.startCalledAt.get('szechuan-lab-api-1')
+    if (!downtime || checkedAt === undefined || killCalledAt === undefined || startCalledAt === undefined || log.clockOffsetMs === null)
+      throw new Error('the injector logged no kill')
+    expect(engine.calls.slice(0, kill)).toEqual(['inspect szechuan-lab-api-1'])
+    expect(checkedAt + log.clockOffsetMs).toBeLessThan(downtime.killScheduledAt)
+    expect(downtime.killSentAt).toBeGreaterThanOrEqual(downtime.killScheduledAt)
+    expect(downtime.killSentAt).toBeLessThanOrEqual(killCalledAt + log.clockOffsetMs)
+    expect(downtime.startSentAt).toBeGreaterThanOrEqual(downtime.startScheduledAt)
+    expect(downtime.startSentAt).toBeLessThanOrEqual(startCalledAt + log.clockOffsetMs)
   })
 
   it("neither kills nor starts a container that doesn't carry the lab's label, whatever its name", async () => {
@@ -398,7 +436,7 @@ describe('choosing what to kill', () => {
 
       const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) }, 'queue')
 
-      expect(engine.calls).toEqual([])
+      expect(engine.calls).toEqual(['inspect szechuan-lab-worker-1', 'inspect szechuan-lab-worker-2'])
       expect(log.failure).toContain('runs on 3f9a1c2b7d4e, which is no lab worker')
     })
   })
