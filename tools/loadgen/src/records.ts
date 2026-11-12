@@ -1,6 +1,6 @@
 import { now } from './clock.ts'
 import { fields, oneOf } from './json.ts'
-import type { Delivery, Exchange, ProxyLayer } from './proxy.ts'
+import type { BalancerCounts, Delivery, Exchange, ProxyLayer } from './proxy.ts'
 
 export const requestTimeoutMs = 10_000
 
@@ -107,12 +107,35 @@ function recordFrom(value: unknown): RequestRecord | undefined {
   return { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, late }
 }
 
-export function parseRecords(json: string): RequestRecord[] {
-  const parsed: unknown = JSON.parse(json)
-  if (!Array.isArray(parsed)) throw new Error('the generator printed no list of records')
-  return parsed.map((value: unknown, index) => {
+export interface ShardOutput {
+  records: RequestRecord[]
+  balancer: BalancerCounts[]
+}
+
+function countsFrom(value: unknown): BalancerCounts | undefined {
+  const counts = fields(value)
+  if (!counts) return undefined
+  const { origin, failures, checks, markedOut } = counts
+  if (typeof origin !== 'string' || typeof failures !== 'number' || typeof checks !== 'number' || typeof markedOut !== 'number') return undefined
+  return { origin, failures, checks, markedOut }
+}
+
+export function balancerFrom(value: unknown): BalancerCounts[] {
+  if (!Array.isArray(value)) throw new Error("the generator printed no balancer's counts")
+  return value.map((entry: unknown) => {
+    const counts = countsFrom(entry)
+    if (!counts) throw new Error(`the balancer's counts are malformed: ${JSON.stringify(entry)}`)
+    return counts
+  })
+}
+
+export function parseShardOutput(json: string): ShardOutput {
+  const output = fields(JSON.parse(json))
+  if (!output || !Array.isArray(output.records)) throw new Error('the generator printed no records')
+  const records = output.records.map((value: unknown, index) => {
     const record = recordFrom(value)
     if (!record) throw new Error(`record ${String(index)} is malformed: ${JSON.stringify(value)}`)
     return record
   })
+  return { records, balancer: balancerFrom(output.balancer) }
 }

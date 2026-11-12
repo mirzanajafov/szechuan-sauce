@@ -6,7 +6,7 @@ import { type Host, quote } from './host.ts'
 import { constantRateScript, parseK6Run } from './k6.ts'
 import { parseRateSummary } from './rate-run.ts'
 import {
-  apiOrigin,
+  appOrigin,
   client,
   containers,
   defaultDatabase,
@@ -56,6 +56,8 @@ export interface GeneratorStep {
   worstDispatchP50Ms: number
   worstQueueWaitP99Ms: number
   failures: number
+  markedOut: number
+  healthChecks: number
 }
 
 export interface Floors {
@@ -190,7 +192,7 @@ export async function selectOneFloor(host: Host, cpus?: string): Promise<Latency
 
 export async function emptyEndpointFloor(host: Host, cpus?: string): Promise<Latency> {
   const script = constantRateScript(endpointRate, durations.endpointWarmUpMs, durations.endpointMs)
-  const run = parseK6Run(await client(host, cpus, images.k6, ['run', '--quiet', '-e', `URL=${apiOrigin(1)}/health`, '-'], script))
+  const run = parseK6Run(await client(host, cpus, images.k6, ['run', '--quiet', '-e', `URL=${appOrigin('api', 1)}/health`, '-'], script))
   if (run.failed > 0 || run.dropped > 0)
     throw new Error(`${String(run.failed)} requests to the empty endpoint failed and k6 dropped ${String(run.dropped)} arrivals`)
   return { p50Ms: run.medianMs, p99Ms: run.p99Ms }
@@ -239,7 +241,9 @@ export function calibratedReferenceCell(host: Host, cpus?: string): Promise<Refe
 export async function generatorStep(host: Host, cpus: readonly number[], rate: number, origins: string, connectionsPerProcess: number): Promise<GeneratorStep> {
   const share = String(Math.round(rate / cpus.length))
   const command = ['node', 'src/rate.ts', origins, '/health', share, String(durations.probeWarmUpMs), String(durations.probeMs), String(connectionsPerProcess)]
-  const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map(parseRateSummary)
+  const runs = (await Promise.all(cpus.map((cpu) => client(host, String(cpu), images.loadgen, command)))).map((output) =>
+    parseRateSummary(output, origins.split(',')),
+  )
   return {
     vcpus: cpus.length,
     rate,
@@ -247,6 +251,8 @@ export async function generatorStep(host: Host, cpus: readonly number[], rate: n
     worstDispatchP50Ms: Math.max(...runs.map((run) => run.medianMs)),
     worstQueueWaitP99Ms: Math.max(...runs.map((run) => run.queueWaitP99Ms)),
     failures: runs.reduce((total, run) => total + run.failures, 0),
+    markedOut: runs.reduce((total, run) => total + run.markedOut, 0),
+    healthChecks: runs.reduce((total, run) => total + run.healthChecks, 0),
   }
 }
 

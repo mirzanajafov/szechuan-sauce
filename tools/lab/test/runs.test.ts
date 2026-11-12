@@ -11,8 +11,10 @@ import {
   uncheckedCapacityCell,
   uncheckedProblems,
   type DropPlan,
+  type BalancerReading,
   disturbed,
   dropPlan,
+  generatorOutputs,
   judgedVerdict,
   problems,
   readInFull,
@@ -73,6 +75,7 @@ describe('an unchecked capacity cell', () => {
       load: { startedAt: labStart, endedAt: labStart + 13_000 },
       startsAt: labStart,
       records: [],
+      balancer: [],
       stopped: [],
       restarted: [],
       wallClock: aJudgedRun(aVerdict(false)).wallClock,
@@ -252,10 +255,61 @@ describe('a run that cannot be used', () => {
     expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog() }), fine)).toEqual([])
   })
 
+  it("is one in which the client's balancer marked out an API that no fault took down, since then it didn't send what the run's fault alone would make it send", () => {
+    const api = (counts: Partial<BalancerReading>): BalancerReading => ({ instance: 'szechuan-lab-api-1', failures: 0, checks: 0, markedOut: 0, ...counts })
+    const firstOut = api({ failures: 2, checks: 3, markedOut: 1 })
+    const secondOut = api({ instance: 'szechuan-lab-api-2', failures: 1, checks: 2, markedOut: 1 })
+    const secondUntouched = api({ instance: 'szechuan-lab-api-2' })
+    const firstKilled = aFaultLog({ fault: 'api-killed', downtimes: [aDowntime({ container: 'szechuan-lab-api-1' })] })
+    const out = (instance: string, counts: string) => `the client's balancer marked ${instance} out though no fault took it down (${counts})`
+
+    expect(problems(aJudgedRun(aVerdict(false), { balancer: [firstOut, secondUntouched] }), fine)).toEqual([
+      out('szechuan-lab-api-1', 'marked out 1, failures 2, health checks 3'),
+    ])
+    expect(problems(aJudgedRun(aVerdict(false), { balancer: [api({}), secondUntouched] }), fine)).toEqual([])
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog: firstKilled, balancer: [firstOut, secondUntouched] }), fine)).toEqual([])
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog: firstKilled, balancer: [firstOut, secondOut] }), fine)).toEqual([
+      out('szechuan-lab-api-2', 'marked out 1, failures 1, health checks 2'),
+    ])
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog(), balancer: [firstOut, secondUntouched] }), fine)).toEqual([
+      out('szechuan-lab-api-1', 'marked out 1, failures 2, health checks 3'),
+    ])
+  })
+
   it('is one in which a system container started during the run without the fault injector, as a restart policy or a crash would make it', () => {
     const restarted = ['szechuan-lab-api-2 started at 2026-11-05T13:07:16.250Z, during the run and not by the fault injector']
 
     expect(problems(aJudgedRun(aVerdict(false), { restarted }), fine)).toEqual([`container ${restarted[0] ?? ''}`])
+  })
+})
+
+describe("a run's generator output", () => {
+  it("sums each API's balancer counts over the shards and names the API by its container, so a run says which API its client took out", () => {
+    const shard = (...counts: [number, number, number][]): PromiseSettledResult<string> => ({
+      status: 'fulfilled',
+      value: JSON.stringify({
+        records: [],
+        balancer: counts.map(([failures, checks, markedOut], index) => ({ origin: `http://10.77.0.${String(21 + index)}:3150`, failures, checks, markedOut })),
+      }),
+    })
+
+    expect(generatorOutputs([shard([1, 2, 1], [0, 0, 0]), shard([2, 3, 1], [0, 0, 0])]).balancer).toEqual([
+      { instance: 'szechuan-lab-api-1', failures: 3, checks: 5, markedOut: 2 },
+      { instance: 'szechuan-lab-api-2', failures: 0, checks: 0, markedOut: 0 },
+    ])
+  })
+
+  it("counts a shard that printed no balancer's counts, or none for an API of the run, as a failed shard, so a run can't pass the balancer's rule on counts that are missing", () => {
+    const printed = (value: unknown): PromiseSettledResult<string> => ({ status: 'fulfilled', value: JSON.stringify(value) })
+    const first = { origin: 'http://10.77.0.21:3150', failures: 0, checks: 0, markedOut: 0 }
+
+    expect(generatorOutputs([printed([])]).failures).toHaveLength(1)
+    expect(generatorOutputs([printed({ records: [], balancer: [] })]).failures).toEqual([
+      new Error("the generator printed no balancer's counts for szechuan-lab-api-1"),
+    ])
+    expect(generatorOutputs([printed({ records: [], balancer: [first] })]).failures).toEqual([
+      new Error("the generator printed no balancer's counts for szechuan-lab-api-2"),
+    ])
   })
 })
 

@@ -99,8 +99,12 @@ function appAddress(app: App, index: number): string {
   return `10.77.0.${String(firstAddress[app] + index)}`
 }
 
+export function appOrigin(app: App, index: number): string {
+  return `http://${appAddress(app, index)}:${String(apps[app].port)}`
+}
+
 export function healthUrl(app: App, index: number): string {
-  return `http://${appAddress(app, index)}:${String(apps[app].port)}/health`
+  return `${appOrigin(app, index)}/health`
 }
 
 export function healthProbe(app: App): string[] {
@@ -397,12 +401,8 @@ export async function removeSystem(host: Host): Promise<void> {
   for (const id of await labelled(host, ['volume', 'ls'], label)) await host.docker(['volume', 'rm', id])
 }
 
-export function apiOrigin(index: number): string {
-  return `http://${containers.api(index)}:${String(apps.api.port)}`
-}
-
 export function apiOrigins(apiInstances: number): string {
-  return Array.from({ length: apiInstances }, (_, index) => apiOrigin(index + 1)).join(',')
+  return Array.from({ length: apiInstances }, (_, index) => appOrigin('api', index + 1)).join(',')
 }
 
 export async function pinPostgres(host: Host, cpus: string): Promise<void> {
