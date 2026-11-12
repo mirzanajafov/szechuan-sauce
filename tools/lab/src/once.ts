@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util'
 import { positive } from '@szechuan/loadgen'
 import { type Fault, faults } from './faults.ts'
+import { landingOf } from './kills.ts'
 import { excusedByOutage, isRedisRestart, shutdownMsOf } from './redis-restarts.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
@@ -68,6 +69,7 @@ function report(lab: Lab, outcome: Outcome): void {
         wrong,
         verdict: reportedVerdict(run.verdict),
         faultLog: run.faultLog,
+        landings: run.faultLog?.downtimes.map(landingOf) ?? [],
         ...(run.faultLog?.outage && { redisShutdownMs: shutdownMsOf(run.faultLog.outage) }),
         excusedTickFailures: excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures),
         path: run.path,

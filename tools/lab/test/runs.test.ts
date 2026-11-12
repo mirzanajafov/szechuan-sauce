@@ -246,11 +246,11 @@ describe('a run that cannot be used', () => {
     expect(problems(aJudgedRun(aVerdict(false)), fine)).toEqual([])
   })
 
-  it('is one whose injected fault landed off its schedule', () => {
-    const faultLog = aFaultLog({ downtimes: [aDowntime({ killedAt: 1250 })] })
+  it('is one whose injector sent its fault off its schedule', () => {
+    const faultLog = aFaultLog({ downtimes: [aDowntime({ killSentAt: 1250, killedAt: 1300 })] })
 
     expect(problems(aJudgedRun(aVerdict(false), { faultLog }), fine)).toEqual([
-      'the kill of szechuan-lab-worker-1 landed 250 ms late, more than 100 ms off its schedule',
+      'the injector sent the kill of szechuan-lab-worker-1 250 ms late, more than 20 ms',
     ])
     expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog() }), fine)).toEqual([])
   })

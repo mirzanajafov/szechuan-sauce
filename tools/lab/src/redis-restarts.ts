@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Outage } from '@szechuan/invariants'
 import type { TickFailure } from './container-logs.ts'
 import type { Engine } from './engine.ts'
-import { databaseClock, type Injection, labContainer, offSchedule } from './injection.ts'
+import { databaseClock, type Injection, labContainerNeverRestarted, offSchedule } from './injection.ts'
 import type { AofRecord, AofSampler } from './samplers.ts'
 import { allSucceeded } from './settle.ts'
 import { containers, labAofSidecar } from './system.ts'
@@ -141,7 +141,7 @@ async function readBack(injection: Injection, engine: Engine, outage: RedisOutag
 
 export async function restartRedis(injection: Injection, injected: RedisInjected, outage: RedisOutage): Promise<void> {
   const { fault, engine } = injected
-  outage.addresses.before = (await labContainer(engine, containers.redis)).addresses[0] ?? null
+  outage.addresses.before = (await labContainerNeverRestarted(engine, containers.redis)).addresses[0] ?? null
   outage.runIds.before = await runIdOf(engine)
   await injection.clock.until(outage.stopScheduledAt)
   outage.stopSentAt = await databaseClock(injection.db)

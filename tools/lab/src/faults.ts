@@ -1,8 +1,8 @@
 import { withClient } from '@szechuan/db'
 import type { Outage } from '@szechuan/invariants'
 import { callTimeoutMs } from './engine.ts'
-import { landingLimitMs, offSchedule, restartedByDocker, type RunDrop, vmClock } from './injection.ts'
-import { type Downtime, injectKill, type KillInjected, kills, killsOf, probeStartsAfterMs, servedAgain, servingProblems } from './kills.ts'
+import { landingLimitMs, restartedByDocker, type RunDrop, vmClock } from './injection.ts'
+import { type Downtime, injectKill, type KillInjected, kills, killsOf, landingProblems, probeStartsAfterMs, servedAgain, servingProblems } from './kills.ts'
 import {
   isRedisRestart,
   outageProblems,
@@ -63,11 +63,7 @@ export async function inject(admin: string, drop: RunDrop, injected: Injected, a
 export function faultProblems({ fault, downtimes, slowdown, outage, failure }: FaultLog): string[] {
   return [
     ...(failure === null ? [] : [`the fault injector failed: ${failure}`]),
-    ...downtimes.flatMap((downtime) => [
-      ...offSchedule('kill', downtime.container, downtime.killScheduledAt, downtime.killedAt),
-      ...offSchedule('start', downtime.container, downtime.startScheduledAt, downtime.startedAt),
-      ...servingProblems(downtime),
-    ]),
+    ...downtimes.flatMap((downtime) => [...landingProblems(downtime), ...servingProblems(downtime)]),
     ...(slowdown ? slowdownProblems(slowdown) : []),
     ...(outage && isRedisRestart(fault) ? outageProblems(fault, outage) : []),
   ]
