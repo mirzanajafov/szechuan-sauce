@@ -5,16 +5,21 @@ import { dropPlan } from '../src/runs.ts'
 import { aDowntime, aFaultLog, aLinkChange, aProbe, aRedisOutage, aSlowdown } from './builders.ts'
 
 describe("a fault run's log", () => {
-  it('leaves the run usable when every kill and start landed within 100 ms of its schedule', () => {
-    expect(faultProblems(aFaultLog({ downtimes: [aDowntime({ killedAt: 1100, startedAt: 5900 })] }))).toEqual([])
+  it('leaves the run usable when the injector sent every kill and start within 20 ms of its schedule and Docker carried each out within 500 ms, however late that made it land', () => {
+    const atTheBounds = aDowntime({ killSentAt: 1020, killedAt: 1520, startSentAt: 6020, startedAt: 6520 })
+    const slowStart = aDowntime({ killSentAt: 1001, killedAt: 1047, startSentAt: 6003, startedAt: 6137 })
+
+    expect(faultProblems(aFaultLog({ downtimes: [atTheBounds, slowStart] }))).toEqual([])
   })
 
-  it('makes the run unusable when a kill or a start landed more than 100 ms off its schedule, early or late', () => {
-    const log = aFaultLog({ downtimes: [aDowntime({ killedAt: 1150, startedAt: 5880 })] })
+  it('makes the run unusable when the injector sent a kill or a start more than 20 ms after its schedule, or Docker took more than 500 ms to carry it out', () => {
+    const log = aFaultLog({ downtimes: [aDowntime({ killSentAt: 1021, killedAt: 1522, startSentAt: 6021, startedAt: 6522 })] })
 
     expect(faultProblems(log)).toEqual([
-      'the kill of szechuan-lab-worker-1 landed 150 ms late, more than 100 ms off its schedule',
-      'the start of szechuan-lab-worker-1 landed 120 ms early, more than 100 ms off its schedule',
+      'the injector sent the kill of szechuan-lab-worker-1 21 ms after its schedule, more than 20 ms',
+      'Docker took 501 ms to kill szechuan-lab-worker-1 after the injector sent it, more than 500 ms',
+      'the injector sent the start of szechuan-lab-worker-1 21 ms after its schedule, more than 20 ms',
+      'Docker took 501 ms to start szechuan-lab-worker-1 after the injector sent it, more than 500 ms',
     ])
   })
 

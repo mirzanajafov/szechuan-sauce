@@ -15,6 +15,8 @@ export function isKill(fault: string): fault is Kill {
 }
 
 const restartAfterMs = 5000
+export const sendLimitMs = 20
+export const dockerLimitMs = 500
 const servedByMs = 60_000
 const servedCheckMs = 100
 const probeAfterKillMs = 1000
@@ -172,6 +174,43 @@ export async function servedAgain({ clock, drop }: Injection, health: HealthProb
     } else downtime.lastProbeError = lastAnswer(health, downtime.container)
   }
   await health.stop()
+}
+
+export interface Landing {
+  container: string
+  killSentLateMs: number | null
+  killDockerMs: number | null
+  startSentLateMs: number | null
+  startDockerMs: number | null
+}
+
+const lateBy = (scheduledAt: number, sentAt: number | null) => (sentAt === null ? null : sentAt - scheduledAt)
+const tookDocker = (sentAt: number | null, landedAt: number | null) => (sentAt === null || landedAt === null ? null : landedAt - sentAt)
+
+export function landingOf({ container, killScheduledAt, killSentAt, killedAt, startScheduledAt, startSentAt, startedAt }: Downtime): Landing {
+  return {
+    container,
+    killSentLateMs: lateBy(killScheduledAt, killSentAt),
+    killDockerMs: tookDocker(killSentAt, killedAt),
+    startSentLateMs: lateBy(startScheduledAt, startSentAt),
+    startDockerMs: tookDocker(startSentAt, startedAt),
+  }
+}
+
+function callProblems(action: 'kill' | 'start', container: string, sentLateMs: number | null, dockerMs: number | null): string[] {
+  return [
+    ...(sentLateMs !== null && sentLateMs > sendLimitMs
+      ? [`the injector sent the ${action} of ${container} ${sentLateMs.toFixed(0)} ms after its schedule, more than ${String(sendLimitMs)} ms`]
+      : []),
+    ...(dockerMs !== null && dockerMs > dockerLimitMs
+      ? [`Docker took ${dockerMs.toFixed(0)} ms to ${action} ${container} after the injector sent it, more than ${String(dockerLimitMs)} ms`]
+      : []),
+  ]
+}
+
+export function landingProblems(downtime: Downtime): string[] {
+  const { container, killSentLateMs, killDockerMs, startSentLateMs, startDockerMs } = landingOf(downtime)
+  return [...callProblems('kill', container, killSentLateMs, killDockerMs), ...callProblems('start', container, startSentLateMs, startDockerMs)]
 }
 
 export function servingProblems({ container, killedAt, startedAt, servedAt, lastProbeError }: Downtime): string[] {

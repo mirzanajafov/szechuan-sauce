@@ -1,6 +1,7 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import { type FaultLog, landedWindow } from '../faults.ts'
+import { type Landing, landingOf } from '../kills.ts'
 import type { CapacityMetrics, DropMetrics, Phases, Requests } from '../metrics.ts'
 import type { ProxyPath } from '../proxy-path.ts'
 import { mean } from '../statistics.ts'
@@ -327,6 +328,7 @@ interface FaultReading {
   violations: number
   faultWindow: Timed | null
   landed: Timed | null
+  landings: Landing[]
   requests: Requests
   phases: Phases | null
   takeoverGapsMs: (number | null)[]
@@ -357,6 +359,7 @@ export function faultReadings(runs: readonly FaultRun[]): FaultReading[] {
         violations: verdict.violations,
         faultWindow: faultWindow ?? null,
         landed: faultLog ? landedWindow(faultLog) : null,
+        landings: faultLog?.downtimes.map(landingOf) ?? [],
         requests: measured.metrics.requests,
         phases: phases ?? null,
         takeoverGapsMs: faultLog?.downtimes.flatMap(({ keeper }) => (keeper ? [keeper.takenOverAfterMs] : [])) ?? [],

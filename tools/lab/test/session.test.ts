@@ -516,7 +516,7 @@ describe("a session's fault readings", () => {
   const requests = { count: 12_000, errorShare: 0.02, busyShare: 0.01, rejected: 0 }
   const faultRun = (plan: DropPlan, attempt: Attempt) => ({ ...aRun(plan, [attempt]), plan, measured: { kind: 'drop' as const, metrics: { requests } } })
 
-  it("give each used disturbed run its windows, its whole-run requests with pays, its phases, takeover gaps, Redis's recoveries, the reconciler's load, orphans and conflicts, and the checker's stuck figures", () => {
+  it("give each used disturbed run its windows, how late the injector sent each kill and start and how long Docker took, its whole-run requests with pays, its phases, takeover gaps, Redis's recoveries, the reconciler's load, orphans and conflicts, and the checker's stuck figures", () => {
     const faultLog = aFaultLog({
       downtimes: [
         aDowntime({ keeper: { pid: 41, statementRunning: false, takenOverAfterMs: 203 } }),
@@ -544,6 +544,10 @@ describe("a session's fault readings", () => {
         violations: 0,
         faultWindow,
         landed: { startedAt: 1020, endedAt: 6900 },
+        landings: [
+          { container: 'szechuan-lab-worker-1', killSentLateMs: 2, killDockerMs: 18, startSentLateMs: 1, startDockerMs: 39 },
+          { container: 'szechuan-lab-worker-1', killSentLateMs: 2, killDockerMs: 18, startSentLateMs: 1, startDockerMs: 39 },
+        ],
         requests,
         phases,
         takeoverGapsMs: [203, null],
@@ -561,6 +565,7 @@ describe("a session's fault readings", () => {
         violations: 0,
         faultWindow: planned,
         landed: null,
+        landings: [],
         requests,
         phases,
         takeoverGapsMs: [],
