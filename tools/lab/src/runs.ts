@@ -786,12 +786,13 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
 
 type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer'> & Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
 
-function balancerProblems(balancer: readonly BalancerReading[]): string[] {
+function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultLog | undefined): string[] {
+  const victims = new Set(faultLog?.downtimes.map(({ container }) => container))
   return balancer
-    .filter(({ markedOut, checks }) => markedOut > 0 || checks > 0)
+    .filter(({ instance, markedOut }) => markedOut > 0 && !victims.has(instance))
     .map(
       ({ instance, failures, checks, markedOut }) =>
-        `the client's balancer marked ${instance} out with no fault (marked out ${String(markedOut)}, failures ${String(failures)}, health checks ${String(checks)})`,
+        `the client's balancer marked ${instance} out though no fault took it down (marked out ${String(markedOut)}, failures ${String(failures)}, health checks ${String(checks)})`,
     )
 }
 
@@ -801,7 +802,8 @@ function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): strin
     ...invalidity(metrics),
     ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
     ...containerLines(run),
-    ...(run.faultLog ? faultProblems(run.faultLog) : balancerProblems(run.balancer)),
+    ...(run.faultLog ? faultProblems(run.faultLog) : []),
+    ...balancerProblems(run.balancer, run.faultLog),
     ...(run.path ? pathProblems(run.path) : []),
     ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
   ]

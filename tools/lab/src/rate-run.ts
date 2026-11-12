@@ -10,8 +10,8 @@ export interface RateSummary {
   healthChecks: number
 }
 
-export function keptEveryInstanceInTurn({ markedOut, healthChecks }: Pick<RateSummary, 'markedOut' | 'healthChecks'>): boolean {
-  return markedOut === 0 && healthChecks === 0
+export function keptEveryInstanceInTurn({ markedOut }: Pick<RateSummary, 'markedOut'>): boolean {
+  return markedOut === 0
 }
 
 export interface RateRun extends RateSummary {

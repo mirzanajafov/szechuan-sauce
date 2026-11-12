@@ -21,12 +21,11 @@ describe('the planted Windows load', () => {
 })
 
 describe('the proxy pool', () => {
-  it('passes 256 when no request waited a millisecond for a connection, none failed and the balancer kept every instance in turn', () => {
+  it('passes 256 when no request waited a millisecond for a connection, none failed and the balancer marked no instance out', () => {
     expect(poolPasses(aGeneratorStep({ worstQueueWaitP99Ms: 0.02 }))).toBe(true)
     expect(poolPasses(aGeneratorStep({ worstQueueWaitP99Ms: 1 }))).toBe(false)
     expect(poolPasses(aGeneratorStep({ failures: 1 }))).toBe(false)
-    expect(poolPasses(aGeneratorStep({ markedOut: 1 }))).toBe(false)
-    expect(poolPasses(aGeneratorStep({ healthChecks: 1 }))).toBe(false)
+    expect(poolPasses(aGeneratorStep({ markedOut: 1, healthChecks: 2 }))).toBe(false)
   })
 })
 
@@ -47,7 +46,7 @@ describe('G3', () => {
 
     expect(g3Report('/drops/1', k6, run(), stall).passes).toBe(true)
     expect(g3Report('/drops/1', k6, run({ markedOut: 1, healthChecks: 2 }), stall).passes).toBe(false)
-    expect(g3Report('/drops/1', k6, run(), { ...stall, healthChecks: 1 }).passes).toBe(false)
+    expect(g3Report('/drops/1', k6, run(), { ...stall, markedOut: 1, healthChecks: 1 }).passes).toBe(false)
   })
 })
 

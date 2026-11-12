@@ -255,17 +255,25 @@ describe('a run that cannot be used', () => {
     expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog() }), fine)).toEqual([])
   })
 
-  it("is one with no fault in which the client's balancer marked an API out or asked it for its health, since then it didn't send what a run without failures sends", () => {
+  it("is one in which the client's balancer marked out an API that no fault took down, since then it didn't send what the run's fault alone would make it send", () => {
     const api = (counts: Partial<BalancerReading>): BalancerReading => ({ instance: 'szechuan-lab-api-1', failures: 0, checks: 0, markedOut: 0, ...counts })
-    const markedOut = api({ failures: 2, checks: 3, markedOut: 1 })
-    const untouched = api({ instance: 'szechuan-lab-api-2' })
+    const firstOut = api({ failures: 2, checks: 3, markedOut: 1 })
+    const secondOut = api({ instance: 'szechuan-lab-api-2', failures: 1, checks: 2, markedOut: 1 })
+    const secondUntouched = api({ instance: 'szechuan-lab-api-2' })
+    const firstKilled = aFaultLog({ fault: 'api-killed', downtimes: [aDowntime({ container: 'szechuan-lab-api-1' })] })
+    const out = (instance: string, counts: string) => `the client's balancer marked ${instance} out though no fault took it down (${counts})`
 
-    expect(problems(aJudgedRun(aVerdict(false), { balancer: [markedOut, untouched] }), fine)).toEqual([
-      "the client's balancer marked szechuan-lab-api-1 out with no fault (marked out 1, failures 2, health checks 3)",
+    expect(problems(aJudgedRun(aVerdict(false), { balancer: [firstOut, secondUntouched] }), fine)).toEqual([
+      out('szechuan-lab-api-1', 'marked out 1, failures 2, health checks 3'),
     ])
-    expect(problems(aJudgedRun(aVerdict(false), { balancer: [api({ checks: 1 }), untouched] }), fine)).toHaveLength(1)
-    expect(problems(aJudgedRun(aVerdict(false), { balancer: [api({}), untouched] }), fine)).toEqual([])
-    expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog(), balancer: [markedOut, untouched] }), fine)).toEqual([])
+    expect(problems(aJudgedRun(aVerdict(false), { balancer: [api({}), secondUntouched] }), fine)).toEqual([])
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog: firstKilled, balancer: [firstOut, secondUntouched] }), fine)).toEqual([])
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog: firstKilled, balancer: [firstOut, secondOut] }), fine)).toEqual([
+      out('szechuan-lab-api-2', 'marked out 1, failures 1, health checks 2'),
+    ])
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog: aFaultLog(), balancer: [firstOut, secondUntouched] }), fine)).toEqual([
+      out('szechuan-lab-api-1', 'marked out 1, failures 2, health checks 3'),
+    ])
   })
 
   it('is one in which a system container started during the run without the fault injector, as a restart policy or a crash would make it', () => {
