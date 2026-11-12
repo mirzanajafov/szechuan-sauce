@@ -273,7 +273,7 @@ describe('a drop run', () => {
     const metrics = dropMetrics(records, 0, 0, 5000)
 
     expect([metrics.requests.count, metrics.polls.count, metrics.polls.rejected]).toEqual([1, 2, 1])
-    expect(invalidity(metrics)).toEqual([expect.stringContaining('refused 1 requests')])
+    expect(invalidity(metrics, { faultRun: false })).toEqual([expect.stringContaining('refused 1 requests')])
   })
 
   it('counts busy answers apart from errors, and timeouts and cut connections as errors', () => {
@@ -337,16 +337,25 @@ describe('a capacity cell', () => {
 })
 
 describe('a run that cannot be used', () => {
-  it('is one whose schedule lag reached 20 ms at p99', () => {
-    const late = Array.from({ length: 100 }, (_, buyer) => aRecord({ buyer, scheduledAt: 0, sentAt: buyer < 98 ? 1 : 25 }))
+  it('is one whose schedule lag reached 20 ms at p99, or 50 ms in a fault run', () => {
+    const late = (lagMs: number) =>
+      dropMetrics(
+        Array.from({ length: 100 }, (_, buyer) => aRecord({ buyer, scheduledAt: 0, sentAt: buyer < 98 ? 1 : lagMs })),
+        0,
+        0,
+        1000,
+      )
 
-    expect(invalidity(dropMetrics(late, 0, 0, 1000))).toEqual(["the generator's schedule lag was 25.0 ms at p99, over 20 ms"])
+    expect(invalidity(late(19.9), { faultRun: false })).toEqual([])
+    expect(invalidity(late(20), { faultRun: false })).toEqual(["the generator's schedule lag was 20.0 ms at p99, over 20 ms"])
+    expect(invalidity(late(49.9), { faultRun: true })).toEqual([])
+    expect(invalidity(late(50), { faultRun: true })).toEqual(["the generator's schedule lag was 50.0 ms at p99, over 50 ms, the limit for a fault run"])
   })
 
   it('is one where the API refused requests as malformed, unauthorized or not found, because then the harness sent them wrong', () => {
     const records = [aRecord({ buyer: 1 }), aRecord({ buyer: 2, status: 401, answer: { message: 'Unauthorized' } })]
 
-    expect(invalidity(dropMetrics(records, 0, 0, 1000))).toEqual([
+    expect(invalidity(dropMetrics(records, 0, 0, 1000), { faultRun: false })).toEqual([
       'the API refused 1 requests as malformed, unauthorized or not found, so the harness sent something wrong',
     ])
   })

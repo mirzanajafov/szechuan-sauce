@@ -75,6 +75,7 @@ interface Buyer {
 }
 
 const lagLimitMs = 20
+const faultLagLimitMs = 50
 const sustainedP99Ms = 100
 const sustainedShare = 0.95
 
@@ -262,10 +263,17 @@ export function capacityMetrics(records: readonly RequestRecord[], startsAt: num
 
 export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'> & Partial<Pick<DropMetrics, 'polls'>>
 
-export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals): string[] {
+function lagProblems(lag: number, faultRun: boolean): string[] {
+  const limit = faultRun ? faultLagLimitMs : lagLimitMs
+  if (lag < limit) return []
+  const over = `the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(limit)} ms`
+  return [faultRun ? `${over}, the limit for a fault run` : over]
+}
+
+export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals, { faultRun }: { faultRun: boolean }): string[] {
   const refused = requests.rejected + (polls?.rejected ?? 0)
   return [
-    ...(lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]),
+    ...lagProblems(lag, faultRun),
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),
   ]
 }
