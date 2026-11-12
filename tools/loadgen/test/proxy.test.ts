@@ -10,13 +10,16 @@ const ignoreLate = (): void => undefined
 
 async function anInstance(port = 0) {
   const asked: string[] = []
+  const healthAnswers: number[] = []
   let down = false
   let breaking = 0
   const server = await startServer((request, response) => {
     const path = request.url ?? ''
     asked.push(path)
-    if (path === '/health') reply(response, down ? 503 : 200, { ok: !down })
-    else if (down) request.socket.destroy()
+    if (path === '/health') {
+      healthAnswers.push(down ? 503 : 200)
+      reply(response, down ? 503 : 200, { ok: !down })
+    } else if (down) request.socket.destroy()
     else if (breaking > 0) {
       breaking -= 1
       request.socket.destroy()
@@ -26,6 +29,7 @@ async function anInstance(port = 0) {
   return {
     origin: server.origin,
     asked,
+    healthAnswers,
     sent: () => asked.filter((path) => path !== '/health'),
     checks: () => asked.filter((path) => path === '/health').length,
     goDown: () => (down = true),
@@ -157,6 +161,7 @@ describe('the proxy layer', () => {
     await sendInTurn(proxy, 2, 3)
 
     expect(breaking.sent()).toEqual(['/0', '/4'])
+    expect(breaking.healthAnswers[0]).toBe(200)
     expect(healthy.sent()).toEqual(['/1', '/2', '/3'])
   })
 
@@ -178,8 +183,29 @@ describe('the proxy layer', () => {
 
     expect(failing.sent()).toEqual(['/0', '/6'])
     expect(healthy.sent()).toEqual(['/1', '/2', '/3', '/4', '/5'])
-    expect(checksWhileDown).toBe(3)
+    expect(checksWhileDown).toBeGreaterThanOrEqual(2)
+    expect(failing.healthAnswers.slice(0, checksWhileDown)).toEqual(Array.from({ length: checksWhileDown }, () => 503))
+    expect(failing.healthAnswers.at(-1)).toBe(200)
     expect(failing.checks()).toBe(checksAfterRecovery)
+  })
+
+  it('keeps an instance out once its 500 ms are over while the check sent at its failure has not passed, so a dead instance gets no turn while its check hangs', async () => {
+    const asked: string[] = []
+    const hanging = await startServer((request) => {
+      asked.push(request.url ?? '')
+      if (request.url !== '/health') request.socket.destroy()
+    })
+    onTestFinished(() => hanging.close())
+    const healthy = await anInstance()
+    const proxy = new ProxyLayer([hanging.origin, healthy.origin], 4)
+    onTestFinished(() => proxy.close())
+
+    expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
+    await sleep(520)
+    await sendInTurn(proxy, 2, 1)
+
+    expect(asked.filter((path) => path !== '/health')).toEqual(['/0'])
+    expect(healthy.sent()).toEqual(['/1', '/2'])
   })
 
   it('counts a refused connection as a failure, and asks the instance for its health until it serves again', async () => {

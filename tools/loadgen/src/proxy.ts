@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Agent, Pool, request } from 'undici'
 import { now } from './clock.ts'
 
@@ -60,7 +61,7 @@ interface Instance {
   waiting: Line
   failedAt: number
   checkPassed: boolean
-  checking: NodeJS.Timeout | undefined
+  watching: Promise<void> | undefined
 }
 
 const connectTimeoutMs = 3000
@@ -92,8 +93,8 @@ export class ProxyLayer {
   private readonly instances: Instance[]
   private readonly connections: number
   private readonly lateAnswers = new Set<Promise<void>>()
-  private readonly checks = new Set<Promise<void>>()
   private readonly checker = new Agent({ connectTimeout: healthTimeoutMs })
+  private readonly closing = new AbortController()
   private turn = 0
 
   constructor(origins: readonly string[], connections: number) {
@@ -105,7 +106,7 @@ export class ProxyLayer {
       waiting: new Line(),
       failedAt: -Infinity,
       checkPassed: true,
-      checking: undefined,
+      watching: undefined,
     }))
   }
 
@@ -127,40 +128,37 @@ export class ProxyLayer {
 
   async close(): Promise<void> {
     await Promise.all(this.lateAnswers)
-    for (const instance of this.instances) clearInterval(instance.checking)
-    await Promise.all(this.checks)
+    this.closing.abort()
+    await Promise.all(this.instances.map((instance) => instance.watching).filter((watching) => watching !== undefined))
     await Promise.all([...this.instances.map((instance) => instance.pool.close()), this.checker.close()])
   }
 
   private available(instance: Instance): boolean {
-    return instance.checkPassed && now() - instance.failedAt >= failDurationMs
+    return instance.watching === undefined || recovered(instance)
   }
 
   private countFailure(instance: Instance): void {
     instance.failedAt = now()
-    if (instance.checking) return
-    this.check(instance)
-    instance.checking = setInterval(() => {
-      if (!this.available(instance)) this.check(instance)
-      else {
-        clearInterval(instance.checking)
-        instance.checking = undefined
-      }
-    }, healthIntervalMs)
+    instance.watching ??= this.watch(instance)
   }
 
-  private check(instance: Instance): void {
-    const check = request(`${instance.origin}/health`, { dispatcher: this.checker, signal: AbortSignal.timeout(healthTimeoutMs) })
-      .then(async (response) => {
-        await response.body.dump()
-        return response.statusCode >= 200 && response.statusCode < 300
-      })
-      .catch(() => false)
-      .then((passed) => {
-        instance.checkPassed = passed
-        this.checks.delete(check)
-      })
-    this.checks.add(check)
+  private async watch(instance: Instance): Promise<void> {
+    do {
+      const checkedAt = now()
+      instance.checkPassed = await this.healthOf(instance)
+      await sleep(Math.max(0, checkedAt + healthIntervalMs - now()), undefined, { signal: this.closing.signal }).catch(() => undefined)
+    } while (!this.closing.signal.aborted && !recovered(instance))
+    instance.watching = undefined
+  }
+
+  private async healthOf(instance: Instance): Promise<boolean> {
+    try {
+      const response = await request(`${instance.origin}/health`, { dispatcher: this.checker, signal: AbortSignal.timeout(healthTimeoutMs) })
+      await response.body.dump()
+      return response.statusCode >= 200 && response.statusCode < 300
+    } catch {
+      return false
+    }
   }
 
   private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'refused'> {
@@ -232,6 +230,10 @@ export class ProxyLayer {
     instance.inFlight -= 1
     instance.waiting.next()?.grant()
   }
+}
+
+function recovered(instance: Instance): boolean {
+  return instance.checkPassed && now() - instance.failedAt >= failDurationMs
 }
 
 function parseBody(text: string): unknown {
