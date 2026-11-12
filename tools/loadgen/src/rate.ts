@@ -41,5 +41,6 @@ process.stdout.write(
     unanswered: recorder.records.filter((record) => record.delivery !== 'answered').length,
     notOk: recorder.records.filter((record) => record.delivery === 'answered' && record.status !== 200).length,
     records: recorder.records.map((record) => [record.scheduledAt, record.endedAt]),
+    balancer: proxy.balancer,
   }),
 )

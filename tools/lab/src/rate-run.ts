@@ -1,4 +1,4 @@
-import { fields } from '@szechuan/loadgen'
+import { balancerFrom, fields } from '@szechuan/loadgen'
 import { numberIn } from './json.ts'
 
 export interface RateSummary {
@@ -6,6 +6,12 @@ export interface RateSummary {
   failures: number
   scheduleLagP99Ms: number
   queueWaitP99Ms: number
+  markedOut: number
+  healthChecks: number
+}
+
+export function keptEveryInstanceInTurn({ markedOut, healthChecks }: Pick<RateSummary, 'markedOut' | 'healthChecks'>): boolean {
+  return markedOut === 0 && healthChecks === 0
 }
 
 export interface RateRun extends RateSummary {
@@ -13,11 +19,14 @@ export interface RateRun extends RateSummary {
 }
 
 function summaryOf(parsed: unknown): RateSummary {
+  const balancer = balancerFrom(fields(parsed)?.balancer)
   return {
     medianMs: numberIn(parsed, 'latencyFromDispatch', 'p50'),
     failures: numberIn(parsed, 'unanswered') + numberIn(parsed, 'notOk'),
     scheduleLagP99Ms: numberIn(parsed, 'scheduleLag', 'p99'),
     queueWaitP99Ms: numberIn(parsed, 'queueWait', 'p99'),
+    markedOut: balancer.reduce((total, { markedOut }) => total + markedOut, 0),
+    healthChecks: balancer.reduce((total, { checks }) => total + checks, 0),
   }
 }
 

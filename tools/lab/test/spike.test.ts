@@ -110,6 +110,16 @@ describe('the spike report', () => {
     expect(sustained(capacity)).toEqual([{ vcpus: 1, rate: 2500 }])
   })
 
+  it('counts a repetition whose balancer marked an instance out or asked for its health as failed', () => {
+    const capacity = generatorCapacity([
+      [aStep(2500, 3)],
+      [aGeneratorStep({ vcpus: 1, rate: 2500, worstScheduleLagP99Ms: 3, markedOut: 1 })],
+      [aGeneratorStep({ vcpus: 1, rate: 2500, worstScheduleLagP99Ms: 3, healthChecks: 1 })],
+    ])
+
+    expect(capacity.map((step) => [step.passed, step.of])).toEqual([[1, 3]])
+  })
+
   it('sustains no rate above one that failed, even when a higher rate passed', () => {
     const capacity = generatorCapacity([
       [aStep(2500, 25), aStep(5000, 15)],

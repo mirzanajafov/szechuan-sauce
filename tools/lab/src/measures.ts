@@ -56,6 +56,8 @@ export interface GeneratorStep {
   worstDispatchP50Ms: number
   worstQueueWaitP99Ms: number
   failures: number
+  markedOut: number
+  healthChecks: number
 }
 
 export interface Floors {
@@ -247,6 +249,8 @@ export async function generatorStep(host: Host, cpus: readonly number[], rate: n
     worstDispatchP50Ms: Math.max(...runs.map((run) => run.medianMs)),
     worstQueueWaitP99Ms: Math.max(...runs.map((run) => run.queueWaitP99Ms)),
     failures: runs.reduce((total, run) => total + run.failures, 0),
+    markedOut: runs.reduce((total, run) => total + run.markedOut, 0),
+    healthChecks: runs.reduce((total, run) => total + run.healthChecks, 0),
   }
 }
 

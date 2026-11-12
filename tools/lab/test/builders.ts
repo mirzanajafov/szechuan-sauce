@@ -163,7 +163,17 @@ export function aSlowdown(overrides: Partial<Slowdown> = {}): Slowdown {
 }
 
 export function aGeneratorStep(overrides: Partial<GeneratorStep> = {}): GeneratorStep {
-  return { vcpus: 4, rate: 8000, worstScheduleLagP99Ms: 5, worstDispatchP50Ms: 0.3, worstQueueWaitP99Ms: 0.02, failures: 0, ...overrides }
+  return {
+    vcpus: 4,
+    rate: 8000,
+    worstScheduleLagP99Ms: 5,
+    worstDispatchP50Ms: 0.3,
+    worstQueueWaitP99Ms: 0.02,
+    failures: 0,
+    markedOut: 0,
+    healthChecks: 0,
+    ...overrides,
+  }
 }
 
 export function aClockReading(at: number, offsetNs: number, readNs = 200): ClockReading {

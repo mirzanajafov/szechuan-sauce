@@ -55,7 +55,7 @@ describe("a shard's printed output", () => {
 
   it("refuses an output without the balancer's counts, or with counts of the wrong kind", () => {
     expect(() => parseShardOutput(JSON.stringify({ records: [] }))).toThrow("no balancer's counts")
-    expect(() => parseShardOutput(JSON.stringify([]))).toThrow("no balancer's counts")
+    expect(() => parseShardOutput(JSON.stringify([]))).toThrow('the generator printed no records')
     expect(() =>
       parseShardOutput(JSON.stringify({ records: [], balancer: [{ origin: 'http://10.77.0.21:3150', failures: '1', checks: 0, markedOut: 0 }] })),
     ).toThrow("the balancer's counts are malformed")

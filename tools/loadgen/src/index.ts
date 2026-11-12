@@ -16,6 +16,7 @@ export {
 } from './proxy.ts'
 export { seededRandom } from './random.ts'
 export {
+  balancerFrom,
   heardBody,
   latencyFromSchedule,
   type LatencySummary,

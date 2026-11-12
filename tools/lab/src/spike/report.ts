@@ -1,4 +1,5 @@
 import { quietDuring } from '../quiet.ts'
+import { keptEveryInstanceInTurn } from '../rate-run.ts'
 import { mean, median } from '../statistics.ts'
 import type { ServerSnapshot, VmSample, WindowsSample } from '../samplers.ts'
 import type { BusyProcess, Environment, LaptopEnvironment } from '../environment.ts'
@@ -64,7 +65,7 @@ export function generatorCapacity(repetitions: readonly (readonly GeneratorStep[
     return {
       vcpus: step.vcpus,
       rate: step.rate,
-      passed: across.filter((each) => each.worstScheduleLagP99Ms < lagLimitMs && each.failures === 0).length,
+      passed: across.filter((each) => each.worstScheduleLagP99Ms < lagLimitMs && each.failures === 0 && keptEveryInstanceInTurn(each)).length,
       of: across.length,
       medianWorstScheduleLagP99Ms: median(across.map((each) => each.worstScheduleLagP99Ms)),
       medianWorstDispatchP50Ms: median(across.map((each) => each.worstDispatchP50Ms)),

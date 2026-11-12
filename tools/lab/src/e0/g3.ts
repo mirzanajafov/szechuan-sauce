@@ -4,7 +4,7 @@ import { connectionsPerInstance } from '@szechuan/loadgen'
 import { laptop, runWithCue } from '../host.ts'
 import { constantRateScript, type K6Run, parseK6Run } from '../k6.ts'
 import type { Lab } from '../lab.ts'
-import { parseRateRun, type RateRun } from '../rate-run.ts'
+import { keptEveryInstanceInTurn, parseRateRun, type RateRun } from '../rate-run.ts'
 import { createDrop } from '../runs.ts'
 import { appOrigin, client, clientCommand, containers, images, removeApps, startApis } from '../system.ts'
 
@@ -36,15 +36,15 @@ async function stalledRun(clients: string): Promise<RateRun> {
   return parseRateRun(output)
 }
 
-function report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
+export function g3Report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
   const medianGap = Math.abs(ours.medianMs - k6.medianMs) / k6.medianMs
   const caught = stall.records.filter(([scheduledAt, endedAt]) => endedAt - scheduledAt > 200)
   const finishes = caught.map(([, endedAt]) => endedAt)
   const latencies = caught.map(([scheduledAt, endedAt]) => endedAt - scheduledAt)
   const longestMs = Math.max(...latencies)
   const finishSpreadMs = Math.max(...finishes) - Math.min(...finishes)
-  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && k6.failed === 0 && k6.dropped === 0
-  const stallPasses = stall.failures === 0 && caught.length > rate * 0.7 && longestMs > 800 && finishSpreadMs < 150
+  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && keptEveryInstanceInTurn(ours) && k6.failed === 0 && k6.dropped === 0
+  const stallPasses = stall.failures === 0 && keptEveryInstanceInTurn(stall) && caught.length > rate * 0.7 && longestMs > 800 && finishSpreadMs < 150
   return {
     passes: constantRatePasses && stallPasses,
     constantRate: {
@@ -54,6 +54,8 @@ function report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
       oursMedianMs: ours.medianMs,
       gap: medianGap,
       ourFailures: ours.failures,
+      ourMarkedOut: ours.markedOut,
+      ourHealthChecks: ours.healthChecks,
       k6Failures: k6.failed,
       k6Dropped: k6.dropped,
       passes: constantRatePasses,
@@ -65,6 +67,8 @@ function report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
       shortestMs: Math.min(...latencies),
       finishSpreadMs,
       failures: stall.failures,
+      markedOut: stall.markedOut,
+      healthChecks: stall.healthChecks,
       passes: stallPasses,
     },
   }
@@ -90,5 +94,5 @@ export async function g3(lab: Lab) {
   const stall = await stalledRun(cpusets.clients)
   const endedAt = Date.now()
   await removeApps(laptop)
-  return { ...report(path, k6, ours, stall), startedAt, endedAt }
+  return { ...g3Report(path, k6, ours, stall), startedAt, endedAt }
 }
