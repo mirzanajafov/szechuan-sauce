@@ -373,7 +373,7 @@ export async function disturbed(
     if (isRedisRestart(fault) && approach !== 'redis') throw new Error(`${fault} needs a redis run, whose Redis is its own`)
     const engine = await localEngine(host)
     if (!isRedisRestart(fault)) {
-      const targets = healthTargets(fault, { apis: apiInstances, workers })
+      const targets = healthTargets(fault, approach, workers)
       let started: HealthProbe | undefined
       const startHealth = () => (started = startHealthProbe(labHealthProbe, cpus.clients, targets))
       return { fault, engine, watched: targets.map(({ name }) => name), startHealth, health: () => started }

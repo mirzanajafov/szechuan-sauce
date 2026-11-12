@@ -215,29 +215,21 @@ export interface HealthProbe {
   stop(): Promise<void>
 }
 
-const healthPollMs = 50
-const healthTimeoutMs = 250
+const healthEveryMs = 50
+export const healthTimeoutMs = 2000
 
-const healthScript = `const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-const poll = async ({ name, url }) => {
-  for (;;) {
-    const sentAt = Date.now()
-    let ok = false
-    let status = null
-    let error = null
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(${String(healthTimeoutMs)}) })
-      ok = response.ok
-      status = response.status
+const healthScript = `const report = (target, sentAt, [ok, status, error]) => console.log(JSON.stringify({ target, sentAt, receivedAt: Date.now(), ok, status, error }))
+const ask = ({ name, url }) => {
+  const sentAt = Date.now()
+  fetch(url, { signal: AbortSignal.timeout(${String(healthTimeoutMs)}) })
+    .then(async (response) => {
       await response.arrayBuffer()
-    } catch (failure) {
-      error = String(failure?.cause?.code ?? failure?.name ?? failure)
-    }
-    console.log(JSON.stringify({ target: name, sentAt, receivedAt: Date.now(), ok, status, error }))
-    await pause(${String(healthPollMs)})
-  }
+      return [response.ok, response.status, null]
+    })
+    .catch((failure) => [false, null, String(failure?.cause?.code ?? failure?.name ?? failure)])
+    .then((answer) => report(name, sentAt, answer))
 }
-for (const target of JSON.parse(process.argv[1])) void poll(target)`
+for (const target of JSON.parse(process.argv[1])) setInterval(() => ask(target), ${String(healthEveryMs)})`
 
 export function healthProbeCommand(container: SamplerContainer & { network: string }, cpus: string, targets: readonly HealthTarget[]): string[] {
   return [...samplerRun(container, ['--network', container.network, '--cpuset-cpus', cpus]), 'node', '-e', healthScript, JSON.stringify(targets)]
@@ -254,7 +246,7 @@ export function parseHealthSample(line: string): HealthSample | undefined {
 }
 
 export function startHealthProbe(container: SamplerContainer & { network: string }, cpus: string, targets: readonly HealthTarget[]): HealthProbe {
-  const sampler = containerSampler('health', healthPollMs / 1000, container.name, healthProbeCommand(container, cpus, targets), parseHealthSample)
+  const sampler = containerSampler('health', healthEveryMs / 1000, container.name, healthProbeCommand(container, cpus, targets), parseHealthSample)
   return { samples: sampler.samples, failure: () => sampler.failure()?.message, stop: () => sampler.stop() }
 }
 

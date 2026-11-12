@@ -3,7 +3,9 @@ import { healthTargets, killsOf, probeStartsAfterMs } from '../src/kills.ts'
 
 describe('the kills of a fault', () => {
   it('kill the first API at start + 0.3 s', () => {
-    expect(killsOf('api-killed', 'update')).toEqual([{ afterStartMs: 300, victim: { kind: 'container', name: 'szechuan-lab-api-1' } }])
+    expect(killsOf('api-killed', 'update')).toEqual([
+      { afterStartMs: 300, victim: { kind: 'container', name: 'szechuan-lab-api-1', url: 'http://10.77.0.21:3150/health' } },
+    ])
   })
 
   it("kill whichever worker holds the drop's lock under redis and queue, at start + 1 s and + 12 s, since which one holds it is a race at the start", () => {
@@ -18,18 +20,19 @@ describe('the kills of a fault', () => {
   it('kill worker 1 and then worker 2 under the counter approaches, where both workers run the drop job and the sweeper without a lock', () => {
     for (const approach of ['update', 'for_update', 'optimistic'] as const) {
       expect(killsOf('worker-killed', approach)).toEqual([
-        { afterStartMs: 1000, victim: { kind: 'container', name: 'szechuan-lab-worker-1' } },
-        { afterStartMs: 12_000, victim: { kind: 'container', name: 'szechuan-lab-worker-2' } },
+        { afterStartMs: 1000, victim: { kind: 'container', name: 'szechuan-lab-worker-1', url: 'http://10.77.0.31:3151/health' } },
+        { afterStartMs: 12_000, victim: { kind: 'container', name: 'szechuan-lab-worker-2', url: 'http://10.77.0.32:3151/health' } },
       ])
     }
   })
 
-  it("watch the health of every API for an API kill and every worker for a worker kill, as many as the run starts, whichever one holds the drop's lock", () => {
-    expect(healthTargets('api-killed', { apis: 2, workers: 3 })).toEqual([
-      { name: 'szechuan-lab-api-1', url: 'http://10.77.0.21:3150/health' },
-      { name: 'szechuan-lab-api-2', url: 'http://10.77.0.22:3150/health' },
+  it("watch only the API an API kill takes down, the workers a counter approach's kills name, and every worker when the victim is whichever holds the drop's lock", () => {
+    expect(healthTargets('api-killed', 'queue', 3)).toEqual([{ name: 'szechuan-lab-api-1', url: 'http://10.77.0.21:3150/health' }])
+    expect(healthTargets('worker-killed', 'update', 3)).toEqual([
+      { name: 'szechuan-lab-worker-1', url: 'http://10.77.0.31:3151/health' },
+      { name: 'szechuan-lab-worker-2', url: 'http://10.77.0.32:3151/health' },
     ])
-    expect(healthTargets('worker-killed', { apis: 2, workers: 3 })).toEqual([
+    expect(healthTargets('worker-killed', 'redis', 3)).toEqual([
       { name: 'szechuan-lab-worker-1', url: 'http://10.77.0.31:3151/health' },
       { name: 'szechuan-lab-worker-2', url: 'http://10.77.0.32:3151/health' },
       { name: 'szechuan-lab-worker-3', url: 'http://10.77.0.33:3151/health' },

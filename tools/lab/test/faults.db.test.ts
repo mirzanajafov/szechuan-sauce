@@ -291,6 +291,28 @@ describe('waiting for a restarted container', () => {
     expect(health.stopped()).toBe(true)
   })
 
+  it('credits the earliest-sent ask that came back ok, even when an ask sent after it answered first', async () => {
+    const engine = aRecordingEngine({ timeOf: () => withClient(admin, databaseClock) })
+    const samples: HealthSample[] = []
+    const health = aHealthProbe(samples)
+    const answering = delay(300).then(async () => {
+      const at = await withClient(admin, databaseClock)
+      samples.push(answered('szechuan-lab-api-1', at + 50, at + 52))
+      await delay(500)
+      samples.push(answered('szechuan-lab-api-1', at, at + 560))
+    })
+
+    const log = await inject(
+      admin,
+      { database: 'szechuan_none', id: 7, startsAt: await soon() },
+      { fault: 'api-killed', engine, ...probedBy(health) },
+      'update',
+    )
+    await answering
+
+    expect(log.downtimes).toMatchObject([{ servedAt: samples[1]?.sentAt, servedAnsweredAt: samples[1]?.at }])
+  })
+
   it('stops waiting when the probe itself dies, and gives its failure as the last answer', async () => {
     const engine = aRecordingEngine({ timeOf: () => withClient(admin, databaseClock) })
     const startedWaiting = Date.now()

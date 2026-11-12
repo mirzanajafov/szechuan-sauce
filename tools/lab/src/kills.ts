@@ -4,8 +4,8 @@ import type { Engine } from './engine.ts'
 import { type Injection, labContainer } from './injection.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
-import type { HealthProbe, HealthTarget } from './samplers.ts'
-import { containers, healthUrl, label } from './system.ts'
+import { type HealthProbe, type HealthSample, type HealthTarget, healthTimeoutMs } from './samplers.ts'
+import { type App, containers, healthUrl, label } from './system.ts'
 
 export const kills = ['api-killed', 'worker-killed'] as const
 export type Kill = (typeof kills)[number]
@@ -22,7 +22,7 @@ export const takeoverPollMs = 100
 const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
-export type Victim = { kind: 'container'; name: string } | { kind: 'lock holder' }
+export type Victim = ({ kind: 'container' } & HealthTarget) | { kind: 'lock holder' }
 
 export interface PlannedKill {
   afterStartMs: number
@@ -49,21 +49,23 @@ export interface Downtime {
   keeper: Keeper | null
 }
 
-const container = (name: string): Victim => ({ kind: 'container', name })
+const watched = (app: App, index: number): HealthTarget => ({ name: containers[app](index), url: healthUrl(app, index) })
+const container = (app: App, index: number): Victim => ({ kind: 'container', ...watched(app, index) })
 
 export function killsOf(fault: Kill, approach: LabApproach): PlannedKill[] {
-  if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container(containers.api(1)) }]
+  if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container('api', 1) }]
   if (keeperApproaches.includes(approach)) return [1000, 12_000].map((afterStartMs): PlannedKill => ({ afterStartMs, victim: { kind: 'lock holder' } }))
   return [
-    { afterStartMs: 1000, victim: container(containers.worker(1)) },
-    { afterStartMs: 12_000, victim: container(containers.worker(2)) },
+    { afterStartMs: 1000, victim: container('worker', 1) },
+    { afterStartMs: 12_000, victim: container('worker', 2) },
   ]
 }
 
-export function healthTargets(fault: Kill, apps: { apis: number; workers: number }): HealthTarget[] {
-  const app = fault === 'api-killed' ? 'api' : 'worker'
-  const count = fault === 'api-killed' ? apps.apis : apps.workers
-  return Array.from({ length: count }, (_, index) => ({ name: containers[app](index + 1), url: healthUrl(app, index + 1) }))
+export function healthTargets(fault: Kill, approach: LabApproach, workers: number): HealthTarget[] {
+  const targets = killsOf(fault, approach).flatMap(({ victim }) =>
+    victim.kind === 'container' ? [{ name: victim.name, url: victim.url }] : Array.from({ length: workers }, (_, index) => watched('worker', index + 1)),
+  )
+  return [...new Map(targets.map((target) => [target.name, target])).values()]
 }
 
 export function probeStartsAfterMs(fault: Kill, approach: LabApproach): number {
@@ -136,11 +138,10 @@ function lifeOf(downtime: Downtime, downtimes: readonly Downtime[]): { from: num
   return { from: downtime.startedAt, until: nextKill?.killScheduledAt ?? Number.POSITIVE_INFINITY }
 }
 
-function firstServed(health: HealthProbe, downtime: Downtime, life: { from: number; until: number }): void {
-  const served = health.samples.find(({ target, ok, sentAt }) => target === downtime.container && ok && sentAt >= life.from && sentAt < life.until)
-  if (!served) return
-  downtime.servedAt = served.sentAt
-  downtime.servedAnsweredAt = served.at
+function earliestServed(health: HealthProbe, container: string, life: { from: number; until: number }): HealthSample | undefined {
+  return health.samples
+    .filter(({ target, ok, sentAt }) => target === container && ok && sentAt >= life.from && sentAt < life.until)
+    .reduce<HealthSample | undefined>((earliest, sample) => (earliest && earliest.sentAt <= sample.sentAt ? earliest : sample), undefined)
 }
 
 function lastAnswer(health: HealthProbe, container: string): string {
@@ -155,12 +156,16 @@ export async function servedAgain({ clock, drop }: Injection, health: HealthProb
     const life = lifeOf(downtime, downtimes)
     return life ? [{ downtime, life }] : []
   })
-  for (;;) {
-    for (const { downtime, life } of waiting) if (downtime.servedAt === null) firstServed(health, downtime, life)
-    if (waiting.every(({ downtime }) => downtime.servedAt !== null) || health.failure() !== undefined || clock.now() >= deadline) break
-    await sleep(servedCheckMs)
+  const allAnswered = () => waiting.every(({ downtime, life }) => earliestServed(health, downtime.container, life))
+  while (!allAnswered() && health.failure() === undefined && clock.now() < deadline) await sleep(servedCheckMs)
+  if (allAnswered() && clock.now() < deadline) await sleep(Math.min(healthTimeoutMs, deadline - clock.now()))
+  for (const { downtime, life } of waiting) {
+    const served = earliestServed(health, downtime.container, life)
+    if (served) {
+      downtime.servedAt = served.sentAt
+      downtime.servedAnsweredAt = served.at
+    } else downtime.lastProbeError = lastAnswer(health, downtime.container)
   }
-  for (const { downtime } of waiting) if (downtime.servedAt === null) downtime.lastProbeError = lastAnswer(health, downtime.container)
   await health.stop()
 }
 

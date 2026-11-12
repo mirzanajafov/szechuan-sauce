@@ -291,6 +291,7 @@ describe('the health probe', () => {
     expect(command.slice(0, 2)).toEqual(['run', '--rm'])
     expect(command).toEqual(expect.arrayContaining(['--network', 'lab-net', '--cpuset-cpus', '12-15', 'api', 'node', '-e']))
     expect(command.at(-1)).toBe(JSON.stringify(targets))
-    expect(command.at(-2)).toContain('AbortSignal.timeout(250)')
+    expect(command.at(-2)).toContain('AbortSignal.timeout(2000)')
+    expect(command.at(-2)).toContain('setInterval(() => ask(target), 50)')
   })
 })
