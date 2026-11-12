@@ -24,10 +24,11 @@ interface Failed {
 
 export type Delivery = Answered | Failed | { kind: 'dropped'; endedAt: number } | { kind: 'timed_out'; leftQueueAt: number; endedAt: number }
 
-type Attempt = Answered | Failed | 'refused'
+type Attempt = Answered | Failed | 'next'
 
 interface Waiter {
   grant: () => void
+  move: () => void
   gaveUp: boolean
 }
 
@@ -113,11 +114,11 @@ export class ProxyLayer {
   async send(exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery> {
     const first = this.turn
     this.turn = (this.turn + 1) % this.instances.length
-    const inTurn = [...this.instances.slice(first), ...this.instances.slice(0, first)]
-    const available = inTurn.filter((instance) => this.available(instance))
-    for (const instance of available.length > 0 ? available : inTurn) {
+    for (let tried = 0; tried < this.instances.length; tried += 1) {
+      const instance = this.instances[(first + tried) % this.instances.length]
+      if (!instance || !this.available(instance)) continue
       const delivery = await this.sendTo(instance, exchange, deadline, onLate)
-      if (delivery !== 'refused') return delivery
+      if (delivery !== 'next') return delivery
     }
     return { kind: 'failed', leftQueueAt: now(), endedAt: now() }
   }
@@ -140,6 +141,7 @@ export class ProxyLayer {
   private countFailure(instance: Instance): void {
     instance.failedAt = now()
     instance.watching ??= this.watch(instance)
+    for (let waiter = instance.waiting.next(); waiter; waiter = instance.waiting.next()) waiter.move()
   }
 
   private async watch(instance: Instance): Promise<void> {
@@ -161,8 +163,10 @@ export class ProxyLayer {
     }
   }
 
-  private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'refused'> {
-    if (now() >= deadline || !(await this.acquire(instance, deadline))) return { kind: 'dropped', endedAt: now() }
+  private async sendTo(instance: Instance, exchange: Exchange, deadline: number, onLate: (late: Answered) => void): Promise<Delivery | 'next'> {
+    const turn = now() < deadline ? await this.acquire(instance, deadline) : 'gave_up'
+    if (turn === 'moved') return 'next'
+    if (turn === 'gave_up') return { kind: 'dropped', endedAt: now() }
     const leftQueueAt = now()
     const attempt = this.attempt(instance, exchange, leftQueueAt).finally(() => {
       this.release(instance)
@@ -180,7 +184,7 @@ export class ProxyLayer {
     clearTimeout(timer)
     if (first !== 'timed_out') return first
     const lateAnswer = attempt.then((late) => {
-      if (late !== 'refused' && late.kind === 'answered') onLate(late)
+      if (late !== 'next' && late.kind === 'answered') onLate(late)
       this.lateAnswers.delete(lateAnswer)
     })
     this.lateAnswers.add(lateAnswer)
@@ -196,29 +200,33 @@ export class ProxyLayer {
     } catch (error) {
       if (failsInstance(error)) this.countFailure(instance)
       const code = codeOf(error)
-      if (code !== undefined && cannotConnect.has(code)) return 'refused'
+      if (code !== undefined && cannotConnect.has(code)) return 'next'
       return { kind: 'failed', leftQueueAt, endedAt: now() }
     }
   }
 
-  private async acquire(instance: Instance, deadline: number): Promise<boolean> {
+  private async acquire(instance: Instance, deadline: number): Promise<'granted' | 'gave_up' | 'moved'> {
     if (instance.inFlight < this.connections) {
       instance.inFlight += 1
-      return true
+      return 'granted'
     }
-    return new Promise<boolean>((resolve) => {
+    return new Promise((resolve) => {
       const waiter: Waiter = {
         gaveUp: false,
         grant: () => {
           clearTimeout(timer)
           instance.inFlight += 1
-          resolve(true)
+          resolve('granted')
+        },
+        move: () => {
+          clearTimeout(timer)
+          resolve('moved')
         },
       }
       const timer = setTimeout(
         () => {
           waiter.gaveUp = true
-          resolve(false)
+          resolve('gave_up')
         },
         Math.max(0, deadline - now()),
       )

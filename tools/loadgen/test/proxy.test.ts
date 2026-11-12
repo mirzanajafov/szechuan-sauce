@@ -223,7 +223,7 @@ describe('the proxy layer', () => {
     expect(healthy.sent()).toEqual(['/0', '/1'])
   })
 
-  it('still tries every instance when all of them have failed', async () => {
+  it('fails a request at once when every instance is out of turn, as Caddy does with no upstream available, and leaves the retry to the buyer', async () => {
     const [first, second] = [await aClosedOrigin(), await aClosedOrigin()]
     const proxy = new ProxyLayer([first, second], 4)
     onTestFinished(() => proxy.close())
@@ -231,8 +231,28 @@ describe('the proxy layer', () => {
     expect((await proxy.send(numbered(0), now() + 5000, ignoreLate)).kind).toBe('failed')
     const back = await anInstance(portOf(second))
 
-    expect(await proxy.send(numbered(1), now() + 5000, ignoreLate)).toMatchObject({ kind: 'answered', status: 200 })
-    expect(back.sent()).toEqual(['/1'])
+    expect((await proxy.send(numbered(1), now() + 5000, ignoreLate)).kind).toBe('failed')
+    expect(back.sent()).toEqual([])
+  })
+
+  it('moves the requests waiting for a connection to an instance on to the next one in turn the moment that instance fails', async () => {
+    const asked: string[] = []
+    const failing = await startServer((request) => {
+      asked.push(request.url ?? '')
+      if (request.url === '/0') setTimeout(() => request.socket.destroy(), 300)
+      else request.socket.destroy()
+    })
+    onTestFinished(() => failing.close())
+    const healthy = await anInstance()
+    const proxy = new ProxyLayer([failing.origin, healthy.origin], 1)
+    onTestFinished(() => proxy.close())
+
+    const [first, , waiting] = await Promise.all([0, 1, 2].map((index) => proxy.send(numbered(index), now() + 5000, ignoreLate)))
+
+    expect(first?.kind).toBe('failed')
+    expect(waiting).toMatchObject({ kind: 'answered', status: 200 })
+    expect(asked.filter((path) => path !== '/health')).toEqual(['/0'])
+    expect(healthy.sent()).toEqual(['/1', '/2'])
   })
 
   it('counts against an instance only a connection that could not be opened or that broke, never a slow answer, an abort or a bad request', () => {
