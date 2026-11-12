@@ -251,12 +251,12 @@ describe("a fault's window", () => {
   })
 
   it('gives the phases around it to any run that has one, whatever reports them, and none to a capacity cell or an undisturbed run', () => {
-    const records = [aRecord({ buyer: 1, scheduledAt: 500, sentAt: 530, leftQueueAt: 530, endedAt: 600 })]
+    const records = [aRecord({ buyer: 1, scheduledAt: 990, sentAt: 1020, leftQueueAt: 1020, endedAt: 1100 })]
     const killed = { ...plan, fault: 'worker-killed' as const }
 
     expect(faultPhases(killed, { faultLog: twoKills, startsAt, records })).toMatchObject({
       faultWindow: { startedAt: 1000, endedAt: 17_800 },
-      phases: { before: { requests: { count: 1 } }, scheduleLagP99Ms: { before: 30 } },
+      phases: { before: null, during: { requests: { count: 1 } }, scheduleLagP99Ms: { before: null, during: 30 } },
     })
     expect(faultPhases(plan, { startsAt, records })).toBeNull()
     expect(faultPhases(capacityPlan('update', 1600), { faultLog: twoKills, startsAt, records })).toBeNull()

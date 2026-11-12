@@ -435,22 +435,24 @@ describe('the phases around a fault', () => {
     expect(phasesAround(records, window).after).toMatchObject({ requests: { count: 1, errorShare: 1 }, undecidedShare: 0, latency: summarize([800]) })
   })
 
-  it("file each purchase's schedule lag by when it was sent, apart from the span that places its other figures, and never by a poll's send, to show where a fault run's lag sat", () => {
+  it("file each purchase's schedule lag by when it was sent, not when it was due, apart from the span that places its other figures, and never by a poll's send, to show where a fault run's lag sat", () => {
     const sent = (buyer: number, scheduledAt: number, lagMs: number, endedAt: number) =>
       aRecord({ buyer, scheduledAt, sentAt: scheduledAt + lagMs, leftQueueAt: scheduledAt + lagMs, endedAt })
     const records = [
       sent(1, 100, 3, 200),
       sent(2, 900, 40, 1500),
       sent(3, 1100, 5, 1500),
-      sent(4, 2100, 7, 2200),
-      queued(5, { scheduledAt: 2300, sentAt: 2302, leftQueueAt: 2302, endedAt: 2310 }),
-      aPoll(5, 200, aHold(5), { scheduledAt: 2500, sentAt: 2590, endedAt: 2600 }),
+      sent(4, 980, 60, 1100),
+      sent(5, 1990, 30, 2100),
+      sent(6, 2100, 7, 2200),
+      queued(7, { scheduledAt: 2300, sentAt: 2302, leftQueueAt: 2302, endedAt: 2310 }),
+      aPoll(7, 200, aHold(7), { scheduledAt: 2500, sentAt: 2590, endedAt: 2600 }),
     ]
 
     const phases = phasesAround(records, window)
 
-    expect(phases.scheduleLagP99Ms).toEqual({ before: 40, during: 5, after: 7 })
-    expect([phases.before?.requests.count, phases.during?.requests.count]).toEqual([1, 2])
+    expect(phases.scheduleLagP99Ms).toEqual({ before: 40, during: 60, after: 30 })
+    expect([phases.before?.requests.count, phases.during?.requests.count]).toEqual([1, 4])
     expect(phasesAround([sent(2, 900, 40, 1500)], window)).toMatchObject({ before: null, scheduleLagP99Ms: { before: 40, during: null } })
   })
 
