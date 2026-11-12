@@ -7,6 +7,7 @@ import { repo } from '../src/repo.ts'
 import { aofSamplerCommand, clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
 import {
   apiOrigins,
+  appOrigin,
   clientCommand,
   cpuSplit,
   createNetwork,
@@ -237,12 +238,19 @@ describe('the lab system', () => {
     expect(host.started[0] && runOption(host.started[0], '--ip')).toBe('10.77.0.10')
   })
 
-  it('sends the clients to each API at the fixed address it starts on, so no client looks up a name', async () => {
+  it('sends every client, the generator, k6, G3 and the health probe, to each app at the fixed address it starts on, so no client looks up a name', async () => {
     const host = recordingHost()
 
     await startApis(host, 2, defaultDatabase)
+    await startWorkers(host, 2, defaultDatabase)
 
-    expect(host.started.map((args) => runOption(args, '--ip'))).toEqual(['10.77.0.21', '10.77.0.22'])
+    expect(host.started.map((args) => runOption(args, '--ip'))).toEqual(['10.77.0.21', '10.77.0.22', '10.77.0.31', '10.77.0.32'])
+    expect([appOrigin('api', 1), appOrigin('api', 2), appOrigin('worker', 1), appOrigin('worker', 2)]).toEqual([
+      'http://10.77.0.21:3150',
+      'http://10.77.0.22:3150',
+      'http://10.77.0.31:3151',
+      'http://10.77.0.32:3151',
+    ])
     expect(apiOrigins(2)).toBe('http://10.77.0.21:3150,http://10.77.0.22:3150')
   })
 
