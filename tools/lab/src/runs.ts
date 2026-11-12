@@ -799,7 +799,7 @@ function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultL
 function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): string[] {
   const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
   return [
-    ...invalidity(metrics),
+    ...invalidity(metrics, { faultRun: run.faultLog !== undefined }),
     ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
     ...containerLines(run),
     ...(run.faultLog ? faultProblems(run.faultLog) : []),

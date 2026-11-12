@@ -273,7 +273,7 @@ describe('a drop run', () => {
     const metrics = dropMetrics(records, 0, 0, 5000)
 
     expect([metrics.requests.count, metrics.polls.count, metrics.polls.rejected]).toEqual([1, 2, 1])
-    expect(invalidity(metrics)).toEqual([expect.stringContaining('refused 1 requests')])
+    expect(invalidity(metrics, { faultRun: false })).toEqual([expect.stringContaining('refused 1 requests')])
   })
 
   it('counts busy answers apart from errors, and timeouts and cut connections as errors', () => {
@@ -337,16 +337,25 @@ describe('a capacity cell', () => {
 })
 
 describe('a run that cannot be used', () => {
-  it('is one whose schedule lag reached 20 ms at p99', () => {
-    const late = Array.from({ length: 100 }, (_, buyer) => aRecord({ buyer, scheduledAt: 0, sentAt: buyer < 98 ? 1 : 25 }))
+  it('is one whose schedule lag reached 20 ms at p99, or 50 ms in a fault run', () => {
+    const late = (lagMs: number) =>
+      dropMetrics(
+        Array.from({ length: 100 }, (_, buyer) => aRecord({ buyer, scheduledAt: 0, sentAt: buyer < 98 ? 1 : lagMs })),
+        0,
+        0,
+        1000,
+      )
 
-    expect(invalidity(dropMetrics(late, 0, 0, 1000))).toEqual(["the generator's schedule lag was 25.0 ms at p99, over 20 ms"])
+    expect(invalidity(late(19.9), { faultRun: false })).toEqual([])
+    expect(invalidity(late(20), { faultRun: false })).toEqual(["the generator's schedule lag was 20.0 ms at p99, at or over the 20 ms limit"])
+    expect(invalidity(late(49.9), { faultRun: true })).toEqual([])
+    expect(invalidity(late(50), { faultRun: true })).toEqual(["the generator's schedule lag was 50.0 ms at p99, at or over the 50 ms limit for a fault run"])
   })
 
   it('is one where the API refused requests as malformed, unauthorized or not found, because then the harness sent them wrong', () => {
     const records = [aRecord({ buyer: 1 }), aRecord({ buyer: 2, status: 401, answer: { message: 'Unauthorized' } })]
 
-    expect(invalidity(dropMetrics(records, 0, 0, 1000))).toEqual([
+    expect(invalidity(dropMetrics(records, 0, 0, 1000), { faultRun: false })).toEqual([
       'the API refused 1 requests as malformed, unauthorized or not found, so the harness sent something wrong',
     ])
   })
@@ -426,9 +435,36 @@ describe('the phases around a fault', () => {
     expect(phasesAround(records, window).after).toMatchObject({ requests: { count: 1, errorShare: 1 }, undecidedShare: 0, latency: summarize([800]) })
   })
 
+  it("file each purchase's schedule lag by when it was sent, not when it was due, apart from the span that places its other figures, and never by a poll's send, to show where a fault run's lag sat", () => {
+    const sent = (buyer: number, scheduledAt: number, lagMs: number, endedAt: number) =>
+      aRecord({ buyer, scheduledAt, sentAt: scheduledAt + lagMs, leftQueueAt: scheduledAt + lagMs, endedAt })
+    const records = [
+      sent(1, 100, 3, 200),
+      sent(2, 900, 40, 1500),
+      sent(3, 1100, 5, 1500),
+      sent(4, 980, 60, 1100),
+      sent(5, 1990, 30, 2100),
+      sent(6, 2100, 7, 2200),
+      queued(7, { scheduledAt: 2300, sentAt: 2302, leftQueueAt: 2302, endedAt: 2310 }),
+      aPoll(7, 200, aHold(7), { scheduledAt: 2500, sentAt: 2590, endedAt: 2600 }),
+    ]
+
+    const phases = phasesAround(records, window)
+
+    expect(phases.scheduleLagP99Ms).toEqual({ before: 40, during: 60, after: 30 })
+    expect([phases.before?.requests.count, phases.during?.requests.count]).toEqual([1, 4])
+    expect(phasesAround([sent(2, 900, 40, 1500)], window)).toMatchObject({ before: null, scheduleLagP99Ms: { before: 40, during: null } })
+  })
+
   it('give a phase with no purchase no figures rather than zeros that would read as a perfect phase', () => {
     expect(phasesAround([purchase(1, 2500, 2510)], window)).toMatchObject({ before: null, during: null })
-    expect(phasesAround([], window)).toEqual({ all: null, before: null, during: null, after: null })
+    expect(phasesAround([], window)).toEqual({
+      all: null,
+      before: null,
+      during: null,
+      after: null,
+      scheduleLagP99Ms: { before: null, during: null, after: null },
+    })
   })
 
   it("times a decision by the loadgen's own stopping rule: a poll's sold out ends the wait, and a purchase's sold out only once it is final or the buyer gave up", () => {

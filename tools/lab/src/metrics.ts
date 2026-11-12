@@ -49,11 +49,18 @@ export interface Phase {
   latency: LatencySummary
 }
 
+export interface PhaseLags {
+  before: number | null
+  during: number | null
+  after: number | null
+}
+
 export interface Phases {
   all: Phase | null
   before: Phase | null
   during: Phase | null
   after: Phase | null
+  scheduleLagP99Ms: PhaseLags
 }
 
 export interface CapacityMetrics {
@@ -75,6 +82,7 @@ interface Buyer {
 }
 
 const lagLimitMs = 20
+const faultLagLimitMs = 50
 const sustainedP99Ms = 100
 const sustainedShare = 0.95
 
@@ -134,7 +142,7 @@ function queueWaits(records: readonly RequestRecord[]): LatencySummary {
   return summarize(records.map(queueWait))
 }
 
-function scheduleLagP99Ms(purchases: readonly RequestRecord[]): number {
+function scheduleLagP99Ms(purchases: readonly Pick<RequestRecord, 'scheduledAt' | 'sentAt'>[]): number {
   return summarize(purchases.map((record) => record.sentAt - record.scheduledAt)).p99
 }
 
@@ -262,16 +270,24 @@ export function capacityMetrics(records: readonly RequestRecord[], startsAt: num
 
 export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'> & Partial<Pick<DropMetrics, 'polls'>>
 
-export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals): string[] {
+function lagProblems(lag: number, faultRun: boolean): string[] {
+  const limit = faultRun ? faultLagLimitMs : lagLimitMs
+  if (lag < limit) return []
+  const over = `the generator's schedule lag was ${lag.toFixed(1)} ms at p99, at or over the ${String(limit)} ms limit`
+  return [faultRun ? `${over} for a fault run` : over]
+}
+
+export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals, { faultRun }: { faultRun: boolean }): string[] {
   const refused = requests.rejected + (polls?.rejected ?? 0)
   return [
-    ...(lag < lagLimitMs ? [] : [`the generator's schedule lag was ${lag.toFixed(1)} ms at p99, over ${String(lagLimitMs)} ms`]),
+    ...lagProblems(lag, faultRun),
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),
   ]
 }
 
 interface PlacedPurchase {
   scheduledAt: number
+  sentAt: number
   endedAt: number
   answered: RequestRecord | undefined
 }
@@ -283,7 +299,7 @@ function placedPurchases(records: readonly RequestRecord[]): PlacedPurchase[] {
     const answered = finalAnswerOf(record, polls)
     const queued = answerOf(record)
     const lastPoll = queued?.outcome === 'queued' ? polls.get(queued.requestId)?.at(-1) : undefined
-    return [{ scheduledAt: record.scheduledAt, endedAt: (answered ?? lastPoll ?? record).endedAt, answered }]
+    return [{ scheduledAt: record.scheduledAt, sentAt: record.sentAt, endedAt: (answered ?? lastPoll ?? record).endedAt, answered }]
   })
 }
 
@@ -298,6 +314,10 @@ function phaseOf(purchases: readonly PlacedPurchase[]): Phase | null {
   }
 }
 
+function lagOf(purchases: readonly PlacedPurchase[]): number | null {
+  return purchases.length === 0 ? null : scheduleLagP99Ms(purchases)
+}
+
 export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
   const purchases = placedPurchases(records)
   return {
@@ -305,5 +325,10 @@ export function phasesAround(records: readonly RequestRecord[], { startedAt, end
     before: phaseOf(purchases.filter((purchase) => purchase.endedAt < startedAt)),
     during: phaseOf(purchases.filter((purchase) => purchase.scheduledAt < endedAt && purchase.endedAt >= startedAt)),
     after: phaseOf(purchases.filter((purchase) => purchase.scheduledAt >= endedAt)),
+    scheduleLagP99Ms: {
+      before: lagOf(purchases.filter(({ sentAt }) => sentAt < startedAt)),
+      during: lagOf(purchases.filter(({ sentAt }) => sentAt >= startedAt && sentAt < endedAt)),
+      after: lagOf(purchases.filter(({ sentAt }) => sentAt >= endedAt)),
+    },
   }
 }

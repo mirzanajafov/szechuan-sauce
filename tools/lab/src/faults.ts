@@ -13,7 +13,8 @@ import {
   redisRestarts,
   restartRedis,
 } from './redis-restarts.ts'
-import type { DropPlan, LabApproach, Run } from './runs.ts'
+import { type Phases, phasesAround } from './metrics.ts'
+import type { DropPlan, LabApproach, Plan, Run } from './runs.ts'
 import { plannedSlowdown, type Slowdown, slowdownProblems, slowLink } from './slow-link.ts'
 import { type ContainerState, containers } from './system.ts'
 import type { Timed } from './timed.ts'
@@ -119,6 +120,11 @@ export function phaseWindow(plan: DropPlan, { faultLog, startsAt }: Pick<Run, 'f
   if (plan.fault === undefined || !faultLog) return null
   const { downtimes, outage } = faultLog
   return outage ? spanning(outage.stopScheduledAt, outage.answeredAt) : killSpan(downtimes, ({ killScheduledAt }) => killScheduledAt)
+}
+
+export function faultPhases(plan: Plan, run: Pick<Run, 'faultLog' | 'startsAt' | 'records'>): { faultWindow: Timed; phases: Phases } | null {
+  const faultWindow = plan.kind === 'drop' ? phaseWindow(plan, run) : null
+  return faultWindow && { faultWindow, phases: phasesAround(run.records, faultWindow) }
 }
 
 export function landedWindow({ downtimes, slowdown, outage }: FaultLog): Timed | null {
