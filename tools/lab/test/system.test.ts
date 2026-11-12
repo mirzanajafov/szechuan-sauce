@@ -6,6 +6,7 @@ import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
 import { aofSamplerCommand, clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
 import {
+  apiOrigins,
   clientCommand,
   cpuSplit,
   createNetwork,
@@ -234,6 +235,15 @@ describe('the lab system', () => {
 
     expect(asked[0]).toEqual(['network', 'create', '--label', 'szechuan-lab', '--subnet', '10.77.0.0/24', '--ip-range', '10.77.0.128/25', 'szechuan-lab'])
     expect(host.started[0] && runOption(host.started[0], '--ip')).toBe('10.77.0.10')
+  })
+
+  it('sends the clients to each API at the fixed address it starts on, so no client looks up a name', async () => {
+    const host = recordingHost()
+
+    await startApis(host, 2, defaultDatabase)
+
+    expect(host.started.map((args) => runOption(args, '--ip'))).toEqual(['10.77.0.21', '10.77.0.22'])
+    expect(apiOrigins(2)).toBe('http://10.77.0.21:3150,http://10.77.0.22:3150')
   })
 
   it('keeps the logs of Postgres, Redis, the APIs and the workers', async () => {

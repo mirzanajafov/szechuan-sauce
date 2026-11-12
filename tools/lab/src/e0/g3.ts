@@ -6,13 +6,22 @@ import { constantRateScript, type K6Run, parseK6Run } from '../k6.ts'
 import type { Lab } from '../lab.ts'
 import { parseRateRun, type RateRun } from '../rate-run.ts'
 import { createDrop } from '../runs.ts'
-import { apiOrigin, client, clientCommand, containers, images, removeApps, startApis } from '../system.ts'
+import { appOrigin, client, clientCommand, containers, images, removeApps, startApis } from '../system.ts'
 
 const rate = 300
 const warmUpMs = 2000
 const durationMs = 20_000
 const database = 'g3'
-const probe = (path: string) => ['node', 'src/rate.ts', apiOrigin(1), path, String(rate), String(warmUpMs), String(durationMs), String(connectionsPerInstance)]
+const probe = (path: string) => [
+  'node',
+  'src/rate.ts',
+  appOrigin('api', 1),
+  path,
+  String(rate),
+  String(warmUpMs),
+  String(durationMs),
+  String(connectionsPerInstance),
+]
 
 async function stalledRun(clients: string): Promise<RateRun> {
   const output = await runWithCue('docker', clientCommand(laptop, clients, images.loadgen, probe('/health')), 'recording', async () => {
@@ -73,7 +82,7 @@ export async function g3(lab: Lab) {
       laptop,
       cpusets.clients,
       images.k6,
-      ['run', '--quiet', '-e', `URL=${apiOrigin(1)}${path}`, '-'],
+      ['run', '--quiet', '-e', `URL=${appOrigin('api', 1)}${path}`, '-'],
       constantRateScript(rate, warmUpMs, durationMs),
     ),
   )
