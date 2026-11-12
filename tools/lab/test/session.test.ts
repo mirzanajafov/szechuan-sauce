@@ -509,7 +509,12 @@ describe("a series' capacities", () => {
 })
 
 describe("a session's fault readings", () => {
-  const phase = { requests: { count: 10_400, errorShare: 0.01, busyShare: 0.02, rejected: 0 }, undecidedShare: 0, latency: summarize([12, 40]) }
+  const phase = {
+    requests: { count: 10_400, errorShare: 0.01, busyShare: 0.02, rejected: 0 },
+    undecidedShare: 0,
+    latency: summarize([12, 40]),
+    scheduleLagP99Ms: 31.5,
+  }
   const phases = { all: phase, before: phase, during: null, after: phase }
   const killed = { ...dropPlan('redis', 10_000, 1000), fault: 'worker-killed' as const }
   const baseline = { ...dropPlan('update', 10_000, 1000), proxied: true as const }

@@ -414,6 +414,7 @@ describe('the phases around a fault', () => {
       requests: { count: 2, errorShare: 0, busyShare: 0.5, rejected: 0 },
       undecidedShare: 0,
       latency: summarize([260, 380]),
+      scheduleLagP99Ms: 0,
     })
   })
 
@@ -433,6 +434,22 @@ describe('the phases around a fault', () => {
     expect(before).toMatchObject({ requests: { count: 1 }, undecidedShare: 1 })
     expect(during).toMatchObject({ requests: { count: 1, errorShare: 0, busyShare: 0 }, undecidedShare: 1, latency: { count: 0 } })
     expect(phasesAround(records, window).after).toMatchObject({ requests: { count: 1, errorShare: 1 }, undecidedShare: 0, latency: summarize([800]) })
+  })
+
+  it("report each phase's schedule lag at p99 over its own purchases' sends, never a poll's, to show where a fault run's lag sat", () => {
+    const sent = (buyer: number, scheduledAt: number, lagMs: number, endedAt: number) =>
+      aRecord({ buyer, scheduledAt, sentAt: scheduledAt + lagMs, leftQueueAt: scheduledAt + lagMs, endedAt })
+    const records = [
+      sent(1, 100, 3, 200),
+      sent(2, 1100, 40, 1500),
+      sent(3, 2100, 7, 2200),
+      queued(4, { scheduledAt: 2300, sentAt: 2302, leftQueueAt: 2302, endedAt: 2310 }),
+      aPoll(4, 200, aHold(4), { scheduledAt: 2500, sentAt: 2590, endedAt: 2600 }),
+    ]
+
+    const { all, before, during, after } = phasesAround(records, window)
+
+    expect([all?.scheduleLagP99Ms, before?.scheduleLagP99Ms, during?.scheduleLagP99Ms, after?.scheduleLagP99Ms]).toEqual([40, 3, 40, 7])
   })
 
   it('give a phase with no purchase no figures rather than zeros that would read as a perfect phase', () => {

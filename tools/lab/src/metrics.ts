@@ -47,6 +47,7 @@ export interface Phase {
   requests: Requests
   undecidedShare: number
   latency: LatencySummary
+  scheduleLagP99Ms: number
 }
 
 export interface Phases {
@@ -135,7 +136,7 @@ function queueWaits(records: readonly RequestRecord[]): LatencySummary {
   return summarize(records.map(queueWait))
 }
 
-function scheduleLagP99Ms(purchases: readonly RequestRecord[]): number {
+function scheduleLagP99Ms(purchases: readonly Pick<RequestRecord, 'scheduledAt' | 'sentAt'>[]): number {
   return summarize(purchases.map((record) => record.sentAt - record.scheduledAt)).p99
 }
 
@@ -280,6 +281,7 @@ export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals, 
 
 interface PlacedPurchase {
   scheduledAt: number
+  sentAt: number
   endedAt: number
   answered: RequestRecord | undefined
 }
@@ -291,7 +293,7 @@ function placedPurchases(records: readonly RequestRecord[]): PlacedPurchase[] {
     const answered = finalAnswerOf(record, polls)
     const queued = answerOf(record)
     const lastPoll = queued?.outcome === 'queued' ? polls.get(queued.requestId)?.at(-1) : undefined
-    return [{ scheduledAt: record.scheduledAt, endedAt: (answered ?? lastPoll ?? record).endedAt, answered }]
+    return [{ scheduledAt: record.scheduledAt, sentAt: record.sentAt, endedAt: (answered ?? lastPoll ?? record).endedAt, answered }]
   })
 }
 
@@ -303,6 +305,7 @@ function phaseOf(purchases: readonly PlacedPurchase[]): Phase | null {
     requests: { count: purchases.length, errorShare: shareOf(failed), busyShare: shareOf(busy), rejected: answered.filter(rejected).length },
     undecidedShare: (purchases.length - answered.length) / purchases.length,
     latency: summarize(purchases.flatMap(({ scheduledAt, answered: final }) => (final ? [final.endedAt - scheduledAt] : []))),
+    scheduleLagP99Ms: scheduleLagP99Ms(purchases),
   }
 }
 
