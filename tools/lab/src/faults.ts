@@ -2,7 +2,7 @@ import { withClient } from '@szechuan/db'
 import type { Outage } from '@szechuan/invariants'
 import { callTimeoutMs } from './engine.ts'
 import { landingLimitMs, offSchedule, restartedByDocker, type RunDrop, vmClock } from './injection.ts'
-import { type Downtime, injectKill, type KillInjected, kills, killsOf, servedAgain, servingProblems } from './kills.ts'
+import { type Downtime, injectKill, type KillInjected, kills, killsOf, probeStartsAfterMs, servedAgain, servingProblems } from './kills.ts'
 import {
   isRedisRestart,
   outageProblems,
@@ -45,10 +45,12 @@ export async function inject(admin: string, drop: RunDrop, injected: Injected, a
         log.outage = plannedOutage(drop.startsAt)
         await restartRedis(injection, injected, log.outage)
       } else {
+        const probing = injection.clock.until(drop.startsAt + probeStartsAfterMs(injected.fault, approach)).then(() => injected.startHealth())
         try {
-          for (const kill of killsOf(injected.fault, approach)) await injectKill({ ...injection, engine: injected.engine }, kill, log.downtimes)
+          for (const kill of killsOf(injected.fault, approach))
+            await injectKill({ ...injection, engine: injected.engine, watched: injected.watched }, kill, log.downtimes)
         } finally {
-          await servedAgain(injection, injected.health, log.downtimes)
+          await servedAgain(injection, await probing, log.downtimes)
         }
       }
     })

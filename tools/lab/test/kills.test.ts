@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { healthTargets, killsOf } from '../src/kills.ts'
+import { healthTargets, killsOf, probeStartsAfterMs } from '../src/kills.ts'
 
 describe('the kills of a fault', () => {
   it('kill the first API at start + 0.3 s', () => {
@@ -24,11 +24,21 @@ describe('the kills of a fault', () => {
     }
   })
 
-  it("watch the health of the API an API kill takes down, and of both workers for a worker kill, whichever of them holds the drop's lock", () => {
-    expect(healthTargets('api-killed')).toEqual([{ name: 'szechuan-lab-api-1', url: 'http://10.77.0.21:3150/health' }])
-    expect(healthTargets('worker-killed')).toEqual([
+  it("watch the health of every API for an API kill and every worker for a worker kill, as many as the run starts, whichever one holds the drop's lock", () => {
+    expect(healthTargets('api-killed', { apis: 2, workers: 3 })).toEqual([
+      { name: 'szechuan-lab-api-1', url: 'http://10.77.0.21:3150/health' },
+      { name: 'szechuan-lab-api-2', url: 'http://10.77.0.22:3150/health' },
+    ])
+    expect(healthTargets('worker-killed', { apis: 2, workers: 3 })).toEqual([
       { name: 'szechuan-lab-worker-1', url: 'http://10.77.0.31:3151/health' },
       { name: 'szechuan-lab-worker-2', url: 'http://10.77.0.32:3151/health' },
+      { name: 'szechuan-lab-worker-3', url: 'http://10.77.0.33:3151/health' },
     ])
+  })
+
+  it('start the health probe a second after the first kill, past the burst and the stall it causes, and well before the restart', () => {
+    expect(probeStartsAfterMs('api-killed', 'queue')).toBe(1300)
+    expect(probeStartsAfterMs('worker-killed', 'redis')).toBe(2000)
+    expect(probeStartsAfterMs('worker-killed', 'update')).toBe(2000)
   })
 })

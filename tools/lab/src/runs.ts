@@ -19,7 +19,7 @@ import { localEngine } from './engine.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import { numberIn } from './json.ts'
-import { healthTargets } from './kills.ts'
+import { healthTargets, isKill } from './kills.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
@@ -32,6 +32,7 @@ import {
   startAofSampler,
   startClockSampler,
   startHealthProbe,
+  type HealthProbe,
   startSlotSampler,
   stopOutcome,
   wallClockOnce,
@@ -371,7 +372,12 @@ export async function disturbed(
     if (fault === undefined) return undefined
     if (isRedisRestart(fault) && approach !== 'redis') throw new Error(`${fault} needs a redis run, whose Redis is its own`)
     const engine = await localEngine(host)
-    if (!isRedisRestart(fault)) return { fault, engine, health: startHealthProbe(labHealthProbe, cpus.clients, healthTargets(fault)) }
+    if (!isRedisRestart(fault)) {
+      const targets = healthTargets(fault, { apis: apiInstances, workers })
+      let started: HealthProbe | undefined
+      const startHealth = () => (started = startHealthProbe(labHealthProbe, cpus.clients, targets))
+      return { fault, engine, watched: targets.map(({ name }) => name), startHealth, health: () => started }
+    }
     return { fault, engine, aof: startAofSampler(labAofSidecar, cpus.system, labRedisAddress) }
   }
   if (!disturbance.proxied) return { toxiproxy: undefined, injected: await fromDocker(disturbance.fault) }
@@ -447,8 +453,10 @@ async function run(
     const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup.approach)
     const routes = routesOf(setup.approach, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
-    const healthRecord = () =>
-      injected && 'health' in injected ? { health: { samples: injected.health.samples, failure: injected.health.failure() ?? null } } : {}
+    const healthRecord = () => {
+      const probe = injected && 'health' in injected ? injected.health() : undefined
+      return probe ? { health: { samples: probe.samples, failure: probe.failure() ?? null } } : {}
+    }
     await allSucceeded([
       startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes),
       startWorkers(host, workers, database, cpusets.system, routes),
@@ -598,6 +606,7 @@ async function run(
       () => host.docker(['rm', '-f', containers.clockSampler]),
       ...(redisRun ? [() => removeRunRedis(host)] : []),
       ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
+      ...(disturbance.fault !== undefined && isKill(disturbance.fault) ? [() => host.docker(['rm', '-f', containers.healthProbe])] : []),
       () => dropRunDatabase(lab.admin, experiment, database),
       () => clearRuns(lab.admin),
     ],

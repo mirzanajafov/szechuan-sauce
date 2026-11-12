@@ -1,12 +1,15 @@
 import { type Client, createDatabase, databaseUrl, dropTestDatabase, testAdminUrl as admin, testDatabaseName, withClient } from '@szechuan/db'
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '@szechuan/loadgen'
 import type { Engine, Executed } from '../src/engine.ts'
 import type { AofRecord, AofSampler, HealthProbe, HealthSample } from '../src/samplers.ts'
 import { faultProblems, inject } from '../src/faults.ts'
-import { lockHolder, takeoverPollMs } from '../src/kills.ts'
+import { vmClock } from '../src/injection.ts'
+import { lockHolder, servedAgain, takeoverPollMs } from '../src/kills.ts'
 import { latencyToxics, type Link } from '../src/toxiproxy.ts'
+import { aDowntime } from './builders.ts'
 
 async function aDatabase(): Promise<{ name: string; as: (applicationName: string) => string }> {
   const name = testDatabaseName('szechuan_test')
@@ -103,25 +106,33 @@ function terminatingKeeper(db: Client, dropId: number): (name: string) => Promis
 
 const aDropLongStarted = (database = 'szechuan_none') => ({ database, id: 7, startsAt: Date.now() - 60_000 })
 const longAfter = Date.now() + 86_400_000
-const servedEverywhere: HealthSample[] = ['szechuan-lab-api-1', 'szechuan-lab-worker-1', 'szechuan-lab-worker-2'].map((target) => ({
+const answered = (target: string, sentAt: number, at: number, rest: Partial<HealthSample> = {}): HealthSample => ({
   target,
-  sentAt: longAfter,
-  at: longAfter + 7,
+  sentAt,
+  at,
   ok: true,
+  status: 200,
   error: null,
-}))
+  ...rest,
+})
+const watchedAll = ['szechuan-lab-api-1', 'szechuan-lab-api-2', 'szechuan-lab-worker-1', 'szechuan-lab-worker-2']
+const servedEverywhere = watchedAll.map((target) => answered(target, longAfter, longAfter + 7))
 
-function aHealthProbe(samples: HealthSample[] = servedEverywhere): HealthProbe & { stopped: () => boolean } {
+function aHealthProbe(samples: HealthSample[] = servedEverywhere, failure?: string): HealthProbe & { stopped: () => boolean } {
   let stopped = false
   return {
     samples,
-    failure: () => undefined,
+    failure: () => failure,
     stop: () => {
       stopped = true
       return Promise.resolve()
     },
     stopped: () => stopped,
   }
+}
+
+function probedBy(probe: HealthProbe, watched: readonly string[] = watchedAll) {
+  return { watched, startHealth: () => probe, health: () => probe }
 }
 
 function aRecordingLink({ refusesToSlow = false } = {}): Link & { calls: string[] } {
@@ -145,7 +156,7 @@ describe('injecting a fault', () => {
   it("kills worker 1 and then worker 2 under a counter approach, starts each again, and logs Docker's times for them", async () => {
     const engine = aRecordingEngine()
 
-    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine, health: aHealthProbe() }, 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) }, 'update')
 
     expect(engine.calls).toEqual([
       'inspect szechuan-lab-worker-1',
@@ -174,7 +185,7 @@ describe('injecting a fault', () => {
     const engine = aRecordingEngine({ failsToRead: 'szechuan-lab-api-1' })
     const startsAt = (await withClient(admin, databaseClock)) - 4500
 
-    const log = await inject(admin, { database: 'szechuan_none', id: 7, startsAt }, { fault: 'api-killed', engine, health: aHealthProbe() }, 'update')
+    const log = await inject(admin, { database: 'szechuan_none', id: 7, startsAt }, { fault: 'api-killed', engine, ...probedBy(aHealthProbe()) }, 'update')
 
     expect(engine.calls).toEqual([
       'inspect szechuan-lab-api-1',
@@ -202,7 +213,7 @@ describe('injecting a fault', () => {
         holder.on('error', () => undefined)
         const engine = aRecordingEngine({ onKill: terminatingKeeper(db, 7) })
 
-        const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine, health: aHealthProbe() }, 'queue')
+        const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) }, 'queue')
 
         expect(engine.calls).toEqual([
           'inspect szechuan-lab-worker-2',
@@ -222,12 +233,12 @@ describe('a restarted container serving again', () => {
   it("takes the probe's own send time of the first health check that answered after the start, with the answer's time, and stops the probe", async () => {
     const engine = aRecordingEngine()
     const health = aHealthProbe([
-      { target: 'szechuan-lab-api-1', sentAt: 1500, at: 1510, ok: true, error: null },
-      { target: 'szechuan-lab-api-1', sentAt: 3100, at: 3104, ok: false, error: 'ECONNREFUSED' },
-      { target: 'szechuan-lab-api-1', sentAt: 3160, at: 3171, ok: true, error: null },
+      answered('szechuan-lab-api-1', 1500, 1510),
+      answered('szechuan-lab-api-1', 3100, 3104, { ok: false, status: null, error: 'ECONNREFUSED' }),
+      answered('szechuan-lab-api-1', 3160, 3171),
     ])
 
-    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine, health }, 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine, ...probedBy(health) }, 'update')
 
     expect(log.downtimes).toMatchObject([{ container: 'szechuan-lab-api-1', startedAt: 3000, servedAt: 3160, servedAnsweredAt: 3171, lastProbeError: null }])
     expect(health.stopped()).toBe(true)
@@ -235,9 +246,9 @@ describe('a restarted container serving again', () => {
 
   it("never holds the next kill for a recovery, and leaves a container that never served unreadable with the probe's last answer", async () => {
     const engine = aRecordingEngine()
-    const health = aHealthProbe([{ target: 'szechuan-lab-worker-1', sentAt: 9000, at: 9001, ok: false, error: 'ECONNREFUSED' }])
+    const health = aHealthProbe([answered('szechuan-lab-worker-1', 9000, 9001, { ok: false, status: null, error: 'ECONNREFUSED' })])
 
-    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine, health }, 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine, ...probedBy(health) }, 'update')
 
     expect(engine.calls.filter((call) => call.startsWith('kill'))).toEqual(['kill szechuan-lab-worker-1', 'kill szechuan-lab-worker-2'])
     expect(log).toMatchObject({
@@ -256,11 +267,92 @@ describe('a restarted container serving again', () => {
   })
 })
 
+describe('waiting for a restarted container', () => {
+  const soon = async () => (await withClient(admin, databaseClock)) - 5400
+
+  it('waits for an answer that comes after its kills are done, and takes the first one then', async () => {
+    const engine = aRecordingEngine({ timeOf: () => withClient(admin, databaseClock) })
+    const samples: HealthSample[] = []
+    const health = aHealthProbe(samples)
+    const answering = delay(300).then(async () => {
+      const at = await withClient(admin, databaseClock)
+      samples.push(answered('szechuan-lab-api-1', at, at + 3))
+    })
+
+    const log = await inject(
+      admin,
+      { database: 'szechuan_none', id: 7, startsAt: await soon() },
+      { fault: 'api-killed', engine, ...probedBy(health) },
+      'update',
+    )
+    await answering
+
+    expect(log.downtimes[0]?.servedAt).toBe(samples[0]?.sentAt)
+    expect(health.stopped()).toBe(true)
+  })
+
+  it('stops waiting when the probe itself dies, and gives its failure as the last answer', async () => {
+    const engine = aRecordingEngine({ timeOf: () => withClient(admin, databaseClock) })
+    const startedWaiting = Date.now()
+
+    const log = await inject(
+      admin,
+      { database: 'szechuan_none', id: 7, startsAt: await soon() },
+      { fault: 'api-killed', engine, ...probedBy(aHealthProbe([], 'the process exited with 1')) },
+      'update',
+    )
+
+    expect(Date.now() - startedWaiting).toBeLessThan(10_000)
+    expect(log.downtimes).toMatchObject([{ servedAt: null, lastProbeError: 'the process exited with 1' }])
+  })
+
+  it("gives a kill whose time Docker couldn't report no recovery and no serving problem, since its span can't be read", async () => {
+    const engine = aRecordingEngine({ failsToRead: 'szechuan-lab-api-1' })
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine, ...probedBy(aHealthProbe()) }, 'update')
+
+    expect(log.downtimes).toMatchObject([{ killedAt: null, servedAt: null }])
+    expect(faultProblems(log).some((problem) => problem.includes('health check'))).toBe(false)
+  })
+
+  it('reports a restarted app that answers with an error by its status', async () => {
+    const engine = aRecordingEngine()
+    const health = aHealthProbe([answered('szechuan-lab-api-1', 9000, 9001, { ok: false, status: 503 })])
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine, ...probedBy(health) }, 'update')
+
+    expect(log.downtimes).toMatchObject([{ servedAt: null, lastProbeError: 'HTTP 503' }])
+  })
+
+  it("credits each life of a container only with answers sent before its next kill, so a keeper killed twice can't borrow a later answer", async () => {
+    await withClient(admin, async (db) => {
+      const injection = { db, admin, drop: aDropLongStarted(), clock: await vmClock(db) }
+      const first = aDowntime({ killScheduledAt: 1000, killedAt: 1020, startedAt: 6040, servedAt: null, servedAnsweredAt: null })
+      const second = aDowntime({ killScheduledAt: 12_000, killedAt: 12_030, startedAt: 17_040, servedAt: null, servedAnsweredAt: null })
+
+      await servedAgain(injection, aHealthProbe([answered('szechuan-lab-worker-1', 17_500, 17_510)]), [first, second])
+
+      expect([first.servedAt, second.servedAt]).toEqual([null, 17_500])
+    })
+  })
+
+  it("refuses to kill a container the probe doesn't watch, since its recovery couldn't be read", async () => {
+    const engine = aRecordingEngine()
+
+    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine, ...probedBy(aHealthProbe(), ['szechuan-lab-api-2']) }, 'update')
+
+    expect(engine.calls.some((call) => call.startsWith('kill'))).toBe(false)
+    expect(log.failure).toBe(
+      "Error: szechuan-lab-api-1 isn't among the containers the health probe watches (szechuan-lab-api-2), so its recovery couldn't be read",
+    )
+  })
+})
+
 describe('choosing what to kill', () => {
   it('neither kills nor starts a container Docker has restarted, since a start by the injector would reset its restart count', async () => {
     const engine = aRecordingEngine({ restartedByDocker: 'szechuan-lab-worker-1' })
 
-    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine, health: aHealthProbe() }, 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) }, 'update')
 
     expect(engine.calls).toEqual(['inspect szechuan-lab-worker-1'])
     expect(log.failure).toContain('szechuan-lab-worker-1 has a Docker restart count of 1')
@@ -269,7 +361,7 @@ describe('choosing what to kill', () => {
   it("neither kills nor starts a container that doesn't carry the lab's label, whatever its name", async () => {
     const engine = aRecordingEngine({ unlabelled: 'szechuan-lab-api-1' })
 
-    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine, health: aHealthProbe() }, 'update')
+    const log = await inject(admin, aDropLongStarted(), { fault: 'api-killed', engine, ...probedBy(aHealthProbe()) }, 'update')
 
     expect(engine.calls).toEqual(['inspect szechuan-lab-api-1'])
     expect(log).toMatchObject({ downtimes: [], failure: 'Error: szechuan-lab-api-1 carries no szechuan-lab label, so the injector leaves it alone' })
@@ -282,7 +374,7 @@ describe('choosing what to kill', () => {
       await stranger.query('SELECT pg_advisory_lock(1)')
       const engine = aRecordingEngine()
 
-      const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine, health: aHealthProbe() }, 'queue')
+      const log = await inject(admin, aDropLongStarted(database.name), { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) }, 'queue')
 
       expect(engine.calls).toEqual([])
       expect(log.failure).toContain('runs on 3f9a1c2b7d4e, which is no lab worker')
@@ -359,7 +451,7 @@ describe('measuring a takeover', () => {
           const log = await inject(
             admin,
             { database: database.name, id: 7, startsAt: (await databaseClock(db)) - 2000 },
-            { fault: 'worker-killed', engine, health: aHealthProbe() },
+            { fault: 'worker-killed', engine, ...probedBy(aHealthProbe()) },
             'queue',
           )
           await waiting

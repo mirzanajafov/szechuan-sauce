@@ -205,6 +205,7 @@ export interface HealthSample {
   sentAt: number
   at: number
   ok: boolean
+  status: number | null
   error: string | null
 }
 
@@ -222,15 +223,17 @@ const poll = async ({ name, url }) => {
   for (;;) {
     const sentAt = Date.now()
     let ok = false
+    let status = null
     let error = null
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(${String(healthTimeoutMs)}) })
       ok = response.ok
+      status = response.status
       await response.arrayBuffer()
     } catch (failure) {
       error = String(failure?.cause?.code ?? failure?.name ?? failure)
     }
-    console.log(JSON.stringify({ target: name, sentAt, receivedAt: Date.now(), ok, error }))
+    console.log(JSON.stringify({ target: name, sentAt, receivedAt: Date.now(), ok, status, error }))
     await pause(${String(healthPollMs)})
   }
 }
@@ -242,9 +245,9 @@ export function healthProbeCommand(container: SamplerContainer & { network: stri
 
 export function parseHealthSample(line: string): HealthSample | undefined {
   try {
-    const { target, sentAt, receivedAt, ok, error } = fields(JSON.parse(line)) ?? {}
+    const { target, sentAt, receivedAt, ok, status, error } = fields(JSON.parse(line)) ?? {}
     if (typeof target !== 'string' || typeof sentAt !== 'number' || typeof receivedAt !== 'number' || typeof ok !== 'boolean') return undefined
-    return { target, sentAt, at: receivedAt, ok, error: typeof error === 'string' ? error : null }
+    return { target, sentAt, at: receivedAt, ok, status: typeof status === 'number' ? status : null, error: typeof error === 'string' ? error : null }
   } catch {
     return undefined
   }

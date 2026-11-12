@@ -270,7 +270,12 @@ describe('the health probe', () => {
       sentAt: 1000,
       at: 1004,
       ok: true,
+      status: null,
       error: null,
+    })
+    expect(parseHealthSample('{"target":"szechuan-lab-api-1","sentAt":1000,"receivedAt":1003,"ok":false,"status":503,"error":null}')).toMatchObject({
+      ok: false,
+      status: 503,
     })
     expect(parseHealthSample('{"target":"szechuan-lab-api-1","sentAt":1000,"receivedAt":1250,"ok":false,"error":"TimeoutError"}')).toMatchObject({
       ok: false,
