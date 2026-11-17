@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { IssuedChallenge, JoinAnswer, StatusAnswer } from '@szechuan/contracts'
@@ -33,10 +34,13 @@ beforeAll(async () => {
   return () => app.close()
 })
 
-let buyers = 0
-const aBuyer = (): SessionClaims => {
-  buyers += 1
-  return { sessionId: `session-${String(buyers)}`, accountId: `account-${String(buyers)}` }
+async function aBuyer(): Promise<SessionClaims> {
+  const buyer = { sessionId: randomUUID(), accountId: randomUUID() }
+  await db.pool.query('WITH account AS (INSERT INTO accounts (id) VALUES ($1)) INSERT INTO sessions (id, account_id) VALUES ($2, $1)', [
+    buyer.accountId,
+    buyer.sessionId,
+  ])
+  return buyer
 }
 const aRoomDrop = (admissionRate = 100, overrides: Parameters<typeof aDrop>[0] = {}) => drops.create(aDrop({ room: true, admissionRate, ...overrides }))
 const bearer = (buyer: SessionClaims) => ({ authorization: `Bearer ${signed(buyer)}` })
@@ -76,7 +80,7 @@ const keyOf = (ticket: string) => {
 describe('joining the line', () => {
   it('answers a solved challenge with a ticket whose key is the one the line keeps, and keeps the first key on a second join', async () => {
     const dropId = await aRoomDrop()
-    const buyer = aBuyer()
+    const buyer = await aBuyer()
 
     const first = await join(dropId, buyer)
     expect(first.status).toBe(201)
@@ -89,20 +93,20 @@ describe('joining the line', () => {
 
   it("refuses a challenge that wasn't solved or isn't the caller's, with the reason", async () => {
     const dropId = await aRoomDrop()
-    const buyer = aBuyer()
+    const buyer = await aBuyer()
     const { challenge, solution } = await solvedChallenge(dropId, buyer)
 
     expect(await join(dropId, buyer, { challenge, solution: solution.map(() => 0).slice(1) })).toEqual({
       status: 403,
       answer: { outcome: 'refused', reason: 'not solved' },
     })
-    expect(await join(dropId, aBuyer(), { challenge, solution })).toEqual({ status: 403, answer: { outcome: 'refused', reason: 'for another session' } })
+    expect(await join(dropId, await aBuyer(), { challenge, solution })).toEqual({ status: 403, answer: { outcome: 'refused', reason: 'for another session' } })
     expect(await redis.zcard(lineKeys(dropId).line)).toBe(0)
   })
 
   it('answers 400 without a challenge, 404 for a missing drop, 409 for a drop without a room and ended after the end', async () => {
     const dropId = await aRoomDrop()
-    const buyer = aBuyer()
+    const buyer = await aBuyer()
     const ending = await aRoomDrop(100, { endsAt: new Date(Date.now() + 1500) })
     const solved = await solvedChallenge(ending, buyer)
 
@@ -114,10 +118,35 @@ describe('joining the line', () => {
   })
 })
 
+describe('a join that repeats or comes from a revoked session', () => {
+  it('gives a replayed solution the same ticket key and the same place, since a second join keeps the first key', async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const solved = await solvedChallenge(dropId, buyer)
+    const first = await join(dropId, buyer, solved)
+    const replayed = await join(dropId, buyer, solved)
+    const ticketOf = (answer: JoinAnswer) => (answer.outcome === 'joined' ? answer.ticket : '')
+
+    expect(replayed.status).toBe(201)
+    expect(keyOf(ticketOf(replayed.answer))).toBe(keyOf(ticketOf(first.answer)))
+    expect(await redis.zcard(lineKeys(dropId).line)).toBe(1)
+  })
+
+  it('refuses a revoked session with 401, after it solved the challenge', async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const solved = await solvedChallenge(dropId, buyer)
+    await db.pool.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [buyer.sessionId])
+
+    expect((await join(dropId, buyer, solved)).status).toBe(401)
+    expect(await redis.zcard(lineKeys(dropId).line)).toBe(0)
+  })
+})
+
 describe("a ticket's status", () => {
   it('counts the keys ahead, and asks for the next poll at the interval §9.3 gives, from 1 s at the front to 30 s at the back', async () => {
     const dropId = await aRoomDrop(1)
-    const [first, second] = [aBuyer(), aBuyer()]
+    const [first, second] = [await aBuyer(), await aBuyer()]
     const firstTicket = await joinedTicket(dropId, first)
     const secondTicket = await joinedTicket(dropId, second)
     const [front, back] = keyOf(firstTicket) < keyOf(secondTicket) ? [first, second] : [second, first]
@@ -126,7 +155,7 @@ describe("a ticket's status", () => {
     expect((await status(dropId, front, frontTicket)).answer).toEqual({ outcome: 'waiting', ahead: 0, retryAfterMs: 1000 })
     expect((await status(dropId, back, backTicket)).answer).toEqual({ outcome: 'waiting', ahead: 1, retryAfterMs: 1000 })
 
-    const crowded = aBuyer()
+    const crowded = await aBuyer()
     const crowdedTicket = await joinedTicket(dropId, crowded)
     await redis.zadd(lineKeys(dropId).line, ...Array.from({ length: 100 }, (_, index) => [String(index / 1000), `ahead-${String(index)}`]).flat())
     expect((await status(dropId, crowded, crowdedTicket)).answer).toMatchObject({ outcome: 'waiting', retryAfterMs: 30_000 })
@@ -134,7 +163,7 @@ describe("a ticket's status", () => {
 
   it('answers a poll before its time with 429 and the time left, by the Retry-After header too', async () => {
     const dropId = await aRoomDrop()
-    const buyer = aBuyer()
+    const buyer = await aBuyer()
     const ticket = await joinedTicket(dropId, buyer)
 
     expect((await status(dropId, buyer, ticket)).status).toBe(200)
@@ -147,7 +176,7 @@ describe("a ticket's status", () => {
 
   it('puts a ticket the line lost back in at its own key, which repairs a lost tail (§9.4)', async () => {
     const dropId = await aRoomDrop()
-    const buyer = aBuyer()
+    const buyer = await aBuyer()
     const ticket = await joinedTicket(dropId, buyer)
     await redis.del(lineKeys(dropId).line)
 
@@ -158,12 +187,12 @@ describe("a ticket's status", () => {
   it("refuses a ticket that isn't one, is another session's or is for another drop", async () => {
     const dropId = await aRoomDrop()
     const other = await aRoomDrop()
-    const buyer = aBuyer()
+    const buyer = await aBuyer()
     const ticket = await joinedTicket(dropId, buyer)
 
     expect((await status(dropId, buyer, 'forged')).answer).toEqual({ outcome: 'refused', reason: 'not a ticket' })
     expect((await status(dropId, buyer, signed(buyer))).answer).toEqual({ outcome: 'refused', reason: 'not a ticket' })
-    expect((await status(dropId, aBuyer(), ticket)).answer).toEqual({ outcome: 'refused', reason: 'for another session' })
+    expect((await status(dropId, await aBuyer(), ticket)).answer).toEqual({ outcome: 'refused', reason: 'for another session' })
     expect(await status(other, buyer, ticket)).toMatchObject({ status: 403, answer: { outcome: 'refused', reason: 'for another drop' } })
   })
 })

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Post, Res } from '@nestjs/common'
+import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Post, Res, UnauthorizedException } from '@nestjs/common'
 import type { IssuedChallenge, JoinAnswer, StatusAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
 import { DropConfigs } from '../drops/drop-configs.ts'
@@ -6,6 +6,7 @@ import { PositiveIdPipe } from '../positive-id.pipe.ts'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
+import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 import { hasRoom, RoomLine, type RoomDrop } from './room-line.ts'
 
@@ -22,6 +23,7 @@ function joinBodyOf(body: unknown): { challenge: string; solution: unknown } {
 export class RoomController {
   constructor(
     private readonly drops: DropConfigs,
+    private readonly sessions: SessionsRepository,
     private readonly proofOfWork: ProofOfWork,
     private readonly line: RoomLine,
   ) {}
@@ -31,7 +33,9 @@ export class RoomController {
     @Param('id', new PositiveIdPipe('a drop id')) dropId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
   ): Promise<IssuedChallenge> {
-    return this.proofOfWork.issue((await this.roomDrop(dropId)).id, session)
+    const drop = await this.roomDrop(dropId)
+    await this.requireActive(session)
+    return this.proofOfWork.issue(drop.id, session)
   }
 
   @Post(':id/room/join')
@@ -43,6 +47,7 @@ export class RoomController {
   ): Promise<JoinAnswer> {
     const drop = await this.roomDrop(dropId)
     const { challenge, solution } = joinBodyOf(body)
+    await this.requireActive(session)
     const answer = await this.line.join(drop, session, challenge, solution)
     reply.status(joinStatuses[answer.outcome])
     return answer
@@ -66,5 +71,9 @@ export class RoomController {
     if (!drop) throw new NotFoundException(`drop ${String(dropId)} does not exist`)
     if (!hasRoom(drop)) throw new ConflictException(`drop ${String(dropId)} has no waiting room`)
     return drop
+  }
+
+  private async requireActive(session: SessionClaims): Promise<void> {
+    if (!(await this.sessions.isActive(session.sessionId))) throw new UnauthorizedException('the session was revoked')
   }
 }

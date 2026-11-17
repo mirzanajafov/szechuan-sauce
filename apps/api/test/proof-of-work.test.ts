@@ -2,9 +2,8 @@ import { createHash } from 'node:crypto'
 import { solve, startsWithZeroBits, verify } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
 import { ProofOfWork, sessionHashOf, solves } from '../src/room/proof-of-work.ts'
-import { SessionTokens } from '../src/sessions/session-tokens.ts'
 import { SignedTokens } from '../src/tokens/signed-tokens.ts'
-import { sessionKeys } from './support/builders.ts'
+import { sessionKeys, sessionTokens } from './support/builders.ts'
 
 const session = { sessionId: 'session-1', accountId: 'account-1' }
 const now = Date.parse('2026-11-17T08:00:00.000Z')
@@ -58,9 +57,9 @@ describe('a challenge', () => {
     const { challenge, solution } = solvedChallenge()
     const [keyId, payload] = challenge.split('.')
 
-    expect(proofOfWork.refusal(new SessionTokens(new SignedTokens(sessionKeys)).sign(session), solution, session, 7, now)).toBe('not a challenge')
+    expect(proofOfWork.refusal(sessionTokens().sign(session), solution, session, 7, now)).toBe('not a challenge')
     expect(proofOfWork.refusal(`${String(keyId)}.${String(payload)}.forged`, solution, session, 7, now)).toBe('not a challenge')
-    expect(new SessionTokens(new SignedTokens(sessionKeys)).verify(challenge)).toBeUndefined()
+    expect(sessionTokens().verify(challenge)).toBeUndefined()
   })
 })
 
