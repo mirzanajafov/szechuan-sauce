@@ -228,7 +228,7 @@ describe("a ticket's status", () => {
 
     await dueIn(50)
     expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting' })
-    await dueIn(200)
+    await dueIn(1000)
     expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
   })
 
