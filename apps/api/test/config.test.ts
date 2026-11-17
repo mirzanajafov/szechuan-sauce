@@ -56,14 +56,12 @@ describe('the worker configuration', () => {
 })
 
 describe('the proof-of-work difficulty', () => {
-  it("defaults to the shared solver's, so the API and the /pow page ask the same until E5 sets it", () => {
+  it("defaults to the pow package's, so the two agree until E5 sets it", () => {
     expect(loadApiConfig(env).powDifficulty).toBe(defaultDifficulty)
     expect(loadApiConfig({ ...env, POW_DIFFICULTY: '4' }).powDifficulty).toBe(4)
   })
 
-  it.each(['0', '29', '32', '18.5'])('rejects "%s", saying why the hardest is 28 bits', (raw) => {
-    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(
-      `POW_DIFFICULTY must be an integer between 1 and 28, since past 28 bits a sub-puzzle can run out of 32-bit counters, got "${raw}"`,
-    )
+  it.each(['0', '29', '32', '18.5'])('rejects "%s", since past 28 bits a sub-puzzle can run out of 32-bit counters', (raw) => {
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(`POW_DIFFICULTY must be an integer between 1 and 28, got "${raw}"`)
   })
 })

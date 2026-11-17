@@ -10,6 +10,7 @@ import { RedisModule } from './redis/redis.module.ts'
 import { ReservationsApiModule } from './reservations/reservations-api.module.ts'
 import { RoomModule } from './room/room.module.ts'
 import { SessionsModule } from './sessions/sessions.module.ts'
+import { TokensModule } from './tokens/tokens.module.ts'
 
 @Module({})
 export class AppModule {
@@ -20,7 +21,8 @@ export class AppModule {
         HealthModule,
         DatabaseModule.register(config.database),
         RedisModule.register(config.redisUrl),
-        SessionsModule.register(config.sessionKeys),
+        TokensModule.register(config.sessionKeys),
+        SessionsModule,
         DropsApiModule,
         PurchasesModule,
         ReservationsApiModule,

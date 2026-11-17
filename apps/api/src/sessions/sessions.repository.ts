@@ -15,4 +15,11 @@ export class SessionsRepository {
     ])
     return claims
   }
+
+  async isActive(sessionId: string): Promise<boolean> {
+    const { rows } = await this.db.pool.query<{ active: boolean }>('SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1 AND revoked_at IS NULL) AS active', [
+      sessionId,
+    ])
+    return rows[0]?.active === true
+  }
 }
