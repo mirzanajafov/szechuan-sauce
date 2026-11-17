@@ -49,3 +49,17 @@ export function listIn(value: unknown, ...path: string[]): unknown[] {
   if (!Array.isArray(found)) throw new Error(`no list at ${path.join('.')}`)
   return found
 }
+
+export function stringsIn(value: unknown, ...path: string[]): string[] {
+  return listIn(value, ...path).map((item) => {
+    if (typeof item !== 'string') throw new Error(`a list at ${path.join('.')} holds something that isn't a string`)
+    return item
+  })
+}
+
+export function numbersIn(value: unknown, ...path: string[]): number[] {
+  return listIn(value, ...path).map((item) => {
+    if (typeof item !== 'number') throw new Error(`a list at ${path.join('.')} holds something that isn't a number`)
+    return item
+  })
+}

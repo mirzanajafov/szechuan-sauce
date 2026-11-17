@@ -1,5 +1,6 @@
 import type { FaultLog } from '../faults.ts'
 import { timesTaken } from '../injection.ts'
+import { keeperApproaches } from '../kills.ts'
 import type { Run } from '../runs.ts'
 import { type Kind, kinds } from './plan.ts'
 
@@ -8,7 +9,6 @@ export type RunRead = Pick<Run, 'faultLog' | 'verdict' | 'endedAt' | 'settledAt'
 const landings = ['in the sell-out', 'after the sell-out', 'while settling', 'after settling', 'never landed']
 const settleLinePaths = ['orphans given back by the reconciler', 'orphans found held', 'no settle line']
 const keeperPaths = ['the keeper was in a statement', 'between statements', 'taken over before the restart', 'not taken over before the restart']
-const keeperApproaches: readonly Kind['approach'][] = ['redis', 'queue']
 
 function kindPaths({ approach, fault }: Kind): string[] {
   if (fault === 'api-killed') return ['purchases in flight at the kill', 'buyers left without a final answer', ...(approach === 'redis' ? settleLinePaths : [])]
@@ -21,7 +21,7 @@ export const pathsFor = (kind: Kind): string[] => [...landings, ...kindPaths(kin
 
 function landedTimes(kind: Kind, log: FaultLog | undefined): (number | null)[] {
   if (log?.slowdown) return [log.slowdown.slowed.answeredAt]
-  if (log?.outage) return [log.outage.stoppedAt === null ? null : log.outage.stopSentAt]
+  if (log?.outage) return [log.outage.stoppedAt]
   return Array.from({ length: timesTaken(kind.fault) }, (_, kill) => log?.downtimes[kill]?.killedAt ?? null)
 }
 

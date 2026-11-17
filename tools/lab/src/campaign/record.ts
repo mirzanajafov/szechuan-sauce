@@ -1,5 +1,5 @@
 import { explainedBySteps } from '../clock-steps.ts'
-import { booleanIn, listIn, numberIn, numberOrNullIn, stringIn, stringOrNullIn } from '../json.ts'
+import { booleanIn, listIn, numberIn, numberOrNullIn, numbersIn, stringIn, stringOrNullIn, stringsIn } from '../json.ts'
 import { judgedVerdict, type Plan, type Run, wrongBecause } from '../runs.ts'
 import { type Kind, kindOf } from './plan.ts'
 
@@ -58,23 +58,13 @@ export function judgedLine(plan: Plan, run: Pick<Run, 'verdict' | 'wallClock' | 
 
 export const isFinding = ({ wrong }: Pick<CampaignLine, 'wrong'>): boolean => wrong.length > 0
 
-function each<T>(value: unknown, name: string, kind: string, is: (item: unknown) => item is T): T[] {
-  return listIn(value, name).map((item) => {
-    if (!is(item)) throw new Error(`${name} holds something that isn't ${kind}`)
-    return item
-  })
-}
-
-const isString = (item: unknown): item is string => typeof item === 'string'
-const isNumber = (item: unknown): item is number => typeof item === 'number'
-
 function lineFrom(value: unknown): CampaignLine {
   const index = numberIn(value, 'index')
   return {
     index,
     runSeed: numberIn(value, 'runSeed'),
     kind: kindOf(index),
-    faultAtMs: each(value, 'faultAtMs', 'a number', isNumber),
+    faultAtMs: numbersIn(value, 'faultAtMs'),
     database: stringIn(value, 'database'),
     verdict: {
       violations: numberIn(value, 'verdict', 'violations'),
@@ -84,14 +74,14 @@ function lineFrom(value: unknown): CampaignLine {
       stuck: numberOrNullIn(value, 'verdict', 'stuck'),
       unknownOutcomes: numberOrNullIn(value, 'verdict', 'unknownOutcomes'),
     },
-    wrong: each(value, 'wrong', 'a string', isString),
-    problems: each(value, 'problems', 'a string', isString),
-    paths: each(value, 'paths', 'a string', isString),
+    wrong: stringsIn(value, 'wrong'),
+    problems: stringsIn(value, 'problems'),
+    paths: stringsIn(value, 'paths'),
   }
 }
 
 function pauseFrom(value: unknown): Pause {
-  return { startedAt: stringIn(value, 'startedAt'), endedAt: stringOrNullIn(value, 'endedAt'), because: each(value, 'because', 'a string', isString) }
+  return { startedAt: stringIn(value, 'startedAt'), endedAt: stringOrNullIn(value, 'endedAt'), because: stringsIn(value, 'because') }
 }
 
 function thrownFrom(value: unknown): Thrown {

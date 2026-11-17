@@ -22,7 +22,7 @@ const servedByMs = 60_000
 const servedCheckMs = 100
 const probeAfterKillMs = 1000
 export const takeoverPollMs = 100
-const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
+export const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
 export type Victim = ({ kind: 'container' } & HealthTarget) | { kind: 'lock holder' }

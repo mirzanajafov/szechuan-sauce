@@ -176,6 +176,7 @@ describe('the paths a run hit', () => {
       'the cut lost writes',
     ])
     expect(pathsOf(tailLost, aRunRead({ faultLog: outage({ stoppedAt: null, cut: null }) }))).toEqual(['never landed', 'no settle line'])
+    expect(pathsOf(tailLost, aRunRead({ faultLog: outage({ stopSentAt: 3990, stoppedAt: 4010 }), reconciler: aSettledDrop() }))).toEqual(['after the sell-out'])
   })
 
   it('lists every path of every kind with the ones no run hit at 0, and adds up the ones runs hit', () => {
