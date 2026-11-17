@@ -19,7 +19,7 @@ declare module 'ioredis' {
       ratePerSecond: string,
       expireAtMs: string,
     ): Result<StatusReply, Context>
-    countOutstanding(outstanding: string): Result<number, Context>
+    countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
     admitNext(
       outstanding: string,
       stragglers: string,
@@ -27,9 +27,10 @@ declare module 'ioredis' {
       cursor: string,
       supply: string,
       admitForMs: string,
-      budget: string,
-      expireAtMs: string,
+      tokens: string,
       available: string,
+      countedBefore: string,
+      expireAtMs: string,
       liveHolds: string,
       savedCursor: string,
     ): Result<AdmitReply, Context>
@@ -115,20 +116,10 @@ enterTheLine(KEYS[1], KEYS[4], KEYS[5], ARGV[1], ARGV[2], ARGV[4])
 local now = nowMs()
 local admittedUntil = tonumber(redis.call('ZSCORE', KEYS[3], ARGV[2]))
 local admitted = admittedUntil and admittedUntil > now
-local ahead = 0
-if not admitted then
-  local cursor = cursorOf(KEYS[4])
-  if redis.call('ZSCORE', KEYS[5], ARGV[2]) then
-    ahead = redis.call('ZRANK', KEYS[5], ARGV[2])
-  elseif atOrBefore(cursor, redis.call('ZSCORE', KEYS[1], ARGV[2]), ARGV[2]) then
-    return {'lapsed'}
-  else
-    ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZRANK', KEYS[1], ARGV[2]) - passed(KEYS[1], cursor)
-  end
-  local supply = redis.call('HMGET', KEYS[6], 'available', 'live')
-  if tonumber(supply[1]) == 0 and ahead >= tonumber(supply[2]) then
-    return {'sold_out'}
-  end
+local cursor = cursorOf(KEYS[4])
+local straggling = redis.call('ZSCORE', KEYS[5], ARGV[2])
+if not admitted and not straggling and atOrBefore(cursor, redis.call('ZSCORE', KEYS[1], ARGV[2]), ARGV[2]) then
+  return {'lapsed'}
 end
 local due = tonumber(redis.call('HGET', KEYS[2], ARGV[2]))
 if due and now < due then
@@ -139,6 +130,16 @@ if admitted then
   redis.call('PEXPIREAT', KEYS[2], ARGV[4])
   return {'admitted', admittedUntil}
 end
+local ahead
+if straggling then
+  ahead = redis.call('ZRANK', KEYS[5], ARGV[2])
+else
+  ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZRANK', KEYS[1], ARGV[2]) - passed(KEYS[1], cursor)
+end
+local supply = redis.call('HMGET', KEYS[6], 'available', 'live')
+if tonumber(supply[1]) == 0 and ahead >= tonumber(supply[2]) then
+  return {'sold_out'}
+end
 local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(shortestPollMs, math.min(30000, retryMs))
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
@@ -147,17 +148,22 @@ return {'waiting', ahead, retryMs}
 `
 
 const countOutstanding = `${luaNowMs}
-redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs())
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs() - tonumber(ARGV[1]))
 return redis.call('ZCARD', KEYS[1])
 `
 
 const admitNext = `${luaNowMs}${linePlaces}
-if ARGV[6] ~= '' and redis.call('EXISTS', KEYS[4]) == 0 then
+if ARGV[7] ~= '' and redis.call('EXISTS', KEYS[4]) == 0 then
   return {'wiped'}
 end
-redis.call('HSET', KEYS[5], 'available', ARGV[4], 'live', ARGV[5])
+local supply = redis.call('HMGET', KEYS[5], 'available', 'live')
+if supply[1] ~= ARGV[3] or supply[2] ~= ARGV[6] then
+  redis.call('HSET', KEYS[5], 'available', ARGV[3], 'live', ARGV[6])
+  redis.call('PEXPIREAT', KEYS[5], ARGV[5])
+end
 local expiry = nowMs() + tonumber(ARGV[1])
-local budget = tonumber(ARGV[2])
+local counted = math.max(tonumber(ARGV[4]), redis.call('ZCARD', KEYS[1]))
+local budget = math.min(tonumber(ARGV[2]), tonumber(ARGV[3]) - counted)
 local admitted = 0
 if budget > 0 then
   for _, account in ipairs(redis.call('ZRANGE', KEYS[2], 0, budget - 1)) do
@@ -177,10 +183,11 @@ if budget - admitted > 0 then
   if #nextUp > 0 then
     cursor = { score = nextUp[#nextUp], member = nextUp[#nextUp - 1] }
     redis.call('HSET', KEYS[4], 'score', cursor.score, 'member', cursor.member)
+    redis.call('PEXPIREAT', KEYS[4], ARGV[5])
   end
 end
-for i = 1, 5 do
-  redis.call('PEXPIREAT', KEYS[i], ARGV[3])
+if admitted > 0 then
+  redis.call('PEXPIREAT', KEYS[1], ARGV[5])
 end
 return {'admitted', admitted, cursor and cursor.score or false}
 `

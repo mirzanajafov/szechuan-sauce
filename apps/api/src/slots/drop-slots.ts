@@ -133,6 +133,10 @@ export class DropSlots {
     return this.redis.zcard(slotKeys(dropId).pending)
   }
 
+  async freeCount(dropId: number): Promise<number> {
+    return this.redis.scard(slotKeys(dropId).free)
+  }
+
   async orphans(dropId: number, graceMs: number): Promise<Orphans> {
     const [threshold, slots] = await this.redis.pendingBefore(slotKeys(dropId).pending, String(graceMs))
     return { threshold, slots: slots.map(Number) }

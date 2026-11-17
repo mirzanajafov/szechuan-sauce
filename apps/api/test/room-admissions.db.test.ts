@@ -170,8 +170,8 @@ describe('the room controller', () => {
     await admissions.tick(now + 100)
     expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(3)
     const count = redis.countOutstanding.bind(redis)
-    const counts = vi.spyOn(redis, 'countOutstanding').mockImplementation(async (key: string) => {
-      const counted = await count(key)
+    const counts = vi.spyOn(redis, 'countOutstanding').mockImplementation(async (key: string, graceMs: string) => {
+      const counted = await count(key, graceMs)
       await redis.spop(free)
       await redis.zrem(roomKeys(dropId).outstanding, 'buyer-000')
       return counted
@@ -184,6 +184,75 @@ describe('the room controller', () => {
 
     expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(2)
     expect(await redis.scard(free)).toBe(2)
+  })
+
+  it("admits nothing more when another keeper's admissions land between this keeper's count and its admitting", async () => {
+    const dropId = await aSellingRoom(3, 50)
+    await lineUp(dropId, 10)
+    const keys = roomKeys(dropId)
+    const expireAt = String(Date.now() + 3_600_000)
+    const admitAfter = async (countedBefore: number) => {
+      const reply = await redis.admitNext(
+        keys.outstanding,
+        keys.stragglers,
+        keys.line,
+        keys.cursor,
+        keys.supply,
+        '10000',
+        '5',
+        '3',
+        String(countedBefore),
+        expireAt,
+        '0',
+        '',
+      )
+      return reply[0] === 'admitted' ? reply[1] : reply[0]
+    }
+    const countedBefore = await redis.countOutstanding(keys.outstanding, '0')
+
+    expect([await admitAfter(countedBefore), await admitAfter(countedBefore)]).toEqual([3, 0])
+    expect(await redis.zcard(keys.outstanding)).toBe(3)
+  })
+
+  it('keeps counting an expired admission for as long as a purchase it started may take, then lets its place go', async () => {
+    const dropId = await aSellingRoom(1, 50)
+    await lineUp(dropId, 3)
+    const { outstanding: admitted } = roomKeys(dropId)
+    await redis.zadd(admitted, String(Date.now() - 2000), 'paying')
+    const now = Date.now()
+    await admissions.tick(now)
+    await admissions.tick(now + 100)
+    expect(await outstanding(dropId)).toEqual(['paying'])
+
+    await redis.zadd(admitted, 'XX', String(Date.now() - 60_000), 'paying')
+    await admissions.tick(now + 200)
+    expect(await outstanding(dropId)).toEqual(['buyer-000'])
+  })
+
+  it('reads nothing on a tick that has no whole token to spend', async () => {
+    const dropId = await aSellingRoom(100, 5)
+    await lineUp(dropId, 3)
+    const reads = vi.spyOn(worker.get(DropsRepository), 'roomSupplyOf')
+    onTestFinished(() => {
+      reads.mockRestore()
+    })
+    const now = Date.now()
+
+    await admissions.tick(now)
+    await admissions.tick(now + 100)
+    expect(reads).not.toHaveBeenCalled()
+    await admissions.tick(now + 200)
+    expect(reads).toHaveBeenCalledTimes(1)
+    expect(await outstanding(dropId)).toEqual(['buyer-000'])
+  })
+
+  it('never moves drops.room_cursor back', async () => {
+    const dropId = await aSellingRoom(1, 10)
+    const drops = worker.get(DropsRepository)
+    await drops.saveRoomCursor(dropId, 0.5)
+    await drops.saveRoomCursor(dropId, 0.3)
+
+    expect((await db.pool.query<{ room_cursor: number }>('SELECT room_cursor FROM drops WHERE id = $1', [dropId])).rows[0]?.room_cursor).toBe(0.5)
   })
 
   it("admits every account tied on the cursor's score in turn, though a tick's budget cut between them", async () => {
@@ -206,11 +275,12 @@ describe('the room controller', () => {
     const now = Date.now()
 
     await admissions.tick(now)
-    await admissions.tick(now + rebuildingMs - 1)
+    await admissions.tick(now + 100)
+    await admissions.tick(now + 100 + rebuildingMs - 1)
     expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(0)
     expect(await redis.exists(roomKeys(dropId).cursor)).toBe(0)
 
-    await admissions.tick(now + rebuildingMs)
+    await admissions.tick(now + 100 + rebuildingMs)
     expect((await outstanding(dropId)).toSorted()).toEqual(accounts.slice(2))
   })
 

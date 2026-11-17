@@ -201,7 +201,7 @@ export class DropsRepository {
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {
-    await this.db.pool.query('UPDATE drops SET room_cursor = $2 WHERE id = $1', [id, cursor])
+    await this.db.pool.query('UPDATE drops SET room_cursor = $2 WHERE id = $1 AND (room_cursor IS NULL OR room_cursor < $2)', [id, cursor])
   }
 
   async queueDropsToDecide(): Promise<QueueDrop[]> {
