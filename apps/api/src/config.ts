@@ -13,6 +13,8 @@ export const claimOwnedMs = orphanGraceMs - 1000
 export const openingMarginMs = 5000
 export const queueWaitMs = 2000
 export const queuePollMs = 5000
+const defaultPowDifficulty = 18
+const hardestPowDifficulty = 28
 const workerPoolSize = 8
 const workerStatementTimeoutMs = 10_000
 
@@ -27,6 +29,7 @@ export interface ApiConfig {
   database: DatabaseConfig
   redisUrl: string
   sessionKeys: SessionKeys
+  powDifficulty: number
 }
 
 export interface WorkerConfig {
@@ -50,6 +53,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     },
     redisUrl: readRequired(env, 'REDIS_URL'),
     sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
+    powDifficulty: readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 1, hardestPowDifficulty),
   }
 }
 

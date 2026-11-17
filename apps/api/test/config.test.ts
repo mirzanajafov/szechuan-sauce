@@ -1,3 +1,4 @@
+import { defaultDifficulty } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
 import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
@@ -51,5 +52,16 @@ describe('the worker configuration', () => {
 
     expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 8, statementTimeoutMs: 10_000 })
     expect(config).toMatchObject({ redisUrl: env.REDIS_URL, dropTickMs: 200, sweepTickMs: 200, reconcileTickMs: 1000, queueTickMs: 10, queueIdleMs: 200 })
+  })
+})
+
+describe('the proof-of-work difficulty', () => {
+  it("defaults to the pow package's, so the two agree until E5 sets it", () => {
+    expect(loadApiConfig(env).powDifficulty).toBe(defaultDifficulty)
+    expect(loadApiConfig({ ...env, POW_DIFFICULTY: '4' }).powDifficulty).toBe(4)
+  })
+
+  it.each(['0', '29', '32', '18.5'])('rejects "%s", since past 28 bits a sub-puzzle can run out of 32-bit counters', (raw) => {
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(`POW_DIFFICULTY must be an integer between 1 and 28, got "${raw}"`)
   })
 })

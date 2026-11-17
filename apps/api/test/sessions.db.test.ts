@@ -3,8 +3,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
-import { SessionTokens } from '../src/sessions/session-tokens.ts'
-import { apiConfig, sessionKeys } from './support/builders.ts'
+import { apiConfig, sessionTokens } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 
 let db: TestDatabase
@@ -28,7 +27,7 @@ describe('creating a session', () => {
 
     expect(response.statusCode).toBe(201)
     const body = response.json<{ accountId: string; token: string }>()
-    const claims = new SessionTokens(sessionKeys).verify(body.token)
+    const claims = sessionTokens().verify(body.token)
     expect(claims?.accountId).toBe(body.accountId)
     const { rows } = await db.pool.query('SELECT account_id, revoked_at FROM sessions WHERE id = $1', [claims?.sessionId])
     expect(rows).toEqual([{ account_id: body.accountId, revoked_at: null }])
