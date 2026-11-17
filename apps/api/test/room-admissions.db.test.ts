@@ -4,7 +4,7 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { type DropConfig, DropsRepository } from '../src/drops/drops.repository.ts'
 import { roomKeys } from '../src/room/line-scripts.ts'
-import { RoomAdmissions } from '../src/room/room-admissions.ts'
+import { rebuildingMs, RoomAdmissions } from '../src/room/room-admissions.ts'
 import { slotKeys } from '../src/slots/drop-slots.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
@@ -192,8 +192,10 @@ describe('the room controller', () => {
     await lineUp(dropId, 10)
     const keys = roomKeys(dropId)
     const expireAt = String(Date.now() + 3_600_000)
-    const admitAfter = async (countedBefore: number) =>
-      (await redis.admitNext(keys.outstanding, keys.stragglers, keys.line, keys.cursor, '10000', '5', '3', String(countedBefore), expireAt))[0]
+    const admitAfter = async (countedBefore: number) => {
+      const reply = await redis.admitNext(keys.outstanding, keys.stragglers, keys.line, keys.cursor, '10000', '5', '3', String(countedBefore), expireAt, '')
+      return reply[0] === 'admitted' ? reply[1] : reply[0]
+    }
     const countedBefore = await redis.countOutstanding(keys.outstanding, '0')
 
     expect([await admitAfter(countedBefore), await admitAfter(countedBefore)]).toEqual([3, 0])
@@ -297,6 +299,22 @@ describe('the room controller', () => {
     await admissions.tick(now + 200)
 
     expect((await outstanding(dropId)).toSorted()).toEqual(['after', 'tied-a', 'tied-b', 'tied-c'])
+  })
+
+  it('stops admitting when Redis lost its cursor, waits a full poll interval while the polls rebuild the line, then goes on from the score Postgres kept, that rank included', async () => {
+    const dropId = await aSellingRoom(100, 10)
+    const accounts = await lineUp(dropId, 10)
+    await db.pool.query('UPDATE drops SET room_cursor = 0.003 WHERE id = $1', [dropId])
+    const now = Date.now()
+
+    await admissions.tick(now)
+    await admissions.tick(now + 100)
+    await admissions.tick(now + 100 + rebuildingMs - 1)
+    expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(0)
+    expect(await redis.exists(roomKeys(dropId).cursor)).toBe(0)
+
+    await admissions.tick(now + 100 + rebuildingMs)
+    expect((await outstanding(dropId)).toSorted()).toEqual(accounts.slice(2))
   })
 
   it('admits nobody before a drop sells or after it ends', async () => {

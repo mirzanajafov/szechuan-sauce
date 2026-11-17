@@ -2,7 +2,7 @@ import type { Redis, Result } from 'ioredis'
 import { luaNowMs } from '../redis/lua-clock.ts'
 
 type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['too_early', number] | ['waiting', number, number]
-type AdmitReply = [number, string | null]
+type AdmitReply = ['wiped'] | ['admitted', number, string | null]
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
@@ -31,6 +31,7 @@ declare module 'ioredis' {
       available: string,
       countedBefore: string,
       expireAtMs: string,
+      savedCursor: string,
     ): Result<AdmitReply, Context>
   }
 }
@@ -161,6 +162,9 @@ return 1
 `
 
 const admitNext = `${luaNowMs}${linePlaces}
+if ARGV[6] ~= '' and redis.call('EXISTS', KEYS[4]) == 0 then
+  return {'wiped'}
+end
 local expiry = nowMs() + tonumber(ARGV[1])
 local counted = math.max(tonumber(ARGV[4]), redis.call('ZCARD', KEYS[1]))
 local budget = math.min(tonumber(ARGV[2]), tonumber(ARGV[3]) - counted)
@@ -189,7 +193,7 @@ end
 if admitted > 0 then
   redis.call('PEXPIREAT', KEYS[1], ARGV[5])
 end
-return {admitted, cursor and cursor.score or false}
+return {'admitted', admitted, cursor and cursor.score or false}
 `
 
 export function defineRoomScripts(redis: Redis): void {
