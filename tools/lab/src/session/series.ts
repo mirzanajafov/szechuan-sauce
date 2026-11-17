@@ -62,13 +62,13 @@ const e2Burst = 10_000
 const e2Sweep = [0.5, 1, 1.5]
 const e2Drop = (approach: LabApproach, admissionShare = 0.8): DropPlan => ({ ...dropPlan(approach, e2Burst, stock), admissionShare })
 const e2Order = (session: number): Plan[] => {
-  const thirds = [0, 2, 4].map((start) =>
-    turned(approaches, session)
-      .slice(start, start + 2)
-      .map((approach) => e2Drop(approach)),
-  )
+  const six = turned(approaches, session).map((approach) => e2Drop(approach))
   const sweep = session < e2Sweep.length ? turned(e2Sweep, session).map((share) => e2Drop('update', share)) : []
-  return thirds.flatMap((third, index) => [...third, ...sweep.slice(index, index + 1)])
+  return [0, 1, 2].flatMap((third) => {
+    const pair = six.slice(third * 2, third * 2 + 2)
+    const swept = sweep[third]
+    return swept ? [...pair, swept] : pair
+  })
 }
 const e2: Series = { anchor: e1b.anchor, anchorFrom: 'e1b-all', orders: [0, 1, 2, 3, 4].map(e2Order) }
 

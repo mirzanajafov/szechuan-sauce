@@ -4,7 +4,7 @@ import { heldCapacities, withAdmissionRate } from '../src/session/room-rates.ts'
 
 const lineOf = (approach: LabApproach, sustained: number | null, databaseConnections = 20) => ({ approach, databaseConnections, sustained, ceiling: sustained })
 const everyLine = (sustained: number) => (['update', 'for_update', 'optimistic', 'redis', 'queue'] as const).map((approach) => lineOf(approach, sustained))
-const aSession = (session: number, runAgain: boolean, extra: object) => ({ session, runAgain, ...extra })
+const aSession = (session: number, runAgain: boolean, extra: object) => ({ session, runAgain, anchor: { numbers: { achieved: 1600 } }, ...extra })
 const everyApproach = (capacity: number) => ({
   naive: capacity,
   update: capacity,
@@ -13,6 +13,7 @@ const everyApproach = (capacity: number) => ({
   redis: capacity,
   queue: capacity,
 })
+const threeStood = (sustained: number) => [1, 2, 3].map((session) => aSession(session, false, { capacities: everyLine(sustained) }))
 
 describe("a room session's capacities", () => {
   it("take each approach's median sustained step on its 20-connection line over e1a-all's sessions that stood, and give naive update's", () => {
@@ -29,25 +30,33 @@ describe("a room session's capacities", () => {
     expect(Object.fromEntries(held.capacities)).toEqual(everyApproach(400))
   })
 
-  it('refuse a room session when e1a-all has no session that stood, or an approach never sustained a step there', () => {
-    expect(() => heldCapacities('e2', [], [aSession(1, true, { capacities: everyLine(200) })])).toThrow(
-      "a room session needs e1a-all's capacities, and e1a-all has no session that stood",
-    )
-    const unsustained = [lineOf('update', 200), lineOf('for_update', null), lineOf('optimistic', 100), lineOf('redis', 800), lineOf('queue', null)]
-    expect(() => heldCapacities('e2', [], [aSession(1, false, { capacities: unsustained })])).toThrow(
-      "e1a-all's sessions that stood have no sustained step for for_update, queue",
-    )
+  it("refuse a room session until all three of e1a-all's sessions have stood", () => {
+    const twoStood = [
+      aSession(1, false, { capacities: everyLine(200) }),
+      aSession(2, true, { capacities: everyLine(200) }),
+      aSession(3, false, { capacities: everyLine(400) }),
+    ]
+
+    expect(() => heldCapacities('e2', [], twoStood)).toThrow("a room session needs all 3 of e1a-all's sessions to have stood, and 2 have")
+  })
+
+  it('refuse a room session when any session that stood sustained no step for an approach, rather than take the median of the others', () => {
+    const lender = [
+      ...threeStood(400).slice(0, 2),
+      aSession(3, false, { capacities: [...everyLine(400).filter(({ approach }) => approach !== 'queue'), lineOf('queue', null)] }),
+    ]
+
+    expect(() => heldCapacities('e2', [], lender)).toThrow('a session of e1a-all that stood has no sustained step for queue')
   })
 
   it("are held to what the series' first session that stood recorded, whatever e1a-all says since", () => {
-    const lender = [aSession(1, false, { capacities: everyLine(800) })]
     const own = [aSession(2, false, { roomCapacities: everyApproach(250) }), aSession(1, true, { roomCapacities: everyApproach(999) })]
 
-    const held = heldCapacities('e2', own, lender)
+    const held = heldCapacities('e2', own, threeStood(800))
 
     expect(held.from).toBe("e2's first session that stood")
     expect(Object.fromEntries(held.capacities)).toEqual(everyApproach(250))
-    expect(() => heldCapacities('e2', [aSession(1, false, {})], lender)).toThrow("e2's first session that stood recorded no room capacities")
+    expect(() => heldCapacities('e2', [aSession(1, false, {})], threeStood(800))).toThrow("e2's first session that stood recorded no room capacities")
   })
 
   it("turn a plan's share into a whole rate, and leave a plan without a share as it is", () => {

@@ -1,6 +1,7 @@
 import { fields } from '@szechuan/loadgen'
-import { approaches, type LabApproach, type Plan } from '../runs.ts'
+import { approaches, type LabApproach, type Plan, sharesCapacity } from '../runs.ts'
 import { defaultDatabaseConnections } from '../system.ts'
+import { firstThatStood, pastSession } from './rules.ts'
 
 export type RoomCapacities = ReadonlyMap<LabApproach, number>
 
@@ -10,6 +11,7 @@ export interface HeldCapacities {
 }
 
 export const capacityLender = 'e1a-all'
+const lenderSessions = 3
 
 const capacitySource = (approach: LabApproach): LabApproach => (approach === 'naive' ? 'update' : approach)
 
@@ -19,27 +21,23 @@ function median(values: readonly number[]): number {
   return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
 }
 
-function stoodInOrder(summaries: readonly unknown[]): Record<string, unknown>[] {
-  return summaries
-    .map((summary) => fields(summary) ?? {})
-    .filter((summary) => summary.runAgain === false)
-    .toSorted((a, b) => Number(a.session) - Number(b.session))
+function sustainedSteps(summary: unknown, approach: LabApproach): number | undefined {
+  const capacities = fields(summary)?.capacities
+  const line = (Array.isArray(capacities) ? capacities : [])
+    .map((entry) => fields(entry) ?? {})
+    .find((entry) => entry.approach === approach && entry.databaseConnections === defaultDatabaseConnections)
+  return typeof line?.sustained === 'number' ? line.sustained : undefined
 }
 
 function measuredCapacities(lenderSummaries: readonly unknown[]): RoomCapacities {
-  const stood = stoodInOrder(lenderSummaries)
-  if (stood.length === 0) throw new Error(`a room session needs ${capacityLender}'s capacities, and ${capacityLender} has no session that stood`)
-  const sustained = new Map<string, number[]>()
-  for (const summary of stood) {
-    for (const line of Array.isArray(summary.capacities) ? summary.capacities : []) {
-      const { approach, databaseConnections, sustained: rate } = fields(line) ?? {}
-      if (typeof approach !== 'string' || databaseConnections !== defaultDatabaseConnections || typeof rate !== 'number') continue
-      sustained.set(approach, [...(sustained.get(approach) ?? []), rate])
-    }
+  const stood = lenderSummaries.filter((summary) => pastSession(summary).stood)
+  if (stood.length < lenderSessions) {
+    throw new Error(`a room session needs all ${String(lenderSessions)} of ${capacityLender}'s sessions to have stood, and ${String(stood.length)} have`)
   }
-  const missing = approaches.filter((approach) => !sustained.has(capacitySource(approach)))
-  if (missing.length > 0) throw new Error(`${capacityLender}'s sessions that stood have no sustained step for ${missing.join(', ')}`)
-  return new Map(approaches.map((approach) => [approach, median(sustained.get(capacitySource(approach)) ?? [])]))
+  const steps = approaches.map((approach) => [approach, stood.map((summary) => sustainedSteps(summary, capacitySource(approach)))] as const)
+  const missing = steps.filter(([, sustained]) => sustained.some((step) => step === undefined)).map(([approach]) => approach)
+  if (missing.length > 0) throw new Error(`a session of ${capacityLender} that stood has no sustained step for ${missing.join(', ')}`)
+  return new Map(steps.map(([approach, sustained]) => [approach, median(sustained.flatMap((step) => step ?? []))]))
 }
 
 function recordedCapacities(value: unknown): RoomCapacities | undefined {
@@ -50,15 +48,16 @@ function recordedCapacities(value: unknown): RoomCapacities | undefined {
 }
 
 export function heldCapacities(series: string, ownSummaries: readonly unknown[], lenderSummaries: readonly unknown[]): HeldCapacities {
-  const [first] = stoodInOrder(ownSummaries)
+  const own = ownSummaries.map(pastSession)
+  const first = firstThatStood(own)
   if (!first) return { from: `${capacityLender}'s sessions that stood`, capacities: measuredCapacities(lenderSummaries) }
-  const capacities = recordedCapacities(first.roomCapacities)
+  const capacities = recordedCapacities(fields(ownSummaries[own.indexOf(first)])?.roomCapacities)
   if (!capacities) throw new Error(`${series}'s first session that stood recorded no room capacities`)
   return { from: `${series}'s first session that stood`, capacities }
 }
 
 export function withAdmissionRate(plan: Plan, capacities: RoomCapacities): Plan {
-  if (plan.kind !== 'drop' || plan.admissionShare === undefined) return plan
+  if (!sharesCapacity(plan)) return plan
   const capacity = capacities.get(plan.approach)
   if (capacity === undefined) throw new Error(`there is no room capacity for ${plan.approach}`)
   return { ...plan, admissionRate: Math.round(plan.admissionShare * capacity) }
