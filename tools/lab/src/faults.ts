@@ -14,6 +14,7 @@ import {
   restartRedis,
 } from './redis-restarts.ts'
 import { type Phases, phasesAround } from './metrics.ts'
+import { admissionTimes, landedAt, type RoomRecovery, roomRecovery } from './room-recovery.ts'
 import type { DropPlan, LabApproach, Plan, Run } from './runs.ts'
 import { plannedSlowdown, type Slowdown, slowdownProblems, slowLink } from './slow-link.ts'
 import { type ContainerState, containers } from './system.ts'
@@ -113,19 +114,32 @@ function killSpan(downtimes: readonly Downtime[], startOf: (downtime: Downtime) 
   return started && served ? { startedAt: Math.min(...started), endedAt: Math.max(...served) } : null
 }
 
-export function phaseWindow(plan: DropPlan, { faultLog, startsAt }: Pick<Run, 'faultLog' | 'startsAt'>): Timed | null {
+type PhasedRun = Pick<Run, 'faultLog' | 'startsAt' | 'records' | 'endedAt'>
+
+function roomRecoveryOf(plan: DropPlan, { faultLog, records, endedAt }: PhasedRun): RoomRecovery | undefined {
+  if (plan.admissionRate === undefined || plan.fault === undefined || plan.fault === 'postgres-slowed' || !faultLog) return undefined
+  const landed = landedAt(faultLog)
+  return landed === null ? undefined : roomRecovery(admissionTimes(records), landed, endedAt)
+}
+
+export function phaseWindow(plan: DropPlan, run: PhasedRun): Timed | null {
+  const { faultLog, startsAt } = run
   if (plan.fault === 'postgres-slowed' || (plan.fault === undefined && plan.proxied)) {
     const { slowed, restored } = plannedSlowdown(startsAt, onlyTimeMs(faultTimesMs('postgres-slowed', plan.faultAtMs)))
     return { startedAt: slowed.scheduledAt, endedAt: restored.scheduledAt }
   }
   if (plan.fault === undefined || !faultLog) return null
+  const recovery = roomRecoveryOf(plan, run)
+  if (recovery) return { startedAt: recovery.landedAt, endedAt: recovery.landedAt + recovery.untilAdmissionMs }
   const { downtimes, outage } = faultLog
   return outage ? spanning(outage.stopScheduledAt, outage.answeredAt) : killSpan(downtimes, ({ killScheduledAt }) => killScheduledAt)
 }
 
-export function faultPhases(plan: Plan, run: Pick<Run, 'faultLog' | 'startsAt' | 'records'>): { faultWindow: Timed; phases: Phases } | null {
-  const faultWindow = plan.kind === 'drop' ? phaseWindow(plan, run) : null
-  return faultWindow && { faultWindow, phases: phasesAround(run.records, faultWindow) }
+export function faultPhases(plan: Plan, run: PhasedRun): { faultWindow: Timed; phases: Phases; roomRecovery?: RoomRecovery } | null {
+  if (plan.kind !== 'drop') return null
+  const faultWindow = phaseWindow(plan, run)
+  const recovery = roomRecoveryOf(plan, run)
+  return faultWindow && { faultWindow, phases: phasesAround(run.records, faultWindow), ...(recovery && { roomRecovery: recovery }) }
 }
 
 export function landedWindow({ downtimes, slowdown, outage }: FaultLog): Timed | null {

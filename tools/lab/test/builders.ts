@@ -9,7 +9,7 @@ import type { LinkChange, ProbePair, Slowdown } from '../src/slow-link.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { ProxyPath } from '../src/proxy-path.ts'
 import type { QuietStats } from '../src/quiet.ts'
-import type { BalancerReading, Run, SlotLoad } from '../src/runs.ts'
+import type { BalancerReading, DropSettings, Run, SlotLoad } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
@@ -229,7 +229,8 @@ type JudgedRun = Pick<
   | 'faultLog'
   | 'path'
   | 'balancer'
-  | 'outageTasks'
+  | 'setup'
+  | 'records'
 >
 
 interface JudgedRunParts {
@@ -242,7 +243,12 @@ interface JudgedRunParts {
   path?: ProxyPath
   slotLoad?: SlotLoad
   balancer?: BalancerReading[]
-  outageTasks?: string[]
+  setup?: DropSettings
+  records?: RequestRecord[]
+}
+
+export function aDropSetup(overrides: Partial<DropSettings> = {}): DropSettings {
+  return { approach: 'update', stock: 1000, holdSeconds: 10, sellingSeconds: 120, ...overrides }
 }
 
 export function aJudgedRun(
@@ -257,7 +263,8 @@ export function aJudgedRun(
     path,
     slotLoad,
     balancer = [],
-    outageTasks = [],
+    setup = aDropSetup(),
+    records = [],
   }: JudgedRunParts = {},
 ): JudgedRun {
   return {
@@ -269,7 +276,8 @@ export function aJudgedRun(
     stopped,
     restarted,
     balancer,
-    outageTasks,
+    setup,
+    records,
     ...(faultLog && { faultLog }),
     ...(path && { path }),
     ...(slotLoad && { slotLoad }),

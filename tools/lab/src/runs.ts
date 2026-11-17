@@ -37,6 +37,7 @@ import { healthTargets, isKill } from './kills.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
 import { excusedByOutage, isRedisRestart, outageTasksOf } from './redis-restarts.ts'
+import { admissionTimes, landedAt, landingInTheRoom } from './room-recovery.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
 import {
@@ -179,9 +180,8 @@ export interface Run {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
-  outageTasks: string[]
+  setup: DropSettings
   expiry: Expiry
-  sweepTickMs?: number
   reconciler?: SettledDrop | string
 }
 
@@ -197,6 +197,7 @@ export interface UncheckedCell {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
+  setup: DropSettings
   loadWalBytes: number
 }
 
@@ -426,7 +427,7 @@ export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): s
     : `${experiment} can't run a room drop on the generator's placeholder solve times, only once can`
 }
 
-function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
+export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
   return setup.approach === 'redis' || setup.admissionRate !== undefined
 }
 
@@ -589,6 +590,7 @@ async function run(
         ...(await containerProblems()),
         wallClock: clockRun,
         ...fromLogs,
+        setup,
         loadWalBytes: numberIn(counters?.load.after, 'wal', 'wal_bytes') - numberIn(counters?.load.before, 'wal', 'wal_bytes'),
       }
       keep({ ...dropFields, ...cell, linesRead, counters, wallClockReadings: rawClockReadings(clock.readings) })
@@ -633,9 +635,8 @@ async function run(
         ...(path && { path }),
         wallClock: clockRun,
         ...fromLogs,
-        outageTasks: outageTasksOf(setup),
+        setup,
         expiry: { lateness, sweeps: sweepTimes(sweeps) },
-        ...(setup.sweepTickMs !== undefined && { sweepTickMs: setup.sweepTickMs }),
       }
       keep({
         ...done,
@@ -846,8 +847,8 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
   ]
 }
 
-type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer'> &
-  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path' | 'outageTasks' | 'expiry' | 'sweepTickMs'>>
+type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer' | 'setup'> &
+  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path' | 'expiry'>>
 
 function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultLog | undefined): string[] {
   const victims = new Set(faultLog?.downtimes.map(({ container }) => container))
@@ -860,7 +861,7 @@ function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultL
 }
 
 function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): string[] {
-  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures, run.outageTasks ?? [])
+  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures, outageTasksOf(run.setup))
   return [
     ...invalidity(metrics, { faultRun: run.faultLog !== undefined }),
     ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
@@ -869,23 +870,30 @@ function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): strin
     ...balancerProblems(run.balancer, run.faultLog),
     ...(run.path ? pathProblems(run.path) : []),
     ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
-    ...(run.sweepTickMs !== undefined && run.expiry?.lateness.count === 0
-      ? [`no hold expired, so the run measured no lateness at a ${String(run.sweepTickMs)} ms sweep`]
+    ...(run.setup.sweepTickMs !== undefined && run.expiry?.lateness.count === 0
+      ? [`no hold expired, so the run measured no lateness at a ${String(run.setup.sweepTickMs)} ms sweep`]
       : []),
   ]
+}
+
+function roomLandingProblems({ setup, faultLog, records }: Pick<Run, 'setup' | 'faultLog' | 'records'>): string[] {
+  if (setup.admissionRate === undefined || !faultLog || faultLog.fault === 'postgres-slowed') return []
+  const landed = landedAt(faultLog)
+  return landed === null ? [] : landingInTheRoom(admissionTimes(records), landed, faultLog.fault === 'redis-wiped')
 }
 
 export function problems(
   run: Pick<
     Run,
-    'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer' | 'outageTasks'
+    'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer' | 'setup' | 'records'
   > &
-    Partial<Pick<Run, 'expiry' | 'sweepTickMs'>>,
+    Partial<Pick<Run, 'expiry'>>,
   metrics: Signals,
 ): string[] {
   const { sparseSampling } = run.verdict
   return [
     ...verdictFreeProblems(run, metrics),
+    ...roomLandingProblems(run),
     ...(sparseSampling ? [sparseSampling] : []),
     ...coincidences(explainedBySteps(run.verdict, run.wallClock.steps)),
   ]

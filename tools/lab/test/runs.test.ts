@@ -2,7 +2,6 @@ import { phoneSolveTimes, summarize } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
-import { outageTasksOf } from '../src/redis-restarts.ts'
 import type { CapacityMetrics } from '../src/metrics.ts'
 import {
   capacityPlan,
@@ -35,8 +34,10 @@ import type { Verdict, Violation } from '@szechuan/invariants'
 import {
   aClockStep,
   aDowntime,
+  aDropSetup,
   aFaultLog,
   aJudgedRun,
+  aRecord,
   aRedisOutage,
   aRefusedWrite,
   aSettledDrop,
@@ -48,6 +49,18 @@ import {
   runStartMicros,
 } from './builders.ts'
 
+const admittedAt = (endedAt: number) =>
+  aRecord({
+    buyer: 1,
+    type: 'status',
+    key: null,
+    scheduledAt: endedAt - 10,
+    sentAt: endedAt - 10,
+    leftQueueAt: endedAt - 10,
+    endedAt,
+    status: 200,
+    answer: { outcome: 'admitted', admission: 'an admission', expiresAt: '2026-11-11T06:40:00.000Z' },
+  })
 const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
 
 describe('a drop plan', () => {
@@ -85,6 +98,7 @@ describe('an unchecked capacity cell', () => {
       wallClock: aJudgedRun(aVerdict(false)).wallClock,
       tickFailures: [],
       refusedWrites: [],
+      setup: aDropSetup(),
       loadWalBytes: 70_000_000,
     }
     expect(uncheckedProblems(cell, fine)).toEqual([])
@@ -165,7 +179,7 @@ describe('a Redis restart run', () => {
         aJudgedRun(aVerdict(false), {
           faultLog,
           tickFailures: [explained, unexplained, dropJobOnPostgres, reconcilerOnPostgres],
-          outageTasks: outageTasksOf({ approach: 'redis' }),
+          setup: aDropSetup({ approach: 'redis' }),
         }),
         fine,
       ),
@@ -179,10 +193,10 @@ describe('a Redis restart run', () => {
   it('makes a run with a sweep interval of its own unusable when no hold expired, since it measured no lateness', () => {
     const expiry = (count: number) => ({ lateness: { ...summarize([]), count }, sweeps: { ticks: 0, p50Ms: 0, p99Ms: 0, totalMs: 0, ticksPerSecond: null } })
 
-    expect(problems({ ...aJudgedRun(aVerdict(false)), sweepTickMs: 50, expiry: expiry(0) }, fine)).toEqual([
+    expect(problems({ ...aJudgedRun(aVerdict(false), { setup: aDropSetup({ sweepTickMs: 50 }) }), expiry: expiry(0) }, fine)).toEqual([
       'no hold expired, so the run measured no lateness at a 50 ms sweep',
     ])
-    expect(problems({ ...aJudgedRun(aVerdict(false)), sweepTickMs: 50, expiry: expiry(12) }, fine)).toEqual([])
+    expect(problems({ ...aJudgedRun(aVerdict(false), { setup: aDropSetup({ sweepTickMs: 50 }) }), expiry: expiry(12) }, fine)).toEqual([])
     expect(problems({ ...aJudgedRun(aVerdict(false)), expiry: expiry(0) }, fine)).toEqual([])
   })
 
@@ -200,14 +214,33 @@ describe('a Redis restart run', () => {
       failed('admitting buyers from the room', 'could not admit from the room of drop 1 (Command timed out)'),
       failed('moving drops along', 'could not flag the end of drop 1 in Redis (Command timed out)'),
     ]
-    const outageTasks = outageTasksOf({ approach: 'update', admissionRate: 800 })
+    const setup = aDropSetup({ admissionRate: 800 })
+    const records = [admittedAt(stoppedAt - 1500)]
     const plan = { ...dropPlan('update', 10_000, 1000), admissionRate: 800, fault: 'redis-wiped' } as const
 
-    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures, outageTasks }), fine)).toEqual([
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures, setup, records }), fine)).toEqual([
       'szechuan-lab-worker-1 failed moving drops along: could not flag the end of drop 1 in Redis (Command timed out)',
     ])
-    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(true), { faultLog, outageTasks }))).toBe(false)
-    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(false), { faultLog, outageTasks }))).toBe(true)
+    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(true), { faultLog, setup, records }))).toBe(false)
+    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(false), { faultLog, setup, records }))).toBe(true)
+  })
+
+  it('makes a room row unusable when its fault landed before the room admitted anyone, or a wipe before a cursor could be saved', () => {
+    const stoppedAt = Date.parse('2026-11-11T06:39:31.462Z')
+    const outage = aRedisOutage({ stopScheduledAt: stoppedAt, stopSentAt: stoppedAt - 20, stoppedAt, answeredAt: Date.parse('2026-11-11T06:39:32.173Z') })
+    const setup = aDropSetup({ admissionRate: 800 })
+    const judged = (fault: 'redis-wiped' | 'redis-tail-lost', admittedBefore: number) =>
+      problems(
+        aJudgedRun(aVerdict(false), { faultLog: aFaultLog({ fault, downtimes: [], outage }), setup, records: [admittedAt(stoppedAt - admittedBefore)] }),
+        fine,
+      )
+
+    expect(judged('redis-tail-lost', 10)).toEqual([])
+    expect(judged('redis-tail-lost', -10)).toEqual(['the fault landed before the room had admitted anyone, so it hit no running room'])
+    expect(judged('redis-wiped', 1500)).toEqual([])
+    expect(judged('redis-wiped', 500)).toEqual([
+      'the wipe landed before the room had admitted anyone a second earlier, so it had no saved cursor to rebuild from',
+    ])
   })
 })
 

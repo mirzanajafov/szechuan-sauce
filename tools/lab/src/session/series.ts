@@ -1,4 +1,5 @@
 import type { SolveTimes } from '@szechuan/loadgen'
+import type { Fault } from '../faults.ts'
 import { redisRestarts } from '../redis-restarts.ts'
 import {
   approaches,
@@ -77,16 +78,19 @@ const e3RoomDrop = (approach: LabApproach, disturbance: Disturbance): DropPlan =
   ...disturbance,
   admissionShare: 0.8,
 })
-const e3RoomUnits = (approach: LabApproach): Plan[][] =>
-  approach === 'redis'
-    ? redisRestarts.map((fault) => [e3RoomDrop(approach, { fault })])
-    : [
-        [e3RoomDrop(approach, { fault: 'api-killed' })],
-        [e3RoomDrop(approach, { proxied: true }), e3RoomDrop(approach, { fault: 'postgres-slowed', proxied: true })],
-        [e3RoomDrop(approach, { fault: 'redis-tail-lost' })],
-        [e3RoomDrop(approach, { fault: 'redis-wiped' })],
-      ]
-const e3RoomApproaches: LabApproach[] = ['update', 'queue', 'redis']
+const roomFaultAtMs = [8000]
+const e3RoomUnits = (approach: LabApproach): Plan[][] => {
+  if (approach === 'naive') return [[e3RoomDrop(approach, {})]]
+  const late = (fault: Exclude<Fault, 'postgres-slowed'>): Plan[] => [e3RoomDrop(approach, { fault, faultAtMs: roomFaultAtMs })]
+  if (approach === 'redis') return redisRestarts.map(late)
+  return [
+    late('api-killed'),
+    [e3RoomDrop(approach, { proxied: true }), e3RoomDrop(approach, { fault: 'postgres-slowed', proxied: true })],
+    late('redis-tail-lost'),
+    late('redis-wiped'),
+  ]
+}
+const e3RoomApproaches: LabApproach[] = ['update', 'queue', 'redis', 'naive']
 const e3Room: Series = {
   anchor: e1b.anchor,
   anchorFrom: 'e1b-all',

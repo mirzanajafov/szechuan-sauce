@@ -298,7 +298,7 @@ describe('e3-room', () => {
     for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000, admissionShare: 0.8 })
   })
 
-  it("runs update's and queue's API kill, slowed Postgres after its proxied baseline, tail loss and wipe, and redis's four restarts, 14 runs a session and 42 in all", () => {
+  it("runs update's and queue's API kill, slowed Postgres after its proxied baseline, tail loss and wipe, redis's four restarts and naive's fault-free control, 15 runs a session and 45 in all", () => {
     for (const order of orders) {
       expect(
         order
@@ -315,7 +315,15 @@ describe('e3-room', () => {
         ).toEqual(['api-killed direct', 'none proxied', 'postgres-slowed proxied', 'redis-tail-lost direct', 'redis-wiped direct'])
       }
     }
-    expect(orders.flat()).toHaveLength(42)
+    for (const order of orders) expect(order.filter(({ approach }) => approach === 'naive').map(faultOf)).toEqual(['none direct'])
+    expect(orders.flat()).toHaveLength(45)
+  })
+
+  it('lands its kills and Redis faults 8 s after the start, once the room admits and has saved its cursor, and keeps the slowdown at its planned window', () => {
+    for (const plan of orders.flat()) {
+      if (plan.kind !== 'drop' || plan.fault === undefined || plan.fault === 'postgres-slowed') expect(plan).not.toHaveProperty('faultAtMs')
+      else expect(plan.faultAtMs).toEqual([8000])
+    }
   })
 
   it("puts each approach's block's centre in each third of the evening once over its three sessions", () => {
@@ -325,7 +333,7 @@ describe('e3-room', () => {
       return Math.floor((centre / order.length) * 3)
     }
 
-    for (const approach of ['update', 'queue', 'redis']) expect(orders.map((order) => thirdOf(order, approach)).toSorted()).toEqual([0, 1, 2])
+    for (const approach of ['update', 'queue', 'redis', 'naive']) expect(orders.map((order) => thirdOf(order, approach)).toSorted()).toEqual([0, 1, 2])
   })
 
   it('keeps every proxied baseline right before its slowed run, and turns the rows so no row runs first in its block in all three sessions', () => {
