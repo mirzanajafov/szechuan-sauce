@@ -33,13 +33,19 @@ export type ChallengeRefusal = 'not a challenge' | 'for another session' | 'for 
 
 export type TicketRefusal = 'not a ticket' | 'for another session' | 'for another drop'
 
-export type JoinAnswer = { outcome: 'joined'; ticket: string } | { outcome: 'refused'; reason: ChallengeRefusal } | { outcome: 'ended' }
+export type JoinAnswer =
+  | { outcome: 'joined'; ticket: string }
+  | { outcome: 'refused'; reason: ChallengeRefusal }
+  | { outcome: 'not_open'; opensAt: string }
+  | { outcome: 'ended' }
+  | { outcome: 'busy'; retryAfterMs: number }
 
 export type StatusAnswer =
   | { outcome: 'waiting'; ahead: number; retryAfterMs: number }
   | { outcome: 'too_early'; retryAfterMs: number }
   | { outcome: 'refused'; reason: TicketRefusal }
   | { outcome: 'ended' }
+  | { outcome: 'busy'; retryAfterMs: number }
 
 export interface IssuedChallenge {
   challenge: string

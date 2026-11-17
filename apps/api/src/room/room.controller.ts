@@ -1,17 +1,14 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Post, Res, UnauthorizedException } from '@nestjs/common'
+import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Post, Res } from '@nestjs/common'
 import type { IssuedChallenge, JoinAnswer, StatusAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
 import { DropConfigs } from '../drops/drop-configs.ts'
 import { PositiveIdPipe } from '../positive-id.pipe.ts'
+import { joinStatusOf, roomStatusOf } from '../purchases/answer-statuses.ts'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
-import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 import { hasRoom, RoomLine, type RoomDrop } from './room-line.ts'
-
-const joinStatuses: Record<JoinAnswer['outcome'], number> = { joined: 201, refused: 403, ended: 409 }
-const statusStatuses: Record<StatusAnswer['outcome'], number> = { waiting: 200, too_early: 429, refused: 403, ended: 409 }
 
 function joinBodyOf(body: unknown): { challenge: string; solution: unknown } {
   if (typeof body !== 'object' || body === null || !('challenge' in body) || typeof body.challenge !== 'string' || !('solution' in body))
@@ -23,7 +20,6 @@ function joinBodyOf(body: unknown): { challenge: string; solution: unknown } {
 export class RoomController {
   constructor(
     private readonly drops: DropConfigs,
-    private readonly sessions: SessionsRepository,
     private readonly proofOfWork: ProofOfWork,
     private readonly line: RoomLine,
   ) {}
@@ -34,9 +30,11 @@ export class RoomController {
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
   ): Promise<IssuedChallenge> {
     const drop = await this.roomDrop(dropId)
-    if (Date.now() >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
-    await this.requireActive(session)
-    return this.proofOfWork.issue(drop, session)
+    const now = Date.now()
+    if (now >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
+    if (now < drop.opensAt.getTime()) throw new ConflictException(`the room of drop ${String(dropId)} opens at ${drop.opensAt.toISOString()}`)
+    await this.line.requireActive(session)
+    return this.proofOfWork.issue(drop, session, now)
   }
 
   @Post(':id/room/join')
@@ -48,9 +46,8 @@ export class RoomController {
   ): Promise<JoinAnswer> {
     const drop = await this.roomDrop(dropId)
     const { challenge, solution } = joinBodyOf(body)
-    await this.requireActive(session)
     const answer = await this.line.join(drop, session, challenge, solution)
-    reply.status(joinStatuses[answer.outcome])
+    reply.status(joinStatusOf[answer.outcome])
     return answer
   }
 
@@ -61,8 +58,9 @@ export class RoomController {
     @RequestHeader('ticket') ticket: unknown,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<StatusAnswer> {
-    const answer = await this.line.status(await this.roomDrop(dropId), session, typeof ticket === 'string' ? ticket : '')
-    reply.status(statusStatuses[answer.outcome])
+    if (typeof ticket !== 'string') throw new BadRequestException('a status needs the ticket in the Ticket header')
+    const answer = await this.line.status(await this.roomDrop(dropId), session, ticket)
+    reply.status(roomStatusOf[answer.outcome])
     if (answer.outcome === 'too_early') reply.header('retry-after', String(Math.ceil(answer.retryAfterMs / 1000)))
     return answer
   }
@@ -72,9 +70,5 @@ export class RoomController {
     if (!drop) throw new NotFoundException(`drop ${String(dropId)} does not exist`)
     if (!hasRoom(drop)) throw new ConflictException(`drop ${String(dropId)} has no waiting room`)
     return drop
-  }
-
-  private async requireActive(session: SessionClaims): Promise<void> {
-    if (!(await this.sessions.isActive(session.sessionId))) throw new UnauthorizedException('the session was revoked')
   }
 }

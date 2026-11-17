@@ -1,4 +1,5 @@
 import type { Redis, Result } from 'ioredis'
+import { luaNowMs } from '../redis/lua-clock.ts'
 
 type ClaimReply = ['not_loaded' | 'ended' | 'sold_out'] | ['claimed', string, number] | ['taken_over', string, number, number] | ['existing', string, number]
 
@@ -28,13 +29,6 @@ declare module 'ioredis' {
   }
 }
 
-const clock = `
-local function nowMs()
-  local now = redis.call('TIME')
-  return now[1] * 1000 + math.floor(now[2] / 1000)
-end
-`
-
 const claimEntries = `
 local function readClaim(value)
   return string.match(value or '', '^(%d+) (%d+) (%S+)$')
@@ -62,7 +56,7 @@ local function keyOfPop(claims, accountId, slot, stamp)
 end
 `
 
-export const claimSlot = `${clock}${claimEntries}
+export const claimSlot = `${luaNowMs}${claimEntries}
 if redis.call('GET', KEYS[1]) ~= ARGV[2] then
   return {'not_loaded'}
 end
@@ -121,7 +115,7 @@ end
 return redis.call('HDEL', KEYS[1], ARGV[1])
 `
 
-const pendingBefore = `${clock}
+const pendingBefore = `${luaNowMs}
 local threshold = nowMs() - tonumber(ARGV[1])
 return {threshold, redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', '(' .. threshold)}
 `

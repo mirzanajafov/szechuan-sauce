@@ -1,11 +1,13 @@
+import { Injectable, UnauthorizedException } from '@nestjs/common'
 import type { JoinAnswer, StatusAnswer, TicketRefusal } from '@szechuan/contracts'
-import type { Redis } from 'ioredis'
+import { Redis } from 'ioredis'
 import type { ConfiguredDrop } from '../drops/drop-configs.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
-import type { SignedTokens } from '../tokens/signed-tokens.ts'
-import { defineLineScripts, lineKeys } from './line-scripts.ts'
-import type { OrderKeys } from './order-keys.ts'
-import type { ProofOfWork } from './proof-of-work.ts'
+import { SessionsRepository } from '../sessions/sessions.repository.ts'
+import { SignedTokens } from '../tokens/signed-tokens.ts'
+import { defineLineScripts, lineKeys, roomKeysOutliveTheDropMs } from './line-scripts.ts'
+import { OrderKeys } from './order-keys.ts'
+import { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
 
@@ -27,22 +29,32 @@ function ticketClaimsOf(value: object | undefined): TicketClaims | undefined {
   return { drop, account, session, key }
 }
 
+const expireAtOf = (drop: RoomDrop) => String(drop.endsAt.getTime() + roomKeysOutliveTheDropMs)
+
+@Injectable()
 export class RoomLine {
   constructor(
     private readonly redis: Redis,
     private readonly tokens: SignedTokens,
     private readonly proofOfWork: ProofOfWork,
     private readonly orderKeys: OrderKeys,
+    private readonly sessions: SessionsRepository,
   ) {
     defineLineScripts(redis)
   }
 
+  async requireActive(session: SessionClaims): Promise<void> {
+    if (!(await this.sessions.isActive(session.sessionId))) throw new UnauthorizedException('the session was revoked')
+  }
+
   async join(drop: RoomDrop, session: SessionClaims, challenge: string, solution: unknown, receivedAt = Date.now()): Promise<JoinAnswer> {
     if (receivedAt >= drop.endsAt.getTime()) return { outcome: 'ended' }
+    if (receivedAt < drop.opensAt.getTime()) return { outcome: 'not_open', opensAt: drop.opensAt.toISOString() }
     const refusal = this.proofOfWork.refusal(challenge, solution, session, drop.id, receivedAt)
     if (refusal) return { outcome: 'refused', reason: refusal }
+    await this.requireActive(session)
     const key = this.orderKeys.keyOf(drop.id, session.accountId, drop.startsAt.getTime(), receivedAt)
-    const kept = Number(await this.redis.joinLine(lineKeys(drop.id).line, String(key), session.accountId))
+    const kept = Number(await this.redis.joinLine(lineKeys(drop.id).line, String(key), session.accountId, expireAtOf(drop)))
     const ticket = this.tokens.sign(purpose, {
       drop: drop.id,
       account: session.accountId,
@@ -58,7 +70,7 @@ export class RoomLine {
     if (typeof checked === 'string') return { outcome: 'refused', reason: checked }
     if (now >= drop.endsAt.getTime()) return { outcome: 'ended' }
     const { line, polled } = lineKeys(drop.id)
-    const reply = await this.redis.lineStatus(line, polled, String(checked.key), session.accountId, String(now), String(drop.admissionRate))
+    const reply = await this.redis.lineStatus(line, polled, String(checked.key), session.accountId, String(drop.admissionRate), expireAtOf(drop))
     if (reply[0] === 'too_early') return { outcome: 'too_early', retryAfterMs: reply[1] }
     return { outcome: 'waiting', ahead: reply[1], retryAfterMs: reply[2] }
   }
