@@ -1,7 +1,7 @@
 import { withClient } from '@szechuan/db'
 import type { Outage } from '@szechuan/invariants'
 import { callTimeoutMs } from './engine.ts'
-import { landingLimitMs, restartedByDocker, type RunDrop, vmClock } from './injection.ts'
+import { faultTimesMs, landingLimitMs, onlyTimeMs, restartedByDocker, type RunDrop, vmClock } from './injection.ts'
 import { type Downtime, injectKill, type KillInjected, kills, killsOf, landingProblems, probeStartsAfterMs, servedAgain, servingProblems } from './kills.ts'
 import {
   isRedisRestart,
@@ -33,22 +33,23 @@ export interface FaultLog {
   failure: string | null
 }
 
-export async function inject(admin: string, drop: RunDrop, injected: Injected, approach: LabApproach): Promise<FaultLog> {
+export async function inject(admin: string, drop: RunDrop, injected: Injected, approach: LabApproach, drawnMs?: readonly number[]): Promise<FaultLog> {
   const log: FaultLog = { fault: injected.fault, clockOffsetMs: null, downtimes: [], slowdown: null, outage: null, failure: null }
+  const timesMs = faultTimesMs(injected.fault, drawnMs)
   try {
     await withClient(admin, async (db) => {
       const injection = { db, admin, drop, clock: await vmClock(db) }
       log.clockOffsetMs = injection.clock.offsetMs
       if (injected.fault === 'postgres-slowed') {
-        log.slowdown = plannedSlowdown(drop.startsAt)
+        log.slowdown = plannedSlowdown(drop.startsAt, onlyTimeMs(timesMs))
         await slowLink(injection, injected.link, log.slowdown)
       } else if ('aof' in injected) {
-        log.outage = plannedOutage(drop.startsAt)
+        log.outage = plannedOutage(drop.startsAt, onlyTimeMs(timesMs))
         await restartRedis(injection, injected, log.outage)
       } else {
-        const probing = injection.clock.until(drop.startsAt + probeStartsAfterMs(injected.fault, approach)).then(() => injected.startHealth())
+        const probing = injection.clock.until(drop.startsAt + probeStartsAfterMs(timesMs)).then(() => injected.startHealth())
         try {
-          for (const kill of killsOf(injected.fault, approach))
+          for (const kill of killsOf(injected.fault, approach, timesMs))
             await injectKill({ ...injection, engine: injected.engine, watched: injected.watched }, kill, log.downtimes)
         } finally {
           await servedAgain(injection, await probing, log.downtimes)
@@ -114,7 +115,7 @@ function killSpan(downtimes: readonly Downtime[], startOf: (downtime: Downtime) 
 
 export function phaseWindow(plan: DropPlan, { faultLog, startsAt }: Pick<Run, 'faultLog' | 'startsAt'>): Timed | null {
   if (plan.fault === 'postgres-slowed' || (plan.fault === undefined && plan.proxied)) {
-    const { slowed, restored } = plannedSlowdown(startsAt)
+    const { slowed, restored } = plannedSlowdown(startsAt, onlyTimeMs(faultTimesMs('postgres-slowed', plan.faultAtMs)))
     return { startedAt: slowed.scheduledAt, endedAt: restored.scheduledAt }
   }
   if (plan.fault === undefined || !faultLog) return null
