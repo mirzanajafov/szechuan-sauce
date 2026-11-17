@@ -111,6 +111,7 @@ interface UndisturbedDrop {
   stock: number
   databaseConnections?: number
   admissionRate?: number
+  admissionShare?: number
   slotSampler?: never
 }
 
@@ -125,6 +126,7 @@ interface UnsampledDrop {
   proxied?: never
   faultAtMs?: never
   admissionRate?: never
+  admissionShare?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -675,7 +677,16 @@ export function containersAfter(host: Host, setup: DropSettings, disturbance: Di
   ]
 }
 
+export function sharesCapacity(plan: Plan): plan is DropPlan & { admissionShare: number } {
+  return plan.kind === 'drop' && plan.admissionShare !== undefined
+}
+
+export function isRoomPlan(plan: Plan): boolean {
+  return sharesCapacity(plan) || (plan.kind === 'drop' && plan.admissionRate !== undefined)
+}
+
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+  if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
   if (plan.admissionRate !== undefined) {
     const refused = solveTimesRefusal(experiment, phoneSolveTimes)
     if (refused) throw new Error(refused)
@@ -769,7 +780,7 @@ export function verdictAsExpected(plan: Plan, { verdict, wallClock }: Pick<Run, 
   const violations = verdict.violations.filter((violation) => stepsExplaining(violation, wallClock.steps).length === 0)
   if (plan.approach !== 'naive') return violations.length === 0
   const racesOnly = violations.every(({ invariant }) => naiveRaces.includes(invariant))
-  return racesOnly && (verdict.maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections)
+  return racesOnly && (verdict.maxOversell > 0 || databaseConnectionsOf(plan) < defaultDatabaseConnections || isRoomPlan(plan))
 }
 
 export interface JudgedVerdict {

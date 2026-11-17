@@ -109,7 +109,7 @@ export function pastSession(summary: unknown): PastSession {
   return { session, stood: !runAgain, anchor, clocks: cellClocks(runs) }
 }
 
-function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
+export function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
   return past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
 }
 

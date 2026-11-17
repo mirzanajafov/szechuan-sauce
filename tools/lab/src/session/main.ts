@@ -8,7 +8,18 @@ import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
+import {
+  isDisturbed,
+  judgedVerdict,
+  type Plan,
+  problems,
+  reportedExplained,
+  reportedLogs,
+  reportedVerdict,
+  runPlan,
+  sharesCapacity,
+  wrongBecause,
+} from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -35,6 +46,7 @@ import {
   skippedRuns,
   tryAgain,
 } from './rules.ts'
+import { capacityLender, heldCapacities, withAdmissionRate } from './room-rates.ts'
 import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
@@ -74,8 +86,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
   const attempt = async (plan: Plan, role: RunRole) => {
     const attempts: Attempt[] = []
     const reference = clockReference(past, role, plan, sessionClock)
+    const rated = roomCapacities ? withAdmissionRate(plan, roomCapacities.capacities) : plan
     for (;;) {
-      const { run, ...measured } = await runPlan(laptop, lab, name, plan)
+      const { run, ...measured } = await runPlan(laptop, lab, name, rated)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
@@ -84,6 +97,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         problems: found,
         ...judgedVerdict(plan, run),
         verdict,
+        ...(rated.kind === 'drop' && rated.admissionRate !== undefined && { admissionRate: rated.admissionRate }),
         quiet,
         wallClock: run.wallClock,
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
@@ -159,6 +173,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
       anchor: { ...opening, first: first.numbers, firstOf: first.from },
+      ...(roomCapacities && { roomCapacities: Object.fromEntries(roomCapacities.capacities), roomCapacitiesFrom: roomCapacities.from }),
       closingAnchor,
       runAgain,
       ...(cellPlans.some((plan) => cellRole(plan) === 'unsampled twin') && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
@@ -190,11 +205,13 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
 const roomRefused = roomRefusal(name, plansOf(chosen), phoneSolveTimes)
 if (roomRefused) throw new Error(roomRefused)
+const summaries = readSummaries(name, 'session-')
+const roomCapacities = plansOf(chosen).some(sharesCapacity) ? heldCapacities(name, summaries, readSummaries(capacityLender, 'session-')) : undefined
 
 await refuseUnlessSetUp(name, "the laptop isn't set up for a session", rehearsal)
 
 await withLab(seriesSplit, async (lab) => {
-  const past = readSummaries(name, 'session-').map(pastSession)
+  const past = summaries.map(pastSession)
   const number = rehearsal ? null : Math.max(0, ...past.map(({ session }) => session)) + 1
   progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}`)
   const runAgain = await session(lab, chosen, number, past)

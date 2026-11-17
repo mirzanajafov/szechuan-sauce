@@ -206,13 +206,64 @@ describe('a series', () => {
     expectTypeOf<{ anchor: Plan; orders: Plan[][]; blockTurn: number }>().not.toExtend<Series>()
   })
 
-  it('refuses a room session while the solve times are the placeholder, and no series without a room', () => {
+  it('refuses a room session while the solve times are the placeholder, which is e2 alone among the committed series', () => {
     const roomed = { anchor: dropPlan('update', 2500, 1000), blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800 }]], blockTurn: 0 }
     const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
 
     expect(roomRefusal('a room series', plansOf(roomed), phoneSolveTimes)).toMatch(/placeholder/)
     expect(roomRefusal('a room series', plansOf(roomed), measured)).toBeUndefined()
-    expect([...series].map(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes))).toEqual([...series].map(() => undefined))
+    expect([...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes) !== undefined).map(([name]) => name)).toEqual(['e2'])
+  })
+})
+
+describe('e2', () => {
+  const e2 = planned('e2')
+  const orders = [0, 1, 2, 3, 4].map((stood) => cellOrder(e2, stood))
+  const atShare = (order: Plan[], share: number) => order.filter((plan) => plan.kind === 'drop' && plan.admissionShare === share)
+
+  it("is held to e1b-all's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with a share of capacity, never a rate", () => {
+    expect(e2.anchorFrom).toBe('e1b-all')
+    expect(e2.anchor).toEqual(dropPlan('update', 10_000, 1000))
+    for (const plan of orders.flat()) {
+      expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000 })
+      expect(plan.kind === 'drop' && plan.admissionRate).toBe(undefined)
+    }
+  })
+
+  it('runs the six approaches at 0.8 once in each of its five sessions, turned one place per session, so no approach runs first twice', () => {
+    expect(
+      orders.map((order) =>
+        atShare(order, 0.8)
+          .map(({ approach }) => approach)
+          .toSorted(),
+      ),
+    ).toEqual(orders.map(() => [...approaches].toSorted()))
+    expect(orders.map((order) => order[0]?.approach)).toEqual(['naive', 'update', 'for_update', 'optimistic', 'redis'])
+  })
+
+  it("runs update's sweep at 0.5, 1.0 and 1.5 in its first three sessions only, one in each third, each share in each third once, 39 cells in all", () => {
+    const sweepPlaces = orders.map((order) =>
+      order.flatMap((plan, index) =>
+        plan.kind === 'drop' && plan.admissionShare !== 0.8 ? [[plan.approach, plan.admissionShare, Math.floor(index / 3)]] : [],
+      ),
+    )
+
+    expect(sweepPlaces.slice(3)).toEqual([[], []])
+    for (const places of sweepPlaces.slice(0, 3))
+      expect(places.map(([approach, , third]) => [approach, third])).toEqual([
+        ['update', 0],
+        ['update', 1],
+        ['update', 2],
+      ])
+    for (const third of [0, 1, 2]) {
+      expect(
+        sweepPlaces
+          .slice(0, 3)
+          .map((places) => places[third]?.[1])
+          .toSorted(),
+      ).toEqual([0.5, 1, 1.5])
+    }
+    expect(orders.flat()).toHaveLength(39)
   })
 })
 

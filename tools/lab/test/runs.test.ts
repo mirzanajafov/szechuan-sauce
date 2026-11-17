@@ -242,6 +242,14 @@ describe("a run's verdict", () => {
     expect(verdictAsExpected(dropPlan('naive', 2500, 1000), aJudgedRun(aVerdict(false)))).toBe(false)
   })
 
+  it('takes naive behind the room with races only, oversold or not, since whether the room keeps it from overselling is the question', () => {
+    const behindTheRoom = { ...dropPlan('naive', 10_000, 1000), admissionShare: 0.8, admissionRate: 400 }
+
+    expect(verdictAsExpected(behindTheRoom, aJudgedRun(aVerdict(false)))).toBe(true)
+    expect(verdictAsExpected(behindTheRoom, aJudgedRun(aVerdict(true)))).toBe(true)
+    expect(verdictAsExpected(behindTheRoom, aJudgedRun({ ...aVerdict(false), violations: [{ invariant: 'I3', message: 'a unit was lost' }] }))).toBe(false)
+  })
+
   it('takes any verdict from naive below the default pool, since whether it oversells there is the result', () => {
     expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 1), aJudgedRun(aVerdict(false)))).toBe(true)
     expect(verdictAsExpected(dropPlan('naive', 2500, 1000, 4), aJudgedRun(aVerdict(true)))).toBe(true)
