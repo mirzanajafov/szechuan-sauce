@@ -218,6 +218,9 @@ importers:
 
   tools/loadgen:
     dependencies:
+      '@szechuan/pow':
+        specifier: workspace:*
+        version: link:../../packages/pow
       undici:
         specifier: ^8.12.3
         version: 8.12.3

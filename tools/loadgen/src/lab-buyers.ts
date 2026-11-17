@@ -26,3 +26,13 @@ export function labTokens(sessionKey: string): (buyer: LabBuyer) => string {
     return `${signed}.${createHmac('sha256', key).update(signed).digest('base64url')}`
   }
 }
+
+export function claimsOf(token: string): unknown {
+  const [, payload] = token.split('.')
+  if (payload === undefined) return undefined
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+  } catch {
+    return undefined
+  }
+}

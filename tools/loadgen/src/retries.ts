@@ -9,6 +9,6 @@ export function retryable(answer: PurchaseAnswer | undefined): answer is Extract
   return answer === undefined || answer.outcome === 'busy' || answer.outcome === 'rate_limited'
 }
 
-export function retryAt(random: Random, failures: number, retryAfterMs = 0): number {
-  return now() + Math.max(random.between(0, Math.min(longestBackoffMs, 500 * 2 ** (failures - 1))), retryAfterMs)
+export function retryAt(random: Random, failures: number, retryAfterMs = 0, from = now()): number {
+  return from + Math.max(random.between(0, Math.min(longestBackoffMs, 500 * 2 ** (failures - 1))), retryAfterMs)
 }

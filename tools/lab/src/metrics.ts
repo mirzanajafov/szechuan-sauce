@@ -1,15 +1,19 @@
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
 import {
   capacityWindow,
+  claimsOf,
+  fields,
   giveUpOnSoldOutMs,
   heardBody,
   isHold,
+  joinAnswer,
   type LatencySummary,
   latencyFromSchedule,
   payAnswer,
   purchaseAnswer,
   queueWait,
   type RequestRecord,
+  statusAnswer,
   summarize,
 } from '@szechuan/loadgen'
 import type { Timed } from './timed.ts'
@@ -41,6 +45,19 @@ export interface DropMetrics {
   polls: Requests
   scheduleLagP99Ms: number
   fairness: { arrival: Fairness; firstRequest: Fairness }
+  room?: RoomMetrics
+}
+
+export interface RoomMetrics {
+  requests: Requests
+  humans: number
+  joined: number
+  admitted: number
+  lapsed: number
+  arrivalToAdmission: LatencySummary
+  pollsPerHuman: number
+  tooEarly: number
+  lineFairness: Fairness
 }
 
 export interface Phase {
@@ -75,6 +92,7 @@ export interface CapacityMetrics {
 }
 
 interface Buyer {
+  id: number
   fate: 'won' | 'lost' | 'gave_up'
   arrivedAt: number
   firstHeardAt: number | undefined
@@ -142,12 +160,59 @@ function queueWaits(records: readonly RequestRecord[]): LatencySummary {
   return summarize(records.map(queueWait))
 }
 
-function scheduleLagP99Ms(purchases: readonly Pick<RequestRecord, 'scheduledAt' | 'sentAt'>[]): number {
-  return summarize(purchases.map((record) => record.sentAt - record.scheduledAt)).p99
+function scheduleLagP99Ms(scheduled: readonly Pick<RequestRecord, 'scheduledAt' | 'sentAt'>[]): number {
+  return summarize(scheduled.map((record) => record.sentAt - record.scheduledAt)).p99
 }
 
-function requests(records: readonly RequestRecord[]): Requests {
-  return { count: records.length, errorShare: share(records, failed), busyShare: share(records, busy), rejected: records.filter(rejected).length }
+function inTheRoom(record: RequestRecord): boolean {
+  return record.type === 'challenge' || record.type === 'join' || record.type === 'status'
+}
+
+function lineKeyOf(join: RequestRecord): number | undefined {
+  const answer = joinAnswer(join.answer)
+  if (answer?.outcome !== 'joined') return undefined
+  const key = fields(claimsOf(answer.ticket))?.key
+  return typeof key === 'number' ? key : undefined
+}
+
+function refusedInTheRoom(record: RequestRecord): boolean {
+  return rejected(record) || (record.delivery === 'answered' && record.status === 403)
+}
+
+function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<number>): RoomMetrics | undefined {
+  const visits = records.filter(inTheRoom)
+  if (visits.length === 0) return undefined
+  const visitors = [...Map.groupBy(visits, (record) => record.buyer)].map(([buyer, own]) => {
+    const statuses = own.filter((record) => record.type === 'status')
+    const told = (outcome: string) => statuses.find((record) => statusAnswer(record.answer)?.outcome === outcome)
+    return {
+      won: winners.has(buyer),
+      arrivedAt: Math.min(...own.map((record) => record.scheduledAt)),
+      lineKey: own
+        .filter((record) => record.type === 'join')
+        .map(lineKeyOf)
+        .find((key) => key !== undefined),
+      admittedAt: told('admitted')?.endedAt,
+      lapsed: told('lapsed') !== undefined,
+      polls: statuses.length,
+      tooEarly: statuses.filter((record) => record.status === 429).length,
+    }
+  })
+  return {
+    requests: requests(visits, refusedInTheRoom),
+    humans: visitors.length,
+    joined: visitors.filter((visitor) => visitor.lineKey !== undefined).length,
+    admitted: visitors.filter((visitor) => visitor.admittedAt !== undefined).length,
+    lapsed: visitors.filter((visitor) => visitor.lapsed).length,
+    arrivalToAdmission: summarize(visitors.flatMap((visitor) => (visitor.admittedAt === undefined ? [] : [visitor.admittedAt - visitor.arrivedAt]))),
+    pollsPerHuman: visitors.reduce((sum, visitor) => sum + visitor.polls, 0) / visitors.length,
+    tooEarly: visitors.reduce((sum, visitor) => sum + visitor.tooEarly, 0),
+    lineFairness: fairness(visitors.flatMap((visitor) => (visitor.lineKey === undefined ? [] : [{ at: visitor.lineKey, won: visitor.won }]))),
+  }
+}
+
+function requests(records: readonly RequestRecord[], refused: (record: RequestRecord) => boolean = rejected): Requests {
+  return { count: records.length, errorShare: share(records, failed), busyShare: share(records, busy), rejected: records.filter(refused).length }
 }
 
 function fairness(contenders: readonly Contender[]): Fairness {
@@ -202,10 +267,11 @@ function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsBy
     [...asks].sort((a, b) => a.sentAt - b.sentAt),
     (record) => record.buyer,
   )
-  return [...byBuyer.values()].map((own) => {
+  return [...byBuyer].map(([id, own]) => {
     const fate = own.some(gotHold) ? 'won' : own.some(toldNo) ? 'lost' : 'gave_up'
     const heard = own.flatMap((record) => (heardFrom(record) && record.leftQueueAt !== null ? [Math.max(startsAt, record.leftQueueAt)] : []))
     return {
+      id,
       fate,
       arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
       firstHeardAt: heard.length === 0 ? undefined : Math.min(...heard),
@@ -216,10 +282,11 @@ function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsBy
 
 export function dropMetrics(records: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {
   const purchases = records.filter((record) => record.type === 'purchase')
-  const asks = records.filter((record) => record.type === 'purchase' || record.type === 'poll')
+  const asks = records.filter((record) => record.type === 'purchase' || record.type === 'poll' || inTheRoom(record))
   const polls = records.filter((record) => record.type === 'poll')
   const pays = records.filter((record) => record.type === 'pay')
   const everyone = buyers(asks, startsAt, pollsByRequest(records))
+  const room = roomMetrics(records, new Set(everyone.flatMap((buyer) => (buyer.fate === 'won' ? [buyer.id] : []))))
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,
@@ -237,13 +304,14 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
       queue: queueWaits(purchases),
     },
     pay: latencies(pays),
-    requests: requests(records.filter((record) => record.type !== 'poll')),
+    requests: requests(records.filter((record) => record.type !== 'poll' && !inTheRoom(record))),
     polls: requests(polls),
-    scheduleLagP99Ms: scheduleLagP99Ms(purchases),
+    scheduleLagP99Ms: scheduleLagP99Ms(records.filter((record) => record.type === 'purchase' || inTheRoom(record))),
     fairness: {
       arrival: fairness(everyone.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
       firstRequest: fairness(everyone.flatMap((buyer) => (buyer.firstHeardAt === undefined ? [] : [{ at: buyer.firstHeardAt, won: buyer.fate === 'won' }]))),
     },
+    ...(room && { room }),
   }
 }
 
@@ -268,7 +336,7 @@ export function capacityMetrics(records: readonly RequestRecord[], startsAt: num
   }
 }
 
-export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'> & Partial<Pick<DropMetrics, 'polls'>>
+export type Signals = Pick<DropMetrics, 'scheduleLagP99Ms' | 'requests'> & Partial<Pick<DropMetrics, 'polls' | 'room'>>
 
 function lagProblems(lag: number, faultRun: boolean): string[] {
   const limit = faultRun ? faultLagLimitMs : lagLimitMs
@@ -277,11 +345,15 @@ function lagProblems(lag: number, faultRun: boolean): string[] {
   return [faultRun ? `${over} for a fault run` : over]
 }
 
-export function invalidity({ scheduleLagP99Ms: lag, requests, polls }: Signals, { faultRun }: { faultRun: boolean }): string[] {
+export function invalidity({ scheduleLagP99Ms: lag, requests, polls, room }: Signals, { faultRun }: { faultRun: boolean }): string[] {
   const refused = requests.rejected + (polls?.rejected ?? 0)
+  const refusedInRoom = room?.requests.rejected ?? 0
   return [
     ...lagProblems(lag, faultRun),
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),
+    ...(refusedInRoom === 0
+      ? []
+      : [`the room refused ${String(refusedInRoom)} requests, a bad solution or ticket among them, so with no bots the harness sent something wrong`]),
   ]
 }
 

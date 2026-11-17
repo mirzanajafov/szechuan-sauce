@@ -273,3 +273,18 @@ export function aSettledDrop(overrides: Partial<SettledDrop> = {}): SettledDrop 
     ...overrides,
   }
 }
+
+export function aVisit(
+  buyer: number,
+  type: 'challenge' | 'join' | 'status',
+  status: number,
+  answer: unknown,
+  overrides: Partial<RequestRecord> = {},
+): RequestRecord {
+  return aRecord({ buyer, type, key: null, status, answer, ...overrides })
+}
+
+export function joinedAt(buyer: number, lineKey: number, overrides: Partial<RequestRecord> = {}): RequestRecord {
+  const ticket = `k1.${Buffer.from(JSON.stringify({ purpose: 'ticket', key: lineKey })).toString('base64url')}.signature`
+  return aVisit(buyer, 'join', 201, { outcome: 'joined', ticket }, overrides)
+}

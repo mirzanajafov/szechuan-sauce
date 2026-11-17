@@ -1,4 +1,4 @@
-import { fields } from '@szechuan/loadgen'
+import { fields, phoneSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { faultTimesMs } from '../src/injection.ts'
 import { killsOf } from '../src/kills.ts'
@@ -6,7 +6,7 @@ import { readSummaries } from '../src/output.ts'
 import { isRedisRestart } from '../src/redis-restarts.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
 import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, postgresApproaches, unsampledRedisDrop } from '../src/runs.ts'
-import { cellOrder, probeOrder, type Series, series } from '../src/session/series.ts'
+import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from '../src/session/series.ts'
 
 function blocksOf(series: Series): Plan[][] {
   if ('blocks' in series) return series.blocks
@@ -204,6 +204,15 @@ describe('a series', () => {
     expectTypeOf<{ anchor: Plan; blocks: Plan[][]; blockTurn: number }>().toExtend<Series>()
     expectTypeOf<{ anchor: Plan; blocks: Plan[][]; orders: Plan[][] }>().not.toExtend<Series>()
     expectTypeOf<{ anchor: Plan; orders: Plan[][]; blockTurn: number }>().not.toExtend<Series>()
+  })
+
+  it('refuses a room session while the solve times are the placeholder, and no series without a room', () => {
+    const roomed = { anchor: dropPlan('update', 2500, 1000), blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800 }]], blockTurn: 0 }
+    const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
+
+    expect(roomRefusal('a room series', plansOf(roomed), phoneSolveTimes)).toMatch(/placeholder/)
+    expect(roomRefusal('a room series', plansOf(roomed), measured)).toBeUndefined()
+    expect([...series].map(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes))).toEqual([...series].map(() => undefined))
   })
 })
 

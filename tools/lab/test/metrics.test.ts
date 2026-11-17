@@ -1,7 +1,7 @@
 import { capacityWindow, summarize } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { capacityMetrics, dropMetrics, invalidity, phasesAround } from '../src/metrics.ts'
-import { aConfirmation, aHold, aPayment, aPoll, aRecord, notStarted, queued, soldOut } from './builders.ts'
+import { aConfirmation, aHold, aPayment, aPoll, aRecord, aVisit, joinedAt, notStarted, queued, soldOut } from './builders.ts'
 
 describe('a drop run', () => {
   it('counts a buyer with a hold as a winner, one told sold out as a loser even before it was final, and one who never heard either as neither', () => {
@@ -285,6 +285,89 @@ describe('a drop run', () => {
     ]
 
     expect(dropMetrics(records, 0, 0, 1000).requests).toMatchObject({ count: 4, errorShare: 0.5, busyShare: 0.25 })
+  })
+})
+
+describe('a drop run with the room', () => {
+  const issued = { challenge: 'a challenge', difficulty: 4, expiresAt: '2026-11-17T12:05:00.000Z' }
+  const admitted = { outcome: 'admitted', admission: 'an admission', expiresAt: '2026-11-17T12:01:00.000Z' }
+  const waiting = { outcome: 'waiting', ahead: 5, retryAfterMs: 1000 }
+  const at = (scheduledAt: number, endedAt = scheduledAt + 10) => ({ scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt })
+
+  it('counts every visitor among the humans, the ones never admitted too, and times admission from the challenge sent at arrival', () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(100)),
+      joinedAt(1, 1.5, at(1100)),
+      aVisit(1, 'status', 200, waiting, at(1200)),
+      aVisit(1, 'status', 200, admitted, at(2200, 2300)),
+      aRecord({ buyer: 1, ...at(2500) }),
+      aVisit(2, 'challenge', 201, issued, at(150)),
+      joinedAt(2, 1.2, at(1150)),
+      aVisit(2, 'status', 200, { outcome: 'sold_out', final: true }, at(1250)),
+      aVisit(3, 'challenge', 201, issued, at(200)),
+      joinedAt(3, 1.9, at(1200)),
+      aVisit(3, 'status', 200, { outcome: 'lapsed' }, at(1300)),
+    ]
+
+    expect(dropMetrics(records, 0, 3000, 60_000)).toMatchObject({
+      humans: 3,
+      winners: 1,
+      losers: 1,
+      gaveUp: 1,
+      room: { humans: 3, joined: 3, admitted: 1, lapsed: 1, arrivalToAdmission: summarize([2200]), pollsPerHuman: 4 / 3 },
+    })
+  })
+
+  it("measures fairness against the line's order by the key in each ticket, apart from fairness against arrival", () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(100)),
+      joinedAt(1, 1.7, at(1100)),
+      aVisit(1, 'status', 200, { outcome: 'sold_out', final: true }, at(1200)),
+      aVisit(2, 'challenge', 201, issued, at(200)),
+      joinedAt(2, 1.3, at(1200)),
+      aVisit(2, 'status', 200, admitted, at(1300)),
+      aRecord({ buyer: 2, ...at(1500) }),
+    ]
+
+    expect(dropMetrics(records, 0, 2000, 60_000)).toMatchObject({
+      fairness: { arrival: { earlierLoserShare: 1, pairInversionRate: 1 } },
+      room: { lineFairness: { earlierLoserShare: 0, pairInversionRate: 0 } },
+    })
+  })
+
+  it("counts the room's requests and its 429s apart from the purchases, holds them to the schedule lag, and makes a run whose room refused one invalid", () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(100)),
+      joinedAt(1, 1.5, { scheduledAt: 1100, sentAt: 1130, leftQueueAt: 1130, endedAt: 1140 }),
+      aVisit(1, 'status', 429, { outcome: 'too_early', retryAfterMs: 400 }, at(1200)),
+      aVisit(1, 'status', 400, { message: 'a status needs the ticket in the Ticket header' }, at(1300)),
+      aRecord({ buyer: 1, ...at(1500) }),
+    ]
+
+    const metrics = dropMetrics(records, 0, 2000, 60_000)
+
+    expect(metrics.requests.count).toBe(1)
+    expect(metrics.room).toMatchObject({ requests: { count: 4, rejected: 1 }, tooEarly: 1 })
+    expect(metrics.scheduleLagP99Ms).toBe(30)
+    expect(invalidity(metrics, { faultRun: false })).toContain(
+      'the room refused 1 requests, a bad solution or ticket among them, so with no bots the harness sent something wrong',
+    )
+  })
+
+  it("leaves the room's key out of a drop without the room, so its summary keeps the shape of the committed ones", () => {
+    expect('room' in dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000)).toBe(false)
+  })
+
+  it('makes a run invalid when the room refused a join or a ticket, since with no bots only the harness can send one wrong', () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(100)),
+      aVisit(1, 'join', 403, { outcome: 'refused', reason: 'not solved' }, at(1100)),
+      aRecord({ buyer: 2, ...at(200) }),
+    ]
+
+    expect(invalidity(dropMetrics(records, 0, 2000, 60_000), { faultRun: false })).toEqual([
+      'the room refused 1 requests, a bad solution or ticket among them, so with no bots the harness sent something wrong',
+    ])
   })
 })
 

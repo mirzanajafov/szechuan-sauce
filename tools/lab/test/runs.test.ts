@@ -1,3 +1,4 @@
+import { phoneSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
@@ -21,6 +22,8 @@ import {
   reportedExplained,
   reportedLogs,
   routesOf,
+  containersAfter,
+  solveTimesRefusal,
   samplesSlots,
   unsampledRedisDrop,
   withSettleLine,
@@ -164,12 +167,45 @@ describe('a Redis restart run', () => {
   })
 })
 
+describe('what a run leaves behind', () => {
+  it("removes the run's Redis and its data after a room drop on any approach, as after a redis run, so the next room plan starts clean", async () => {
+    const removedAfter = async (setup: Parameters<typeof containersAfter>[1]) => {
+      const asked: string[][] = []
+      const host = {
+        local: true,
+        docker: (args: readonly string[]) => {
+          asked.push([...args])
+          return Promise.resolve('')
+        },
+        logs: () => Promise.resolve(),
+      }
+      for (const remove of containersAfter(host, setup, {})) await remove()
+      return asked.some((args) => args.join(' ') === 'volume rm -f szechuan-lab-redis-data')
+    }
+    const settings = { stock: 1000, holdSeconds: 10, sellingSeconds: 120 }
+
+    expect(await removedAfter({ approach: 'update', ...settings, admissionRate: 800 })).toBe(true)
+    expect(await removedAfter({ approach: 'redis', ...settings })).toBe(true)
+    expect(await removedAfter({ approach: 'update', ...settings })).toBe(false)
+  })
+
+  it("refuses a room drop on the generator's placeholder solve times to every experiment but once", () => {
+    const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
+
+    expect(solveTimesRefusal('e2', phoneSolveTimes)).toMatch(/placeholder/)
+    expect(solveTimesRefusal('campaign', phoneSolveTimes)).toMatch(/placeholder/)
+    expect(solveTimesRefusal('once', phoneSolveTimes)).toBeUndefined()
+    expect(solveTimesRefusal('e2', measured)).toBeUndefined()
+  })
+})
+
 describe("a run's routes to its stores", () => {
-  it("pins the lab Redis's fixed address for a redis run's APIs and workers, and reaches Postgres through Toxiproxy only in a proxied run", () => {
-    expect(routesOf('redis', false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
-    expect(routesOf('redis', true)).toEqual({ postgres: 'proxied', redisAddress: '10.77.0.10' })
-    expect(routesOf('update', false)).toEqual({ postgres: 'direct' })
-    expect(routesOf('queue', true)).toEqual({ postgres: 'proxied' })
+  it("pins the lab Redis's fixed address for the APIs and workers of a redis run or any room drop, and reaches Postgres through Toxiproxy only in a proxied run", () => {
+    expect(routesOf({ approach: 'redis' }, false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
+    expect(routesOf({ approach: 'redis' }, true)).toEqual({ postgres: 'proxied', redisAddress: '10.77.0.10' })
+    expect(routesOf({ approach: 'update' }, false)).toEqual({ postgres: 'direct' })
+    expect(routesOf({ approach: 'queue' }, true)).toEqual({ postgres: 'proxied' })
+    expect(routesOf({ approach: 'update', admissionRate: 800 }, false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
   })
 
   it('refuses a Redis restart in a run whose approach has no Redis of its own, before it touches Docker', async () => {

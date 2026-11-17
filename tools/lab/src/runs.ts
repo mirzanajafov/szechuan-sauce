@@ -8,8 +8,10 @@ import {
   humans,
   labBuyer,
   parseShardOutput,
+  phoneSolveTimes,
   type RequestRecord,
   requestTimeoutMs,
+  type SolveTimes,
   toldFrom,
 } from '@szechuan/loadgen'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
@@ -91,6 +93,8 @@ export interface DropSettings {
   stock: number
   holdSeconds: number
   sellingSeconds: number
+  admissionRate?: number
+  solveTimes?: SolveTimes
 }
 
 interface LoadScript {
@@ -106,6 +110,7 @@ interface UndisturbedDrop {
   burst: number
   stock: number
   databaseConnections?: number
+  admissionRate?: number
   slotSampler?: never
 }
 
@@ -119,6 +124,7 @@ interface UnsampledDrop {
   fault?: never
   proxied?: never
   faultAtMs?: never
+  admissionRate?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -237,7 +243,7 @@ async function databaseNow(admin: string): Promise<Date> {
 
 const apiInstances = 2
 const workers = 2
-const leadSeconds = 15
+export const leadSeconds = 15
 const settleTimeoutMs = 5 * 60_000
 const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
@@ -261,9 +267,11 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
     rows: [drop],
   } = await withClient(url, (db) =>
     db.query<{ id: string; starts_at: Date; created_at: Date }>(
-      `WITH planned AS (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start), created AS (
-         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
-         SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
+      `WITH c AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS now),
+       planned AS (SELECT c.now + make_interval(secs => $5) AS start, c.now AS created FROM c), created AS (
+         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate)
+         SELECT 'lab', $1, $2, $6::int IS NOT NULL, CASE WHEN $6::int IS NULL THEN start ELSE planned.created END, start,
+           start + make_interval(secs => $3), $4, $6::int
          FROM planned
          RETURNING id, stock, approach, starts_at, created_at
        ), stock AS (
@@ -272,7 +280,7 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
          INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
        )
        SELECT id, starts_at, created_at FROM created`,
-      [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds],
+      [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds, setup.admissionRate ?? null],
     ),
   )
   if (!drop) throw new Error('inserting the drop returned no row')
@@ -397,8 +405,18 @@ export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[
   return { records, balancer: [...balancer.values()], failures }
 }
 
-export function routesOf(approach: LabApproach, proxied: boolean): Routes {
-  return { postgres: proxied ? 'proxied' : 'direct', ...(approach === 'redis' && { redisAddress: labRedisAddress }) }
+export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): string | undefined {
+  return experiment === 'once' || solveTimes.measured
+    ? undefined
+    : `${experiment} can't run a room drop on the generator's placeholder solve times, only once can`
+}
+
+function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
+  return setup.approach === 'redis' || setup.admissionRate !== undefined
+}
+
+export function routesOf(setup: Pick<DropSettings, 'approach' | 'admissionRate'>, proxied: boolean): Routes {
+  return { postgres: proxied ? 'proxied' : 'direct', ...(needsRedis(setup) && { redisAddress: labRedisAddress }) }
 }
 
 export async function disturbed(
@@ -488,9 +506,9 @@ async function run(
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
-    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings, redisData)
+    if (needsRedis(setup)) await startRedis(host, cpusets.system, runRedisSettings, redisData)
     const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup.approach)
-    const routes = routesOf(setup.approach, toxiproxy !== undefined)
+    const routes = routesOf(setup, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     const healthRecord = () => {
       const probe = injected && 'health' in injected ? injected.health() : undefined
@@ -643,20 +661,32 @@ async function run(
       body().catch(async (error: unknown) => {
         throw error instanceof FailedRun ? error : failedWithLogs(error, await runLogs())
       }),
-    [
-      () => removeApps(host),
-      () => host.docker(['rm', '-f', containers.clockSampler]),
-      ...(redisRun ? [() => removeRunRedis(host)] : []),
-      ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
-      ...(disturbance.fault !== undefined && isKill(disturbance.fault) ? [() => host.docker(['rm', '-f', containers.healthProbe])] : []),
-      () => dropRunDatabase(lab.admin, experiment, database),
-      () => clearRuns(lab.admin),
-    ],
+    [...containersAfter(host, setup, disturbance), () => dropRunDatabase(lab.admin, experiment, database), () => clearRuns(lab.admin)],
   )
 }
 
+export function containersAfter(host: Host, setup: DropSettings, disturbance: Disturbance): (() => Promise<unknown>)[] {
+  return [
+    () => removeApps(host),
+    () => host.docker(['rm', '-f', containers.clockSampler]),
+    ...(needsRedis(setup) ? [() => removeRunRedis(host)] : []),
+    ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
+    ...(disturbance.fault !== undefined && isKill(disturbance.fault) ? [() => host.docker(['rm', '-f', containers.healthProbe])] : []),
+  ]
+}
+
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
-  const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
+  if (plan.admissionRate !== undefined) {
+    const refused = solveTimesRefusal(experiment, phoneSolveTimes)
+    if (refused) throw new Error(refused)
+  }
+  const setup = {
+    approach: plan.approach,
+    stock: plan.stock,
+    holdSeconds: 10,
+    sellingSeconds: 120,
+    ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
+  }
   const done = await run(
     host,
     lab,

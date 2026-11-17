@@ -4,9 +4,9 @@ import type { BalancerCounts, Delivery, Exchange, ProxyLayer } from './proxy.ts'
 
 export const requestTimeoutMs = 10_000
 
-export type RequestType = 'purchase' | 'poll' | 'pay' | 'cancel' | 'probe'
+export type RequestType = 'purchase' | 'poll' | 'pay' | 'cancel' | 'probe' | 'challenge' | 'join' | 'status'
 
-const requestTypes: Record<RequestType, true> = { purchase: true, poll: true, pay: true, cancel: true, probe: true }
+const requestTypes: Record<RequestType, true> = { purchase: true, poll: true, pay: true, cancel: true, probe: true, challenge: true, join: true, status: true }
 const deliveries: Record<Delivery['kind'], true> = { answered: true, failed: true, dropped: true, timed_out: true }
 
 export interface RequestRecord {

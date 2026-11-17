@@ -14,7 +14,7 @@ import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { rawPath } from '../src/output.ts'
 import { repo } from '../src/repo.ts'
-import { clearRuns, createDrop, dropRunDatabase } from '../src/runs.ts'
+import { clearRuns, createDrop, dropRunDatabase, leadSeconds } from '../src/runs.ts'
 
 describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
@@ -90,5 +90,26 @@ describe("creating a run's drop", () => {
       [redis.id, 3],
     ])
     expect(rows.counters.map((row) => [Number(row.drop_id), row.available])).toEqual([[update.id, 3]])
+  })
+
+  it("opens a room drop's room when it is created, the whole lead before its start, with its admission rate, and a drop without a room at its start", async () => {
+    const name = testDatabaseName('szechuan_test')
+    await createDatabase(admin, name, testTemplate())
+    onTestFinished(() => dropTestDatabase(admin, name))
+    const url = databaseUrl(admin, name)
+    const settings = { approach: 'update', stock: 3, holdSeconds: 10, sellingSeconds: 60 } as const
+
+    const roomed = await createDrop(url, { ...settings, admissionRate: 800 })
+    const plain = await createDrop(url, settings)
+
+    const { rows } = await withClient(url, (db) =>
+      db.query<{ id: string; room: boolean; opens_at: Date; starts_at: Date; admission_rate: number | null }>(
+        'SELECT id, room, opens_at, starts_at, admission_rate FROM drops ORDER BY id',
+      ),
+    )
+    expect(rows.map((row) => [Number(row.id), row.room, row.starts_at.getTime() - row.opens_at.getTime(), row.admission_rate])).toEqual([
+      [roomed.id, true, leadSeconds * 1000, 800],
+      [plain.id, false, 0, null],
+    ])
   })
 })

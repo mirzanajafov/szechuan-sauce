@@ -7,6 +7,7 @@ export interface Exchange {
   method: 'GET' | 'POST'
   path: string
   headers: Record<string, string>
+  body?: string
 }
 
 export interface Answered {
@@ -232,7 +233,7 @@ export class ProxyLayer {
 
   private async attempt(instance: Instance, exchange: Exchange, leftQueueAt: number): Promise<Attempt> {
     try {
-      const response = await instance.pool.request({ method: exchange.method, path: exchange.path, headers: exchange.headers })
+      const response = await instance.pool.request({ method: exchange.method, path: exchange.path, headers: exchange.headers, body: exchange.body ?? null })
       const text = await response.body.text()
       const endedAt = now()
       return { kind: 'answered', status: response.statusCode, body: parseBody(text), leftQueueAt, endedAt }

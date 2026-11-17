@@ -4,6 +4,8 @@ import { now, sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
 import type { Recorder } from './records.ts'
 import { maxRetries, retryable, retryAt } from './retries.ts'
+import { enterTheRoom } from './room.ts'
+import type { SolveTimes } from './solve-times.ts'
 
 export interface Human {
   buyer: number
@@ -12,6 +14,7 @@ export interface Human {
   arrivesAt: number
   endsAt: number
   random: Random
+  room?: SolveTimes
 }
 
 export const giveUpOnSoldOutMs = 60_000
@@ -32,12 +35,21 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   const newKey = (): string => `buyer-${String(human.buyer)}-key-${String((keys += 1))}`
   const authorization = `Bearer ${human.token}`
 
+  const admitted = human.room === undefined ? null : await enterTheRoom({ ...human, solveTimes: human.room }, recorder, authorization)
+  if (admitted === undefined) return
+  const admission = admitted?.admission
+  const firstPressAt = admitted === null ? human.arrivesAt : admitted.admittedAt + random.between(200, 2000)
+
   const purchase = async (key: string, at: number) => {
     const record = await recorder.send(
       human.buyer,
       'purchase',
       key,
-      { method: 'POST', path: `/drops/${String(human.dropId)}/purchase`, headers: { authorization, 'idempotency-key': key } },
+      {
+        method: 'POST',
+        path: `/drops/${String(human.dropId)}/purchase`,
+        headers: { authorization, 'idempotency-key': key, ...(admission !== undefined && { admission }) },
+      },
       at,
     )
     return purchaseAnswer(record.answer)
@@ -79,7 +91,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
     recorder.send(human.buyer, 'cancel', null, { method: 'POST', path: `/reservations/${reservation.id}/cancel`, headers: { authorization } }, now())
 
   const obtainHold = async (key: string): Promise<ReservationView | undefined> => {
-    let at = human.arrivesAt
+    let at = firstPressAt
     let failures = 0
     let soldOutSince: number | undefined
     for (;;) {
@@ -145,7 +157,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   }
 
   const key = newKey()
-  const twin = persona.pressesTwice ? sleepUntil(human.arrivesAt).then(() => purchase(key, human.arrivesAt)) : undefined
+  const twin = persona.pressesTwice ? sleepUntil(firstPressAt).then(() => purchase(key, firstPressAt)) : undefined
   const reservation = await obtainHold(key)
   await twin
   if (!reservation) return

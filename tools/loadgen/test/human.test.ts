@@ -1,10 +1,11 @@
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '../src/clock.ts'
 import { actAsHuman, type Human } from '../src/human.ts'
 import { ProxyLayer } from '../src/proxy.ts'
 import type { Random } from '../src/random.ts'
 import { Recorder } from '../src/records.ts'
+import type { SolveTimes } from '../src/solve-times.ts'
 import { aReservationView } from './builders.ts'
 import { reply, startServer } from './server.ts'
 
@@ -155,5 +156,114 @@ describe('a simulated human', () => {
     const records = await humanAgainst(scripted({ purchase: [[202, queuedAnswer]] }), { endsAt: now() - 10_001 })
 
     expect(records.map((record) => record.type)).toEqual(['purchase'])
+  })
+})
+
+describe('a simulated human in a room drop', () => {
+  const room: SolveTimes = { measured: true, device: 'a test phone', samplesMs: [50] }
+  const issued = { challenge: 'a challenge', difficulty: 1, expiresAt: '2026-11-17T12:05:00.000Z' }
+  const joined = { outcome: 'joined', ticket: 'a ticket' }
+  const admitted = { outcome: 'admitted', admission: 'an admission', expiresAt: '2026-11-17T12:01:00.000Z' }
+
+  async function roomHumanAgainst(answers: Record<string, [number, unknown][]>) {
+    const arrivesAt = now() + 50
+    const seen: { kind: string; headers: IncomingHttpHeaders }[] = []
+    const answer = scripted(answers)
+    const records = await humanAgainst(
+      (request, response) => {
+        seen.push({ kind: kindOf(request), headers: request.headers })
+        answer(request, response)
+      },
+      { room, arrivesAt },
+    )
+    const headersOf = (kind: string) => seen.filter((request) => request.kind === kind).map(({ headers }) => headers)
+    return { records, headersOf, arrivesAt }
+  }
+
+  it('asks for a challenge at its arrival, joins once its drawn solve time has passed, polls when it is told, and buys with its admission', async () => {
+    const { records, headersOf, arrivesAt } = await roomHumanAgainst({
+      challenge: [[201, issued]],
+      join: [[201, joined]],
+      status: [
+        [200, { outcome: 'waiting', ahead: 3, retryAfterMs: 20 }],
+        [429, { outcome: 'too_early', retryAfterMs: 10 }],
+        [200, admitted],
+      ],
+      purchase: [[409, { outcome: 'sold_out', final: true }]],
+    })
+
+    const [challenge, join, firstPoll, secondPoll, thirdPoll, firstPress] = records
+    expect(records.map((record) => record.type)).toEqual(['challenge', 'join', 'status', 'status', 'status', 'purchase'])
+    expect(challenge?.scheduledAt).toBe(arrivesAt)
+    expect(challenge?.sentAt).toBeGreaterThanOrEqual(arrivesAt)
+    expect(join?.scheduledAt).toBe((challenge?.endedAt ?? 0) + 50)
+    expect(firstPoll?.scheduledAt).toBe(join?.endedAt)
+    expect(secondPoll?.scheduledAt).toBe((firstPoll?.endedAt ?? 0) + 20)
+    expect(thirdPoll?.scheduledAt).toBe((secondPoll?.endedAt ?? 0) + 10)
+    expect(firstPress?.scheduledAt).toBe((thirdPoll?.endedAt ?? 0) + 200)
+    expect(headersOf('status').map(({ ticket }) => ticket)).toEqual(['a ticket', 'a ticket', 'a ticket'])
+    expect(headersOf('purchase').map(({ admission }) => admission)).toEqual(['an admission'])
+  })
+
+  it('retries a busy join and a busy poll after the time they name, and leaves without buying once its turn lapsed', async () => {
+    const busy = { outcome: 'busy', retryAfterMs: 30 }
+    const { records } = await roomHumanAgainst({
+      challenge: [[201, issued]],
+      join: [
+        [503, busy],
+        [201, joined],
+      ],
+      status: [
+        [503, busy],
+        [200, { outcome: 'lapsed' }],
+      ],
+    })
+
+    const [, firstJoin, secondJoin, firstPoll, secondPoll] = records
+    expect(records.map((record) => [record.type, record.status])).toEqual([
+      ['challenge', 201],
+      ['join', 503],
+      ['join', 201],
+      ['status', 503],
+      ['status', 200],
+    ])
+    expect(secondJoin?.scheduledAt).toBe((firstJoin?.endedAt ?? 0) + 30)
+    expect(secondPoll?.scheduledAt).toBe((firstPoll?.endedAt ?? 0) + 30)
+  })
+
+  it.each([
+    [
+      'a challenge refused because the drop has no room or has ended',
+      { challenge: [[409, { message: 'drop 7 has ended, so it admits nobody', statusCode: 409 }]] },
+      ['challenge'],
+    ],
+    ['a malformed join', { join: [[400, { message: 'a join needs a challenge and its solution', statusCode: 400 }]] }, ['challenge', 'join']],
+    [
+      'a poll refused for its ticket',
+      { join: [[201, joined]], status: [[403, { outcome: 'refused', reason: 'not a ticket' }]] },
+      ['challenge', 'join', 'status'],
+    ],
+  ] satisfies [string, Record<string, [number, unknown][]>, string[]][])('takes %s as final, without retrying it', async (_, answers, types) => {
+    const { records } = await roomHumanAgainst({ challenge: [[201, issued]], ...answers })
+
+    expect(records.map((record) => record.type)).toEqual(types)
+  })
+
+  it('fails loudly when the API asks for more proof of work than the lab solves', async () => {
+    await expect(roomHumanAgainst({ challenge: [[201, { ...issued, difficulty: 18 }]] })).rejects.toThrow(
+      'the API asked for 18 bits of proof of work, and the lab solves at most 1',
+    )
+  })
+
+  it.each([
+    ['a refused join', { join: [[403, { outcome: 'refused', reason: 'not solved' }]] }, ['challenge', 'join']],
+    ['a join before the room opens', { join: [[409, { outcome: 'not_open', opensAt: '2026-11-17T12:00:00.000Z' }]] }, ['challenge', 'join']],
+    ['a join after the end', { join: [[409, { outcome: 'ended' }]] }, ['challenge', 'join']],
+    ['a final sold out', { join: [[201, joined]], status: [[200, { outcome: 'sold_out', final: true }]] }, ['challenge', 'join', 'status']],
+    ['a poll after the end', { join: [[201, joined]], status: [[409, { outcome: 'ended' }]] }, ['challenge', 'join', 'status']],
+  ] satisfies [string, Record<string, [number, unknown][]>, string[]][])('stops at %s without buying', async (_, answers, types) => {
+    const { records } = await roomHumanAgainst({ challenge: [[201, issued]], ...answers })
+
+    expect(records.map((record) => record.type)).toEqual(types)
   })
 })
