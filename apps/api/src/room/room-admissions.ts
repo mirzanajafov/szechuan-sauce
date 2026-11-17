@@ -5,8 +5,7 @@ import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.t
 import { DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
 import { slotKeys } from '../slots/drop-slots.ts'
-import { defineRoomScripts, roomKeys } from './line-scripts.ts'
-import { expireAtOf } from './room-line.ts'
+import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 export const admitForMs = 10_000
@@ -16,7 +15,7 @@ const cursorSavedEveryMs = 1000
 interface Admitting {
   tokens: number
   lastTickAt: number | undefined
-  cursorSavedAt: number
+  savedCursor: { at: number; score: number } | undefined
   rebuilding: { until: number; cursor: number } | undefined
 }
 
@@ -35,7 +34,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     this.periodic = new Periodic(RoomAdmissions.name, 'admitting buyers from the room', tickMs, () => this.tick())
     this.keepers = new DropKeepers<Admitting>(db, {
       lock: 'room',
-      fresh: () => ({ tokens: 0, lastTickAt: undefined, cursorSavedAt: 0, rebuilding: undefined }),
+      fresh: () => ({ tokens: 0, lastTickAt: undefined, savedCursor: undefined, rebuilding: undefined }),
     })
   }
 
@@ -67,10 +66,12 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     const { rebuilding } = keeper
     if (rebuilding) {
       if (now < rebuilding.until) return
-      await whileHeld(keeper, () => this.redis.set(cursor, String(rebuilding.cursor), 'NX'))
+      await whileHeld(keeper, () => this.redis.hsetnx(cursor, 'score', String(rebuilding.cursor)))
       keeper.rebuilding = undefined
     }
-    const available = drop.available ?? (await this.redis.scard(slotKeys(drop.id).free))
+    const admittedBefore = await whileHeld(keeper, () => this.redis.countOutstanding(outstanding))
+    const { available, liveHolds } = await this.supplyOf(drop)
+    const budget = Math.min(Math.floor(keeper.tokens), available - admittedBefore)
     const reply = await whileHeld(keeper, () =>
       this.redis.admitNext(
         outstanding,
@@ -78,12 +79,11 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
         line,
         cursor,
         supply,
-        String(now),
         String(admitForMs),
-        String(Math.floor(keeper.tokens)),
-        String(available),
+        String(budget),
         expireAtOf(drop),
-        String(drop.liveHolds),
+        String(available),
+        String(liveHolds),
         drop.roomCursor === null ? '' : String(drop.roomCursor),
       ),
     )
@@ -91,11 +91,18 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
       if (drop.roomCursor !== null) keeper.rebuilding = { until: now + rebuildingMs, cursor: drop.roomCursor }
       return
     }
-    keeper.tokens -= reply[1]
-    if (now - keeper.cursorSavedAt < cursorSavedEveryMs) return
-    const saved = await this.redis.get(cursor)
-    if (saved === null) return
-    await whileHeld(keeper, () => this.drops.saveRoomCursor(drop.id, Number(saved)))
-    keeper.cursorSavedAt = now
+    const [, admitted, cursorScore] = reply
+    keeper.tokens -= admitted
+    if (cursorScore === null) return
+    const score = Number(cursorScore)
+    const { savedCursor } = keeper
+    if (savedCursor && (savedCursor.score === score || now - savedCursor.at < cursorSavedEveryMs)) return
+    await whileHeld(keeper, () => this.drops.saveRoomCursor(drop.id, score))
+    keeper.savedCursor = { at: now, score }
+  }
+
+  private async supplyOf(drop: RoomDropToAdmit): Promise<{ available: number; liveHolds: number }> {
+    const { available, liveHolds } = await this.drops.roomSupplyOf(drop.id)
+    return { available: available ?? (await this.redis.scard(slotKeys(drop.id).free)), liveHolds }
   }
 }

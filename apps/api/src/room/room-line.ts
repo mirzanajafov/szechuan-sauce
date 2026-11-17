@@ -6,7 +6,7 @@ import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
 import { Admissions } from './admissions.ts'
-import { defineRoomScripts, roomKeys, roomKeysOutliveTheDropMs } from './line-scripts.ts'
+import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
 import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 
@@ -29,8 +29,6 @@ function ticketClaimsOf(value: object | undefined): TicketClaims | undefined {
   if (typeof drop !== 'number' || typeof account !== 'string' || typeof session !== 'string' || typeof key !== 'number') return undefined
   return { drop, account, session, key }
 }
-
-export const expireAtOf = (drop: { endsAt: Date }) => String(drop.endsAt.getTime() + roomKeysOutliveTheDropMs)
 
 @Injectable()
 export class RoomLine {
