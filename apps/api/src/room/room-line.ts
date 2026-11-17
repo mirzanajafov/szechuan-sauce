@@ -1,11 +1,13 @@
+import { Injectable, UnauthorizedException } from '@nestjs/common'
 import type { JoinAnswer, StatusAnswer, TicketRefusal } from '@szechuan/contracts'
-import type { Redis } from 'ioredis'
+import { Redis } from 'ioredis'
 import type { ConfiguredDrop } from '../drops/drop-configs.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
-import type { SignedTokens } from '../tokens/signed-tokens.ts'
-import { defineRoomScripts, roomKeys } from './line-scripts.ts'
-import type { OrderKeys } from './order-keys.ts'
-import type { ProofOfWork } from './proof-of-work.ts'
+import { SessionsRepository } from '../sessions/sessions.repository.ts'
+import { SignedTokens } from '../tokens/signed-tokens.ts'
+import { defineRoomScripts, roomKeys, roomKeysOutliveTheDropMs } from './line-scripts.ts'
+import { OrderKeys } from './order-keys.ts'
+import { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
 const admissionPurpose = 'admission'
@@ -28,23 +30,33 @@ function ticketClaimsOf(value: object | undefined): TicketClaims | undefined {
   return { drop, account, session, key }
 }
 
+export const expireAtOf = (drop: { endsAt: Date }) => String(drop.endsAt.getTime() + roomKeysOutliveTheDropMs)
+
+@Injectable()
 export class RoomLine {
   constructor(
     private readonly redis: Redis,
     private readonly tokens: SignedTokens,
     private readonly proofOfWork: ProofOfWork,
     private readonly orderKeys: OrderKeys,
+    private readonly sessions: SessionsRepository,
   ) {
     defineRoomScripts(redis)
   }
 
+  async requireActive(session: SessionClaims): Promise<void> {
+    if (!(await this.sessions.isActive(session.sessionId))) throw new UnauthorizedException('the session was revoked')
+  }
+
   async join(drop: RoomDrop, session: SessionClaims, challenge: string, solution: unknown, receivedAt = Date.now()): Promise<JoinAnswer> {
     if (receivedAt >= drop.endsAt.getTime()) return { outcome: 'ended' }
+    if (receivedAt < drop.opensAt.getTime()) return { outcome: 'not_open', opensAt: drop.opensAt.toISOString() }
     const refusal = this.proofOfWork.refusal(challenge, solution, session, drop.id, receivedAt)
     if (refusal) return { outcome: 'refused', reason: refusal }
+    await this.requireActive(session)
     const key = this.orderKeys.keyOf(drop.id, session.accountId, drop.startsAt.getTime(), receivedAt)
     const { line, cursor, stragglers } = roomKeys(drop.id)
-    const kept = Number(await this.redis.joinLine(line, cursor, stragglers, String(key), session.accountId))
+    const kept = Number(await this.redis.joinLine(line, cursor, stragglers, String(key), session.accountId, expireAtOf(drop)))
     const ticket = this.tokens.sign(purpose, {
       drop: drop.id,
       account: session.accountId,
@@ -68,11 +80,12 @@ export class RoomLine {
       stragglers,
       String(checked.key),
       session.accountId,
-      String(now),
       String(drop.admissionRate),
+      expireAtOf(drop),
     )
     switch (reply[0]) {
       case 'admitted': {
+        await this.requireActive(session)
         const exp = reply[1]
         const admission = this.tokens.sign(admissionPurpose, { drop: drop.id, account: session.accountId, session: session.sessionId, exp })
         return { outcome: 'admitted', admission, expiresAt: new Date(exp).toISOString() }

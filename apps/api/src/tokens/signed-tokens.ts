@@ -5,8 +5,10 @@ export type Purpose = 'session' | 'challenge' | 'ticket' | 'admission'
 
 type PurposeKeys = Readonly<Record<Purpose, Buffer>>
 
+export const derivedKey = (secret: Buffer, use: string): Buffer => createHmac('sha256', secret).update(`szechuan ${use}`).digest()
+
 function purposeKeysOf(secret: Buffer): PurposeKeys {
-  const derived = (purpose: Purpose) => createHmac('sha256', secret).update(`szechuan token ${purpose}`).digest()
+  const derived = (purpose: Purpose) => derivedKey(secret, `token ${purpose}`)
   return { session: derived('session'), challenge: derived('challenge'), ticket: derived('ticket'), admission: derived('admission') }
 }
 

@@ -6,6 +6,7 @@ import { DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository
 import { Periodic } from '../periodic.ts'
 import { slotKeys } from '../slots/drop-slots.ts'
 import { defineRoomScripts, roomKeys } from './line-scripts.ts'
+import { expireAtOf } from './room-line.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 export const admitForMs = 10_000
@@ -60,7 +61,17 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     const available = drop.available ?? (await this.redis.scard(slotKeys(drop.id).free))
     const { outstanding, stragglers, line, cursor } = roomKeys(drop.id)
     const [admitted] = await whileHeld(keeper, () =>
-      this.redis.admitNext(outstanding, stragglers, line, cursor, String(now), String(admitForMs), String(Math.floor(keeper.tokens)), String(available)),
+      this.redis.admitNext(
+        outstanding,
+        stragglers,
+        line,
+        cursor,
+        String(now),
+        String(admitForMs),
+        String(Math.floor(keeper.tokens)),
+        String(available),
+        expireAtOf(drop),
+      ),
     )
     keeper.tokens -= admitted
     if (now - keeper.cursorSavedAt < cursorSavedEveryMs) return

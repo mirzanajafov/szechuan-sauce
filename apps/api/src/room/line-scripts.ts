@@ -1,11 +1,12 @@
 import type { Redis, Result } from 'ioredis'
+import { luaNowMs } from '../redis/lua-clock.ts'
 
 type StatusReply = ['admitted', number] | ['lapsed'] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = [number, number]
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
-    joinLine(line: string, cursor: string, stragglers: string, key: string, accountId: string): Result<string, Context>
+    joinLine(line: string, cursor: string, stragglers: string, key: string, accountId: string, expireAtMs: string): Result<string, Context>
     lineStatus(
       line: string,
       polled: string,
@@ -14,8 +15,8 @@ declare module 'ioredis' {
       stragglers: string,
       key: string,
       accountId: string,
-      nowMs: string,
       ratePerSecond: string,
+      expireAtMs: string,
     ): Result<StatusReply, Context>
     admitNext(
       outstanding: string,
@@ -26,9 +27,12 @@ declare module 'ioredis' {
       admitForMs: string,
       rateBudget: string,
       available: string,
+      expireAtMs: string,
     ): Result<AdmitReply, Context>
   }
 }
+
+export const roomKeysOutliveTheDropMs = 10 * 60 * 1000
 
 export function roomKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
@@ -40,14 +44,17 @@ if redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[2]) == 1 then
   local cursor = tonumber(redis.call('GET', KEYS[2]))
   if cursor and tonumber(ARGV[1]) <= cursor then
     redis.call('ZADD', KEYS[3], ARGV[1], ARGV[2])
+    redis.call('PEXPIREAT', KEYS[3], ARGV[3])
   end
 end
+redis.call('PEXPIREAT', KEYS[1], ARGV[3])
 return redis.call('ZSCORE', KEYS[1], ARGV[2])
 `
 
-const lineStatus = `
+const lineStatus = `${luaNowMs}
 redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[2])
-local now = tonumber(ARGV[3])
+redis.call('PEXPIREAT', KEYS[1], ARGV[4])
+local now = nowMs()
 local admittedUntil = tonumber(redis.call('ZSCORE', KEYS[3], ARGV[2]))
 if admittedUntil and admittedUntil > now then
   return {'admitted', admittedUntil}
@@ -68,9 +75,10 @@ if straggling then
 else
   ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZCOUNT', KEYS[1], cursor and ('(' .. cursor) or '-inf', '(' .. key)
 end
-local retryMs = math.floor((ahead + 1) / tonumber(ARGV[4]) / 2 * 1000)
+local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(1000, math.min(30000, retryMs))
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
+redis.call('PEXPIREAT', KEYS[2], ARGV[4])
 return {'waiting', ahead, retryMs}
 `
 
@@ -97,6 +105,9 @@ if budget - admitted > 0 then
   if #nextUp > 0 then
     redis.call('SET', KEYS[4], nextUp[#nextUp])
   end
+end
+for i = 1, 4 do
+  redis.call('PEXPIREAT', KEYS[i], ARGV[5])
 end
 return {admitted, redis.call('ZCARD', KEYS[1])}
 `
