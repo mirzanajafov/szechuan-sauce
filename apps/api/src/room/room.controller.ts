@@ -11,7 +11,15 @@ import { ProofOfWork } from './proof-of-work.ts'
 import { hasRoom, RoomLine, type RoomDrop } from './room-line.ts'
 
 const joinStatuses: Record<JoinAnswer['outcome'], number> = { joined: 201, refused: 403, ended: 409 }
-const statusStatuses: Record<StatusAnswer['outcome'], number> = { admitted: 200, lapsed: 409, waiting: 200, too_early: 429, refused: 403, ended: 409 }
+const statusStatuses: Record<StatusAnswer['outcome'], number> = {
+  admitted: 200,
+  lapsed: 409,
+  sold_out: 409,
+  waiting: 200,
+  too_early: 429,
+  refused: 403,
+  ended: 409,
+}
 
 function joinBodyOf(body: unknown): { challenge: string; solution: unknown } {
   if (typeof body !== 'object' || body === null || !('challenge' in body) || typeof body.challenge !== 'string' || !('solution' in body))

@@ -3,12 +3,12 @@ import type { Redis } from 'ioredis'
 import type { ConfiguredDrop } from '../drops/drop-configs.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import type { SignedTokens } from '../tokens/signed-tokens.ts'
+import type { Admissions } from './admissions.ts'
 import { defineRoomScripts, roomKeys } from './line-scripts.ts'
 import type { OrderKeys } from './order-keys.ts'
 import type { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
-const admissionPurpose = 'admission'
 
 export type RoomDrop = ConfiguredDrop & { room: true; admissionRate: number }
 
@@ -34,6 +34,7 @@ export class RoomLine {
     private readonly tokens: SignedTokens,
     private readonly proofOfWork: ProofOfWork,
     private readonly orderKeys: OrderKeys,
+    private readonly admissions: Admissions,
   ) {
     defineRoomScripts(redis)
   }
@@ -59,13 +60,14 @@ export class RoomLine {
     const checked = this.checkedTicket(drop, session, ticket)
     if (typeof checked === 'string') return { outcome: 'refused', reason: checked }
     if (now >= drop.endsAt.getTime()) return { outcome: 'ended' }
-    const { line, polled, outstanding, cursor, stragglers } = roomKeys(drop.id)
+    const { line, polled, outstanding, cursor, stragglers, supply } = roomKeys(drop.id)
     const reply = await this.redis.lineStatus(
       line,
       polled,
       outstanding,
       cursor,
       stragglers,
+      supply,
       String(checked.key),
       session.accountId,
       String(now),
@@ -74,11 +76,12 @@ export class RoomLine {
     switch (reply[0]) {
       case 'admitted': {
         const exp = reply[1]
-        const admission = this.tokens.sign(admissionPurpose, { drop: drop.id, account: session.accountId, session: session.sessionId, exp })
-        return { outcome: 'admitted', admission, expiresAt: new Date(exp).toISOString() }
+        return { outcome: 'admitted', admission: this.admissions.sign(drop.id, session, exp), expiresAt: new Date(exp).toISOString() }
       }
       case 'lapsed':
         return { outcome: 'lapsed' }
+      case 'sold_out':
+        return { outcome: 'sold_out', final: true }
       case 'too_early':
         return { outcome: 'too_early', retryAfterMs: reply[1] }
       case 'waiting':

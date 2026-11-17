@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { DropsModule } from '../drops/drops.module.ts'
 import { QueueRequestsModule } from '../queue/queue-requests.module.ts'
 import { ReservationsModule } from '../reservations/reservations.module.ts'
+import { Admissions } from '../room/admissions.ts'
 import { SlotsModule } from '../slots/slots.module.ts'
 import { ForUpdateGate } from './for-update.gate.ts'
 import { NaiveGate } from './naive.gate.ts'
@@ -16,6 +17,6 @@ import { UpdateGate } from './update.gate.ts'
 @Module({
   imports: [DropsModule, ReservationsModule, SlotsModule, QueueRequestsModule],
   controllers: [PurchasesController, PurchaseRequestsController],
-  providers: [PurchasesService, NaiveGate, UpdateGate, ForUpdateGate, OptimisticGate, RedisGate, QueueGate],
+  providers: [PurchasesService, Admissions, NaiveGate, UpdateGate, ForUpdateGate, OptimisticGate, RedisGate, QueueGate],
 })
 export class PurchasesModule {}

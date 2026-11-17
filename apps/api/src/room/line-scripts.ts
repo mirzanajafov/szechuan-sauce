@@ -1,6 +1,6 @@
 import type { Redis, Result } from 'ioredis'
 
-type StatusReply = ['admitted', number] | ['lapsed'] | ['too_early', number] | ['waiting', number, number]
+type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = [number, number]
 
 declare module 'ioredis' {
@@ -12,6 +12,7 @@ declare module 'ioredis' {
       outstanding: string,
       cursor: string,
       stragglers: string,
+      supply: string,
       key: string,
       accountId: string,
       nowMs: string,
@@ -22,17 +23,26 @@ declare module 'ioredis' {
       stragglers: string,
       line: string,
       cursor: string,
+      supply: string,
       nowMs: string,
       admitForMs: string,
       rateBudget: string,
       available: string,
+      liveHolds: string,
     ): Result<AdmitReply, Context>
   }
 }
 
 export function roomKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
-  return { line: `${drop}:line`, polled: `${drop}:polled`, outstanding: `${drop}:outstanding`, cursor: `${drop}:cursor`, stragglers: `${drop}:stragglers` }
+  return {
+    line: `${drop}:line`,
+    polled: `${drop}:polled`,
+    outstanding: `${drop}:outstanding`,
+    cursor: `${drop}:cursor`,
+    stragglers: `${drop}:stragglers`,
+    supply: `${drop}:supply`,
+  }
 }
 
 const joinLine = `
@@ -58,15 +68,19 @@ local straggling = redis.call('ZSCORE', KEYS[5], ARGV[2])
 if cursor and tonumber(key) <= tonumber(cursor) and not straggling then
   return {'lapsed'}
 end
-local due = tonumber(redis.call('HGET', KEYS[2], ARGV[2]))
-if due and now < due then
-  return {'too_early', due - now}
-end
 local ahead
 if straggling then
   ahead = redis.call('ZCOUNT', KEYS[5], '-inf', '(' .. key)
 else
   ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZCOUNT', KEYS[1], cursor and ('(' .. cursor) or '-inf', '(' .. key)
+end
+local supply = redis.call('HMGET', KEYS[6], 'available', 'live')
+if tonumber(supply[1]) == 0 and ahead >= tonumber(supply[2]) then
+  return {'sold_out'}
+end
+local due = tonumber(redis.call('HGET', KEYS[2], ARGV[2]))
+if due and now < due then
+  return {'too_early', due - now}
 end
 local retryMs = math.floor((ahead + 1) / tonumber(ARGV[4]) / 2 * 1000)
 retryMs = math.max(1000, math.min(30000, retryMs))
@@ -75,6 +89,7 @@ return {'waiting', ahead, retryMs}
 `
 
 const admitNext = `
+redis.call('HSET', KEYS[5], 'available', ARGV[4], 'live', ARGV[5])
 local now = tonumber(ARGV[1])
 local expiry = now + tonumber(ARGV[2])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
@@ -103,6 +118,6 @@ return {admitted, redis.call('ZCARD', KEYS[1])}
 
 export function defineRoomScripts(redis: Redis): void {
   redis.defineCommand('joinLine', { numberOfKeys: 3, lua: joinLine })
-  redis.defineCommand('lineStatus', { numberOfKeys: 5, lua: lineStatus })
-  redis.defineCommand('admitNext', { numberOfKeys: 4, lua: admitNext })
+  redis.defineCommand('lineStatus', { numberOfKeys: 6, lua: lineStatus })
+  redis.defineCommand('admitNext', { numberOfKeys: 5, lua: admitNext })
 }

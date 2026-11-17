@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
+import { Redis } from 'ioredis'
 import type { PollAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { busy } from '../busy.ts'
 import { longestPurchaseMs } from '../config.ts'
 import { type ConfiguredDrop, DropConfigs } from '../drops/drop-configs.ts'
 import type { Approach } from '../drops/drop-status.ts'
 import type { QueuedRequest } from '../queue/purchase-requests.repository.ts'
+import { isRedisDown } from '../redis/redis.module.ts'
 import { view } from '../reservations/reservation-view.ts'
 import { isSecondForAccount, type Reservation, ReservationsRepository } from '../reservations/reservations.repository.ts'
+import { Admissions } from '../room/admissions.ts'
+import { roomKeys } from '../room/line-scripts.ts'
+import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { ForUpdateGate } from './for-update.gate.ts'
 import { NaiveGate } from './naive.gate.ts'
 import { OptimisticGate } from './optimistic.gate.ts'
@@ -18,8 +23,9 @@ import { UpdateGate } from './update.gate.ts'
 
 export interface PurchaseRequest {
   dropId: number
-  accountId: string
+  session: SessionClaims
   idempotencyKey: string
+  admission: string
 }
 
 @Injectable()
@@ -29,14 +35,16 @@ export class PurchasesService {
   constructor(
     private readonly configs: DropConfigs,
     private readonly reservations: ReservationsRepository,
+    private readonly admissions: Admissions,
+    private readonly redis: Redis,
     naive: NaiveGate,
     update: UpdateGate,
     forUpdate: ForUpdateGate,
     optimistic: OptimisticGate,
-    redis: RedisGate,
+    redisGate: RedisGate,
     private readonly queue: QueueGate,
   ) {
-    this.gates = { naive, update, for_update: forUpdate, optimistic, redis, queue }
+    this.gates = { naive, update, for_update: forUpdate, optimistic, redis: redisGate, queue }
   }
 
   async purchase(request: PurchaseRequest): Promise<PurchaseAnswer | undefined> {
@@ -53,18 +61,26 @@ export class PurchasesService {
     const checkedAt = Date.now()
     if (checkedAt < drop.startsAt.getTime()) return { outcome: 'not_started', startsAt: drop.startsAt.toISOString() }
     if (checkedAt >= drop.endsAt.getTime()) {
-      const outcome = await this.afterTheEnd(drop, request.accountId)
+      const outcome = await this.afterTheEnd(drop, request.session.accountId)
       return outcome ? answer(outcome, request.idempotencyKey) : { outcome: 'ended' }
     }
-    if (drop.room) return { outcome: 'not_admitted' }
-    const { accountId, idempotencyKey } = request
+    const { session, idempotencyKey } = request
+    const { accountId } = session
+    if (drop.room && !this.admissions.admits(request.admission, drop.id, session, checkedAt)) return { outcome: 'not_admitted' }
     const outcome = await this.gates[drop.approach]
       .purchase({ drop, accountId, idempotencyKey, reservationId: randomUUID(), deadline: checkedAt + longestPurchaseMs })
       .catch(async (error: unknown) => {
         if (!isSecondForAccount(error)) throw error
         return this.raceWinner(drop.id, accountId)
       })
+    if (drop.room && decides(outcome)) await this.leaveTheRoom(drop.id, accountId)
     return answer(outcome, idempotencyKey)
+  }
+
+  private async leaveTheRoom(dropId: number, accountId: string): Promise<void> {
+    await this.redis.zrem(roomKeys(dropId).outstanding, accountId).catch((error: unknown) => {
+      if (!isRedisDown(error)) throw error
+    })
   }
 
   private async afterTheEnd(drop: ConfiguredDrop, accountId: string): Promise<GateOutcome | undefined> {
@@ -78,6 +94,10 @@ export class PurchasesService {
     if (!reservation) throw new Error(`account ${accountId} lost a race to a reservation that is not there`)
     return { kind: 'existing', reservation }
   }
+}
+
+function decides(outcome: GateOutcome): boolean {
+  return outcome.kind === 'created' || outcome.kind === 'existing' || (outcome.kind === 'sold_out' && outcome.final)
 }
 
 function answer(outcome: GateOutcome, idempotencyKey: string): PurchaseAnswer {

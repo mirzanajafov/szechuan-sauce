@@ -58,9 +58,20 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     keeper.tokens = Math.min((drop.admissionRate * this.tickMs) / 1000 + 1, keeper.tokens + (drop.admissionRate * elapsedMs) / 1000)
     keeper.lastTickAt = now
     const available = drop.available ?? (await this.redis.scard(slotKeys(drop.id).free))
-    const { outstanding, stragglers, line, cursor } = roomKeys(drop.id)
+    const { outstanding, stragglers, line, cursor, supply } = roomKeys(drop.id)
     const [admitted] = await whileHeld(keeper, () =>
-      this.redis.admitNext(outstanding, stragglers, line, cursor, String(now), String(admitForMs), String(Math.floor(keeper.tokens)), String(available)),
+      this.redis.admitNext(
+        outstanding,
+        stragglers,
+        line,
+        cursor,
+        supply,
+        String(now),
+        String(admitForMs),
+        String(Math.floor(keeper.tokens)),
+        String(available),
+        String(drop.liveHolds),
+      ),
     )
     keeper.tokens -= admitted
     if (now - keeper.cursorSavedAt < cursorSavedEveryMs) return

@@ -244,3 +244,19 @@ describe('an admission', () => {
     expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting', ahead: 2 })
   })
 })
+
+describe('a sold-out line', () => {
+  it('tells a ticket sold_out and final once nothing is left and more holds are ahead of it than could come back', async () => {
+    const dropId = await aRoomDrop()
+    const { line, cursor, supply } = roomKeys(dropId)
+    await redis.zadd(line, '0.1', 'admitted-1', '0.3', 'waiting-1')
+    await redis.set(cursor, '0.1')
+    await redis.hset(supply, 'available', '0', 'live', '2')
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+
+    expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting', ahead: 1 })
+    await redis.hset(supply, 'live', '1')
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
+  })
+})

@@ -3,6 +3,7 @@ import { Redis } from 'ioredis'
 import type { SessionKey } from '../config.ts'
 import { DropsModule } from '../drops/drops.module.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
+import { Admissions } from './admissions.ts'
 import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 import { RoomLine } from './room-line.ts'
@@ -18,11 +19,12 @@ export class RoomModule {
       providers: [
         { provide: ProofOfWork, useFactory: (tokens: SignedTokens) => new ProofOfWork(tokens, difficulty), inject: [SignedTokens] },
         { provide: OrderKeys, useValue: new OrderKeys(orderKey.secret) },
+        Admissions,
         {
           provide: RoomLine,
-          useFactory: (redis: Redis, tokens: SignedTokens, proofOfWork: ProofOfWork, orderKeys: OrderKeys) =>
-            new RoomLine(redis, tokens, proofOfWork, orderKeys),
-          inject: [Redis, SignedTokens, ProofOfWork, OrderKeys],
+          useFactory: (redis: Redis, tokens: SignedTokens, proofOfWork: ProofOfWork, orderKeys: OrderKeys, admissions: Admissions) =>
+            new RoomLine(redis, tokens, proofOfWork, orderKeys, admissions),
+          inject: [Redis, SignedTokens, ProofOfWork, OrderKeys, Admissions],
         },
       ],
     }

@@ -56,6 +56,7 @@ describe('the room controller', () => {
     }
     expect((await outstanding(dropId)).toSorted()).toEqual(accounts.slice(0, 3))
     expect(await redis.get(roomKeys(dropId).cursor)).toBe('0.003')
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ available: '3', live: '0' })
 
     await admissions.tick(now + 100 + admitForMs + 1)
     expect((await outstanding(dropId)).toSorted()).toEqual(accounts.slice(3, 6))

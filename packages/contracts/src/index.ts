@@ -38,6 +38,7 @@ export type JoinAnswer = { outcome: 'joined'; ticket: string } | { outcome: 'ref
 export type StatusAnswer =
   | { outcome: 'admitted'; admission: string; expiresAt: string }
   | { outcome: 'lapsed' }
+  | { outcome: 'sold_out'; final: true }
   | { outcome: 'waiting'; ahead: number; retryAfterMs: number }
   | { outcome: 'too_early'; retryAfterMs: number }
   | { outcome: 'refused'; reason: TicketRefusal }

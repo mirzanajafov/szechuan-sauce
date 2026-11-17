@@ -54,11 +54,13 @@ export interface RoomDropToAdmit {
   id: number
   admissionRate: number
   available: number | null
+  liveHolds: number
 }
 
 export interface QueueDrop {
   id: number
   startsAt: Date
+  room: boolean
 }
 
 interface DropRow {
@@ -166,12 +168,14 @@ export class DropsRepository {
   }
 
   async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
-    const { rows } = await this.db.pool.query<{ id: string; admission_rate: number; available: number | null }>(
-      `SELECT d.id, d.admission_rate, s.available FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
+    const { rows } = await this.db.pool.query<{ id: string; admission_rate: number; available: number | null; live_holds: number }>(
+      `SELECT d.id, d.admission_rate, s.available,
+         (SELECT count(*)::int FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS live_holds
+       FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
        WHERE d.room AND d.status IN ('selling', 'sold_out')
        ORDER BY d.id`,
     )
-    return rows.map((row) => ({ id: Number(row.id), admissionRate: row.admission_rate, available: row.available }))
+    return rows.map((row) => ({ id: Number(row.id), admissionRate: row.admission_rate, available: row.available, liveHolds: row.live_holds }))
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {
@@ -179,12 +183,12 @@ export class DropsRepository {
   }
 
   async queueDropsToDecide(): Promise<QueueDrop[]> {
-    const { rows } = await this.db.pool.query<{ id: string; starts_at: Date }>(
-      `SELECT d.id, d.starts_at FROM drops d
+    const { rows } = await this.db.pool.query<{ id: string; starts_at: Date; room: boolean }>(
+      `SELECT d.id, d.starts_at, d.room FROM drops d
        WHERE d.approach = 'queue' AND d.status <> 'settled' AND EXISTS (SELECT 1 FROM drop_stock s WHERE s.drop_id = d.id)
        ORDER BY d.id`,
     )
-    return rows.map((row) => ({ id: Number(row.id), startsAt: row.starts_at }))
+    return rows.map((row) => ({ id: Number(row.id), startsAt: row.starts_at, room: row.room }))
   }
 
   async redisDropsToKeep(): Promise<KeptDrop[]> {
