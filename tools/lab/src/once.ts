@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import { positive } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
-import { timesTaken } from './injection.ts'
+import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
 import { excusedByOutage, isRedisRestart, shutdownMsOf } from './redis-restarts.ts'
 import { laptop } from './host.ts'
@@ -48,7 +48,7 @@ const [kind, approachArg, sizeArg, stockArg, ...rest] = positionals
 const approach = approaches.find((known): known is LabApproach => known === approachArg)
 const fault = faults.find((known): known is Fault => known === values.fault)
 const faultAtMs = values.at?.split(',').map((time) => (/^\d+$/.test(time) ? Number(time) : Number.NaN))
-const timedAsTaken = faultAtMs === undefined || (fault !== undefined && faultAtMs.length === timesTaken(fault) && faultAtMs.every(Number.isSafeInteger))
+const timedAsTaken = faultAtMs === undefined || (fault !== undefined && timesFit(fault, faultAtMs))
 const unsampled = values['no-slot-sampler'] === true
 const redisOnly = ((fault !== undefined && isRedisRestart(fault)) || unsampled) && approach !== 'redis'
 const undisturbedIfUnsampled = !unsampled || (values.fault === undefined && values.proxied === undefined)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { faultTimesMs } from '../src/injection.ts'
+import { faultTimesMs, timesFit } from '../src/injection.ts'
 import { healthTargets, killsOf, probeStartsAfterMs } from '../src/kills.ts'
 
 describe('the kills of a fault', () => {
@@ -44,6 +44,16 @@ describe('the kills of a fault', () => {
     expect(probeStartsAfterMs(faultTimesMs('api-killed'))).toBe(1300)
     expect(probeStartsAfterMs(faultTimesMs('worker-killed'))).toBe(2000)
     expect(probeStartsAfterMs([7400, 13_900])).toBe(8400)
+  })
+
+  it("refuses drawn times that don't fit the fault: another count, times out of order or not whole milliseconds after the start", () => {
+    expect(faultTimesMs('worker-killed', [300, 9000])).toEqual([300, 9000])
+    expect(() => faultTimesMs('worker-killed', [9000, 300])).toThrow('ascending')
+    expect(() => faultTimesMs('worker-killed', [300])).toThrow('takes 2')
+    expect(() => faultTimesMs('api-killed', [300, 400])).toThrow('takes 1')
+    expect(timesFit('redis-wiped', [-1])).toBe(false)
+    expect(timesFit('postgres-slowed', [200.5])).toBe(false)
+    expect(timesFit('worker-killed', [300, 300])).toBe(false)
   })
 
   it('kill at the times a campaign drew, with the same victims as at the fixed times', () => {

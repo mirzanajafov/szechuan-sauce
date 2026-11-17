@@ -17,9 +17,16 @@ const fixedTimesMs: Readonly<Record<Fault, readonly number[]>> = {
   'redis-wiped': [500],
 }
 
-export const faultTimesMs = (fault: Fault, drawnMs?: readonly number[]): readonly number[] => drawnMs ?? fixedTimesMs[fault]
-
 export const timesTaken = (fault: Fault): number => fixedTimesMs[fault].length
+
+export const timesFit = (fault: Fault, times: readonly number[]): boolean =>
+  times.length === timesTaken(fault) && times.every((time, index) => Number.isSafeInteger(time) && time >= 0 && time > (times[index - 1] ?? -1))
+
+export function faultTimesMs(fault: Fault, drawnMs?: readonly number[]): readonly number[] {
+  if (drawnMs === undefined) return fixedTimesMs[fault]
+  if (!timesFit(fault, drawnMs)) throw new Error(`${fault} takes ${String(timesTaken(fault))} ascending whole ms after the start, not [${drawnMs.join(', ')}]`)
+  return drawnMs
+}
 
 export function onlyTimeMs(times: readonly number[]): number {
   const [time, ...rest] = times

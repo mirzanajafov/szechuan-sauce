@@ -267,7 +267,7 @@ describe('e3', () => {
     expect(cellOrder(e3, 3)).toEqual(cellOrder(e3, 0))
   })
 
-  it("injects every fault at �11.6's fixed times, since no plan of its own carries drawn ones", () => {
+  it("injects every fault at §11.6's fixed times, since no plan of its own carries drawn ones", () => {
     const fixed = { 'api-killed': [300], 'worker-killed': [1000, 12_000], 'postgres-slowed': [200] }
     for (const stood of [0, 1, 2]) {
       for (const plan of cellOrder(e3, stood)) {
