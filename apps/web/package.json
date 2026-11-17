@@ -1,0 +1,25 @@
+{
+  "name": "@szechuan/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3160",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3160",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@szechuan/pow": "workspace:*",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "vitest": "catalog:",
+    "typescript": "catalog:"
+  }
+}
