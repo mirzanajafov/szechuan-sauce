@@ -1,7 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common'
 import { DropsModule } from '../drops/drops.module.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
-import { Admissions } from './admissions.ts'
+import { AdmissionsModule } from './admissions.module.ts'
 import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 import { RoomLine } from './room-line.ts'
@@ -12,12 +12,11 @@ export class RoomModule {
   static register(difficulty: number, orderSecret: Buffer): DynamicModule {
     return {
       module: RoomModule,
-      imports: [DropsModule],
+      imports: [DropsModule, AdmissionsModule],
       controllers: [RoomController],
       providers: [
         { provide: ProofOfWork, useFactory: (tokens: SignedTokens) => new ProofOfWork(tokens, difficulty), inject: [SignedTokens] },
         { provide: OrderKeys, useValue: new OrderKeys(orderSecret) },
-        Admissions,
         RoomLine,
       ],
     }

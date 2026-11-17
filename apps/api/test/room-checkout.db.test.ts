@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { PurchaseAnswer } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import type { Approach } from '../src/drops/drop-status.ts'
@@ -62,6 +63,52 @@ async function purchase(dropId: number, buyer: SessionClaims, admission?: string
 const inTheRoom = async (dropId: number, accountId: string) => (await redis.zscore(roomKeys(dropId).outstanding, accountId)) !== null
 
 describe('a purchase behind the room', () => {
+  it('refuses an admission signed for the same account in another session', async () => {
+    const dropId = await aRoomDrop()
+    const [buyer] = await insertBuyers(db.pool, 1)
+    if (!buyer) throw new Error('a buyer was inserted')
+    await admitted(dropId, buyer)
+    const otherSession = admissions.sign(dropId, { ...buyer, sessionId: randomUUID() }, Date.now() + 10_000)
+
+    expect(await purchase(dropId, buyer, otherSession)).toEqual({ status: 403, answer: { outcome: 'not_admitted' } })
+  })
+
+  it('holds and answers a purchase on a room drop while Redis is down, since the admission is a signed token', async () => {
+    const withoutRedis = await createApp(AppModule.register({ ...apiConfig(db.url), redisUrl: 'redis://127.0.0.1:1' }))
+    await withoutRedis.init()
+    onTestFinished(() => withoutRedis.close())
+    const dropId = await aRoomDrop()
+    const [buyer] = await insertBuyers(db.pool, 1)
+    if (!buyer) throw new Error('a buyer was inserted')
+    const admission = admissions.sign(dropId, buyer, Date.now() + 10_000)
+
+    const response = await withoutRedis.inject({
+      method: 'POST',
+      url: `/drops/${String(dropId)}/purchase`,
+      headers: { authorization: `Bearer ${signed(buyer)}`, 'idempotency-key': 'key-00000001', admission },
+    })
+    expect(response.statusCode).toBe(201)
+    expect(response.json<PurchaseAnswer>().outcome).toBe('held')
+  })
+
+  it('ignores the Admission header on a drop without a room and never touches its room keys', async () => {
+    const dropId = await app.get(DropsRepository).create(aDrop({ stock: 5 }))
+    onTestFinished(async () => {
+      await db.pool.query(`UPDATE drops SET status = 'settled' WHERE id = $1`, [dropId])
+    })
+    const [buyer] = await insertBuyers(db.pool, 1)
+    if (!buyer) throw new Error('a buyer was inserted')
+    const zrem = vi.spyOn(redis, 'zrem')
+    const zadd = vi.spyOn(redis, 'zadd')
+    onTestFinished(() => {
+      zrem.mockRestore()
+      zadd.mockRestore()
+    })
+
+    expect((await purchase(dropId, buyer, 'not an admission')).answer.outcome).toBe('held')
+    expect([zrem.mock.calls, zadd.mock.calls]).toEqual([[], []])
+  })
+
   it('needs an admission for the caller, the drop and the moment, and is not_admitted without one', async () => {
     const dropId = await aRoomDrop()
     const other = await aRoomDrop()
@@ -84,7 +131,7 @@ describe('a purchase behind the room', () => {
     const { status, answer } = await purchase(dropId, buyer, admission)
     expect(status).toBe(201)
     expect(answer.outcome).toBe('held')
-    expect(await inTheRoom(dropId, buyer.accountId)).toBe(false)
+    await until('the buyer to leave the room', async () => !(await inTheRoom(dropId, buyer.accountId)))
     expect((await purchase(dropId, buyer, admission)).answer.outcome).toBe('replay')
   })
 
@@ -98,13 +145,34 @@ describe('a purchase behind the room', () => {
     expect(await inTheRoom(dropId, second.accountId)).toBe(true)
   })
 
-  it("takes a queue buyer out of outstanding when the consumer decides the request, not when it's queued", async () => {
+  it('lets the consumer decide a room queue buyer while Redis is down, since the entry in outstanding lapses on its own', async () => {
     const dropId = await aRoomDrop('queue', 5)
     const [buyer] = await insertBuyers(db.pool, 1)
     if (!buyer) throw new Error('a buyer was inserted')
+    expect((await purchase(dropId, buyer, await admitted(dropId, buyer))).answer.outcome).toBe('queued')
+
+    const withoutRedis = await startWorker(db, { redisUrl: 'redis://127.0.0.1:1' })
+    onTestFinished(() => withoutRedis.close())
+    const consumer = withoutRedis.get(QueueConsumer)
+    await until('the consumer to decide the request', async () => {
+      await consumer.tick()
+      const { rows } = await db.pool.query<{ status: string }>('SELECT status FROM purchase_requests WHERE drop_id = $1', [dropId])
+      return rows[0]?.status === 'reserved'
+    })
+  })
+
+  it("keeps a queue buyer counted in outstanding until the drop's end while the request waits, and takes it out when the consumer decides", async () => {
+    const dropId = await aRoomDrop('queue', 5)
+    const [buyer] = await insertBuyers(db.pool, 1)
+    if (!buyer) throw new Error('a buyer was inserted')
+    const drop = await app.get(DropsRepository).find(dropId)
+    if (!drop) throw new Error('the drop was created')
 
     expect((await purchase(dropId, buyer, await admitted(dropId, buyer))).answer.outcome).toBe('queued')
-    expect(await inTheRoom(dropId, buyer.accountId)).toBe(true)
+    await until(
+      "the queued buyer's place to last until the drop's end",
+      async () => (await redis.zscore(roomKeys(dropId).outstanding, buyer.accountId)) === String(drop.endsAt.getTime()),
+    )
 
     const worker = await startWorker(db)
     onTestFinished(() => worker.close())

@@ -3,7 +3,7 @@ import { Redis } from 'ioredis'
 import { longestPurchaseMs } from '../config.ts'
 import { Database } from '../database/database.ts'
 import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
-import { DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository.ts'
+import { DropsRepository, type RoomDropToAdmit, type RoomSupply } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
 import { DropSlots } from '../slots/drop-slots.ts'
 import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
@@ -18,6 +18,7 @@ interface Admitting {
   tokens: number
   lastTickAt: number | undefined
   savedCursor: { at: number; score: number } | undefined
+  supplyClosed: boolean
   rebuilding: { until: number; cursor: number } | undefined
 }
 
@@ -37,7 +38,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     this.periodic = new Periodic(RoomAdmissions.name, 'admitting buyers from the room', tickMs, () => this.tick())
     this.keepers = new DropKeepers<Admitting>(db, {
       lock: 'room',
-      fresh: () => ({ tokens: 0, lastTickAt: undefined, savedCursor: undefined, rebuilding: undefined }),
+      fresh: () => ({ tokens: 0, lastTickAt: undefined, savedCursor: undefined, supplyClosed: false, rebuilding: undefined }),
     })
   }
 
@@ -62,12 +63,16 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
   }
 
   private async admit(drop: RoomDropToAdmit, keeper: DropKeeper<Admitting>, now: number): Promise<void> {
+    if (drop.ended) {
+      await this.closeSupply(drop, keeper)
+      return
+    }
     const elapsedMs = keeper.lastTickAt === undefined ? 0 : now - keeper.lastTickAt
     keeper.tokens = Math.min((drop.admissionRate * this.tickMs) / 1000 + 1, keeper.tokens + (drop.admissionRate * elapsedMs) / 1000)
     keeper.lastTickAt = now
     const tokens = Math.floor(keeper.tokens)
     if (tokens < 1) return
-    const { outstanding, stragglers, line, cursor, supply } = roomKeys(drop.id)
+    const { outstanding, stragglers, line, cursor } = roomKeys(drop.id)
     const { rebuilding } = keeper
     if (rebuilding) {
       if (now < rebuilding.until) return
@@ -75,20 +80,20 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
       keeper.rebuilding = undefined
     }
     const countedBefore = await whileHeld(keeper, () => this.redis.countOutstanding(outstanding, String(countedAfterExpiryMs)))
-    const { available, liveHolds } = await this.supplyOf(drop)
+    const supply = await this.drops.roomSupplyOf(drop.id)
+    const available = drop.approach === 'redis' ? await this.slots.freeCount(drop.id) : stockOf(drop, supply)
+    await whileHeld(keeper, () => this.recordSupply(drop, supply))
     const reply = await whileHeld(keeper, () =>
       this.redis.admitNext(
         outstanding,
         stragglers,
         line,
         cursor,
-        supply,
         String(admitForMs),
         String(tokens),
         String(available),
         String(countedBefore),
         expireAtOf(drop),
-        String(liveHolds),
         drop.roomCursor === null ? '' : String(drop.roomCursor),
       ),
     )
@@ -106,8 +111,19 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     keeper.savedCursor = { at: now, score }
   }
 
-  private async supplyOf(drop: RoomDropToAdmit): Promise<{ available: number; liveHolds: number }> {
-    const { available, liveHolds } = await this.drops.roomSupplyOf(drop.id)
-    return { available: available ?? (await this.slots.freeCount(drop.id)), liveHolds }
+  private async closeSupply(drop: RoomDropToAdmit, keeper: DropKeeper<Admitting>): Promise<void> {
+    if (keeper.supplyClosed) return
+    const supply = await this.drops.roomSupplyOf(drop.id)
+    await whileHeld(keeper, () => this.recordSupply(drop, supply))
+    keeper.supplyClosed = true
   }
+
+  private recordSupply(drop: RoomDropToAdmit, { unheld, liveHolds }: RoomSupply): Promise<number> {
+    return this.redis.recordSupply(roomKeys(drop.id).supply, String(Math.max(0, unheld)), String(liveHolds), expireAtOf(drop))
+  }
+}
+
+function stockOf(drop: RoomDropToAdmit, { available }: RoomSupply): number {
+  if (available === null) throw new Error(`drop ${String(drop.id)} sells from drop_stock but has no row there`)
+  return available
 }

@@ -1,17 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
-import { Redis } from 'ioredis'
 import type { PollAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { busy } from '../busy.ts'
 import { longestPurchaseMs } from '../config.ts'
 import { type ConfiguredDrop, DropConfigs } from '../drops/drop-configs.ts'
 import type { Approach } from '../drops/drop-status.ts'
 import type { QueuedRequest } from '../queue/purchase-requests.repository.ts'
-import { isRedisDown } from '../redis/redis.module.ts'
 import { view } from '../reservations/reservation-view.ts'
 import { isSecondForAccount, type Reservation, ReservationsRepository } from '../reservations/reservations.repository.ts'
 import { Admissions } from '../room/admissions.ts'
-import { roomKeys } from '../room/line-scripts.ts'
+import { Outstanding } from '../room/outstanding.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { ForUpdateGate } from './for-update.gate.ts'
 import { NaiveGate } from './naive.gate.ts'
@@ -36,15 +34,15 @@ export class PurchasesService {
     private readonly configs: DropConfigs,
     private readonly reservations: ReservationsRepository,
     private readonly admissions: Admissions,
-    private readonly redis: Redis,
+    private readonly outstanding: Outstanding,
     naive: NaiveGate,
     update: UpdateGate,
     forUpdate: ForUpdateGate,
     optimistic: OptimisticGate,
-    redisGate: RedisGate,
+    redis: RedisGate,
     private readonly queue: QueueGate,
   ) {
-    this.gates = { naive, update, for_update: forUpdate, optimistic, redis: redisGate, queue }
+    this.gates = { naive, update, for_update: forUpdate, optimistic, redis, queue }
   }
 
   async purchase(request: PurchaseRequest): Promise<PurchaseAnswer | undefined> {
@@ -73,14 +71,13 @@ export class PurchasesService {
         if (!isSecondForAccount(error)) throw error
         return this.raceWinner(drop.id, accountId)
       })
-    if (drop.room && decides(outcome)) await this.leaveTheRoom(drop.id, accountId)
+    if (drop.room) this.afterAdmission(drop, accountId, outcome)
     return answer(outcome, idempotencyKey)
   }
 
-  private async leaveTheRoom(dropId: number, accountId: string): Promise<void> {
-    await this.redis.zrem(roomKeys(dropId).outstanding, accountId).catch((error: unknown) => {
-      if (!isRedisDown(error)) throw error
-    })
+  private afterAdmission(drop: ConfiguredDrop, accountId: string, outcome: GateOutcome): void {
+    if (outcome.kind === 'queued') this.outstanding.keepUntilDecided(drop, accountId)
+    else if (decides(outcome)) this.outstanding.leave(drop.id, [accountId])
   }
 
   private async afterTheEnd(drop: ConfiguredDrop, accountId: string): Promise<GateOutcome | undefined> {
