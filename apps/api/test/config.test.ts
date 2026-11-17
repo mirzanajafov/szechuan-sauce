@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
 import { defaultDifficulty } from '@szechuan/pow'
+import { describe, expect, it } from 'vitest'
 import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
@@ -61,7 +61,9 @@ describe('the proof-of-work difficulty', () => {
     expect(loadApiConfig({ ...env, POW_DIFFICULTY: '4' }).powDifficulty).toBe(4)
   })
 
-  it.each(['0', '33', '18.5'])('rejects "%s"', (raw) => {
-    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(`POW_DIFFICULTY must be an integer between 1 and 32, got "${raw}"`)
+  it.each(['0', '29', '32', '18.5'])('rejects "%s", saying why the hardest is 28 bits', (raw) => {
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(
+      `POW_DIFFICULTY must be an integer between 1 and 28, since past 28 bits a sub-puzzle can run out of 32-bit counters, got "${raw}"`,
+    )
   })
 })

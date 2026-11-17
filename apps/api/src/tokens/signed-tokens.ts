@@ -11,7 +11,7 @@ export class SignedTokens {
   }
 
   sign(purpose: string, claims: object): string {
-    const payload = Buffer.from(JSON.stringify({ purpose, ...claims })).toString('base64url')
+    const payload = Buffer.from(JSON.stringify({ ...claims, purpose })).toString('base64url')
     const signed = `${this.signing.id}.${payload}`
     return `${signed}.${mac(this.signing.secret, signed)}`
   }

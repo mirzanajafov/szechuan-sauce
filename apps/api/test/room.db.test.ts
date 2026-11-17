@@ -14,6 +14,7 @@ import { signed } from './support/requests.ts'
 let db: TestDatabase
 let app: NestFastifyApplication
 let dropId: number
+let roomless: number
 
 const buyer = { sessionId: 'session-1', accountId: 'account-1' }
 
@@ -26,7 +27,8 @@ beforeAll(async () => {
 beforeAll(async () => {
   app = await createApp(AppModule.register(apiConfig(db.url)))
   await app.init()
-  dropId = await app.get(DropsRepository).create(aDrop())
+  dropId = await app.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100 }))
+  roomless = await app.get(DropsRepository).create(aDrop())
   return () => app.close()
 })
 
@@ -49,7 +51,8 @@ describe('asking for a challenge', () => {
     expect((await challengeFor(dropId, 'Bearer forged')).statusCode).toBe(401)
   })
 
-  it("answers 404 for a drop that doesn't exist", async () => {
+  it("answers 404 for a drop that doesn't exist, and 409 for one without a waiting room", async () => {
     expect((await challengeFor(dropId + 1000, `Bearer ${signed(buyer)}`)).statusCode).toBe(404)
+    expect((await challengeFor(roomless, `Bearer ${signed(buyer)}`)).statusCode).toBe(409)
   })
 })

@@ -14,6 +14,7 @@ export const openingMarginMs = 5000
 export const queueWaitMs = 2000
 export const queuePollMs = 5000
 export const defaultPowDifficulty = 18
+const hardestPowDifficulty = 28
 const workerPoolSize = 8
 const workerStatementTimeoutMs = 10_000
 
@@ -52,7 +53,14 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     },
     redisUrl: readRequired(env, 'REDIS_URL'),
     sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
-    powDifficulty: readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 1, 32),
+    powDifficulty: readInteger(
+      env,
+      'POW_DIFFICULTY',
+      defaultPowDifficulty,
+      1,
+      hardestPowDifficulty,
+      'since past 28 bits a sub-puzzle can run out of 32-bit counters',
+    ),
   }
 }
 
@@ -73,11 +81,12 @@ function readPort(env: NodeJS.ProcessEnv, name: string, fallback: number): numbe
   return readInteger(env, name, fallback, 1, 65_535)
 }
 
-function readInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
+function readInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number, why?: string): number {
   const raw = env[name]
   if (raw === undefined || raw === '') return fallback
   const value = Number(raw)
-  if (!/^\d+$/.test(raw) || value < min || value > max) throw new Error(`${name} must be an integer between ${String(min)} and ${String(max)}, got "${raw}"`)
+  if (!/^\d+$/.test(raw) || value < min || value > max)
+    throw new Error(`${name} must be an integer between ${String(min)} and ${String(max)}${why ? `, ${why}` : ''}, got "${raw}"`)
   return value
 }
 

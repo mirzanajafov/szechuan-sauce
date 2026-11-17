@@ -29,7 +29,7 @@ export function solves(challenge: string, difficulty: number, solution: unknown)
   if (!Array.isArray(solution) || solution.length !== subPuzzles) return false
   const input = Buffer.alloc(37)
   createHash('sha256').update(challenge).digest().copy(input)
-  return solution.every((counter: unknown, puzzle) => {
+  return Array.from(solution).every((counter: unknown, puzzle) => {
     if (typeof counter !== 'number' || !Number.isInteger(counter) || counter < 0 || counter >= 2 ** 32) return false
     input.writeUInt8(puzzle, 32)
     input.writeUInt32BE(counter, 33)

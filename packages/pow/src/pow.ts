@@ -51,7 +51,7 @@ export function solve(challenge: string, difficulty: number): Solved {
 export function verify(challenge: string, difficulty: number, solution: readonly unknown[]): boolean {
   if (solution.length !== subPuzzles) return false
   const seed = seedOf(challenge)
-  return solution.every(
+  return Array.from(solution).every(
     (counter, puzzle) =>
       typeof counter === 'number' &&
       Number.isInteger(counter) &&

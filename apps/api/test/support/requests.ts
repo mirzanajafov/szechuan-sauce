@@ -1,9 +1,10 @@
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { CancelAnswer, PollAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { type SessionClaims, SessionTokens } from '../../src/sessions/session-tokens.ts'
+import { SignedTokens } from '../../src/tokens/signed-tokens.ts'
 import { sessionKeys } from './builders.ts'
 
-const tokens = new SessionTokens(sessionKeys)
+const tokens = new SessionTokens(new SignedTokens(sessionKeys))
 
 export function signed(buyer: SessionClaims): string {
   return tokens.sign(buyer)

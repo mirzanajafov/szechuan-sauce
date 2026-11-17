@@ -14,8 +14,8 @@ export class SessionsModule {
       controllers: [SessionsController],
       providers: [
         SessionsRepository,
-        { provide: SessionTokens, useValue: new SessionTokens(keys) },
         { provide: SignedTokens, useValue: new SignedTokens(keys) },
+        { provide: SessionTokens, useFactory: (tokens: SignedTokens) => new SessionTokens(tokens), inject: [SignedTokens] },
       ],
       exports: [SessionTokens, SignedTokens],
     }
