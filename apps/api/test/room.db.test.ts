@@ -61,9 +61,13 @@ describe('asking for a challenge', () => {
     expect((await challengeFor(dropId, authorization)).statusCode).toBe(401)
   })
 
-  it("answers 404 for a drop that doesn't exist, and 409 for one without a waiting room", async () => {
+  it("answers 404 for a drop that doesn't exist, and 409 for one without a waiting room or past its end", async () => {
     const { authorization } = await aSession()
+    const ending = await app.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100, endsAt: new Date(Date.now() + 1500) }))
     expect((await challengeFor(dropId + 1000, authorization)).statusCode).toBe(404)
     expect((await challengeFor(roomless, authorization)).statusCode).toBe(409)
+    expect((await challengeFor(ending, authorization)).statusCode).toBe(201)
+    await new Promise((resolve) => setTimeout(resolve, 1600))
+    expect((await challengeFor(ending, authorization)).statusCode).toBe(409)
   })
 })

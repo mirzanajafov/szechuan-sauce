@@ -34,6 +34,7 @@ export class RoomController {
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
   ): Promise<IssuedChallenge> {
     const drop = await this.roomDrop(dropId)
+    if (Date.now() >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
     await this.requireActive(session)
     return this.proofOfWork.issue(drop.id, session)
   }
