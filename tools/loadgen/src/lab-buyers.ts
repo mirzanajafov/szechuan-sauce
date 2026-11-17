@@ -20,7 +20,7 @@ function uuidFrom(seed: string): string {
 export function labTokens(sessionKey: string): (buyer: LabBuyer) => string {
   const [id, secret, ...rest] = sessionKey.split(':')
   if (!id || !secret || rest.length > 0) throw new Error('the lab signs with one session key, written id:secret')
-  const key = Buffer.from(secret, 'base64')
+  const key = createHmac('sha256', Buffer.from(secret, 'base64')).update('szechuan token session').digest()
   return ({ sessionId, accountId }) => {
     const signed = `${id}.${Buffer.from(JSON.stringify({ purpose: 'session', sessionId, accountId })).toString('base64url')}`
     return `${signed}.${createHmac('sha256', key).update(signed).digest('base64url')}`
