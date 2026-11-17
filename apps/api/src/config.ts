@@ -41,6 +41,7 @@ export interface WorkerConfig {
   reconcileTickMs: number
   queueTickMs: number
   queueIdleMs: number
+  roomTickMs: number
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
@@ -67,6 +68,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     reconcileTickMs: readInteger(env, 'RECONCILE_TICK_MS', 1000, 10, 60_000),
     queueTickMs: readInteger(env, 'QUEUE_TICK_MS', 10, 10, 60_000),
     queueIdleMs: readInteger(env, 'QUEUE_IDLE_MS', 200, 10, 60_000),
+    roomTickMs: readInteger(env, 'ROOM_TICK_MS', 100, 10, 60_000),
   }
 }
 

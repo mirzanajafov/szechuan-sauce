@@ -15,9 +15,8 @@ type Kept<State> = State & Hold
 
 export interface Keeping<State> {
   lock: string
-  channel: string
   fresh(): State
-  notified(keeper: DropKeeper<State>): void
+  notifications?: { channel: string; notified(keeper: DropKeeper<State>): void }
 }
 
 const lockEnded = 'the connection holding its lock ended'
@@ -88,14 +87,17 @@ export class DropKeepers<State> {
     }
     client.on('error', lose)
     client.on('end', lose)
-    client.on('notification', (message) => {
-      if (message.payload === String(dropId)) this.keeping.notified(keeper)
-    })
-    try {
-      await client.query(`LISTEN ${client.escapeIdentifier(this.keeping.channel)}`)
-    } catch (error) {
-      await client.end().catch(() => undefined)
-      throw error
+    const { notifications } = this.keeping
+    if (notifications) {
+      client.on('notification', (message) => {
+        if (message.payload === String(dropId)) notifications.notified(keeper)
+      })
+      try {
+        await client.query(`LISTEN ${client.escapeIdentifier(notifications.channel)}`)
+      } catch (error) {
+        await client.end().catch(() => undefined)
+        throw error
+      }
     }
     this.keepers.set(dropId, keeper)
     return keeper

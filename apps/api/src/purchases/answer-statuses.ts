@@ -28,6 +28,8 @@ export const joinStatusOf: Record<JoinAnswer['outcome'], number> = {
 }
 
 export const roomStatusOf: Record<StatusAnswer['outcome'], number> = {
+  admitted: 200,
+  lapsed: 409,
   waiting: 200,
   too_early: 429,
   refused: 403,

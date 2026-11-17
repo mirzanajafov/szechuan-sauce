@@ -29,6 +29,7 @@ export function workerConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unus
     reconcileTickMs: never,
     queueTickMs: never,
     queueIdleMs: 200,
+    roomTickMs: never,
   }
 }
 

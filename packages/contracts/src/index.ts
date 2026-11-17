@@ -41,6 +41,8 @@ export type JoinAnswer =
   | { outcome: 'busy'; retryAfterMs: number }
 
 export type StatusAnswer =
+  | { outcome: 'admitted'; admission: string; expiresAt: string }
+  | { outcome: 'lapsed' }
   | { outcome: 'waiting'; ahead: number; retryAfterMs: number }
   | { outcome: 'too_early'; retryAfterMs: number }
   | { outcome: 'refused'; reason: TicketRefusal }

@@ -1,46 +1,177 @@
 import type { Redis, Result } from 'ioredis'
 import { luaNowMs } from '../redis/lua-clock.ts'
 
-type StatusReply = ['too_early', number] | ['waiting', number, number]
+type StatusReply = ['admitted', number] | ['lapsed'] | ['too_early', number] | ['waiting', number, number]
+type AdmitReply = [number, string | null]
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
-    joinLine(line: string, key: string, accountId: string, expireAtMs: string): Result<string, Context>
-    lineStatus(line: string, polled: string, key: string, accountId: string, ratePerSecond: string, expireAtMs: string): Result<StatusReply, Context>
+    joinLine(line: string, cursor: string, stragglers: string, key: string, accountId: string, expireAtMs: string): Result<string, Context>
+    lineStatus(
+      line: string,
+      polled: string,
+      outstanding: string,
+      cursor: string,
+      stragglers: string,
+      key: string,
+      accountId: string,
+      ratePerSecond: string,
+      expireAtMs: string,
+    ): Result<StatusReply, Context>
+    countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
+    admitNext(
+      outstanding: string,
+      stragglers: string,
+      line: string,
+      cursor: string,
+      admitForMs: string,
+      tokens: string,
+      available: string,
+      countedBefore: string,
+      expireAtMs: string,
+    ): Result<AdmitReply, Context>
   }
 }
 
 export const roomKeysOutliveTheDropMs = 10 * 60 * 1000
 
-export function lineKeys(dropId: number) {
+export const expireAtOf = (drop: { endsAt: Date }) => String(drop.endsAt.getTime() + roomKeysOutliveTheDropMs)
+
+export function roomKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
-  return { line: `${drop}:line`, polled: `${drop}:polled` }
+  return { line: `${drop}:line`, polled: `${drop}:polled`, outstanding: `${drop}:outstanding`, cursor: `${drop}:cursor`, stragglers: `${drop}:stragglers` }
 }
 
-const joinLine = `
-redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[2])
-redis.call('PEXPIREAT', KEYS[1], ARGV[3])
+const linePlaces = `
+local function sortsAtOrBefore(member, other)
+  for i = 1, math.min(#member, #other) do
+    local mine, theirs = string.byte(member, i), string.byte(other, i)
+    if mine ~= theirs then
+      return mine < theirs
+    end
+  end
+  return #member <= #other
+end
+
+local function cursorOf(key)
+  local at = redis.call('HMGET', key, 'score', 'member')
+  if not at[1] then
+    return nil
+  end
+  return { score = at[1], member = at[2] or '' }
+end
+
+local function atOrBefore(cursor, score, member)
+  if not cursor then
+    return false
+  end
+  local mine, theirs = tonumber(score), tonumber(cursor.score)
+  if mine ~= theirs then
+    return mine < theirs
+  end
+  return sortsAtOrBefore(member, cursor.member)
+end
+
+local function passed(line, cursor)
+  if not cursor then
+    return 0
+  end
+  local count = redis.call('ZCOUNT', line, '-inf', '(' .. cursor.score)
+  for _, member in ipairs(redis.call('ZRANGEBYSCORE', line, cursor.score, cursor.score)) do
+    if sortsAtOrBefore(member, cursor.member) then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+local function enterTheLine(line, cursorKey, stragglers, score, member, expireAtMs)
+  if redis.call('ZADD', line, 'NX', score, member) == 1 and atOrBefore(cursorOf(cursorKey), score, member) then
+    redis.call('ZADD', stragglers, score, member)
+    redis.call('PEXPIREAT', stragglers, expireAtMs)
+  end
+  redis.call('PEXPIREAT', line, expireAtMs)
+end
+`
+
+const joinLine = `${linePlaces}
+enterTheLine(KEYS[1], KEYS[2], KEYS[3], ARGV[1], ARGV[2], ARGV[3])
 return redis.call('ZSCORE', KEYS[1], ARGV[2])
 `
 
-const lineStatus = `${luaNowMs}
-redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[2])
+const lineStatus = `${luaNowMs}${linePlaces}
+local shortestPollMs = 1000
+enterTheLine(KEYS[1], KEYS[4], KEYS[5], ARGV[1], ARGV[2], ARGV[4])
 local now = nowMs()
+local admittedUntil = tonumber(redis.call('ZSCORE', KEYS[3], ARGV[2]))
+local admitted = admittedUntil and admittedUntil > now
+local cursor = cursorOf(KEYS[4])
+local straggling = redis.call('ZSCORE', KEYS[5], ARGV[2])
+if not admitted and not straggling and atOrBefore(cursor, redis.call('ZSCORE', KEYS[1], ARGV[2]), ARGV[2]) then
+  return {'lapsed'}
+end
 local due = tonumber(redis.call('HGET', KEYS[2], ARGV[2]))
 if due and now < due then
   return {'too_early', due - now}
 end
-local key = redis.call('ZSCORE', KEYS[1], ARGV[2])
-local ahead = redis.call('ZCOUNT', KEYS[1], '-inf', '(' .. key)
+if admitted then
+  redis.call('HSET', KEYS[2], ARGV[2], now + shortestPollMs)
+  redis.call('PEXPIREAT', KEYS[2], ARGV[4])
+  return {'admitted', admittedUntil}
+end
+local ahead
+if straggling then
+  ahead = redis.call('ZRANK', KEYS[5], ARGV[2])
+else
+  ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZRANK', KEYS[1], ARGV[2]) - passed(KEYS[1], cursor)
+end
 local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
-retryMs = math.max(1000, math.min(30000, retryMs))
+retryMs = math.max(shortestPollMs, math.min(30000, retryMs))
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
-redis.call('PEXPIREAT', KEYS[1], ARGV[4])
 redis.call('PEXPIREAT', KEYS[2], ARGV[4])
 return {'waiting', ahead, retryMs}
 `
 
-export function defineLineScripts(redis: Redis): void {
-  redis.defineCommand('joinLine', { numberOfKeys: 1, lua: joinLine })
-  redis.defineCommand('lineStatus', { numberOfKeys: 2, lua: lineStatus })
+const countOutstanding = `${luaNowMs}
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs() - tonumber(ARGV[1]))
+return redis.call('ZCARD', KEYS[1])
+`
+
+const admitNext = `${luaNowMs}${linePlaces}
+local expiry = nowMs() + tonumber(ARGV[1])
+local counted = math.max(tonumber(ARGV[4]), redis.call('ZCARD', KEYS[1]))
+local budget = math.min(tonumber(ARGV[2]), tonumber(ARGV[3]) - counted)
+local admitted = 0
+if budget > 0 then
+  for _, account in ipairs(redis.call('ZRANGE', KEYS[2], 0, budget - 1)) do
+    redis.call('ZADD', KEYS[1], expiry, account)
+    redis.call('ZREM', KEYS[2], account)
+    admitted = admitted + 1
+  end
+end
+local cursor = cursorOf(KEYS[4])
+if budget - admitted > 0 then
+  local from = passed(KEYS[3], cursor)
+  local nextUp = redis.call('ZRANGE', KEYS[3], from, from + budget - admitted - 1, 'WITHSCORES')
+  for i = 1, #nextUp, 2 do
+    redis.call('ZADD', KEYS[1], expiry, nextUp[i])
+    admitted = admitted + 1
+  end
+  if #nextUp > 0 then
+    cursor = { score = nextUp[#nextUp], member = nextUp[#nextUp - 1] }
+    redis.call('HSET', KEYS[4], 'score', cursor.score, 'member', cursor.member)
+    redis.call('PEXPIREAT', KEYS[4], ARGV[5])
+  end
+end
+if admitted > 0 then
+  redis.call('PEXPIREAT', KEYS[1], ARGV[5])
+end
+return {admitted, cursor and cursor.score or false}
+`
+
+export function defineRoomScripts(redis: Redis): void {
+  redis.defineCommand('joinLine', { numberOfKeys: 3, lua: joinLine })
+  redis.defineCommand('lineStatus', { numberOfKeys: 5, lua: lineStatus })
+  redis.defineCommand('countOutstanding', { numberOfKeys: 1, lua: countOutstanding })
+  redis.defineCommand('admitNext', { numberOfKeys: 4, lua: admitNext })
 }

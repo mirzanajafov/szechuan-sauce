@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { lineKeys as roomKeys, roomKeysOutliveTheDropMs } from '../src/room/line-scripts.ts'
+import { roomKeys, roomKeysOutliveTheDropMs } from '../src/room/line-scripts.ts'
 import { ProofOfWork } from '../src/room/proof-of-work.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { SignedTokens } from '../src/tokens/signed-tokens.ts'
@@ -245,5 +245,75 @@ describe("a ticket's status", () => {
     const response = await app.inject({ method: 'GET', url: `/drops/${String(dropId)}/room/status`, headers: bearer(buyer) })
 
     expect(response.statusCode).toBe(400)
+  })
+})
+
+describe('an admission', () => {
+  it('is answered to a ticket the controller admitted, signed for the session and drop until its place in outstanding expires', async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    const until = Date.now() + 10_000
+    await redis.zadd(roomKeys(dropId).outstanding, String(until), buyer.accountId)
+
+    const { status: code, answer } = await status(dropId, buyer, ticket)
+    expect(code).toBe(200)
+    expect(answer).toMatchObject({ outcome: 'admitted', expiresAt: new Date(until).toISOString() })
+    const admission = answer.outcome === 'admitted' ? answer.admission : ''
+    expect(new SignedTokens(sessionKeys).verify('admission', admission)).toMatchObject({ drop: dropId, account: buyer.accountId, exp: until })
+    expect(new SignedTokens(sessionKeys).verify('ticket', admission)).toBeUndefined()
+  })
+
+  it('is refused with 401 to a revoked session, though the controller admitted it', async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    await redis.zadd(roomKeys(dropId).outstanding, String(Date.now() + 10_000), buyer.accountId)
+    await db.pool.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [buyer.sessionId])
+
+    expect((await status(dropId, buyer, ticket)).status).toBe(401)
+  })
+
+  it('lapses when the cursor passed the ticket and its place in outstanding is gone, which is 409', async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    await redis.hset(roomKeys(dropId).cursor, 'score', String(keyOf(ticket) + 1), 'member', 'someone')
+
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'lapsed' } })
+  })
+
+  it('puts a ticket the line lost back as a straggler when the cursor already passed its key, so a buyer never admitted is not told lapsed', async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    const { line, cursor, stragglers } = roomKeys(dropId)
+    await redis.del(line)
+    await redis.hset(cursor, 'score', String(keyOf(ticket) + 1), 'member', 'someone')
+
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 200, answer: { outcome: 'waiting', ahead: 0 } })
+    expect(await redis.zrange(stragglers, '0', '-1')).toEqual([buyer.accountId])
+  })
+
+  it("paces an admitted ticket's polls like a waiting one's, with a 429 before its next due time", async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    await redis.zadd(roomKeys(dropId).outstanding, String(Date.now() + 10_000), buyer.accountId)
+
+    expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'admitted' })
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
+  })
+
+  it('counts the place from the cursor, behind any straggler the controller admits first', async () => {
+    const dropId = await aRoomDrop()
+    const { line, cursor, stragglers } = roomKeys(dropId)
+    await redis.zadd(line, '0.1', 'admitted-1', '0.2', 'admitted-2', '0.3', 'waiting-1')
+    await redis.hset(cursor, 'score', '0.2', 'member', 'admitted-2')
+    await redis.zadd(stragglers, '0.15', 'straggler-1')
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+
+    expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting', ahead: 2 })
   })
 })

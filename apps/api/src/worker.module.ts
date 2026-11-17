@@ -6,6 +6,7 @@ import { HealthModule } from './health/health.module.ts'
 import { QueueConsumerModule } from './queue/queue-consumer.module.ts'
 import { RedisModule } from './redis/redis.module.ts'
 import { SweeperModule } from './reservations/sweeper.module.ts'
+import { RoomAdmissionsModule } from './room/room-admissions.module.ts'
 import { SlotReconcilerModule } from './slots/slot-reconciler.module.ts'
 
 @Module({})
@@ -21,6 +22,7 @@ export class WorkerModule {
         SweeperModule.register(config.sweepTickMs),
         SlotReconcilerModule.register(config.reconcileTickMs),
         QueueConsumerModule.register(config.queueTickMs, config.queueIdleMs),
+        RoomAdmissionsModule.register(config.roomTickMs),
       ],
     }
   }

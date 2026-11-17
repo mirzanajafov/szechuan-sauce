@@ -83,7 +83,6 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     this.periodic = new Periodic(SlotReconciler.name, 'reconciling the slots of redis drops', tickMs, () => this.tick())
     this.keepers = new DropKeepers<Reconciling>(db, {
       lock: 'slots',
-      channel: slotConflicts,
       fresh: () => ({
         compareWanted: true,
         compareDueAt: undefined,
@@ -96,9 +95,12 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
         orphans: { givenBack: 0, foundHeld: 0 },
         conflicts: 0,
       }),
-      notified: (keeper) => {
-        keeper.compareWanted = true
-        if (keeper.owner) keeper.conflicts += 1
+      notifications: {
+        channel: slotConflicts,
+        notified: (keeper) => {
+          keeper.compareWanted = true
+          if (keeper.owner) keeper.conflicts += 1
+        },
       },
     })
     this.stopWatchingReconnects = slots.onReady(() => {

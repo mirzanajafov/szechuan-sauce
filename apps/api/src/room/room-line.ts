@@ -5,11 +5,12 @@ import type { ConfiguredDrop } from '../drops/drop-configs.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
-import { defineLineScripts, lineKeys, roomKeysOutliveTheDropMs } from './line-scripts.ts'
+import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
 import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
+const admissionPurpose = 'admission'
 
 export type RoomDrop = ConfiguredDrop & { room: true; admissionRate: number }
 
@@ -29,8 +30,6 @@ function ticketClaimsOf(value: object | undefined): TicketClaims | undefined {
   return { drop, account, session, key }
 }
 
-const expireAtOf = (drop: RoomDrop) => String(drop.endsAt.getTime() + roomKeysOutliveTheDropMs)
-
 @Injectable()
 export class RoomLine {
   constructor(
@@ -40,7 +39,7 @@ export class RoomLine {
     private readonly orderKeys: OrderKeys,
     private readonly sessions: SessionsRepository,
   ) {
-    defineLineScripts(redis)
+    defineRoomScripts(redis)
   }
 
   async requireActive(session: SessionClaims): Promise<void> {
@@ -54,7 +53,8 @@ export class RoomLine {
     if (refusal) return { outcome: 'refused', reason: refusal }
     await this.requireActive(session)
     const key = this.orderKeys.keyOf(drop.id, session.accountId, drop.startsAt.getTime(), receivedAt)
-    const kept = Number(await this.redis.joinLine(lineKeys(drop.id).line, String(key), session.accountId, expireAtOf(drop)))
+    const { line, cursor, stragglers } = roomKeys(drop.id)
+    const kept = Number(await this.redis.joinLine(line, cursor, stragglers, String(key), session.accountId, expireAtOf(drop)))
     const ticket = this.tokens.sign(purpose, {
       drop: drop.id,
       account: session.accountId,
@@ -69,10 +69,32 @@ export class RoomLine {
     const checked = this.checkedTicket(drop, session, ticket)
     if (typeof checked === 'string') return { outcome: 'refused', reason: checked }
     if (now >= drop.endsAt.getTime()) return { outcome: 'ended' }
-    const { line, polled } = lineKeys(drop.id)
-    const reply = await this.redis.lineStatus(line, polled, String(checked.key), session.accountId, String(drop.admissionRate), expireAtOf(drop))
-    if (reply[0] === 'too_early') return { outcome: 'too_early', retryAfterMs: reply[1] }
-    return { outcome: 'waiting', ahead: reply[1], retryAfterMs: reply[2] }
+    const { line, polled, outstanding, cursor, stragglers } = roomKeys(drop.id)
+    const reply = await this.redis.lineStatus(
+      line,
+      polled,
+      outstanding,
+      cursor,
+      stragglers,
+      String(checked.key),
+      session.accountId,
+      String(drop.admissionRate),
+      expireAtOf(drop),
+    )
+    switch (reply[0]) {
+      case 'admitted': {
+        await this.requireActive(session)
+        const exp = reply[1]
+        const admission = this.tokens.sign(admissionPurpose, { drop: drop.id, account: session.accountId, session: session.sessionId, exp })
+        return { outcome: 'admitted', admission, expiresAt: new Date(exp).toISOString() }
+      }
+      case 'lapsed':
+        return { outcome: 'lapsed' }
+      case 'too_early':
+        return { outcome: 'too_early', retryAfterMs: reply[1] }
+      case 'waiting':
+        return { outcome: 'waiting', ahead: reply[1], retryAfterMs: reply[2] }
+    }
   }
 
   private checkedTicket(drop: RoomDrop, session: SessionClaims, ticket: string): TicketClaims | TicketRefusal {
