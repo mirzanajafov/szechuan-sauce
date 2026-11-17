@@ -10,6 +10,7 @@ import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 const admitForMs = 10_000
+export const rebuildingMs = 30_000
 const countedAfterExpiryMs = longestPurchaseMs + 1000
 const cursorSavedEveryMs = 1000
 
@@ -18,6 +19,7 @@ interface Admitting {
   lastTickAt: number | undefined
   savedCursor: { at: number; score: number } | undefined
   supplyClosed: boolean
+  rebuilding: { until: number; cursor: number } | undefined
 }
 
 @Injectable()
@@ -36,7 +38,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     this.periodic = new Periodic(RoomAdmissions.name, 'admitting buyers from the room', tickMs, () => this.tick())
     this.keepers = new DropKeepers<Admitting>(db, {
       lock: 'room',
-      fresh: () => ({ tokens: 0, lastTickAt: undefined, savedCursor: undefined, supplyClosed: false }),
+      fresh: () => ({ tokens: 0, lastTickAt: undefined, savedCursor: undefined, supplyClosed: false, rebuilding: undefined }),
     })
   }
 
@@ -71,11 +73,17 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     const tokens = Math.floor(keeper.tokens)
     if (tokens < 1) return
     const { outstanding, stragglers, line, cursor } = roomKeys(drop.id)
+    const { rebuilding } = keeper
+    if (rebuilding) {
+      if (now < rebuilding.until) return
+      await whileHeld(keeper, () => this.redis.hsetnx(cursor, 'score', String(rebuilding.cursor)))
+      keeper.rebuilding = undefined
+    }
     const countedBefore = await whileHeld(keeper, () => this.redis.countOutstanding(outstanding, String(countedAfterExpiryMs)))
     const supply = await this.drops.roomSupplyOf(drop.id)
     const available = drop.approach === 'redis' ? await this.slots.freeCount(drop.id) : stockOf(drop, supply)
     await whileHeld(keeper, () => this.recordSupply(drop, supply))
-    const [admitted, cursorScore] = await whileHeld(keeper, () =>
+    const reply = await whileHeld(keeper, () =>
       this.redis.admitNext(
         outstanding,
         stragglers,
@@ -86,8 +94,14 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
         String(available),
         String(countedBefore),
         expireAtOf(drop),
+        drop.roomCursor === null ? '' : String(drop.roomCursor),
       ),
     )
+    if (reply[0] === 'wiped') {
+      if (drop.roomCursor !== null) keeper.rebuilding = { until: now + rebuildingMs, cursor: drop.roomCursor }
+      return
+    }
+    const [, admitted, cursorScore] = reply
     keeper.tokens -= admitted
     if (cursorScore === null) return
     const score = Number(cursorScore)

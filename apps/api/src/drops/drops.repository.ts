@@ -56,6 +56,7 @@ export interface RoomDropToAdmit {
   admissionRate: number
   endsAt: Date
   ended: boolean
+  roomCursor: number | null
 }
 
 export interface RoomSupply {
@@ -175,8 +176,15 @@ export class DropsRepository {
   }
 
   async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
-    const { rows } = await this.db.pool.query<{ id: string; approach: Approach; admission_rate: number; ends_at: Date; status: DropStatus }>(
-      `SELECT id, approach, admission_rate, ends_at, status FROM drops
+    const { rows } = await this.db.pool.query<{
+      id: string
+      approach: Approach
+      admission_rate: number
+      ends_at: Date
+      status: DropStatus
+      room_cursor: number | null
+    }>(
+      `SELECT id, approach, admission_rate, ends_at, status, room_cursor FROM drops
        WHERE room AND status IN ('selling', 'sold_out', 'ended')
        ORDER BY id`,
     )
@@ -186,6 +194,7 @@ export class DropsRepository {
       admissionRate: row.admission_rate,
       endsAt: row.ends_at,
       ended: row.status === 'ended',
+      roomCursor: row.room_cursor,
     }))
   }
 
