@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { solve, startsWithZeroBits, verify } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
-import { ProofOfWork, sessionHashOf, solves } from '../src/room/proof-of-work.ts'
+import { ProofOfWork, solves } from '../src/room/proof-of-work.ts'
 import { SignedTokens } from '../src/tokens/signed-tokens.ts'
 import { sessionKeys, sessionTokens } from './support/builders.ts'
 
@@ -23,12 +23,12 @@ function solvedChallenge(drop = 7) {
 }
 
 describe('a challenge', () => {
-  it('names the drop, a hash of the session, its difficulty and its expiry five minutes on, and never two alike', () => {
+  it('names the drop, the session, its difficulty and its expiry five minutes on, and never two alike', () => {
     const issued = proofOfWork.issue(7, session, now)
     const claims = new SignedTokens(sessionKeys).verify('challenge', issued.challenge)
 
     expect(issued).toMatchObject({ difficulty: 6, expiresAt: '2026-11-17T08:05:00.000Z' })
-    expect(claims).toMatchObject({ purpose: 'challenge', drop: 7, sessionHash: sessionHashOf('session-1'), difficulty: 6, exp: now + 300_000 })
+    expect(claims).toMatchObject({ purpose: 'challenge', drop: 7, session: 'session-1', difficulty: 6, exp: now + 300_000 })
     expect(proofOfWork.issue(7, session, now).challenge).not.toBe(issued.challenge)
   })
 

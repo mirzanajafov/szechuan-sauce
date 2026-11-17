@@ -5,7 +5,7 @@ import type { SessionClaims } from '../sessions/session-tokens.ts'
 import type { SignedTokens } from '../tokens/signed-tokens.ts'
 import { defineLineScripts, lineKeys } from './line-scripts.ts'
 import type { OrderKeys } from './order-keys.ts'
-import { type ProofOfWork, sessionHashOf } from './proof-of-work.ts'
+import type { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
 
@@ -16,15 +16,15 @@ export const hasRoom = (drop: ConfiguredDrop): drop is RoomDrop => drop.room && 
 interface TicketClaims {
   drop: number
   account: string
-  sessionHash: string
+  session: string
   key: number
 }
 
 function ticketClaimsOf(value: object | undefined): TicketClaims | undefined {
-  if (!value || !('drop' in value) || !('account' in value) || !('sessionHash' in value) || !('key' in value)) return undefined
-  const { drop, account, sessionHash, key } = value
-  if (typeof drop !== 'number' || typeof account !== 'string' || typeof sessionHash !== 'string' || typeof key !== 'number') return undefined
-  return { drop, account, sessionHash, key }
+  if (!value || !('drop' in value) || !('account' in value) || !('session' in value) || !('key' in value)) return undefined
+  const { drop, account, session, key } = value
+  if (typeof drop !== 'number' || typeof account !== 'string' || typeof session !== 'string' || typeof key !== 'number') return undefined
+  return { drop, account, session, key }
 }
 
 export class RoomLine {
@@ -46,7 +46,7 @@ export class RoomLine {
     const ticket = this.tokens.sign(purpose, {
       drop: drop.id,
       account: session.accountId,
-      sessionHash: sessionHashOf(session.sessionId),
+      session: session.sessionId,
       key: kept,
       issuedAt: receivedAt,
     })
@@ -66,7 +66,7 @@ export class RoomLine {
   private checkedTicket(drop: RoomDrop, session: SessionClaims, ticket: string): TicketClaims | TicketRefusal {
     const claims = ticketClaimsOf(this.tokens.verify(purpose, ticket))
     if (!claims) return 'not a ticket'
-    if (claims.account !== session.accountId || claims.sessionHash !== sessionHashOf(session.sessionId)) return 'for another session'
+    if (claims.account !== session.accountId || claims.session !== session.sessionId) return 'for another session'
     if (claims.drop !== drop.id) return 'for another drop'
     return claims
   }

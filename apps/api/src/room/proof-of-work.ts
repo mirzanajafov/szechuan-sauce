@@ -9,12 +9,10 @@ const challengeLifetimeMs = 5 * 60 * 1000
 
 interface ChallengeClaims {
   drop: number
-  sessionHash: string
+  session: string
   difficulty: number
   exp: number
 }
-
-export const sessionHashOf = (sessionId: string): string => createHash('sha256').update(sessionId).digest('base64url')
 
 function startsWithZeroBits(hash: Buffer, bits: number): boolean {
   const wholeBytes = Math.floor(bits / 8)
@@ -36,10 +34,10 @@ export function solves(challenge: string, difficulty: number, solution: unknown)
 }
 
 function claimsOf(value: object | undefined): ChallengeClaims | undefined {
-  if (!value || !('drop' in value) || !('sessionHash' in value) || !('difficulty' in value) || !('exp' in value)) return undefined
-  const { drop, sessionHash, difficulty, exp } = value
-  if (typeof drop !== 'number' || typeof sessionHash !== 'string' || typeof difficulty !== 'number' || typeof exp !== 'number') return undefined
-  return { drop, sessionHash, difficulty, exp }
+  if (!value || !('drop' in value) || !('session' in value) || !('difficulty' in value) || !('exp' in value)) return undefined
+  const { drop, session, difficulty, exp } = value
+  if (typeof drop !== 'number' || typeof session !== 'string' || typeof difficulty !== 'number' || typeof exp !== 'number') return undefined
+  return { drop, session, difficulty, exp }
 }
 
 export class ProofOfWork {
@@ -51,14 +49,14 @@ export class ProofOfWork {
   issue(drop: number, session: SessionClaims, now = Date.now()): IssuedChallenge {
     const exp = now + challengeLifetimeMs
     const nonce = randomBytes(16).toString('base64url')
-    const challenge = this.tokens.sign(purpose, { drop, sessionHash: sessionHashOf(session.sessionId), nonce, difficulty: this.difficulty, exp })
+    const challenge = this.tokens.sign(purpose, { drop, session: session.sessionId, nonce, difficulty: this.difficulty, exp })
     return { challenge, difficulty: this.difficulty, expiresAt: new Date(exp).toISOString() }
   }
 
   refusal(challenge: string, solution: unknown, session: SessionClaims, drop: number, now = Date.now()): ChallengeRefusal | null {
     const claims = claimsOf(this.tokens.verify(purpose, challenge))
     if (!claims) return 'not a challenge'
-    if (claims.sessionHash !== sessionHashOf(session.sessionId)) return 'for another session'
+    if (claims.session !== session.sessionId) return 'for another session'
     if (claims.drop !== drop) return 'for another drop'
     if (now >= claims.exp) return 'expired'
     return solves(challenge, claims.difficulty, solution) ? null : 'not solved'
