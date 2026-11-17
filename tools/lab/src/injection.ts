@@ -1,10 +1,31 @@
 import type { Client } from '@szechuan/db'
 import { now, sleepUntil } from '@szechuan/loadgen'
 import type { ContainerInspection, Engine } from './engine.ts'
+import type { Fault } from './faults.ts'
 import { label } from './system.ts'
 
 export const landingLimitMs = 100
 const clockReads = 20
+
+const fixedTimesMs: Readonly<Record<Fault, readonly number[]>> = {
+  'api-killed': [300],
+  'worker-killed': [1000, 12_000],
+  'postgres-slowed': [200],
+  'redis-restarted': [500],
+  'redis-killed': [500],
+  'redis-tail-lost': [500],
+  'redis-wiped': [500],
+}
+
+export const faultTimesMs = (fault: Fault, drawnMs?: readonly number[]): readonly number[] => drawnMs ?? fixedTimesMs[fault]
+
+export const timesTaken = (fault: Fault): number => fixedTimesMs[fault].length
+
+export function onlyTimeMs(times: readonly number[]): number {
+  const [time, ...rest] = times
+  if (time === undefined || rest.length > 0) throw new Error(`a fault with one action takes one time, not [${times.join(', ')}]`)
+  return time
+}
 
 export const restartedByDocker = (name: string, count: number) =>
   `${name} has a Docker restart count of ${String(count)}, so Docker restarted it, not the fault injector`

@@ -1,6 +1,9 @@
 import { fields } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
+import { faultTimesMs } from '../src/injection.ts'
+import { killsOf } from '../src/kills.ts'
 import { readSummaries } from '../src/output.ts'
+import { isRedisRestart } from '../src/redis-restarts.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
 import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, postgresApproaches, unsampledRedisDrop } from '../src/runs.ts'
 import { cellOrder, probeOrder, type Series, series } from '../src/session/series.ts'
@@ -262,6 +265,19 @@ describe('e3', () => {
 
   it('comes back to its first order after three sessions that stood', () => {
     expect(cellOrder(e3, 3)).toEqual(cellOrder(e3, 0))
+  })
+
+  it("injects every fault at �11.6's fixed times, since no plan of its own carries drawn ones", () => {
+    const fixed = { 'api-killed': [300], 'worker-killed': [1000, 12_000], 'postgres-slowed': [200] }
+    for (const stood of [0, 1, 2]) {
+      for (const plan of cellOrder(e3, stood)) {
+        if (plan.kind !== 'drop') throw new Error('e3 runs drops only')
+        expect(plan.faultAtMs).toBeUndefined()
+        if (plan.fault !== undefined) expect(faultTimesMs(plan.fault, plan.faultAtMs)).toEqual(isRedisRestart(plan.fault) ? [500] : fixed[plan.fault])
+      }
+    }
+    expect(killsOf('worker-killed', 'update').map(({ afterStartMs }) => afterStartMs)).toEqual([1000, 12_000])
+    expect(killsOf('worker-killed', 'queue').map(({ afterStartMs }) => afterStartMs)).toEqual([1000, 12_000])
   })
 
   it('turns the rows inside every block, so no row runs first in its block in all three sessions', () => {

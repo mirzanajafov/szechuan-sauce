@@ -98,7 +98,7 @@ interface LoadScript {
   size: number
 }
 
-export type Disturbance = { fault?: Exclude<Fault, 'postgres-slowed'>; proxied?: false } | { fault?: Fault; proxied: true }
+export type Disturbance = ({ fault?: Exclude<Fault, 'postgres-slowed'>; proxied?: false } | { fault?: Fault; proxied: true }) & { faultAtMs?: number[] }
 
 interface UndisturbedDrop {
   kind: 'drop'
@@ -118,6 +118,7 @@ interface UnsampledDrop {
   slotSampler: 'off'
   fault?: never
   proxied?: never
+  faultAtMs?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -127,8 +128,9 @@ export function isDisturbed(plan: Plan): boolean {
 }
 
 export function disturbanceOf(plan: DropPlan): Disturbance {
-  if (plan.proxied) return { proxied: true, ...(plan.fault && { fault: plan.fault }) }
-  return { ...(plan.fault && { fault: plan.fault }) }
+  const times = plan.faultAtMs && { faultAtMs: plan.faultAtMs }
+  if (plan.proxied) return { proxied: true, ...(plan.fault && { fault: plan.fault }), ...times }
+  return { ...(plan.fault && { fault: plan.fault }), ...times }
 }
 
 export interface CapacityPlan {
@@ -524,7 +526,7 @@ async function run(
     const beforeLoad = capacityRun ? await clusterCounters(lab.admin) : undefined
     const loadStartedAt = Date.now()
     const backendsAtWindowEnd = capacityRun ? clientBackendsAt(lab.admin, database, drop.startsAt + capacityMs) : undefined
-    const injecting = injected && inject(lab.admin, { database, ...drop }, injected, setup.approach)
+    const injecting = injected && inject(lab.admin, { database, ...drop }, injected, setup.approach, disturbance.faultAtMs)
     const generating = generate(host, clientVcpus, generator, drop.id).then((outputs) => ({ outputs, endedAt: Date.now() }))
     const pathing = toxiproxy && readPath(lab.admin, database, toxiproxy.address, drop.startsAt, generating)
     const { outputs, endedAt: loadEndedAt } = await generating.finally(() => injecting)
