@@ -2,6 +2,7 @@ import { phoneSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
+import { outageTasksOf } from '../src/redis-restarts.ts'
 import type { CapacityMetrics } from '../src/metrics.ts'
 import {
   capacityPlan,
@@ -159,11 +160,44 @@ describe('a Redis restart run', () => {
     const dropJobOnPostgres = failed('moving drops along', 'could not move drop 1 from open to ended (Connection terminated unexpectedly)')
     const reconcilerOnPostgres = failed('reconciling the slots of redis drops', 'could not reconcile drop 1 (Connection terminated unexpectedly)')
 
-    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures: [explained, unexplained, dropJobOnPostgres, reconcilerOnPostgres] }), fine)).toEqual([
+    expect(
+      problems(
+        aJudgedRun(aVerdict(false), {
+          faultLog,
+          tickFailures: [explained, unexplained, dropJobOnPostgres, reconcilerOnPostgres],
+          outageTasks: outageTasksOf({ approach: 'redis' }),
+        }),
+        fine,
+      ),
+    ).toEqual([
       'szechuan-lab-worker-1 failed sweeping expired holds: too many clients',
       'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
       'szechuan-lab-worker-1 failed reconciling the slots of redis drops: could not reconcile drop 1 (Connection terminated unexpectedly)',
     ])
+  })
+
+  it("judges an update room drop under a Redis wipe by update's rules: only the room's admissions are excused, and any violation is wrong", () => {
+    const stoppedAt = Date.parse('2026-11-11T06:39:31.462Z')
+    const outage = aRedisOutage({ stopScheduledAt: stoppedAt, stopSentAt: stoppedAt - 20, stoppedAt, answeredAt: Date.parse('2026-11-11T06:39:32.173Z') })
+    const faultLog = aFaultLog({ fault: 'redis-wiped', downtimes: [], outage })
+    const failed = (task: string, failure: string) => ({
+      ...aTickFailure(failure),
+      task,
+      at: '2026-11-11T06:39:32.300Z',
+      recoveredAt: '2026-11-11T06:39:32.500Z',
+    })
+    const tickFailures = [
+      failed('admitting buyers from the room', 'could not admit from the room of drop 1 (Command timed out)'),
+      failed('moving drops along', 'could not flag the end of drop 1 in Redis (Command timed out)'),
+    ]
+    const outageTasks = outageTasksOf({ approach: 'update', admissionRate: 800 })
+    const plan = { ...dropPlan('update', 10_000, 1000), admissionRate: 800, fault: 'redis-wiped' } as const
+
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures, outageTasks }), fine)).toEqual([
+      'szechuan-lab-worker-1 failed moving drops along: could not flag the end of drop 1 in Redis (Command timed out)',
+    ])
+    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(true), { faultLog, outageTasks }))).toBe(false)
+    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(false), { faultLog, outageTasks }))).toBe(true)
   })
 })
 
@@ -208,7 +242,7 @@ describe("a run's routes to its stores", () => {
     expect(routesOf({ approach: 'update', admissionRate: 800 }, false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
   })
 
-  it('refuses a Redis restart in a run whose approach has no Redis of its own, before it touches Docker', async () => {
+  it('refuses a Redis restart in a run that starts no Redis of its own, before it touches Docker', async () => {
     const asked: string[][] = []
     const host = {
       local: true,
@@ -219,8 +253,8 @@ describe("a run's routes to its stores", () => {
       logs: () => Promise.resolve(),
     }
 
-    await expect(disturbed(host, { system: '0-11', clients: '12-15' }, { fault: 'redis-killed' }, 'update')).rejects.toThrow(
-      'redis-killed needs a redis run, whose Redis is its own',
+    await expect(disturbed(host, { system: '0-11', clients: '12-15' }, { fault: 'redis-killed' }, { approach: 'update' })).rejects.toThrow(
+      'redis-killed needs a run with a Redis of its own, a redis run or a room drop',
     )
     expect(asked).toEqual([])
   })

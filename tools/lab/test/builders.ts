@@ -218,7 +218,18 @@ export const labStart = Date.parse('2026-10-30T12:00:00.000Z')
 
 type JudgedRun = Pick<
   Run,
-  'startsAt' | 'slotLoad' | 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped' | 'restarted' | 'faultLog' | 'path' | 'balancer'
+  | 'startsAt'
+  | 'slotLoad'
+  | 'verdict'
+  | 'wallClock'
+  | 'tickFailures'
+  | 'refusedWrites'
+  | 'stopped'
+  | 'restarted'
+  | 'faultLog'
+  | 'path'
+  | 'balancer'
+  | 'outageTasks'
 >
 
 interface JudgedRunParts {
@@ -231,11 +242,23 @@ interface JudgedRunParts {
   path?: ProxyPath
   slotLoad?: SlotLoad
   balancer?: BalancerReading[]
+  outageTasks?: string[]
 }
 
 export function aJudgedRun(
   verdict: Verdict,
-  { steps = [], tickFailures = [], refusedWrites = [], stopped = [], restarted = [], faultLog, path, slotLoad, balancer = [] }: JudgedRunParts = {},
+  {
+    steps = [],
+    tickFailures = [],
+    refusedWrites = [],
+    stopped = [],
+    restarted = [],
+    faultLog,
+    path,
+    slotLoad,
+    balancer = [],
+    outageTasks = [],
+  }: JudgedRunParts = {},
 ): JudgedRun {
   return {
     startsAt: labStart,
@@ -246,6 +269,7 @@ export function aJudgedRun(
     stopped,
     restarted,
     balancer,
+    outageTasks,
     ...(faultLog && { faultLog }),
     ...(path && { path }),
     ...(slotLoad && { slotLoad }),

@@ -354,6 +354,18 @@ describe('a drop run with the room', () => {
     )
   })
 
+  it("shows the room's recovery as the longest pause between two admissions, such as the 30 s rebuild after a wipe", () => {
+    const admittedAt = (buyer: number, endedAt: number) => [
+      aVisit(buyer, 'challenge', 201, issued, at(100)),
+      joinedAt(buyer, 1 + buyer / 10, at(1100)),
+      aVisit(buyer, 'status', 200, admitted, at(endedAt - 10, endedAt)),
+    ]
+    const records = [...admittedAt(1, 2000), ...admittedAt(2, 2500), ...admittedAt(3, 33_000), ...admittedAt(4, 33_100)]
+
+    expect(dropMetrics(records, 0, 60_000, 60_000).room?.longestAdmissionGapMs).toBe(30_500)
+    expect(dropMetrics(admittedAt(1, 2000), 0, 60_000, 60_000).room?.longestAdmissionGapMs).toBeNull()
+  })
+
   it("leaves the room's key out of a drop without the room, so its summary keeps the shape of the committed ones", () => {
     expect('room' in dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000)).toBe(false)
   })

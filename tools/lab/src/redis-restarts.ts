@@ -21,10 +21,17 @@ const aofCutShort = /short read while loading the AOF|Truncating the AOF/
 const gracefulStops: readonly RedisRestart[] = ['redis-restarted', 'redis-wiped']
 const shutdownWithinMs = 1000
 const redisCommandTimeoutMs = 2000
+const slotTasks = ['reconciling the slots of redis drops', 'moving drops along']
+const roomTask = 'admitting buyers from the room'
 const redisTaskTickMs: ReadonlyMap<string, number> = new Map([
   ['reconciling the slots of redis drops', 1000],
   ['moving drops along', 200],
+  [roomTask, 100],
 ])
+
+export function outageTasksOf(setup: { approach: string; admissionRate?: number }): string[] {
+  return [...(setup.approach === 'redis' ? slotTasks : []), ...(setup.admissionRate === undefined ? [] : [roomTask])]
+}
 const redisClientErrors = ['Command timed out', 'Reached the max retries per request limit', 'Connection is closed.']
 
 export interface TailCut {
@@ -217,13 +224,13 @@ export function outagesOf(fault: RedisRestart, outage: RedisOutage): Outage[] {
   return [{ downSince: down, answerSentAt, answeredAt, lostSince: cut?.cutBackTo ?? null }]
 }
 
-export function excusedByOutage(outage: RedisOutage | null, failures: readonly TickFailure[]): TickFailure[] {
+export function excusedByOutage(outage: RedisOutage | null, failures: readonly TickFailure[], tasks: readonly string[]): TickFailure[] {
   const from = outage?.stopSentAt ?? null
   const answeredAt = outage?.answeredAt ?? null
   if (from === null || answeredAt === null) return []
   const until = answeredAt + 2 * redisCommandTimeoutMs
   return failures.filter(({ task, failure, at, recoveredAt }) => {
-    const tickMs = redisTaskTickMs.get(task)
+    const tickMs = tasks.includes(task) ? redisTaskTickMs.get(task) : undefined
     if (tickMs === undefined || recoveredAt === null || !redisClientErrors.some((error) => failure.includes(error))) return false
     const failedAt = Date.parse(at)
     return failedAt >= from && failedAt <= until && Date.parse(recoveredAt) <= until + tickMs

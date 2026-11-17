@@ -34,7 +34,7 @@ import { numberIn } from './json.ts'
 import { healthTargets, isKill } from './kills.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
-import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
+import { excusedByOutage, isRedisRestart, outageTasksOf } from './redis-restarts.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
 import {
@@ -174,6 +174,7 @@ export interface Run {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
+  outageTasks: string[]
   reconciler?: SettledDrop | string
 }
 
@@ -425,14 +426,14 @@ export async function disturbed(
   host: Host,
   cpus: { system: string; clients: string },
   disturbance: Disturbance,
-  approach: LabApproach,
+  setup: Pick<DropSettings, 'approach' | 'admissionRate'>,
 ): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
   const fromDocker = async (fault: Exclude<Fault, 'postgres-slowed'> | undefined): Promise<Injected | undefined> => {
     if (fault === undefined) return undefined
-    if (isRedisRestart(fault) && approach !== 'redis') throw new Error(`${fault} needs a redis run, whose Redis is its own`)
+    if (isRedisRestart(fault) && !needsRedis(setup)) throw new Error(`${fault} needs a run with a Redis of its own, a redis run or a room drop`)
     const engine = await localEngine(host)
     if (!isRedisRestart(fault)) {
-      const targets = healthTargets(fault, approach, workers)
+      const targets = healthTargets(fault, setup.approach, workers)
       let started: HealthProbe | undefined
       const startHealth = () => (started = startHealthProbe(labHealthProbe, cpus.clients, targets))
       return { fault, engine, watched: targets.map(({ name }) => name), startHealth, health: () => started }
@@ -509,7 +510,7 @@ async function run(
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (needsRedis(setup)) await startRedis(host, cpusets.system, runRedisSettings, redisData)
-    const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup.approach)
+    const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup)
     const routes = routesOf(setup, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     const healthRecord = () => {
@@ -619,6 +620,7 @@ async function run(
         ...(path && { path }),
         wallClock: clockRun,
         ...fromLogs,
+        outageTasks: outageTasksOf(setup),
       }
       keep({
         ...done,
@@ -827,7 +829,8 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
   ]
 }
 
-type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer'> & Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
+type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer'> &
+  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path' | 'outageTasks'>>
 
 function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultLog | undefined): string[] {
   const victims = new Set(faultLog?.downtimes.map(({ container }) => container))
@@ -840,7 +843,7 @@ function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultL
 }
 
 function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): string[] {
-  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
+  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures, run.outageTasks ?? [])
   return [
     ...invalidity(metrics, { faultRun: run.faultLog !== undefined }),
     ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
@@ -853,7 +856,10 @@ function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): strin
 }
 
 export function problems(
-  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer'>,
+  run: Pick<
+    Run,
+    'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer' | 'outageTasks'
+  >,
   metrics: Signals,
 ): string[] {
   const { sparseSampling } = run.verdict
