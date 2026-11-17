@@ -52,11 +52,15 @@ export interface LifecycleDrop extends LifecycleFacts {
 
 export interface RoomDropToAdmit {
   id: number
+  approach: Approach
   admissionRate: number
-  available: number | null
-  liveHolds: number
   endsAt: Date
   roomCursor: number | null
+}
+
+export interface RoomSupply {
+  available: number | null
+  liveHolds: number
 }
 
 export interface QueueDrop {
@@ -170,28 +174,30 @@ export class DropsRepository {
   }
 
   async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
-    const { rows } = await this.db.pool.query<{
-      id: string
-      admission_rate: number
-      available: number | null
-      live_holds: number
-      ends_at: Date
-      room_cursor: number | null
-    }>(
-      `SELECT d.id, d.admission_rate, s.available, d.ends_at, d.room_cursor,
-         (SELECT count(*)::int FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS live_holds
-       FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
-       WHERE d.room AND d.status IN ('selling', 'sold_out')
-       ORDER BY d.id`,
+    const { rows } = await this.db.pool.query<{ id: string; approach: Approach; admission_rate: number; ends_at: Date; room_cursor: number | null }>(
+      `SELECT id, approach, admission_rate, ends_at, room_cursor FROM drops
+       WHERE room AND status IN ('selling', 'sold_out')
+       ORDER BY id`,
     )
     return rows.map((row) => ({
       id: Number(row.id),
+      approach: row.approach,
       admissionRate: row.admission_rate,
-      available: row.available,
-      liveHolds: row.live_holds,
       endsAt: row.ends_at,
       roomCursor: row.room_cursor,
     }))
+  }
+
+  async roomSupplyOf(id: number): Promise<RoomSupply> {
+    const { rows } = await this.db.pool.query<{ available: number | null; live_holds: number }>(
+      `SELECT s.available, (SELECT count(*)::int FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS live_holds
+       FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
+       WHERE d.id = $1`,
+      [id],
+    )
+    const [supply] = rows
+    if (!supply) throw new Error(`there is no drop ${String(id)}`)
+    return { available: supply.available, liveHolds: supply.live_holds }
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {
