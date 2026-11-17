@@ -55,10 +55,12 @@ export interface RoomDropToAdmit {
   approach: Approach
   admissionRate: number
   endsAt: Date
+  ended: boolean
 }
 
 export interface RoomSupply {
   available: number | null
+  unheld: number
   liveHolds: number
 }
 
@@ -173,24 +175,35 @@ export class DropsRepository {
   }
 
   async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
-    const { rows } = await this.db.pool.query<{ id: string; approach: Approach; admission_rate: number; ends_at: Date }>(
-      `SELECT id, approach, admission_rate, ends_at FROM drops
-       WHERE room AND status IN ('selling', 'sold_out')
+    const { rows } = await this.db.pool.query<{ id: string; approach: Approach; admission_rate: number; ends_at: Date; status: DropStatus }>(
+      `SELECT id, approach, admission_rate, ends_at, status FROM drops
+       WHERE room AND status IN ('selling', 'sold_out', 'ended')
        ORDER BY id`,
     )
-    return rows.map((row) => ({ id: Number(row.id), approach: row.approach, admissionRate: row.admission_rate, endsAt: row.ends_at }))
+    return rows.map((row) => ({
+      id: Number(row.id),
+      approach: row.approach,
+      admissionRate: row.admission_rate,
+      endsAt: row.ends_at,
+      ended: row.status === 'ended',
+    }))
   }
 
   async roomSupplyOf(id: number): Promise<RoomSupply> {
-    const { rows } = await this.db.pool.query<{ available: number | null; live_holds: number }>(
-      `SELECT s.available, (SELECT count(*)::int FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS live_holds
-       FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
-       WHERE d.id = $1`,
+    const { rows } = await this.db.pool.query<{ available: number | null; unheld: number; live_holds: number }>(
+      `SELECT s.available,
+         d.stock - (count(r.id) FILTER (WHERE r.status IN ('held', 'confirmed')))::int AS unheld,
+         (count(r.id) FILTER (WHERE r.status = 'held'))::int AS live_holds
+       FROM drops d
+       LEFT JOIN drop_stock s ON s.drop_id = d.id
+       LEFT JOIN reservations r ON r.drop_id = d.id
+       WHERE d.id = $1
+       GROUP BY d.id, s.available`,
       [id],
     )
     const [supply] = rows
     if (!supply) throw new Error(`there is no drop ${String(id)}`)
-    return { available: supply.available, liveHolds: supply.live_holds }
+    return { available: supply.available, unheld: supply.unheld, liveHolds: supply.live_holds }
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {

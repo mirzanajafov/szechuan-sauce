@@ -20,18 +20,17 @@ declare module 'ioredis' {
       expireAtMs: string,
     ): Result<StatusReply, Context>
     countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
+    recordSupply(supply: string, unheld: string, liveHolds: string, expireAtMs: string): Result<number, Context>
     admitNext(
       outstanding: string,
       stragglers: string,
       line: string,
       cursor: string,
-      supply: string,
       admitForMs: string,
       tokens: string,
       available: string,
       countedBefore: string,
       expireAtMs: string,
-      liveHolds: string,
     ): Result<AdmitReply, Context>
   }
 }
@@ -135,7 +134,7 @@ if straggling then
 else
   ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZRANK', KEYS[1], ARGV[2]) - passed(KEYS[1], cursor)
 end
-local supply = redis.call('HMGET', KEYS[6], 'available', 'live')
+local supply = redis.call('HMGET', KEYS[6], 'unheld', 'live')
 if tonumber(supply[1]) == 0 and ahead >= tonumber(supply[2]) then
   return {'sold_out'}
 end
@@ -151,12 +150,17 @@ redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs() - tonumber(ARGV[1]))
 return redis.call('ZCARD', KEYS[1])
 `
 
-const admitNext = `${luaNowMs}${linePlaces}
-local supply = redis.call('HMGET', KEYS[5], 'available', 'live')
-if supply[1] ~= ARGV[3] or supply[2] ~= ARGV[6] then
-  redis.call('HSET', KEYS[5], 'available', ARGV[3], 'live', ARGV[6])
-  redis.call('PEXPIREAT', KEYS[5], ARGV[5])
+const recordSupply = `
+local recorded = redis.call('HMGET', KEYS[1], 'unheld', 'live')
+if recorded[1] == ARGV[1] and recorded[2] == ARGV[2] then
+  return 0
 end
+redis.call('HSET', KEYS[1], 'unheld', ARGV[1], 'live', ARGV[2])
+redis.call('PEXPIREAT', KEYS[1], ARGV[3])
+return 1
+`
+
+const admitNext = `${luaNowMs}${linePlaces}
 local expiry = nowMs() + tonumber(ARGV[1])
 local counted = math.max(tonumber(ARGV[4]), redis.call('ZCARD', KEYS[1]))
 local budget = math.min(tonumber(ARGV[2]), tonumber(ARGV[3]) - counted)
@@ -192,5 +196,6 @@ export function defineRoomScripts(redis: Redis): void {
   redis.defineCommand('joinLine', { numberOfKeys: 3, lua: joinLine })
   redis.defineCommand('lineStatus', { numberOfKeys: 6, lua: lineStatus })
   redis.defineCommand('countOutstanding', { numberOfKeys: 1, lua: countOutstanding })
-  redis.defineCommand('admitNext', { numberOfKeys: 5, lua: admitNext })
+  redis.defineCommand('recordSupply', { numberOfKeys: 1, lua: recordSupply })
+  redis.defineCommand('admitNext', { numberOfKeys: 4, lua: admitNext })
 }

@@ -324,7 +324,7 @@ describe('a sold-out line', () => {
     const { line, cursor, supply, polled } = roomKeys(dropId)
     await redis.zadd(line, '0.1', 'admitted-1', '0.3', 'waiting-1')
     await redis.hset(cursor, 'score', '0.1', 'member', 'admitted-1')
-    await redis.hset(supply, 'available', '0', 'live', '2')
+    await redis.hset(supply, 'unheld', '0', 'live', '2')
     const buyer = await aBuyer()
     const ticket = await joinedTicket(dropId, buyer)
 

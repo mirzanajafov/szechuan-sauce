@@ -1,11 +1,10 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
-import { Redis } from 'ioredis'
 import { Database } from '../database/database.ts'
 import { type DropKeeper, DropKeepers } from '../drops/drop-keepers.ts'
 import { DropsRepository, type QueueDrop } from '../drops/drops.repository.ts'
 import { messageOf, Periodic } from '../periodic.ts'
 import { unitsBack } from '../reservations/reservations.repository.ts'
-import { roomKeys } from '../room/line-scripts.ts'
+import { Outstanding } from '../room/outstanding.ts'
 import { QueueRepository } from './queue.repository.ts'
 
 export const QUEUE_TICK_MS = Symbol('QUEUE_TICK_MS')
@@ -31,7 +30,7 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
     db: Database,
     private readonly drops: DropsRepository,
     private readonly queue: QueueRepository,
-    private readonly redis: Redis,
+    private readonly outstanding: Outstanding,
     @Inject(QUEUE_TICK_MS) tickMs: number,
     @Inject(QUEUE_IDLE_MS) private readonly idleMs: number,
   ) {
@@ -93,7 +92,7 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
       })
       keeper.lastBatchAt = performance.now()
       keeper.highestSeen = Math.max(keeper.highestSeen, batch.highestRead ?? 0)
-      if (room && batch.decided.length > 0) await this.redis.zrem(roomKeys(dropId).outstanding, ...batch.decided)
+      if (room) this.outstanding.leave(dropId, batch.decided)
       if (batch.decided.length === 0 || !batch.more) return
     }
   }
