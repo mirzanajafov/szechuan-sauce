@@ -278,16 +278,38 @@ describe('an admission', () => {
     const dropId = await aRoomDrop()
     const buyer = await aBuyer()
     const ticket = await joinedTicket(dropId, buyer)
-    await redis.set(roomKeys(dropId).cursor, String(keyOf(ticket) + 1))
+    await redis.hset(roomKeys(dropId).cursor, 'score', String(keyOf(ticket) + 1), 'member', 'someone')
 
     expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'lapsed' } })
+  })
+
+  it('puts a ticket the line lost back as a straggler when the cursor already passed its key, so a buyer never admitted is not told lapsed', async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    const { line, cursor, stragglers } = roomKeys(dropId)
+    await redis.del(line)
+    await redis.hset(cursor, 'score', String(keyOf(ticket) + 1), 'member', 'someone')
+
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 200, answer: { outcome: 'waiting', ahead: 0 } })
+    expect(await redis.zrange(stragglers, '0', '-1')).toEqual([buyer.accountId])
+  })
+
+  it("paces an admitted ticket's polls like a waiting one's, with a 429 before its next due time", async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    await redis.zadd(roomKeys(dropId).outstanding, String(Date.now() + 10_000), buyer.accountId)
+
+    expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'admitted' })
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
   })
 
   it('counts the place from the cursor, behind any straggler the controller admits first', async () => {
     const dropId = await aRoomDrop()
     const { line, cursor, stragglers } = roomKeys(dropId)
     await redis.zadd(line, '0.1', 'admitted-1', '0.2', 'admitted-2', '0.3', 'waiting-1')
-    await redis.set(cursor, '0.2')
+    await redis.hset(cursor, 'score', '0.2', 'member', 'admitted-2')
     await redis.zadd(stragglers, '0.15', 'straggler-1')
     const buyer = await aBuyer()
     const ticket = await joinedTicket(dropId, buyer)

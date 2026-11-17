@@ -52,8 +52,8 @@ export interface LifecycleDrop extends LifecycleFacts {
 
 export interface RoomDropToAdmit {
   id: number
+  approach: Approach
   admissionRate: number
-  available: number | null
   endsAt: Date
 }
 
@@ -167,12 +167,19 @@ export class DropsRepository {
   }
 
   async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
-    const { rows } = await this.db.pool.query<{ id: string; admission_rate: number; available: number | null; ends_at: Date }>(
-      `SELECT d.id, d.admission_rate, s.available, d.ends_at FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
-       WHERE d.room AND d.status IN ('selling', 'sold_out')
-       ORDER BY d.id`,
+    const { rows } = await this.db.pool.query<{ id: string; approach: Approach; admission_rate: number; ends_at: Date }>(
+      `SELECT id, approach, admission_rate, ends_at FROM drops
+       WHERE room AND status IN ('selling', 'sold_out')
+       ORDER BY id`,
     )
-    return rows.map((row) => ({ id: Number(row.id), admissionRate: row.admission_rate, available: row.available, endsAt: row.ends_at }))
+    return rows.map((row) => ({ id: Number(row.id), approach: row.approach, admissionRate: row.admission_rate, endsAt: row.ends_at }))
+  }
+
+  async availableOf(id: number): Promise<number> {
+    const { rows } = await this.db.pool.query<{ available: number }>('SELECT available FROM drop_stock WHERE drop_id = $1', [id])
+    const [stock] = rows
+    if (!stock) throw new Error(`drop ${String(id)} has no stock row`)
+    return stock.available
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {

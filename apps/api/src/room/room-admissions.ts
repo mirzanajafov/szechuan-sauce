@@ -5,8 +5,7 @@ import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.t
 import { DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
 import { slotKeys } from '../slots/drop-slots.ts'
-import { defineRoomScripts, roomKeys } from './line-scripts.ts'
-import { expireAtOf } from './room-line.ts'
+import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 export const admitForMs = 10_000
@@ -15,7 +14,7 @@ const cursorSavedEveryMs = 1000
 interface Admitting {
   tokens: number
   lastTickAt: number | undefined
-  cursorSavedAt: number
+  savedCursor: { at: number; score: number } | undefined
 }
 
 @Injectable()
@@ -31,7 +30,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
   ) {
     defineRoomScripts(redis)
     this.periodic = new Periodic(RoomAdmissions.name, 'admitting buyers from the room', tickMs, () => this.tick())
-    this.keepers = new DropKeepers<Admitting>(db, { lock: 'room', fresh: () => ({ tokens: 0, lastTickAt: undefined, cursorSavedAt: 0 }) })
+    this.keepers = new DropKeepers<Admitting>(db, { lock: 'room', fresh: () => ({ tokens: 0, lastTickAt: undefined, savedCursor: undefined }) })
   }
 
   onApplicationBootstrap(): void {
@@ -58,26 +57,22 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     const elapsedMs = keeper.lastTickAt === undefined ? 0 : now - keeper.lastTickAt
     keeper.tokens = Math.min((drop.admissionRate * this.tickMs) / 1000 + 1, keeper.tokens + (drop.admissionRate * elapsedMs) / 1000)
     keeper.lastTickAt = now
-    const available = drop.available ?? (await this.redis.scard(slotKeys(drop.id).free))
     const { outstanding, stragglers, line, cursor } = roomKeys(drop.id)
-    const [admitted] = await whileHeld(keeper, () =>
-      this.redis.admitNext(
-        outstanding,
-        stragglers,
-        line,
-        cursor,
-        String(now),
-        String(admitForMs),
-        String(Math.floor(keeper.tokens)),
-        String(available),
-        expireAtOf(drop),
-      ),
+    const admittedBefore = await whileHeld(keeper, () => this.redis.countOutstanding(outstanding))
+    const budget = Math.min(Math.floor(keeper.tokens), (await this.availableOf(drop)) - admittedBefore)
+    const [admitted, cursorScore] = await whileHeld(keeper, () =>
+      this.redis.admitNext(outstanding, stragglers, line, cursor, String(admitForMs), String(budget), expireAtOf(drop)),
     )
     keeper.tokens -= admitted
-    if (now - keeper.cursorSavedAt < cursorSavedEveryMs) return
-    const saved = await this.redis.get(cursor)
-    if (saved === null) return
-    await whileHeld(keeper, () => this.drops.saveRoomCursor(drop.id, Number(saved)))
-    keeper.cursorSavedAt = now
+    if (cursorScore === null) return
+    const score = Number(cursorScore)
+    const { savedCursor } = keeper
+    if (savedCursor && (savedCursor.score === score || now - savedCursor.at < cursorSavedEveryMs)) return
+    await whileHeld(keeper, () => this.drops.saveRoomCursor(drop.id, score))
+    keeper.savedCursor = { at: now, score }
+  }
+
+  private async availableOf(drop: RoomDropToAdmit): Promise<number> {
+    return drop.approach === 'redis' ? this.redis.scard(slotKeys(drop.id).free) : this.drops.availableOf(drop.id)
   }
 }
