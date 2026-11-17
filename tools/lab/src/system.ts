@@ -2,7 +2,16 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
 import { labPowDifficulty } from '@szechuan/loadgen'
-import { type LogsRead, parseSettledDrops, parseTickFailures, type PostgresRead, type RefusedWrite, refusedWrite, type WorkerRead } from './container-logs.ts'
+import {
+  type LogsRead,
+  parseSettledDrops,
+  parseSweeps,
+  parseTickFailures,
+  type PostgresRead,
+  type RefusedWrite,
+  refusedWrite,
+  type WorkerRead,
+} from './container-logs.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { unread } from './output.ts'
@@ -294,15 +303,25 @@ export function startApis(
   return startApps(host, 'api', count, environment, cpus, routes.redisAddress)
 }
 
-export function startWorkers(host: Host, count: number, database: string, cpus?: string, routes: Routes = direct): Promise<void> {
-  const environment = { DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database), REDIS_URL: networkRedisUrl, NO_COLOR: '1' }
+export function startWorkers(host: Host, count: number, database: string, cpus?: string, routes: Routes = direct, sweepTickMs?: number): Promise<void> {
+  const environment = {
+    DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
+    REDIS_URL: networkRedisUrl,
+    NO_COLOR: '1',
+    ...(sweepTickMs !== undefined && { SWEEP_TICK_MS: String(sweepTickMs) }),
+  }
   return startApps(host, 'worker', count, environment, cpus, routes.redisAddress)
 }
 
 async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
   const lines: string[] = []
   await host.logs(worker, (line) => lines.push(line))
-  return { tickFailures: parseTickFailures(worker, lines), settledDrops: parseSettledDrops(worker, lines), linesRead: lines.length }
+  return {
+    tickFailures: parseTickFailures(worker, lines),
+    settledDrops: parseSettledDrops(worker, lines),
+    sweeps: parseSweeps(lines),
+    linesRead: lines.length,
+  }
 }
 
 async function postgresLog(host: Host, since: string): Promise<PostgresRead> {

@@ -4,29 +4,32 @@ import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
 import type { CapacityMetrics } from '../src/metrics.ts'
 import {
-  capacityPlan,
-  disturbanceOf,
-  type Outcome,
-  type Run,
-  type UncheckedCell,
-  uncheckedCapacityCell,
-  uncheckedProblems,
-  type DropPlan,
   type BalancerReading,
+  capacityPlan,
+  containersAfter,
+  disturbanceOf,
   disturbed,
+  type DropPlan,
   dropPlan,
+  dropSetup,
   generatorOutputs,
   judgedVerdict,
+  loggedSettling,
+  type Outcome,
   problems,
   readInFull,
   reportedExplained,
   reportedLogs,
   routesOf,
-  containersAfter,
-  solveTimesRefusal,
+  type Run,
   samplesSlots,
+  solveTimesRefusal,
+  sweptSince,
+  uncheckedCapacityCell,
+  type UncheckedCell,
+  uncheckedProblems,
   unsampledRedisDrop,
-  withSettleLine,
+  untilLogged,
   verdictAsExpected,
   wrongBecause,
 } from '../src/runs.ts'
@@ -73,6 +76,17 @@ describe('a drop plan', () => {
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), proxied: true, fault: 'postgres-slowed' })).toEqual({ proxied: true, fault: 'postgres-slowed' })
     expect(disturbanceOf({ ...dropPlan('update', 2500, 1000), fault: 'worker-killed' })).toEqual({ fault: 'worker-killed' })
     expect(disturbanceOf(dropPlan('update', 2500, 1000, 4))).toEqual({})
+  })
+
+  it('sets up its drop with its own sweep interval only when it names one, so every other run keeps the workers at their default', () => {
+    expect(dropSetup({ ...dropPlan('update', 10_000, 1000), sweepTickMs: 50 })).toEqual({
+      approach: 'update',
+      stock: 1000,
+      holdSeconds: 10,
+      sellingSeconds: 120,
+      sweepTickMs: 50,
+    })
+    expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('sweepTickMs')
   })
 })
 
@@ -188,6 +202,40 @@ describe('a Redis restart run', () => {
       'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
       'szechuan-lab-worker-1 failed reconciling the slots of redis drops: could not reconcile drop 1 (Connection terminated unexpectedly)',
     ])
+  })
+
+  describe('with a sweep interval of its own', () => {
+    const swept = aDropSetup({ sweepTickMs: 50 })
+    const cost = { ticksPerSecond: 19.6, busyShare: 0.02, tickP50Ms: 0.8, tickP99Ms: 3.1 }
+    const expiry = (count: number, released: number, worker2: typeof cost | null = cost) => ({
+      lateness: { count, p50Ms: 30, p99Ms: 55, maxMs: 60 },
+      released,
+      workers: { 'szechuan-lab-worker-1': cost, 'szechuan-lab-worker-2': worker2 },
+    })
+    const judged = (expired: ReturnType<typeof expiry> | null) => problems(aJudgedRun(aVerdict(false), { setup: swept, expiry: expired }), fine)
+
+    it('is usable when every worker logged its sweeps and they released exactly the holds Postgres has expired', () => {
+      expect(judged(expiry(12, 12))).toEqual([])
+    })
+
+    it('is unusable when no hold expired, since it measured no lateness', () => {
+      expect(judged(expiry(0, 0))).toEqual(['no hold expired, so the run measured no lateness at a 50 ms sweep'])
+    })
+
+    it("is unusable when the sweepers' lines don't add up to the expired holds, as when their format drifted and none was read", () => {
+      expect(judged(expiry(12, 0))).toEqual([
+        "the workers logged 0 holds swept where Postgres has 12 expired, so their lines can't be read as the run's sweeps",
+      ])
+    })
+
+    it('is unusable when a worker logged no sweep during the drop, or the run read no expiry at all', () => {
+      expect(judged(expiry(12, 12, null))).toEqual(['szechuan-lab-worker-2 logged no sweeps during the drop'])
+      expect(judged(null)).toEqual(['the run swept every 50 ms but read no expiry'])
+    })
+
+    it('reads no expiry for a run at the default sweep', () => {
+      expect(problems(aJudgedRun(aVerdict(false)), fine)).toEqual([])
+    })
   })
 
   it("judges an update room drop under a Redis wipe by update's rules: only the room's admissions are excused, and any violation is wrong", () => {
@@ -555,19 +603,24 @@ describe("a run's container logs", () => {
   })
 
   describe('of a finished run', () => {
-    const started = { tickFailures: [], settledDrops: [], linesRead: 16 }
+    const started = { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 16 }
     const postgres = { refusedWrites: [refusal], linesRead: 141 }
 
-    it('judge it from every container, with how many lines each gave', () => {
+    it("judge it from every container, with how many lines each gave, and gather every worker's sweeps", () => {
+      const sweep = { at: '2026-11-17T12:00:01.000000001Z', spanMs: 1004, released: 12, tickMs: [3.4] }
       expect(
         readInFull({
-          workers: { 'szechuan-lab-worker-1': { tickFailures: [timedOut], settledDrops: [], linesRead: 18 }, 'szechuan-lab-worker-2': started },
+          workers: {
+            'szechuan-lab-worker-1': { tickFailures: [timedOut], settledDrops: [], sweeps: [sweep], linesRead: 18 },
+            'szechuan-lab-worker-2': started,
+          },
           postgres,
         }),
       ).toEqual({
         tickFailures: [timedOut],
         refusedWrites: [refusal],
         linesRead: { 'szechuan-lab-worker-1': 18, 'szechuan-lab-worker-2': 16, 'szechuan-lab-postgres': 141 },
+        sweeps: { 'szechuan-lab-worker-1': [sweep], 'szechuan-lab-worker-2': [] },
       })
     })
 
@@ -587,10 +640,37 @@ describe("a run's container logs", () => {
       const settled = aSettledDrop()
       const later = { workers: { 'szechuan-lab-worker-1': { ...started, settledDrops: [settled] } }, postgres }
       const pending = [{ workers: { 'szechuan-lab-worker-1': started }, postgres }, later]
-      expect(await withSettleLine(() => Promise.resolve(pending.shift() ?? later), 1)).toBe(later)
+      expect(
+        await untilLogged(
+          () => Promise.resolve(pending.shift() ?? later),
+          (logs) => loggedSettling(logs, 1),
+        ),
+      ).toBe(later)
       expect(pending).toEqual([])
       const never = { workers: { 'szechuan-lab-worker-1': started }, postgres }
-      expect(await withSettleLine(() => Promise.resolve(never), 1, 300)).toBe(never)
+      expect(
+        await untilLogged(
+          () => Promise.resolve(never),
+          (logs) => loggedSettling(logs, 1),
+          300,
+        ),
+      ).toBe(never)
+    })
+
+    it('has every worker swept since a time once each logged a window that closed after it', () => {
+      const window = (at: string) => ({ at, spanMs: 1000, released: 0, tickMs: [0.5] })
+      const settledAt = Date.parse('2026-11-17T12:00:01.000Z')
+      const logs = (closedAt: string) => ({
+        workers: {
+          'szechuan-lab-worker-1': { ...started, sweeps: [window('2026-11-17T12:00:01.500000000Z')] },
+          'szechuan-lab-worker-2': { ...started, sweeps: [window(closedAt)] },
+        },
+        postgres,
+      })
+
+      expect(sweptSince(logs('2026-11-17T12:00:01.000500000Z'), settledAt)).toBe(true)
+      expect(sweptSince(logs('2026-11-17T12:00:01.000000000Z'), settledAt)).toBe(false)
+      expect(sweptSince(logs('2026-11-17T12:00:00.900000000Z'), settledAt)).toBe(false)
     })
 
     it("can't judge it when a log could not be read", () => {
@@ -604,7 +684,10 @@ describe("a run's container logs", () => {
 
     it("can't judge it from a worker that logged nothing, since a finished run's workers passed their health check and a healthy worker has always logged its start", () => {
       expect(() =>
-        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], linesRead: 0 } }, postgres }),
+        readInFull({
+          workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 0 } },
+          postgres,
+        }),
       ).toThrow("the run can't be judged, since szechuan-lab-worker-2 logged nothing")
     })
 

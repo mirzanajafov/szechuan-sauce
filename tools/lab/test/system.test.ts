@@ -308,6 +308,14 @@ describe('the lab system', () => {
     ])
   })
 
+  it('hands the workers a sweep interval only when the run has one of its own', async () => {
+    const host = recordingHost()
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11', { postgres: 'direct' }, 50)
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11')
+
+    expect(host.started.map((args) => args.filter((arg) => arg.startsWith('SWEEP_TICK_MS=')))).toEqual([['SWEEP_TICK_MS=50'], []])
+  })
+
   it("pins Redis's address in the APIs' and the workers' hosts file when a run has a Redis of its own, so a reconnect during a Redis restart never waits on Docker's DNS, and leaves the name to Docker otherwise", async () => {
     const host = recordingHost()
     await startApis(host, 2, 'szechuan_run_1', '0-11', 20, { postgres: 'direct', redisAddress: '172.30.0.3' })
@@ -371,7 +379,7 @@ describe('the lab system', () => {
       '2026-11-07T19:21:09.500000000Z 2026-11-07 19:21:09.500 UTC [54] ERROR:  new row for relation "reservations" violates check constraint "reservations_confirmed_before_expiry"'
     const failingRow = '2026-11-07T19:21:09.500000000Z 2026-11-07 19:21:09.500 UTC [54] DETAIL:  Failing row contains (7, account-a, confirmed).'
     const started = '2026-11-07T19:21:02.000000000Z [Nest] 1  - 11/07/2026, 7:21:02 PM     LOG [NestApplication] Nest application successfully started'
-    const quiet = { tickFailures: [], settledDrops: [], linesRead: 1 }
+    const quiet = { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 1 }
 
     function logging(logs: Record<string, string[]>): Host & { asked: string[] } {
       const asked: string[] = []
@@ -408,7 +416,7 @@ describe('the lab system', () => {
       const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-worker-2': [], 'szechuan-lab-postgres': [] })
 
       expect(await readRunLogs(host, 2, since)).toEqual({
-        workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], linesRead: 0 } },
+        workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 0 } },
         postgres: { refusedWrites: [], linesRead: 0 },
       })
     })

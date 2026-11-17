@@ -97,6 +97,12 @@ const e3Room: Series = {
   orders: [0, 1, 2].map((session) => turned(e3RoomApproaches, session).flatMap((approach) => turned(e3RoomUnits(approach), session).flat())),
 }
 
+const e6: Series = {
+  anchor: e1b.anchor,
+  anchorFrom: 'e1b-all',
+  blocks: [50, 200, 1000].map((sweepTickMs) => [{ ...dropPlan('update', 10_000, stock), sweepTickMs }]),
+}
+
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
 const e1aLines = (rate: number): Plan[] => [
@@ -127,6 +133,7 @@ export const series = new Map<string, Series>([
   ['e3', e3],
   ['e2', e2],
   ['e3-room', e3Room],
+  ['e6', e6],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {
