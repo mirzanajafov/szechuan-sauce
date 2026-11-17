@@ -12,7 +12,6 @@ export type RedisRestart = (typeof redisRestarts)[number]
 
 export const isRedisRestart = (fault: string): fault is RedisRestart => redisRestarts.some((restart) => restart === fault)
 
-const redisStopAfterStartMs = 500
 const lostMs = 1000
 const pingEveryMs = 50
 const pingTimeoutSeconds = 0.1
@@ -155,8 +154,8 @@ export async function restartRedis(injection: Injection, injected: RedisInjected
   await allSucceeded([stopping, starting])
 }
 
-export const plannedOutage = (startsAt: number): RedisOutage => ({
-  stopScheduledAt: startsAt + redisStopAfterStartMs,
+export const plannedOutage = (startsAt: number, afterStartMs: number): RedisOutage => ({
+  stopScheduledAt: startsAt + afterStartMs,
   stopSentAt: null,
   stoppedAt: null,
   startedAt: null,
