@@ -35,6 +35,7 @@ import {
   skippedRuns,
   tryAgain,
 } from './rules.ts'
+import { capacityLender, heldCapacities, withAdmissionRate } from './room-rates.ts'
 import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
@@ -75,7 +76,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const attempts: Attempt[] = []
     const reference = clockReference(past, role, plan, sessionClock)
     for (;;) {
-      const { run, ...measured } = await runPlan(laptop, lab, name, plan)
+      const rated = roomCapacities ? withAdmissionRate(plan, roomCapacities.capacities) : plan
+      const { run, ...measured } = await runPlan(laptop, lab, name, rated)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
@@ -84,6 +86,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         problems: found,
         ...judgedVerdict(plan, run),
         verdict,
+        ...(rated.kind === 'drop' && rated.admissionRate !== undefined && { admissionRate: rated.admissionRate }),
         quiet,
         wallClock: run.wallClock,
         ...reportedExplained(explainedBySteps(run.verdict, run.wallClock.steps)),
@@ -159,6 +162,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
       anchor: { ...opening, first: first.numbers, firstOf: first.from },
+      ...(roomCapacities && { roomCapacities: Object.fromEntries(roomCapacities.capacities), roomCapacitiesFrom: roomCapacities.from }),
       closingAnchor,
       runAgain,
       ...(cellPlans.some((plan) => cellRole(plan) === 'unsampled twin') && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
@@ -190,6 +194,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 
 const roomRefused = roomRefusal(name, plansOf(chosen), phoneSolveTimes)
 if (roomRefused) throw new Error(roomRefused)
+const sharesCapacity = plansOf(chosen).some((plan) => plan.kind === 'drop' && plan.admissionShare !== undefined)
+const roomCapacities = sharesCapacity ? heldCapacities(name, readSummaries(name, 'session-'), readSummaries(capacityLender, 'session-')) : undefined
 
 await refuseUnlessSetUp(name, "the laptop isn't set up for a session", rehearsal)
 

@@ -111,6 +111,7 @@ interface UndisturbedDrop {
   stock: number
   databaseConnections?: number
   admissionRate?: number
+  admissionShare?: number
   slotSampler?: never
 }
 
@@ -125,6 +126,7 @@ interface UnsampledDrop {
   proxied?: never
   faultAtMs?: never
   admissionRate?: never
+  admissionShare?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -675,7 +677,12 @@ export function containersAfter(host: Host, setup: DropSettings, disturbance: Di
   ]
 }
 
+export function isRoomPlan(plan: Plan): boolean {
+  return plan.kind === 'drop' && (plan.admissionRate !== undefined || plan.admissionShare !== undefined)
+}
+
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+  if (plan.admissionShare !== undefined && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
   if (plan.admissionRate !== undefined) {
     const refused = solveTimesRefusal(experiment, phoneSolveTimes)
     if (refused) throw new Error(refused)

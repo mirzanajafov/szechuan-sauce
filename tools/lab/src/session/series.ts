@@ -6,6 +6,7 @@ import {
   type Disturbance,
   type DropPlan,
   dropPlan,
+  isRoomPlan,
   type LabApproach,
   type Plan,
   postgresApproaches,
@@ -57,6 +58,20 @@ const e3: Series = {
   orders: e3BlockStarts.map((start, session) => turned(approaches, start).flatMap((approach) => turned(e3Units(approach), session).flat())),
 }
 
+const e2Burst = 10_000
+const e2Sweep = [0.5, 1, 1.5]
+const e2Drop = (approach: LabApproach, admissionShare = 0.8): DropPlan => ({ ...dropPlan(approach, e2Burst, stock), admissionShare })
+const e2Order = (session: number): Plan[] => {
+  const thirds = [0, 2, 4].map((start) =>
+    turned(approaches, session)
+      .slice(start, start + 2)
+      .map((approach) => e2Drop(approach)),
+  )
+  const sweep = session < e2Sweep.length ? turned(e2Sweep, session).map((share) => e2Drop('update', share)) : []
+  return thirds.flatMap((third, index) => [...third, ...sweep.slice(index, index + 1)])
+}
+const e2: Series = { anchor: e1b.anchor, anchorFrom: 'e1b-all', orders: [0, 1, 2, 3, 4].map(e2Order) }
+
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
 const e1aLines = (rate: number): Plan[] => [
@@ -85,6 +100,7 @@ export const series = new Map<string, Series>([
   ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(postgresApproaches, [20_000]), probes: cellsOf(['redis', 'queue'], [20_000]) }],
   ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],
   ['e3', e3],
+  ['e2', e2],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {
@@ -112,6 +128,5 @@ export function plansOf(planned: Series): Plan[] {
 }
 
 export function roomRefusal(series: string, plans: readonly Plan[], solveTimes: SolveTimes): string | undefined {
-  const roomed = plans.some((plan) => plan.kind === 'drop' && plan.admissionRate !== undefined)
-  return roomed ? solveTimesRefusal(series, solveTimes) : undefined
+  return plans.some(isRoomPlan) ? solveTimesRefusal(series, solveTimes) : undefined
 }
