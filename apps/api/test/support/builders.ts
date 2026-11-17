@@ -1,9 +1,13 @@
 import type { ApiConfig, DatabaseConfig, SessionKeys, WorkerConfig } from '../../src/config.ts'
+import { SessionTokens } from '../../src/sessions/session-tokens.ts'
+import { SignedTokens } from '../../src/tokens/signed-tokens.ts'
 import type { DropConfig } from '../../src/drops/drops.repository.ts'
 
 export const sessionKeys: SessionKeys = [{ id: 'k1', secret: Buffer.alloc(32, 1) }]
 
 export const never = 2 ** 31 - 1
+
+export const sessionTokens = (keys: SessionKeys = sessionKeys): SessionTokens => new SessionTokens(new SignedTokens(keys))
 
 export const testRedisUrl = process.env.TEST_REDIS_URL ?? 'redis://127.0.0.1:6391'
 
