@@ -8,6 +8,7 @@ import { RoomAdmissions } from '../src/room/room-admissions.ts'
 import { slotKeys } from '../src/slots/drop-slots.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
+import { insertBuyers } from './support/fixtures.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 
 let db: TestDatabase
@@ -65,6 +66,7 @@ describe('the room controller', () => {
     }
     expect((await outstanding(dropId)).toSorted()).toEqual(accounts.slice(0, 3))
     expect(await cursorOf(dropId)).toEqual({ score: '0.003', member: 'buyer-002' })
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '3', live: '0' })
 
     await lapseEveryAdmission(dropId)
     await admissions.tick(now + 400)
@@ -135,16 +137,16 @@ describe('the room controller', () => {
     await admissions.tick(now + 100)
     expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(3)
     const drops = worker.get(DropsRepository)
-    const read = drops.availableOf.bind(drops)
+    const read = drops.roomSupplyOf.bind(drops)
     const holdCommits = async () => {
       await db.pool.query('UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1', [dropId])
       await redis.zrem(roomKeys(dropId).outstanding, 'buyer-000')
     }
-    const reads = vi.spyOn(drops, 'availableOf').mockImplementation(async (id) => {
+    const reads = vi.spyOn(drops, 'roomSupplyOf').mockImplementation(async (id) => {
       if (when === 'before') await holdCommits()
-      const available = await read(id)
+      const supply = await read(id)
       if (when === 'after') await holdCommits()
-      return available
+      return supply
     })
     onTestFinished(() => {
       reads.mockRestore()
@@ -216,7 +218,7 @@ describe('the room controller', () => {
   it('reads nothing on a tick that has no whole token to spend', async () => {
     const dropId = await aSellingRoom(100, 5)
     await lineUp(dropId, 3)
-    const reads = vi.spyOn(worker.get(DropsRepository), 'availableOf')
+    const reads = vi.spyOn(worker.get(DropsRepository), 'roomSupplyOf')
     onTestFinished(() => {
       reads.mockRestore()
     })
@@ -228,6 +230,51 @@ describe('the room controller', () => {
     await admissions.tick(now + 200)
     expect(reads).toHaveBeenCalledTimes(1)
     expect(await outstanding(dropId)).toEqual(['buyer-000'])
+  })
+
+  it("records a redis drop's unit claimed in Redis but not yet held in Postgres as still to come, so the line never calls it sold out early", async () => {
+    const dropId = await aSellingRoom(2, 50, 'redis')
+    const now = Date.now()
+    await admissions.tick(now)
+    await admissions.tick(now + 100)
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '2', live: '0' })
+
+    const [buyer] = await insertBuyers(db.pool, 1)
+    if (!buyer) throw new Error('a buyer was inserted')
+    await db.pool.query(
+      `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at, slot) VALUES (gen_random_uuid(), $1, $2, 'key-00000001', 'held', now() + interval '1 minute', 1)`,
+      [dropId, buyer.accountId],
+    )
+    await admissions.tick(now + 200)
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '1', live: '1' })
+  })
+
+  it('records the supply once more when a room drop ends early, so the line answers sold out instead of waiting until the end', async () => {
+    const dropId = await aSellingRoom(1, 50)
+    const now = Date.now()
+    await admissions.tick(now)
+    await admissions.tick(now + 100)
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '1', live: '0' })
+
+    const [buyer] = await insertBuyers(db.pool, 1)
+    if (!buyer) throw new Error('a buyer was inserted')
+    await db.pool.query(
+      `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at, confirmed_at) VALUES (gen_random_uuid(), $1, $2, 'key-00000001', 'confirmed', now() + interval '1 minute', now())`,
+      [dropId, buyer.accountId],
+    )
+    await db.pool.query(`UPDATE drops SET status = 'ended' WHERE id = $1`, [dropId])
+    await admissions.tick(now + 200)
+
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '0', live: '0' })
+  })
+
+  it('fails loudly for a drop that sells from drop_stock without a row there, instead of admitting nobody', async () => {
+    const dropId = await aSellingRoom(3, 50)
+    await db.pool.query('DELETE FROM drop_stock WHERE drop_id = $1', [dropId])
+    const now = Date.now()
+    await admissions.tick(now)
+
+    await expect(admissions.tick(now + 100)).rejects.toThrow(`drop ${String(dropId)} sells from drop_stock but has no row there`)
   })
 
   it('never moves drops.room_cursor back', async () => {
@@ -252,7 +299,7 @@ describe('the room controller', () => {
     expect((await outstanding(dropId)).toSorted()).toEqual(['after', 'tied-a', 'tied-b', 'tied-c'])
   })
 
-  it('leaves a drop alone before it sells and after it ends', async () => {
+  it('admits nobody before a drop sells or after it ends', async () => {
     const dropId = await aSellingRoom(5, 50)
     await lineUp(dropId, 5)
     await db.pool.query(`UPDATE drops SET status = 'open' WHERE id = $1`, [dropId])

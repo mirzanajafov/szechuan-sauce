@@ -19,9 +19,10 @@ export class PurchasesController {
     @Param('id', new PositiveIdPipe('a drop id')) dropId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
     @RequestHeader('idempotency-key', IdempotencyKeyPipe) idempotencyKey: string,
+    @RequestHeader('admission') admission: unknown,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<PurchaseAnswer> {
-    const answer = await this.purchases.purchase({ dropId, accountId: session.accountId, idempotencyKey })
+    const answer = await this.purchases.purchase({ dropId, session, idempotencyKey, admission: typeof admission === 'string' ? admission : '' })
     if (!answer) throw new NotFoundException(`drop ${String(dropId)} does not exist`)
     reply.status(statusOf[answer.outcome])
     if (answer.outcome === 'busy') reply.header('retry-after', retryAfter)

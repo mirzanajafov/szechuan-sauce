@@ -4,6 +4,7 @@ import { type DropKeeper, DropKeepers } from '../drops/drop-keepers.ts'
 import { DropsRepository, type QueueDrop } from '../drops/drops.repository.ts'
 import { messageOf, Periodic } from '../periodic.ts'
 import { unitsBack } from '../reservations/reservations.repository.ts'
+import { Outstanding } from '../room/outstanding.ts'
 import { QueueRepository } from './queue.repository.ts'
 
 export const QUEUE_TICK_MS = Symbol('QUEUE_TICK_MS')
@@ -29,6 +30,7 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
     db: Database,
     private readonly drops: DropsRepository,
     private readonly queue: QueueRepository,
+    private readonly outstanding: Outstanding,
     @Inject(QUEUE_TICK_MS) tickMs: number,
     @Inject(QUEUE_IDLE_MS) private readonly idleMs: number,
   ) {
@@ -66,15 +68,16 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
         failures.push(`the listing (${messageOf(error)})`)
       }
     }
-    for (const { id, startsAt } of this.listed) {
+    for (const drop of this.listed) {
+      const { id, startsAt } = drop
       if (Date.now() < startsAt.getTime() - heldAheadMs || (!relisted && !this.keepers.holds(id))) continue
-      const failure = await this.keepers.keep(id, (keeper) => (Date.now() < startsAt.getTime() ? Promise.resolve() : this.decide(id, keeper)))
+      const failure = await this.keepers.keep(id, (keeper) => (Date.now() < startsAt.getTime() ? Promise.resolve() : this.decide(drop, keeper)))
       if (failure) failures.push(failure)
     }
     if (failures.length > 0) throw new Error(`could not decide queued purchases: ${failures.join(', ')}`)
   }
 
-  private async decide(dropId: number, keeper: DropKeeper<Deciding>): Promise<void> {
+  private async decide({ id: dropId, room }: QueueDrop, keeper: DropKeeper<Deciding>): Promise<void> {
     const highest = await this.queue.highestPending(keeper.client, dropId)
     if (highest === undefined) {
       keeper.woken = false
@@ -89,7 +92,8 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
       })
       keeper.lastBatchAt = performance.now()
       keeper.highestSeen = Math.max(keeper.highestSeen, batch.highestRead ?? 0)
-      if (batch.decided === 0 || !batch.more) return
+      if (room) this.outstanding.leave(dropId, batch.decided)
+      if (batch.decided.length === 0 || !batch.more) return
     }
   }
 }

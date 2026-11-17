@@ -8,6 +8,9 @@ import type { Approach } from '../drops/drop-status.ts'
 import type { QueuedRequest } from '../queue/purchase-requests.repository.ts'
 import { view } from '../reservations/reservation-view.ts'
 import { isSecondForAccount, type Reservation, ReservationsRepository } from '../reservations/reservations.repository.ts'
+import { Admissions } from '../room/admissions.ts'
+import { Outstanding } from '../room/outstanding.ts'
+import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { ForUpdateGate } from './for-update.gate.ts'
 import { NaiveGate } from './naive.gate.ts'
 import { OptimisticGate } from './optimistic.gate.ts'
@@ -18,8 +21,9 @@ import { UpdateGate } from './update.gate.ts'
 
 export interface PurchaseRequest {
   dropId: number
-  accountId: string
+  session: SessionClaims
   idempotencyKey: string
+  admission: string
 }
 
 @Injectable()
@@ -29,6 +33,8 @@ export class PurchasesService {
   constructor(
     private readonly configs: DropConfigs,
     private readonly reservations: ReservationsRepository,
+    private readonly admissions: Admissions,
+    private readonly outstanding: Outstanding,
     naive: NaiveGate,
     update: UpdateGate,
     forUpdate: ForUpdateGate,
@@ -53,18 +59,25 @@ export class PurchasesService {
     const checkedAt = Date.now()
     if (checkedAt < drop.startsAt.getTime()) return { outcome: 'not_started', startsAt: drop.startsAt.toISOString() }
     if (checkedAt >= drop.endsAt.getTime()) {
-      const outcome = await this.afterTheEnd(drop, request.accountId)
+      const outcome = await this.afterTheEnd(drop, request.session.accountId)
       return outcome ? answer(outcome, request.idempotencyKey) : { outcome: 'ended' }
     }
-    if (drop.room) return { outcome: 'not_admitted' }
-    const { accountId, idempotencyKey } = request
+    const { session, idempotencyKey } = request
+    const { accountId } = session
+    if (drop.room && !this.admissions.admits(request.admission, drop.id, session, checkedAt)) return { outcome: 'not_admitted' }
     const outcome = await this.gates[drop.approach]
       .purchase({ drop, accountId, idempotencyKey, reservationId: randomUUID(), deadline: checkedAt + longestPurchaseMs })
       .catch(async (error: unknown) => {
         if (!isSecondForAccount(error)) throw error
         return this.raceWinner(drop.id, accountId)
       })
+    if (drop.room) this.afterAdmission(drop, accountId, outcome)
     return answer(outcome, idempotencyKey)
+  }
+
+  private afterAdmission(drop: ConfiguredDrop, accountId: string, outcome: GateOutcome): void {
+    if (outcome.kind === 'queued') this.outstanding.keepUntilDecided(drop, accountId)
+    else if (decides(outcome)) this.outstanding.leave(drop.id, [accountId])
   }
 
   private async afterTheEnd(drop: ConfiguredDrop, accountId: string): Promise<GateOutcome | undefined> {
@@ -78,6 +91,10 @@ export class PurchasesService {
     if (!reservation) throw new Error(`account ${accountId} lost a race to a reservation that is not there`)
     return { kind: 'existing', reservation }
   }
+}
+
+function decides(outcome: GateOutcome): boolean {
+  return outcome.kind === 'created' || outcome.kind === 'existing' || (outcome.kind === 'sold_out' && outcome.final)
 }
 
 function answer(outcome: GateOutcome, idempotencyKey: string): PurchaseAnswer {

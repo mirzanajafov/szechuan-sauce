@@ -1,7 +1,7 @@
 import type { Redis, Result } from 'ioredis'
 import { luaNowMs } from '../redis/lua-clock.ts'
 
-type StatusReply = ['admitted', number] | ['lapsed'] | ['too_early', number] | ['waiting', number, number]
+type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = [number, string | null]
 
 declare module 'ioredis' {
@@ -13,12 +13,14 @@ declare module 'ioredis' {
       outstanding: string,
       cursor: string,
       stragglers: string,
+      supply: string,
       key: string,
       accountId: string,
       ratePerSecond: string,
       expireAtMs: string,
     ): Result<StatusReply, Context>
     countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
+    recordSupply(supply: string, unheld: string, liveHolds: string, expireAtMs: string): Result<number, Context>
     admitNext(
       outstanding: string,
       stragglers: string,
@@ -39,7 +41,14 @@ export const expireAtOf = (drop: { endsAt: Date }) => String(drop.endsAt.getTime
 
 export function roomKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
-  return { line: `${drop}:line`, polled: `${drop}:polled`, outstanding: `${drop}:outstanding`, cursor: `${drop}:cursor`, stragglers: `${drop}:stragglers` }
+  return {
+    line: `${drop}:line`,
+    polled: `${drop}:polled`,
+    outstanding: `${drop}:outstanding`,
+    cursor: `${drop}:cursor`,
+    stragglers: `${drop}:stragglers`,
+    supply: `${drop}:supply`,
+  }
 }
 
 const linePlaces = `
@@ -125,6 +134,10 @@ if straggling then
 else
   ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZRANK', KEYS[1], ARGV[2]) - passed(KEYS[1], cursor)
 end
+local supply = redis.call('HMGET', KEYS[6], 'unheld', 'live')
+if tonumber(supply[1]) == 0 and ahead >= tonumber(supply[2]) then
+  return {'sold_out'}
+end
 local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(shortestPollMs, math.min(30000, retryMs))
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
@@ -135,6 +148,16 @@ return {'waiting', ahead, retryMs}
 const countOutstanding = `${luaNowMs}
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs() - tonumber(ARGV[1]))
 return redis.call('ZCARD', KEYS[1])
+`
+
+const recordSupply = `
+local recorded = redis.call('HMGET', KEYS[1], 'unheld', 'live')
+if recorded[1] == ARGV[1] and recorded[2] == ARGV[2] then
+  return 0
+end
+redis.call('HSET', KEYS[1], 'unheld', ARGV[1], 'live', ARGV[2])
+redis.call('PEXPIREAT', KEYS[1], ARGV[3])
+return 1
 `
 
 const admitNext = `${luaNowMs}${linePlaces}
@@ -171,7 +194,8 @@ return {admitted, cursor and cursor.score or false}
 
 export function defineRoomScripts(redis: Redis): void {
   redis.defineCommand('joinLine', { numberOfKeys: 3, lua: joinLine })
-  redis.defineCommand('lineStatus', { numberOfKeys: 5, lua: lineStatus })
+  redis.defineCommand('lineStatus', { numberOfKeys: 6, lua: lineStatus })
   redis.defineCommand('countOutstanding', { numberOfKeys: 1, lua: countOutstanding })
+  redis.defineCommand('recordSupply', { numberOfKeys: 1, lua: recordSupply })
   redis.defineCommand('admitNext', { numberOfKeys: 4, lua: admitNext })
 }

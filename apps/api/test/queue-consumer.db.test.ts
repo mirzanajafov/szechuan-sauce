@@ -256,8 +256,8 @@ describe('the queue consumer', () => {
       let decided = 0
       for (;;) {
         const batch = await queue.decideBatch(client, dropId)
-        decided += batch.decided
-        if (!arriving && batch.decided === 0 && (await queue.highestPending(client, dropId)) === undefined) return decided
+        decided += batch.decided.length
+        if (!arriving && batch.decided.length === 0 && (await queue.highestPending(client, dropId)) === undefined) return decided
       }
     }
     const deciding = Promise.all([decideUntilEmpty(await aClient(db)), decideUntilEmpty(await aClient(db))])
@@ -445,7 +445,7 @@ describe('the queue consumer', () => {
 
     expect(await keeperConnections(dropId)).toBe(1)
     expect(await keeperConnections(laterId)).toBe(0)
-    expect(await queue.decideBatch(await aClient(db), dropId)).toMatchObject({ decided: 0 })
+    expect(await queue.decideBatch(await aClient(db), dropId)).toMatchObject({ decided: [] })
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending'])
   })
 
