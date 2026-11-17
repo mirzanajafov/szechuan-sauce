@@ -273,6 +273,7 @@ async function startApps(
 }
 
 export const defaultDatabaseConnections = 20
+export const labPowDifficulty = 4
 export const settleMs = 30_000
 
 export function startApis(
@@ -288,6 +289,7 @@ export function startApis(
     REDIS_URL: networkRedisUrl,
     SESSION_KEYS: sessionKey,
     DATABASE_POOL_SIZE: String(databaseConnections),
+    POW_DIFFICULTY: String(labPowDifficulty),
   }
   return startApps(host, 'api', count, environment, cpus, routes.redisAddress)
 }

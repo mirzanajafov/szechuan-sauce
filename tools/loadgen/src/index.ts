@@ -15,6 +15,7 @@ export {
   ProxyLayer,
 } from './proxy.ts'
 export { seededRandom } from './random.ts'
+export { phoneSolveTimes, type SolveTimes } from './solve-times.ts'
 export {
   balancerFrom,
   heardBody,

@@ -91,6 +91,7 @@ export interface DropSettings {
   stock: number
   holdSeconds: number
   sellingSeconds: number
+  admissionRate?: number
 }
 
 interface LoadScript {
@@ -106,6 +107,7 @@ interface UndisturbedDrop {
   burst: number
   stock: number
   databaseConnections?: number
+  admissionRate?: number
   slotSampler?: never
 }
 
@@ -119,6 +121,7 @@ interface UnsampledDrop {
   fault?: never
   proxied?: never
   faultAtMs?: never
+  admissionRate?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -261,9 +264,11 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
     rows: [drop],
   } = await withClient(url, (db) =>
     db.query<{ id: string; starts_at: Date; created_at: Date }>(
-      `WITH planned AS (SELECT date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => $5) AS start), created AS (
-         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds)
-         SELECT 'lab', $1, $2, false, start, start, start + make_interval(secs => $3), $4
+      `WITH c AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS now),
+       planned AS (SELECT c.now + make_interval(secs => $5) AS start, c.now AS created FROM c), created AS (
+         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate)
+         SELECT 'lab', $1, $2, $6::int IS NOT NULL, CASE WHEN $6::int IS NULL THEN start ELSE planned.created END, start,
+           start + make_interval(secs => $3), $4, $6::int
          FROM planned
          RETURNING id, stock, approach, starts_at, created_at
        ), stock AS (
@@ -272,7 +277,7 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
          INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
        )
        SELECT id, starts_at, created_at FROM created`,
-      [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds],
+      [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds, setup.admissionRate ?? null],
     ),
   )
   if (!drop) throw new Error('inserting the drop returned no row')
@@ -656,7 +661,13 @@ async function run(
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
-  const setup = { approach: plan.approach, stock: plan.stock, holdSeconds: 10, sellingSeconds: 120 }
+  const setup = {
+    approach: plan.approach,
+    stock: plan.stock,
+    holdSeconds: 10,
+    sellingSeconds: 120,
+    ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate }),
+  }
   const done = await run(
     host,
     lab,

@@ -34,7 +34,8 @@ import {
   skippedRuns,
   tryAgain,
 } from './rules.ts'
-import { cellOrder, probeOrder, type Series, series } from './series.ts'
+import { phoneSolveTimes } from '@szechuan/loadgen'
+import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
 const [name = '', flag] = process.argv.slice(2)
@@ -186,6 +187,9 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     },
   ])
 }
+
+const roomRefused = roomRefusal(plansOf(chosen), phoneSolveTimes)
+if (roomRefused) throw new Error(roomRefused)
 
 await refuseUnlessSetUp(name, "the laptop isn't set up for a session", rehearsal)
 

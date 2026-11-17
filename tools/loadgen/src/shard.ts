@@ -24,13 +24,13 @@ function readDrop(recorder: Recorder, dropId: number, at: number) {
   return recorder.send(-1, 'probe', null, { method: 'GET', path: `/drops/${String(dropId)}`, headers: {} }, at)
 }
 
-async function scheduleOf(proxy: ProxyLayer, dropId: number): Promise<{ startsAt: number; endsAt: number }> {
+async function scheduleOf(proxy: ProxyLayer, dropId: number): Promise<{ startsAt: number; endsAt: number; room: boolean }> {
   const record = await readDrop(new Recorder(proxy), dropId, now())
   const drop = fields(record.answer)
-  if (record.status !== 200 || !isTime(drop?.startsAt) || !isTime(drop.endsAt)) {
+  if (record.status !== 200 || !isTime(drop?.startsAt) || !isTime(drop.endsAt) || typeof drop.room !== 'boolean') {
     throw new Error(`drop ${String(dropId)} could not be read: ${JSON.stringify(record.answer)}`)
   }
-  return { startsAt: Date.parse(drop.startsAt), endsAt: Date.parse(drop.endsAt) }
+  return { startsAt: Date.parse(drop.startsAt), endsAt: Date.parse(drop.endsAt), room: drop.room }
 }
 
 async function warmUp(proxy: ProxyLayer, dropId: number, firstArrival: number): Promise<void> {
@@ -52,6 +52,7 @@ export interface ShardContext {
   shard: Shard
   startsAt: number
   endsAt: number
+  room: boolean
   sign: (buyer: LabBuyer) => string
 }
 
@@ -66,8 +67,8 @@ export async function runShard(usage: string, plan: (context: ShardContext) => S
   const dropId = positive(drop, usage)
   const shard = shardOf(shardArg, usage)
   const proxy = shardProxy(origins, shard)
-  const { startsAt, endsAt } = await scheduleOf(proxy, dropId)
-  const { firstArrival, send } = plan({ dropId, size: positive(size, usage), shard, startsAt, endsAt, sign: labTokens(sessionKey) })
+  const { startsAt, endsAt, room } = await scheduleOf(proxy, dropId)
+  const { firstArrival, send } = plan({ dropId, size: positive(size, usage), shard, startsAt, endsAt, room, sign: labTokens(sessionKey) })
   await warmUp(proxy, dropId, firstArrival)
   const recorder = new Recorder(proxy)
   await send(recorder)
