@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useSyncExternalStore } from 'react'
+import { subPuzzles } from '@szechuan/pow'
+import { useEffect, useRef, useState } from 'react'
 import type { SolveRequest, SolveResult } from './solver.ts'
 
-const challenges = 20
+const realPercentileFrom = 100
 
 function randomChallenge(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
@@ -20,39 +21,59 @@ function solvedIn(worker: Worker, request: SolveRequest): Promise<SolveResult> {
       resolve(event.data)
     }
     worker.onerror = (event) => {
-      reject(new Error(event.message))
+      reject(new Error(event.message || 'the solver could not start'))
+    }
+    worker.onmessageerror = () => {
+      reject(new Error('the solver sent a message that could not be read'))
     }
     worker.postMessage(request)
   })
 }
 
-const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`
-const unchanging = () => () => undefined
+interface HighEntropyNavigator {
+  userAgentData: { getHighEntropyValues(hints: string[]): Promise<{ model?: string; platformVersion?: string }> }
+}
 
-export function Bench({ difficulty }: { difficulty: number }) {
+const hasUserAgentData = (value: Navigator): value is Navigator & HighEntropyNavigator =>
+  'userAgentData' in value && typeof value.userAgentData === 'object' && value.userAgentData !== null && 'getHighEntropyValues' in value.userAgentData
+
+async function deviceOf(): Promise<string> {
+  const cores = `${String(navigator.hardwareConcurrency)} cores`
+  if (!hasUserAgentData(navigator)) return `${navigator.userAgent}, ${cores}`
+  const { model, platformVersion } = await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion'])
+  return [model, platformVersion && `platform ${platformVersion}`, cores, navigator.userAgent].filter(Boolean).join(', ')
+}
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`
+
+export function Bench({ difficulty, count }: { difficulty: number; count: number }) {
   const [results, setResults] = useState<SolveResult[]>([])
   const [running, setRunning] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
-  const device = useSyncExternalStore(
-    unchanging,
-    () => navigator.userAgent,
-    () => '',
-  )
+  const [device, setDevice] = useState('')
+  const worker = useRef<Worker | null>(null)
+
+  useEffect(() => {
+    void deviceOf().then(setDevice)
+    return () => worker.current?.terminate()
+  }, [])
 
   async function run() {
     setRunning(true)
     setResults([])
     setFailure(null)
-    const worker = new Worker(new URL('./solver.ts', import.meta.url), { type: 'module' })
+    const solver = new Worker(new URL('./solver.ts', import.meta.url), { type: 'module' })
+    worker.current = solver
     try {
-      for (let index = 0; index < challenges; index += 1) {
-        const result = await solvedIn(worker, { challenge: randomChallenge(), difficulty })
+      for (let index = 0; index < count; index += 1) {
+        const result = await solvedIn(solver, { challenge: randomChallenge(), difficulty })
         setResults((done) => [...done, result])
       }
     } catch (error) {
       setFailure(String(error))
     } finally {
-      worker.terminate()
+      solver.terminate()
+      worker.current = null
       setRunning(false)
     }
   }
@@ -64,7 +85,7 @@ export function Bench({ difficulty }: { difficulty: number }) {
   return (
     <>
       <button type="button" disabled={running} onClick={() => void run()}>
-        {running ? `Solving ${String(results.length + 1)} of ${String(challenges)}` : `Solve ${String(challenges)} challenges`}
+        {running ? `Solving ${String(results.length + 1)} of ${String(count)}` : `Solve ${String(count)} challenges`}
       </button>
       {failure && <p>The solver failed: {failure}</p>}
       {results.length > 0 && (
@@ -75,8 +96,8 @@ export function Bench({ difficulty }: { difficulty: number }) {
               <dd>{seconds(percentile(times, 0.5))}</dd>
             </div>
             <div>
-              <dt>99th percentile</dt>
-              <dd>{seconds(percentile(times, 0.99))}</dd>
+              <dt>{results.length >= realPercentileFrom ? '99th percentile' : `slowest of ${String(results.length)}`}</dt>
+              <dd>{seconds(results.length >= realPercentileFrom ? percentile(times, 0.99) : (times.at(-1) ?? 0))}</dd>
             </div>
             <div>
               <dt>hashes a second</dt>
@@ -104,7 +125,7 @@ export function Bench({ difficulty }: { difficulty: number }) {
         </>
       )}
       <p className="muted">
-        {difficulty} bits, {challenges} challenges of 8 sub-puzzles each. {device}
+        {difficulty} bits, {count} challenges of {subPuzzles} sub-puzzles each. {device}
       </p>
     </>
   )
