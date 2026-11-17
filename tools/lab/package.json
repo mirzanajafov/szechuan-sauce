@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc",
+    "campaign": "node src/campaign/main.ts",
     "e0": "node src/e0/main.ts",
     "once": "node src/once.ts",
     "session": "node src/session/main.ts",
