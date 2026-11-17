@@ -8,6 +8,7 @@ import { sessionKeys, sessionTokens } from './support/builders.ts'
 const session = { sessionId: 'session-1', accountId: 'account-1' }
 const now = Date.parse('2026-11-17T08:00:00.000Z')
 const proofOfWork = new ProofOfWork(new SignedTokens(sessionKeys), 6)
+const aDropEnding = (id: number, endsAt = now + 3_600_000) => ({ id, endsAt: new Date(endsAt) })
 
 function nodeHash(challenge: string, puzzle: number, counter: number): Buffer {
   const input = Buffer.alloc(37)
@@ -18,18 +19,24 @@ function nodeHash(challenge: string, puzzle: number, counter: number): Buffer {
 }
 
 function solvedChallenge(drop = 7) {
-  const { challenge } = proofOfWork.issue(drop, session, now)
+  const { challenge } = proofOfWork.issue(aDropEnding(drop), session, now)
   return { challenge, solution: solve(challenge, 6).solution }
 }
 
 describe('a challenge', () => {
   it('names the drop, the session, its difficulty and its expiry five minutes on, and never two alike', () => {
-    const issued = proofOfWork.issue(7, session, now)
+    const issued = proofOfWork.issue(aDropEnding(7), session, now)
     const claims = new SignedTokens(sessionKeys).verify('challenge', issued.challenge)
 
     expect(issued).toMatchObject({ difficulty: 6, expiresAt: '2026-11-17T08:05:00.000Z' })
     expect(claims).toMatchObject({ purpose: 'challenge', drop: 7, session: 'session-1', difficulty: 6, exp: now + 300_000 })
-    expect(proofOfWork.issue(7, session, now).challenge).not.toBe(issued.challenge)
+    expect(proofOfWork.issue(aDropEnding(7), session, now).challenge).not.toBe(issued.challenge)
+  })
+
+  it('expires with its drop when the drop ends in under five minutes', () => {
+    const issued = proofOfWork.issue(aDropEnding(7, now + 60_000), session, now)
+    expect(issued.expiresAt).toBe('2026-11-17T08:01:00.000Z')
+    expect(proofOfWork.refusal(issued.challenge, solve(issued.challenge, 6).solution, session, 7, now + 60_000)).toBe('expired')
   })
 
   it('is passed by a solution the shared solver found, for its session and drop, until it expires', () => {
