@@ -17,6 +17,16 @@ export function writeRaw(experiment: string, name: string, measured: unknown): v
   writeTo(rawPath(experiment, name), JSON.stringify(measured))
 }
 
+export function readRaw(experiment: string, name: string): unknown {
+  const directory = join(repo, 'bench/raw', experiment)
+  if (!existsSync(directory)) return undefined
+  const newest = readdirSync(directory)
+    .filter((day) => existsSync(join(directory, day, `${name}.json`)))
+    .sort()
+    .at(-1)
+  return newest === undefined ? undefined : JSON.parse(readFileSync(join(directory, newest, `${name}.json`), 'utf8'))
+}
+
 export function unread(reason: unknown): string {
   return `could not be read: ${String(reason)}`
 }
