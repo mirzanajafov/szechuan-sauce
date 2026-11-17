@@ -240,7 +240,7 @@ async function databaseNow(admin: string): Promise<Date> {
 
 const apiInstances = 2
 const workers = 2
-const leadSeconds = 15
+export const leadSeconds = 15
 const settleTimeoutMs = 5 * 60_000
 const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs

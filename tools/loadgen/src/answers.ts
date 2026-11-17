@@ -1,7 +1,8 @@
-import type { PayAnswer, PurchaseAnswer, ReservationStatus, ReservationView } from '@szechuan/contracts'
+import type { PayAnswer, PurchaseAnswer, ReservationStatus, ReservationView, StatusAnswer, TicketRefusal } from '@szechuan/contracts'
 import { fields, oneOf } from './json.ts'
 
 const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }
+const ticketRefusals: Record<TicketRefusal, true> = { 'not a ticket': true, 'for another session': true, 'for another drop': true }
 
 export function isTime(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -56,6 +57,32 @@ export function payAnswer(body: unknown): PayAnswer | undefined {
       return { outcome: answer.outcome }
     case 'busy':
       return typeof answer.retryAfterMs === 'number' ? { outcome: 'busy', retryAfterMs: answer.retryAfterMs } : undefined
+    default:
+      return undefined
+  }
+}
+
+export function statusAnswer(body: unknown): StatusAnswer | undefined {
+  const answer = fields(body)
+  switch (answer?.outcome) {
+    case 'admitted':
+      return typeof answer.admission === 'string' && typeof answer.expiresAt === 'string'
+        ? { outcome: 'admitted', admission: answer.admission, expiresAt: answer.expiresAt }
+        : undefined
+    case 'waiting':
+      return typeof answer.ahead === 'number' && typeof answer.retryAfterMs === 'number'
+        ? { outcome: 'waiting', ahead: answer.ahead, retryAfterMs: answer.retryAfterMs }
+        : undefined
+    case 'too_early':
+    case 'busy':
+      return typeof answer.retryAfterMs === 'number' ? { outcome: answer.outcome, retryAfterMs: answer.retryAfterMs } : undefined
+    case 'sold_out':
+      return { outcome: 'sold_out', final: true }
+    case 'refused':
+      return oneOf(ticketRefusals, answer.reason) ? { outcome: 'refused', reason: answer.reason } : undefined
+    case 'lapsed':
+    case 'ended':
+      return { outcome: answer.outcome }
     default:
       return undefined
   }
