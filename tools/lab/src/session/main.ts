@@ -105,6 +105,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
         ...(run.reconciler !== undefined && { reconciler: run.reconciler }),
         ...(run.faultLog && { faultLog: run.faultLog }),
         ...(run.path && { path: run.path }),
+        ...(run.expiry && { expiry: run.expiry }),
         ...faultPhases(plan, run),
       }
       attempts.push(judged)

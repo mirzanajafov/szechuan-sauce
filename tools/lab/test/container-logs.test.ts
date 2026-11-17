@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sweptLine } from '../../../apps/api/src/reservations/sweep-tally.ts'
 import {
   logsSay,
   parseSettledDrops,
@@ -99,16 +100,18 @@ describe("Postgres's log, as captured from a CHECK refusing a write", () => {
 })
 
 describe("the sweeper's lines", () => {
-  it('reads each tick that released holds, with how many and how long its statements took, and nothing else', () => {
+  it("reads each second's window as the sweeper wrote it, with its span, what it released and every tick's time, and nothing else", () => {
+    const first = { spanMs: 1004, released: 0, tickMs: [0.5, 0.25] }
+    const second = { spanMs: 1012, released: 12, tickMs: [3.4] }
     const lines = [
-      '2026-11-17T12:00:01.000000001Z [Nest] 1  - 11/17/2026, 12:00:01 PM     LOG [ExpirySweeper] swept 12 expired holds in 3.40 ms',
-      '2026-11-17T12:00:00.500000001Z [Nest] 1  - 11/17/2026, 12:00:00 PM     LOG [ExpirySweeper] swept 1 expired holds in 0.81 ms',
-      '2026-11-17T12:00:02.000000001Z [Nest] 1  - 11/17/2026, 12:00:02 PM     LOG [QueueConsumer] swept 3 expired holds in 1.00 ms',
+      `2026-11-17T12:00:02.000000001Z [Nest] 1  - 11/17/2026, 12:00:02 PM     LOG [ExpirySweeper] ${sweptLine(second)}`,
+      `2026-11-17T12:00:01.000000001Z [Nest] 1  - 11/17/2026, 12:00:01 PM     LOG [ExpirySweeper] ${sweptLine(first)}`,
+      `2026-11-17T12:00:03.000000001Z [Nest] 1  - 11/17/2026, 12:00:03 PM     LOG [QueueConsumer] ${sweptLine(second)}`,
     ]
 
-    expect(parseSweeps(worker, lines)).toEqual([
-      { worker, at: '2026-11-17T12:00:00.500000001Z', released: 1, wallMs: 0.81 },
-      { worker, at: '2026-11-17T12:00:01.000000001Z', released: 12, wallMs: 3.4 },
+    expect(parseSweeps(lines)).toEqual([
+      { at: '2026-11-17T12:00:01.000000001Z', ...first },
+      { at: '2026-11-17T12:00:02.000000001Z', ...second },
     ])
   })
 })

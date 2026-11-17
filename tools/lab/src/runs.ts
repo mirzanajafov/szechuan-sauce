@@ -18,18 +18,18 @@ import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { clientBackendsAt } from './backends.ts'
 import { coincidences, type ExplainedViolation, explainedBySteps, stepsExplaining } from './clock-steps.ts'
 import {
+  type LoggedSweeps,
   type LogsRead,
   logsSay,
   refusedBy,
   refusedConstraints,
   type RefusedWrite,
   type SettledDrop,
-  type Sweep,
   type TickFailure,
   tickFailureLines,
 } from './container-logs.ts'
 import { localEngine } from './engine.ts'
-import { type Expiry, expiryLateness, sweepTimes } from './expiry.ts'
+import { type Expiry, expiryLateness, expiryOf } from './expiry.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import { numberIn } from './json.ts'
@@ -59,6 +59,7 @@ import {
   client,
   containers,
   defaultDatabaseConnections,
+  dockerTime,
   freeSlotsOf,
   images,
   labAofSidecar,
@@ -181,7 +182,7 @@ export interface Run {
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
   setup: DropSettings
-  expiry: Expiry
+  expiry: Expiry | null
   reconciler?: SettledDrop | string
 }
 
@@ -208,17 +209,21 @@ function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): Fail
   return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause: error })
 }
 
-const settleLineWaitMs = 3000
+const logLineWaitMs = 3000
 
-function loggedSettling({ workers }: LogsRead, dropId: number): boolean {
+export function loggedSettling({ workers }: LogsRead, dropId: number): boolean {
   return Object.values(workers).some((read) => typeof read !== 'string' && read.settledDrops.some((settled) => settled.dropId === dropId))
 }
 
-export async function withSettleLine(read: () => Promise<LogsRead>, dropId: number, withinMs = settleLineWaitMs): Promise<LogsRead> {
+export function sweptSince({ workers }: LogsRead, at: number): boolean {
+  return Object.values(workers).every((read) => typeof read !== 'string' && read.sweeps.some((sweeps) => dockerTime(sweeps.at) > at))
+}
+
+export async function untilLogged(read: () => Promise<LogsRead>, logged: (logs: LogsRead) => boolean, withinMs = logLineWaitMs): Promise<LogsRead> {
   const deadline = Date.now() + withinMs
   for (;;) {
     const logs = await read()
-    if (loggedSettling(logs, dropId) || Date.now() >= deadline) return logs
+    if (logged(logs) || Date.now() >= deadline) return logs
     await sleep(250)
   }
 }
@@ -226,7 +231,7 @@ export async function withSettleLine(read: () => Promise<LogsRead>, dropId: numb
 export function readInFull(
   { workers, postgres }: LogsRead,
   redisDrop?: number,
-): Pick<Run, 'tickFailures' | 'refusedWrites' | 'reconciler'> & { linesRead: Record<string, number>; sweeps: Sweep[] } {
+): Pick<Run, 'tickFailures' | 'refusedWrites' | 'reconciler'> & { linesRead: Record<string, number>; sweeps: Record<string, LoggedSweeps[]> } {
   const read = Object.entries(workers).flatMap(([worker, part]) => (typeof part === 'string' ? [] : [{ worker, ...part }]))
   if (typeof postgres === 'string' || read.length < Object.keys(workers).length) throw new Error("the run can't be judged without every container's log")
   const lines = { ...Object.fromEntries(read.map(({ worker, linesRead }) => [worker, linesRead])), [containers.postgres]: postgres.linesRead }
@@ -239,13 +244,13 @@ export function readInFull(
     tickFailures: read.flatMap(({ tickFailures }) => tickFailures),
     refusedWrites: postgres.refusedWrites,
     linesRead: lines,
-    sweeps: read.flatMap(({ sweeps }) => sweeps),
+    sweeps: Object.fromEntries(read.map(({ worker, sweeps }) => [worker, sweeps])),
   }
   if (redisDrop === undefined) return fromLogs
   const reconciler = read.flatMap(({ settledDrops }) => settledDrops).find(({ dropId }) => dropId === redisDrop)
   return {
     ...fromLogs,
-    reconciler: reconciler ?? `no worker logged how the slots of drop ${String(redisDrop)} settled within ${String(settleLineWaitMs)} ms of the drop settling`,
+    reconciler: reconciler ?? `no worker logged how the slots of drop ${String(redisDrop)} settled within ${String(logLineWaitMs)} ms of the drop settling`,
   }
 }
 
@@ -579,7 +584,7 @@ async function run(
     if (!checked) {
       if (failures.length > 0) throw shardsFailed(failures)
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(vmTime)])
-      const { linesRead, ...fromLogs } = readInFull(await runLogs())
+      const { linesRead, sweeps, ...fromLogs } = readInFull(await runLogs())
       const cell: UncheckedCell = {
         unchecked: true,
         database,
@@ -593,7 +598,7 @@ async function run(
         setup,
         loadWalBytes: numberIn(counters?.load.after, 'wal', 'wal_bytes') - numberIn(counters?.load.before, 'wal', 'wal_bytes'),
       }
-      keep({ ...dropFields, ...cell, linesRead, counters, wallClockReadings: rawClockReadings(clock.readings) })
+      keep({ ...dropFields, ...cell, linesRead, sweeps, counters, wallClockReadings: rawClockReadings(clock.readings) })
       return cell
     }
     let verdict: Verdict | undefined
@@ -617,9 +622,9 @@ async function run(
           },
         }),
       })
-      logs = redisRun ? await withSettleLine(runLogs, drop.id) : await runLogs()
+      const sweepRun = setup.sweepTickMs !== undefined
+      logs = await untilLogged(runLogs, (read) => (!redisRun || loggedSettling(read, drop.id)) && (!sweepRun || sweptSince(read, settledAt)))
       const { linesRead, sweeps, ...fromLogs } = readInFull(logs, redisRun ? drop.id : undefined)
-      const lateness = await expiryLateness(url, drop.id)
       const done = {
         database,
         ...dropFields,
@@ -636,7 +641,7 @@ async function run(
         wallClock: clockRun,
         ...fromLogs,
         setup,
-        expiry: { lateness, sweeps: sweepTimes(sweeps) },
+        expiry: sweepRun ? expiryOf(await expiryLateness(url, drop.id), sweeps, { startedAt: drop.startsAt, endedAt: settledAt }) : null,
       }
       keep({
         ...done,
@@ -704,13 +709,8 @@ export function isRoomPlan(plan: Plan): boolean {
   return sharesCapacity(plan) || (plan.kind === 'drop' && plan.admissionRate !== undefined)
 }
 
-async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
-  if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
-  if (plan.admissionRate !== undefined) {
-    const refused = solveTimesRefusal(experiment, phoneSolveTimes)
-    if (refused) throw new Error(refused)
-  }
-  const setup = {
+export function dropSetup(plan: DropPlan): DropSettings {
+  return {
     approach: plan.approach,
     stock: plan.stock,
     holdSeconds: 10,
@@ -718,11 +718,19 @@ async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan)
     ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
     ...(plan.sweepTickMs !== undefined && { sweepTickMs: plan.sweepTickMs }),
   }
+}
+
+async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+  if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
+  if (plan.admissionRate !== undefined) {
+    const refused = solveTimesRefusal(experiment, phoneSolveTimes)
+    if (refused) throw new Error(refused)
+  }
   const done = await run(
     host,
     lab,
     experiment,
-    setup,
+    dropSetup(plan),
     { script: 'drop.ts', size: plan.burst },
     databaseConnectionsOf(plan),
     samplesSlots(plan),
@@ -848,7 +856,7 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
 }
 
 type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer' | 'setup'> &
-  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path' | 'expiry'>>
+  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
 
 function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultLog | undefined): string[] {
   const victims = new Set(faultLog?.downtimes.map(({ container }) => container))
@@ -870,9 +878,21 @@ function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): strin
     ...balancerProblems(run.balancer, run.faultLog),
     ...(run.path ? pathProblems(run.path) : []),
     ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
-    ...(run.setup.sweepTickMs !== undefined && run.expiry?.lateness.count === 0
-      ? [`no hold expired, so the run measured no lateness at a ${String(run.setup.sweepTickMs)} ms sweep`]
-      : []),
+  ]
+}
+
+function expiryProblems({ setup: { sweepTickMs }, expiry }: Pick<Run, 'setup' | 'expiry'>): string[] {
+  if (sweepTickMs === undefined) return []
+  if (!expiry) return [`the run swept every ${String(sweepTickMs)} ms but read no expiry`]
+  const { lateness, released, workers } = expiry
+  if (lateness.count === 0) return [`no hold expired, so the run measured no lateness at a ${String(sweepTickMs)} ms sweep`]
+  return [
+    ...(released === lateness.count
+      ? []
+      : [
+          `the workers logged ${String(released)} holds swept where Postgres has ${String(lateness.count)} expired, so their lines can't be read as the run's sweeps`,
+        ]),
+    ...Object.entries(workers).flatMap(([worker, cost]) => (cost ? [] : [`${worker} logged no sweeps during the drop`])),
   ]
 }
 
@@ -885,15 +905,27 @@ function roomLandingProblems({ setup, faultLog, records }: Pick<Run, 'setup' | '
 export function problems(
   run: Pick<
     Run,
-    'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer' | 'setup' | 'records'
-  > &
-    Partial<Pick<Run, 'expiry'>>,
+    | 'startsAt'
+    | 'slotLoad'
+    | 'stopped'
+    | 'restarted'
+    | 'verdict'
+    | 'faultLog'
+    | 'path'
+    | 'wallClock'
+    | 'tickFailures'
+    | 'balancer'
+    | 'setup'
+    | 'records'
+    | 'expiry'
+  >,
   metrics: Signals,
 ): string[] {
   const { sparseSampling } = run.verdict
   return [
     ...verdictFreeProblems(run, metrics),
     ...roomLandingProblems(run),
+    ...expiryProblems(run),
     ...(sparseSampling ? [sparseSampling] : []),
     ...coincidences(explainedBySteps(run.verdict, run.wallClock.steps)),
   ]

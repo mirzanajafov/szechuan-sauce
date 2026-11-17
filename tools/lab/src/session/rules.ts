@@ -1,6 +1,7 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import { type FaultLog, landedWindow } from '../faults.ts'
+import type { Expiry } from '../expiry.ts'
 import type { RoomRecovery } from '../room-recovery.ts'
 import { type Landing, landingOf } from '../kills.ts'
 import type { CapacityMetrics, DropMetrics, Phases, Requests } from '../metrics.ts'
@@ -39,6 +40,7 @@ export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict 
   faultWindow?: Timed
   phases?: Phases
   roomRecovery?: RoomRecovery
+  expiry?: Expiry
   database: string
   problems: string[]
   verdict: ReportedVerdict

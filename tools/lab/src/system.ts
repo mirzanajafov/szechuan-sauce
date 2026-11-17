@@ -319,7 +319,7 @@ async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
   return {
     tickFailures: parseTickFailures(worker, lines),
     settledDrops: parseSettledDrops(worker, lines),
-    sweeps: parseSweeps(worker, lines),
+    sweeps: parseSweeps(lines),
     linesRead: lines.length,
   }
 }

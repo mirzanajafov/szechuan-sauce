@@ -9,6 +9,7 @@ import type { LinkChange, ProbePair, Slowdown } from '../src/slow-link.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { ProxyPath } from '../src/proxy-path.ts'
 import type { QuietStats } from '../src/quiet.ts'
+import type { Expiry } from '../src/expiry.ts'
 import type { BalancerReading, DropSettings, Run, SlotLoad } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
 
@@ -231,6 +232,7 @@ type JudgedRun = Pick<
   | 'balancer'
   | 'setup'
   | 'records'
+  | 'expiry'
 >
 
 interface JudgedRunParts {
@@ -245,6 +247,7 @@ interface JudgedRunParts {
   balancer?: BalancerReading[]
   setup?: DropSettings
   records?: RequestRecord[]
+  expiry?: Expiry | null
 }
 
 export function aDropSetup(overrides: Partial<DropSettings> = {}): DropSettings {
@@ -265,6 +268,7 @@ export function aJudgedRun(
     balancer = [],
     setup = aDropSetup(),
     records = [],
+    expiry = null,
   }: JudgedRunParts = {},
 ): JudgedRun {
   return {
@@ -278,6 +282,7 @@ export function aJudgedRun(
     balancer,
     setup,
     records,
+    expiry,
     ...(faultLog && { faultLog }),
     ...(path && { path }),
     ...(slotLoad && { slotLoad }),

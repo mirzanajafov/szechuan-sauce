@@ -1,3 +1,5 @@
+import type { SweepWindow } from '../../../apps/api/src/reservations/sweep-tally.ts'
+
 export interface TickFailure {
   worker: string
   at: string
@@ -35,17 +37,14 @@ export interface SettledDrop {
   conflicts: number
 }
 
-export interface Sweep {
-  worker: string
+export interface LoggedSweeps extends SweepWindow {
   at: string
-  released: number
-  wallMs: number
 }
 
 export interface WorkerRead {
   tickFailures: TickFailure[]
   settledDrops: SettledDrop[]
-  sweeps: Sweep[]
+  sweeps: LoggedSweeps[]
   linesRead: number
 }
 
@@ -68,12 +67,14 @@ const settled = new RegExp(
   String.raw`the slots of drop (?<dropId>\d+) settled, kept since (?<since>its load|a later pass)\. Wall time: passes ${wallTime('passes')}\. Loads ${wallTime('loads')}\. Compares ${wallTime('compares')}\. Orphans (?<givenBack>\d+) given back, (?<foundHeld>\d+) found held\. Conflicts (?<conflicts>\d+)\.`,
 )
 
-const swept = /\[ExpirySweeper\] swept (?<released>\d+) expired holds in (?<wallMs>[\d.]+) ms/
+const swept =
+  /\[ExpirySweeper\] swept (?<released>\d+) expired holds in \d+ ticks over (?<spanMs>\d+) ms, busy [\d.]+ ms: (?<tickMs>\d+\.\d{2}(?: \d+\.\d{2})*)/
 
-export function parseSweeps(worker: string, lines: readonly string[]): Sweep[] {
+export function parseSweeps(lines: readonly string[]): LoggedSweeps[] {
   return timestamped(lines).flatMap(({ at, message }) => {
     const groups = swept.exec(message)?.groups
-    return groups ? [{ worker, at, released: Number(groups.released), wallMs: Number(groups.wallMs) }] : []
+    if (!groups?.tickMs) return []
+    return [{ at, released: Number(groups.released), spanMs: Number(groups.spanMs), tickMs: groups.tickMs.split(' ').map(Number) }]
   })
 }
 

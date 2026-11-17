@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
@@ -58,20 +59,28 @@ describe('the expiry sweeper', () => {
     expect(await availableIn(db.pool, dropId)).toBe(1297)
   })
 
-  it('logs one line per sweep that released anything, with how many and how long its releases took, and stays quiet otherwise', async () => {
+  it('times every tick, idle ones too, and logs them a second at a time with what they released', async () => {
     const logged = vi.spyOn(Logger.prototype, 'log')
     onTestFinished(() => {
       logged.mockRestore()
     })
+    const sweptLines = () => logged.mock.calls.map(([message]) => String(message)).filter((message) => message.startsWith('swept '))
+    const sweepUntilLogged = async () => {
+      const before = sweptLines().length
+      while (sweptLines().length === before) {
+        await sweeper.sweep()
+        await sleep(50)
+      }
+      return sweptLines().slice(before)
+    }
+    await sweepUntilLogged()
     const dropId = await aSellingDrop(10)
     await holdsIn(dropId, 3, -1000)
 
-    await sweeper.sweep()
-    await sweeper.sweep()
+    const [line, ...more] = await sweepUntilLogged()
 
-    const lines = logged.mock.calls.map(([message]) => String(message)).filter((message) => message.startsWith('swept '))
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(/^swept 3 expired holds in \d+\.\d{2} ms$/)
+    expect(more).toEqual([])
+    expect(line).toMatch(/^swept 3 expired holds in \d+ ticks over 1\d{3} ms, busy \d+\.\d{2} ms: \d+\.\d{2}( \d+\.\d{2})+$/)
   })
 
   it('leaves an order alone once its hold time has passed, and expires and gives back only the holds that are due', async () => {

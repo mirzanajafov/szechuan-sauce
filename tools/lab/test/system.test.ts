@@ -308,6 +308,14 @@ describe('the lab system', () => {
     ])
   })
 
+  it('hands the workers a sweep interval only when the run has one of its own', async () => {
+    const host = recordingHost()
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11', { postgres: 'direct' }, 50)
+    await startWorkers(host, 1, 'szechuan_run_1', '0-11')
+
+    expect(host.started.map((args) => args.filter((arg) => arg.startsWith('SWEEP_TICK_MS=')))).toEqual([['SWEEP_TICK_MS=50'], []])
+  })
+
   it("pins Redis's address in the APIs' and the workers' hosts file when a run has a Redis of its own, so a reconnect during a Redis restart never waits on Docker's DNS, and leaves the name to Docker otherwise", async () => {
     const host = recordingHost()
     await startApis(host, 2, 'szechuan_run_1', '0-11', 20, { postgres: 'direct', redisAddress: '172.30.0.3' })
