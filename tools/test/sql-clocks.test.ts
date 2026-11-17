@@ -1,5 +1,5 @@
 import { ESLint, Linter } from 'eslint'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { sqlClocks } from '../sql-clocks.ts'
 
 const linter = new Linter({ configType: 'flat' })
@@ -137,6 +137,11 @@ describe("the SQL clock rule's reach", () => {
     const config: unknown = await eslint.calculateConfigForFile(path)
     return config
   }
+  const loadingTheConfigMs = 30_000
+
+  beforeAll(async () => {
+    await configFor('eslint.config.ts')
+  }, loadingTheConfigMs)
 
   it.each(['apps/api/src/purchases/sample.ts', 'packages/invariants/src/sample.ts', 'tools/lab/src/sample.ts'])('checks the statements in %s', async (path) => {
     expect(await configFor(path)).toHaveProperty(['rules', 'repo/sql-clocks'], [2])
