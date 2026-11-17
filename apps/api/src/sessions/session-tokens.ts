@@ -1,5 +1,4 @@
-import type { SessionKeys } from '../config.ts'
-import { SignedTokens } from '../tokens/signed-tokens.ts'
+import type { SignedTokens } from '../tokens/signed-tokens.ts'
 
 export interface SessionClaims {
   sessionId: string
@@ -9,11 +8,7 @@ export interface SessionClaims {
 const purpose = 'session'
 
 export class SessionTokens {
-  private readonly tokens: SignedTokens
-
-  constructor(keys: SessionKeys) {
-    this.tokens = new SignedTokens(keys)
-  }
+  constructor(private readonly tokens: SignedTokens) {}
 
   sign(claims: SessionClaims): string {
     return this.tokens.sign(purpose, { sessionId: claims.sessionId, accountId: claims.accountId })

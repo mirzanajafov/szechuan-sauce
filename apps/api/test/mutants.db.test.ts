@@ -13,6 +13,7 @@ import { sweepBatch } from '../src/reservations/expiry-sweeper.ts'
 import { Releases } from '../src/reservations/releases.ts'
 import type { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
+import { SignedTokens } from '../src/tokens/signed-tokens.ts'
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { diedBetween, IgnoresTheLine, MarksBeforeItReserves } from './mutants/queue.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
@@ -97,7 +98,7 @@ describe('mutants, each a safety mechanism broken on purpose, that a run has to 
     onTestFinished(() => dropChangeSlot(bare.url, changeSlot))
     const [buyer] = await insertBuyers(bare.pool, 1)
     if (!buyer) throw new Error('no buyer inserted')
-    const authorization = `Bearer ${new SessionTokens(sessionKeys).sign(buyer)}`
+    const authorization = `Bearer ${new SessionTokens(new SignedTokens(sessionKeys)).sign(buyer)}`
 
     for (const key of ['key-00000001', 'key-00000002']) {
       await app.inject({ method: 'POST', url: `/drops/${String(dropId)}/purchase`, headers: { authorization, 'idempotency-key': key } })

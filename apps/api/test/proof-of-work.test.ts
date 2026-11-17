@@ -1,4 +1,5 @@
-import { solve, verify } from '@szechuan/pow'
+import { createHash } from 'node:crypto'
+import { solve, startsWithZeroBits, verify } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
 import { ProofOfWork, sessionHashOf, solves } from '../src/room/proof-of-work.ts'
 import { SessionTokens } from '../src/sessions/session-tokens.ts'
@@ -8,6 +9,14 @@ import { sessionKeys } from './support/builders.ts'
 const session = { sessionId: 'session-1', accountId: 'account-1' }
 const now = Date.parse('2026-11-17T08:00:00.000Z')
 const proofOfWork = new ProofOfWork(new SignedTokens(sessionKeys), 6)
+
+function nodeHash(challenge: string, puzzle: number, counter: number): Buffer {
+  const input = Buffer.alloc(37)
+  createHash('sha256').update(challenge).digest().copy(input)
+  input.writeUInt8(puzzle, 32)
+  input.writeUInt32BE(counter, 33)
+  return createHash('sha256').update(input).digest()
+}
 
 function solvedChallenge(drop = 7) {
   const { challenge } = proofOfWork.issue(drop, session, now)
@@ -34,10 +43,13 @@ describe('a challenge', () => {
   it('refuses another session, another drop and a solution that solves nothing', () => {
     const { challenge, solution } = solvedChallenge()
     const [first = 0, ...rest] = solution
+    const failing =
+      Array.from({ length: 300 }, (_, offset) => first + offset + 1).find((counter) => !startsWithZeroBits(nodeHash(challenge, 0, counter), 6)) ?? -1
 
     expect(proofOfWork.refusal(challenge, solution, { ...session, sessionId: 'session-2' }, 7, now)).toBe('for another session')
     expect(proofOfWork.refusal(challenge, solution, session, 8, now)).toBe('for another drop')
-    expect(proofOfWork.refusal(challenge, [first + 1, ...rest], session, 7, now)).toBe(verify(challenge, 6, [first + 1, ...rest]) ? null : 'not solved')
+    expect(proofOfWork.refusal(challenge, [failing, ...rest], session, 7, now)).toBe('not solved')
+    expect(proofOfWork.refusal(challenge, new Array(8), session, 7, now)).toBe('not solved')
     expect(proofOfWork.refusal(challenge, solution.slice(1), session, 7, now)).toBe('not solved')
     expect(proofOfWork.refusal(challenge, 'not a list', session, 7, now)).toBe('not solved')
   })
@@ -46,9 +58,9 @@ describe('a challenge', () => {
     const { challenge, solution } = solvedChallenge()
     const [keyId, payload] = challenge.split('.')
 
-    expect(proofOfWork.refusal(new SessionTokens(sessionKeys).sign(session), solution, session, 7, now)).toBe('not a challenge')
+    expect(proofOfWork.refusal(new SessionTokens(new SignedTokens(sessionKeys)).sign(session), solution, session, 7, now)).toBe('not a challenge')
     expect(proofOfWork.refusal(`${String(keyId)}.${String(payload)}.forged`, solution, session, 7, now)).toBe('not a challenge')
-    expect(new SessionTokens(sessionKeys).verify(challenge)).toBeUndefined()
+    expect(new SessionTokens(new SignedTokens(sessionKeys)).verify(challenge)).toBeUndefined()
   })
 })
 
@@ -61,5 +73,11 @@ describe("the API's check of a solution", () => {
       expect(solves(challenge, 6, corrupted)).toBe(verify(challenge, 6, corrupted))
       expect(solves(challenge, 9, solution)).toBe(verify(challenge, 9, solution))
     }
+  })
+
+  it('refuses an array with holes, which `every` alone would skip', () => {
+    const { challenge } = solvedChallenge()
+    expect(solves(challenge, 0, new Array(8))).toBe(false)
+    expect(verify(challenge, 0, new Array(8))).toBe(false)
   })
 })

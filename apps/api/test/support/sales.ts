@@ -24,6 +24,7 @@ import { onTestFinished } from 'vitest'
 import type { Approach } from '../../src/drops/drop-status.ts'
 import { DropsRepository } from '../../src/drops/drops.repository.ts'
 import { SessionTokens } from '../../src/sessions/session-tokens.ts'
+import { SignedTokens } from '../../src/tokens/signed-tokens.ts'
 import { DropSlots } from '../../src/slots/drop-slots.ts'
 import { startWorker, type Swap } from './apps.ts'
 import { aDrop, sessionKeys } from './builders.ts'
@@ -90,7 +91,7 @@ export async function runSale(
   onTestFinished(() => dropChangeSlot(db.url, changeSlot))
 
   const sessions = await insertBuyers(db.pool, buyers)
-  const tokens = new SessionTokens(sessionKeys)
+  const tokens = new SessionTokens(new SignedTokens(sessionKeys))
   const proxy = new ProxyLayer(await Promise.all(instances.map((app) => app.getUrl())), 256)
   const recorder = new Recorder(proxy)
   const retryLimit = sampled ? 0 : maxRetries
