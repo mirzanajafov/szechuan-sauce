@@ -25,7 +25,7 @@ beforeAll(async () => {
 beforeAll(async () => {
   app = await createApp(AppModule.register(apiConfig(db.url)))
   await app.init()
-  dropId = await app.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100 }))
+  dropId = await app.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100, endsAt: new Date(Date.now() + 3_600_000) }))
   roomless = await app.get(DropsRepository).create(aDrop())
   return () => app.close()
 })
@@ -63,11 +63,9 @@ describe('asking for a challenge', () => {
 
   it("answers 404 for a drop that doesn't exist, and 409 for one without a waiting room or past its end", async () => {
     const { authorization } = await aSession()
-    const ending = await app.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100, endsAt: new Date(Date.now() + 1500) }))
+    const ended = await app.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100, endsAt: new Date(Date.now() - 1000) }))
     expect((await challengeFor(dropId + 1000, authorization)).statusCode).toBe(404)
     expect((await challengeFor(roomless, authorization)).statusCode).toBe(409)
-    expect((await challengeFor(ending, authorization)).statusCode).toBe(201)
-    await new Promise((resolve) => setTimeout(resolve, 1600))
-    expect((await challengeFor(ending, authorization)).statusCode).toBe(409)
+    expect((await challengeFor(ended, authorization)).statusCode).toBe(409)
   })
 })
