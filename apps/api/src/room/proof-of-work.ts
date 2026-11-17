@@ -1,13 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
-import type { IssuedChallenge } from '@szechuan/contracts'
+import type { ChallengeRefusal, IssuedChallenge } from '@szechuan/contracts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import type { SignedTokens } from '../tokens/signed-tokens.ts'
 
 const purpose = 'challenge'
 const subPuzzles = 8
 const challengeLifetimeMs = 5 * 60 * 1000
-
-export type Refusal = 'not a challenge' | 'for another session' | 'for another drop' | 'expired' | 'not solved'
 
 interface ChallengeClaims {
   drop: number
@@ -57,7 +55,7 @@ export class ProofOfWork {
     return { challenge, difficulty: this.difficulty, expiresAt: new Date(exp).toISOString() }
   }
 
-  refusal(challenge: string, solution: unknown, session: SessionClaims, drop: number, now = Date.now()): Refusal | null {
+  refusal(challenge: string, solution: unknown, session: SessionClaims, drop: number, now = Date.now()): ChallengeRefusal | null {
     const claims = claimsOf(this.tokens.verify(purpose, challenge))
     if (!claims) return 'not a challenge'
     if (claims.sessionHash !== sessionHashOf(session.sessionId)) return 'for another session'

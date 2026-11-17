@@ -24,7 +24,7 @@ export class AppModule {
         DropsApiModule,
         PurchasesModule,
         ReservationsApiModule,
-        RoomModule.register(config.powDifficulty),
+        RoomModule.register(config.powDifficulty, config.sessionKeys[0]),
       ],
       providers: [{ provide: APP_FILTER, useClass: BusyFilter }],
     }
