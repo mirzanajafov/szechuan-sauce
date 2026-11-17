@@ -1,4 +1,5 @@
 import type { SolveTimes } from '@szechuan/loadgen'
+import type { Fault } from '../faults.ts'
 import { redisRestarts } from '../redis-restarts.ts'
 import {
   approaches,
@@ -72,6 +73,30 @@ const e2Order = (session: number): Plan[] => {
 }
 const e2: Series = { anchor: e1b.anchor, anchorFrom: 'e1b-all', orders: [0, 1, 2, 3, 4].map(e2Order) }
 
+const e3RoomDrop = (approach: LabApproach, disturbance: Disturbance): DropPlan => ({
+  ...dropPlan(approach, e3Burst, stock),
+  ...disturbance,
+  admissionShare: 0.8,
+})
+const roomFaultAtMs = [8000]
+const e3RoomUnits = (approach: LabApproach): Plan[][] => {
+  if (approach === 'naive') return [[e3RoomDrop(approach, {})]]
+  const late = (fault: Exclude<Fault, 'postgres-slowed'>): Plan[] => [e3RoomDrop(approach, { fault, faultAtMs: roomFaultAtMs })]
+  if (approach === 'redis') return redisRestarts.map(late)
+  return [
+    late('api-killed'),
+    [e3RoomDrop(approach, { proxied: true }), e3RoomDrop(approach, { fault: 'postgres-slowed', proxied: true })],
+    late('redis-tail-lost'),
+    late('redis-wiped'),
+  ]
+}
+const e3RoomApproaches: LabApproach[] = ['update', 'queue', 'redis', 'naive']
+const e3Room: Series = {
+  anchor: e1b.anchor,
+  anchorFrom: 'e1b-all',
+  orders: [0, 1, 2].map((session) => turned(e3RoomApproaches, session).flatMap((approach) => turned(e3RoomUnits(approach), session).flat())),
+}
+
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
 const e1aLines = (rate: number): Plan[] => [
@@ -101,6 +126,7 @@ export const series = new Map<string, Series>([
   ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],
   ['e3', e3],
   ['e2', e2],
+  ['e3-room', e3Room],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {

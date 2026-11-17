@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cutTarget, excusedByOutage, firstWriteAfter } from '../src/redis-restarts.ts'
+import { cutTarget, excusedByOutage, firstWriteAfter, outageTasksOf } from '../src/redis-restarts.ts'
 import { aRedisOutage, aTickFailure } from './builders.ts'
 
 describe("cutting the AOF's tail", () => {
@@ -43,7 +43,7 @@ describe("a worker's failures during Redis's outage", () => {
       failed(dropJob, `could not flag the end of drop 1 in Redis (${maxRetries})`, '36.100', '2026-11-11T06:39:36.350Z'),
     ]
 
-    expect(excusedByOutage(outage, excused)).toEqual(excused)
+    expect(excusedByOutage(outage, excused, outageTasksOf({ approach: 'redis' }))).toEqual(excused)
   })
 
   it('excuses no Postgres failure of either task, no failure that recovered late or never, none from before the send or after the window, none of a task that only talks to Postgres, and none in a run without a Redis outage', () => {
@@ -58,7 +58,27 @@ describe("a worker's failures during Redis's outage", () => {
       failed('deciding queued purchases', 'Command timed out', '33.000'),
     ]
 
-    expect(excusedByOutage(outage, failures)).toEqual([])
-    expect(excusedByOutage(null, [failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389')])).toEqual([])
+    expect(excusedByOutage(outage, failures, outageTasksOf({ approach: 'redis' }))).toEqual([])
+    expect(
+      excusedByOutage(null, [failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389')], outageTasksOf({ approach: 'redis' })),
+    ).toEqual([])
+  })
+
+  it("excuses only the room's admissions on a room drop of update or queue, never the slot tasks of a redis run, and both on a redis room drop", () => {
+    const room = 'admitting buyers from the room'
+    const failures = [
+      failed(room, 'could not admit from the room of drop 1 (Command timed out)', '33.000', '2026-11-11T06:39:33.300Z'),
+      failed(reconciler, 'could not reconcile drop 1 (Command timed out)', '34.389502891'),
+      failed(dropJob, `could not flag the end of drop 1 in Redis (${maxRetries})`, '33.000'),
+    ]
+
+    expect(excusedByOutage(outage, failures, outageTasksOf({ approach: 'update', admissionRate: 800 })).map(({ task }) => task)).toEqual([room])
+    expect(excusedByOutage(outage, failures, outageTasksOf({ approach: 'queue', admissionRate: 800 })).map(({ task }) => task)).toEqual([room])
+    expect(excusedByOutage(outage, failures, outageTasksOf({ approach: 'redis', admissionRate: 800 })).map(({ task }) => task)).toEqual([
+      room,
+      reconciler,
+      dropJob,
+    ])
+    expect(excusedByOutage(outage, failures, outageTasksOf({ approach: 'update' }))).toEqual([])
   })
 })

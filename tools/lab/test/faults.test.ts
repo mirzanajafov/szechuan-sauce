@@ -232,34 +232,68 @@ describe("a fault's window", () => {
   })
 
   it('runs from the first scheduled kill until the last restarted container serves again, gaps between downtimes and all, and landed from the first kill Docker reports', () => {
-    expect(phaseWindow({ ...plan, fault: 'worker-killed' }, { faultLog: twoKills, startsAt })).toEqual({ startedAt: 1000, endedAt: 17_800 })
+    expect(phaseWindow({ ...plan, fault: 'worker-killed' }, { faultLog: twoKills, startsAt, records: [], endedAt: 0 })).toEqual({
+      startedAt: 1000,
+      endedAt: 17_800,
+    })
     expect(landedWindow(twoKills)).toEqual({ startedAt: 1020, endedAt: 17_800 })
   })
 
   it("runs from Redis's scheduled stop to its first answer, and landed from the stop Docker reports", () => {
     const faultLog = aFaultLog({ fault: 'redis-killed', downtimes: [], outage: aRedisOutage() })
-    expect(phaseWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog, startsAt })).toEqual({ startedAt: 500, endedAt: 690 })
+    expect(phaseWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog, startsAt, records: [], endedAt: 0 })).toEqual({
+      startedAt: 500,
+      endedAt: 690,
+    })
     expect(landedWindow(faultLog)).toEqual({ startedAt: 540, endedAt: 690 })
   })
 
   it('gives the slowed run and its proxied baseline the same planned window, so they read phase for phase, and keeps the slowdown as it landed apart', () => {
     const faultLog = aFaultLog({ fault: 'postgres-slowed', downtimes: [], slowdown: aSlowdown() })
     const planned = { startedAt: 5200, endedAt: 15_200 }
-    expect(phaseWindow({ ...plan, fault: 'postgres-slowed', proxied: true }, { faultLog, startsAt: 5000 })).toEqual(planned)
-    expect(phaseWindow({ ...plan, proxied: true }, { startsAt: 5000 })).toEqual(planned)
+    expect(phaseWindow({ ...plan, fault: 'postgres-slowed', proxied: true }, { faultLog, startsAt: 5000, records: [], endedAt: 0 })).toEqual(planned)
+    expect(phaseWindow({ ...plan, proxied: true }, { startsAt: 5000, records: [], endedAt: 0 })).toEqual(planned)
     expect(landedWindow(faultLog)).toEqual({ startedAt: 230, endedAt: 10_215 })
+  })
+
+  it("runs a room row's 'during' from the fault's landing to the first admission after it, and reports the room's recovery from there", () => {
+    const admitted = (endedAt: number) =>
+      aRecord({
+        buyer: 1,
+        type: 'status',
+        key: null,
+        scheduledAt: endedAt - 10,
+        sentAt: endedAt - 10,
+        endedAt,
+        status: 200,
+        answer: { outcome: 'admitted', admission: 'a', expiresAt: '2026-11-11T06:40:00.000Z' },
+      })
+    const faultLog = aFaultLog({ fault: 'redis-wiped', downtimes: [], outage: aRedisOutage({ stopScheduledAt: 8000, stoppedAt: 8020, answeredAt: 8700 }) })
+    const plan = { ...dropPlan('update', 10_000, 1000), admissionRate: 800, fault: 'redis-wiped' } as const
+    const records = [admitted(6000), admitted(20_000), admitted(37_000), admitted(39_000)]
+
+    expect(faultPhases(plan, { faultLog, startsAt: 0, records, endedAt: 90_000 })).toMatchObject({
+      faultWindow: { startedAt: 8020, endedAt: 20_000 },
+      roomRecovery: { landedAt: 8020, admittedAgain: true, untilAdmissionMs: 11_980, admissionsIn30s: 2 },
+    })
+    expect(faultPhases(plan, { faultLog, startsAt: 0, records: [admitted(6000)], endedAt: 90_000 })).toMatchObject({
+      roomRecovery: { admittedAgain: false, untilAdmissionMs: 81_980, admissionsIn30s: 0 },
+    })
+    expect(faultPhases({ ...dropPlan('update', 10_000, 1000), fault: 'redis-wiped' }, { faultLog, startsAt: 0, records, endedAt: 90_000 })).not.toHaveProperty(
+      'roomRecovery',
+    )
   })
 
   it('gives the phases around it to any run that has one, whatever reports them, and none to a capacity cell or an undisturbed run', () => {
     const records = [aRecord({ buyer: 1, scheduledAt: 990, sentAt: 1020, leftQueueAt: 1020, endedAt: 1100 })]
     const killed = { ...plan, fault: 'worker-killed' as const }
 
-    expect(faultPhases(killed, { faultLog: twoKills, startsAt, records })).toMatchObject({
+    expect(faultPhases(killed, { faultLog: twoKills, startsAt, endedAt: 0, records })).toMatchObject({
       faultWindow: { startedAt: 1000, endedAt: 17_800 },
       phases: { before: null, during: { requests: { count: 1 } }, scheduleLagP99Ms: { before: null, during: 30 } },
     })
-    expect(faultPhases(plan, { startsAt, records })).toBeNull()
-    expect(faultPhases(capacityPlan('update', 1600), { faultLog: twoKills, startsAt, records })).toBeNull()
+    expect(faultPhases(plan, { startsAt, endedAt: 0, records })).toBeNull()
+    expect(faultPhases(capacityPlan('update', 1600), { faultLog: twoKills, startsAt, endedAt: 0, records })).toBeNull()
   })
 
   it("is none for an undisturbed run, or for a fault whose end its log can't give", () => {
@@ -271,11 +305,11 @@ describe("a fault's window", () => {
       downtimes: [],
       slowdown: aSlowdown({ restored: aLinkChange({ scheduledAt: 10_200, answeredAt: null }) }),
     })
-    expect(phaseWindow(plan, { startsAt })).toBeNull()
-    expect(phaseWindow(killed, { startsAt })).toBeNull()
-    expect(phaseWindow(killed, { faultLog: unserved, startsAt })).toBeNull()
+    expect(phaseWindow(plan, { startsAt, records: [], endedAt: 0 })).toBeNull()
+    expect(phaseWindow(killed, { startsAt, records: [], endedAt: 0 })).toBeNull()
+    expect(phaseWindow(killed, { faultLog: unserved, startsAt, records: [], endedAt: 0 })).toBeNull()
     expect(landedWindow(unserved)).toBeNull()
-    expect(phaseWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog: unanswered, startsAt })).toBeNull()
+    expect(phaseWindow({ ...dropPlan('redis', 10_000, 1000), fault: 'redis-killed' }, { faultLog: unanswered, startsAt, records: [], endedAt: 0 })).toBeNull()
     expect(landedWindow(unanswered)).toBeNull()
     expect(landedWindow(unrestored)).toBeNull()
   })

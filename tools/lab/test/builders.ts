@@ -9,7 +9,7 @@ import type { LinkChange, ProbePair, Slowdown } from '../src/slow-link.ts'
 import type { GeneratorStep } from '../src/measures.ts'
 import type { ProxyPath } from '../src/proxy-path.ts'
 import type { QuietStats } from '../src/quiet.ts'
-import type { BalancerReading, Run, SlotLoad } from '../src/runs.ts'
+import type { BalancerReading, DropSettings, Run, SlotLoad } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
 
 export function aHold(buyer: number) {
@@ -218,7 +218,19 @@ export const labStart = Date.parse('2026-10-30T12:00:00.000Z')
 
 type JudgedRun = Pick<
   Run,
-  'startsAt' | 'slotLoad' | 'verdict' | 'wallClock' | 'tickFailures' | 'refusedWrites' | 'stopped' | 'restarted' | 'faultLog' | 'path' | 'balancer'
+  | 'startsAt'
+  | 'slotLoad'
+  | 'verdict'
+  | 'wallClock'
+  | 'tickFailures'
+  | 'refusedWrites'
+  | 'stopped'
+  | 'restarted'
+  | 'faultLog'
+  | 'path'
+  | 'balancer'
+  | 'setup'
+  | 'records'
 >
 
 interface JudgedRunParts {
@@ -231,11 +243,29 @@ interface JudgedRunParts {
   path?: ProxyPath
   slotLoad?: SlotLoad
   balancer?: BalancerReading[]
+  setup?: DropSettings
+  records?: RequestRecord[]
+}
+
+export function aDropSetup(overrides: Partial<DropSettings> = {}): DropSettings {
+  return { approach: 'update', stock: 1000, holdSeconds: 10, sellingSeconds: 120, ...overrides }
 }
 
 export function aJudgedRun(
   verdict: Verdict,
-  { steps = [], tickFailures = [], refusedWrites = [], stopped = [], restarted = [], faultLog, path, slotLoad, balancer = [] }: JudgedRunParts = {},
+  {
+    steps = [],
+    tickFailures = [],
+    refusedWrites = [],
+    stopped = [],
+    restarted = [],
+    faultLog,
+    path,
+    slotLoad,
+    balancer = [],
+    setup = aDropSetup(),
+    records = [],
+  }: JudgedRunParts = {},
 ): JudgedRun {
   return {
     startsAt: labStart,
@@ -246,6 +276,8 @@ export function aJudgedRun(
     stopped,
     restarted,
     balancer,
+    setup,
+    records,
     ...(faultLog && { faultLog }),
     ...(path && { path }),
     ...(slotLoad && { slotLoad }),

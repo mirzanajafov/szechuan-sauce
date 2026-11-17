@@ -206,13 +206,16 @@ describe('a series', () => {
     expectTypeOf<{ anchor: Plan; orders: Plan[][]; blockTurn: number }>().not.toExtend<Series>()
   })
 
-  it('refuses a room session while the solve times are the placeholder, which is e2 alone among the committed series', () => {
+  it('refuses a room session while the solve times are the placeholder, which is e2 and e3-room among the committed series', () => {
     const roomed = { anchor: dropPlan('update', 2500, 1000), blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800 }]], blockTurn: 0 }
     const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
 
     expect(roomRefusal('a room series', plansOf(roomed), phoneSolveTimes)).toMatch(/placeholder/)
     expect(roomRefusal('a room series', plansOf(roomed), measured)).toBeUndefined()
-    expect([...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes) !== undefined).map(([name]) => name)).toEqual(['e2'])
+    expect([...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes) !== undefined).map(([name]) => name)).toEqual([
+      'e2',
+      'e3-room',
+    ])
   })
 })
 
@@ -264,6 +267,69 @@ describe('e2', () => {
       ).toEqual([0.5, 1, 1.5])
     }
     expect(orders.flat()).toHaveLength(39)
+  })
+})
+
+describe('e3-room', () => {
+  const e3Room = planned('e3-room')
+  const orders = [0, 1, 2].map((stood) => cellOrder(e3Room, stood))
+  const faultOf = (plan: Plan) => (plan.kind === 'drop' ? [plan.fault ?? 'none', plan.proxied === true ? 'proxied' : 'direct'].join(' ') : 'capacity')
+
+  it("is held to e1b-all's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with the room at 0.8 of capacity", () => {
+    expect(e3Room.anchorFrom).toBe('e1b-all')
+    expect(e3Room.anchor).toEqual(dropPlan('update', 10_000, 1000))
+    for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000, admissionShare: 0.8 })
+  })
+
+  it("runs update's and queue's API kill, slowed Postgres after its proxied baseline, tail loss and wipe, redis's four restarts and naive's fault-free control, 15 runs a session and 45 in all", () => {
+    for (const order of orders) {
+      expect(
+        order
+          .filter(({ approach }) => approach === 'redis')
+          .map(faultOf)
+          .toSorted(),
+      ).toEqual(['redis-killed direct', 'redis-restarted direct', 'redis-tail-lost direct', 'redis-wiped direct'])
+      for (const approach of ['update', 'queue'] as const) {
+        expect(
+          order
+            .filter((plan) => plan.approach === approach)
+            .map(faultOf)
+            .toSorted(),
+        ).toEqual(['api-killed direct', 'none proxied', 'postgres-slowed proxied', 'redis-tail-lost direct', 'redis-wiped direct'])
+      }
+    }
+    for (const order of orders) expect(order.filter(({ approach }) => approach === 'naive').map(faultOf)).toEqual(['none direct'])
+    expect(orders.flat()).toHaveLength(45)
+  })
+
+  it('lands its kills and Redis faults 8 s after the start, once the room admits and has saved its cursor, and keeps the slowdown at its planned window', () => {
+    for (const plan of orders.flat()) {
+      if (plan.kind !== 'drop' || plan.fault === undefined || plan.fault === 'postgres-slowed') expect(plan).not.toHaveProperty('faultAtMs')
+      else expect(plan.faultAtMs).toEqual([8000])
+    }
+  })
+
+  it("puts each approach's block's centre in each third of the evening once over its three sessions", () => {
+    const thirdOf = (order: Plan[], approach: string) => {
+      const places = order.flatMap((plan, index) => (plan.approach === approach ? [index] : []))
+      const centre = places.reduce((sum, place) => sum + place, 0) / places.length
+      return Math.floor((centre / order.length) * 3)
+    }
+
+    for (const approach of ['update', 'queue', 'redis', 'naive']) expect(orders.map((order) => thirdOf(order, approach)).toSorted()).toEqual([0, 1, 2])
+  })
+
+  it('keeps every proxied baseline right before its slowed run, and turns the rows so no row runs first in its block in all three sessions', () => {
+    for (const order of orders) {
+      order.forEach((plan, index) => {
+        if (faultOf(plan) === 'postgres-slowed proxied')
+          expect([faultOf(order[index - 1] ?? plan), order[index - 1]?.approach]).toEqual(['none proxied', plan.approach])
+      })
+    }
+    for (const approach of ['update', 'queue', 'redis']) {
+      const firsts = orders.map((order) => faultOf(order.find((plan) => plan.approach === approach) ?? e3Room.anchor))
+      expect(new Set(firsts).size).toBe(3)
+    }
   })
 })
 

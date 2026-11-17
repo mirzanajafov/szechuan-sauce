@@ -34,7 +34,8 @@ import { numberIn } from './json.ts'
 import { healthTargets, isKill } from './kills.ts'
 import type { Lab } from './lab.ts'
 import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
-import { excusedByOutage, isRedisRestart } from './redis-restarts.ts'
+import { excusedByOutage, isRedisRestart, outageTasksOf } from './redis-restarts.ts'
+import { admissionTimes, landedAt, landingInTheRoom } from './room-recovery.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
 import {
@@ -174,6 +175,7 @@ export interface Run {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
+  setup: DropSettings
   reconciler?: SettledDrop | string
 }
 
@@ -189,6 +191,7 @@ export interface UncheckedCell {
   wallClock: ClockRecord
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
+  setup: DropSettings
   loadWalBytes: number
 }
 
@@ -413,7 +416,7 @@ export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): s
     : `${experiment} can't run a room drop on the generator's placeholder solve times, only once can`
 }
 
-function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
+export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
   return setup.approach === 'redis' || setup.admissionRate !== undefined
 }
 
@@ -425,14 +428,14 @@ export async function disturbed(
   host: Host,
   cpus: { system: string; clients: string },
   disturbance: Disturbance,
-  approach: LabApproach,
+  setup: Pick<DropSettings, 'approach' | 'admissionRate'>,
 ): Promise<{ toxiproxy: Toxiproxy | undefined; injected: Injected | undefined }> {
   const fromDocker = async (fault: Exclude<Fault, 'postgres-slowed'> | undefined): Promise<Injected | undefined> => {
     if (fault === undefined) return undefined
-    if (isRedisRestart(fault) && approach !== 'redis') throw new Error(`${fault} needs a redis run, whose Redis is its own`)
+    if (isRedisRestart(fault) && !needsRedis(setup)) throw new Error(`${fault} needs a run with a Redis of its own, a redis run or a room drop`)
     const engine = await localEngine(host)
     if (!isRedisRestart(fault)) {
-      const targets = healthTargets(fault, approach, workers)
+      const targets = healthTargets(fault, setup.approach, workers)
       let started: HealthProbe | undefined
       const startHealth = () => (started = startHealthProbe(labHealthProbe, cpus.clients, targets))
       return { fault, engine, watched: targets.map(({ name }) => name), startHealth, health: () => started }
@@ -509,7 +512,7 @@ async function run(
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
     if (needsRedis(setup)) await startRedis(host, cpusets.system, runRedisSettings, redisData)
-    const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup.approach)
+    const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup)
     const routes = routesOf(setup, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     const healthRecord = () => {
@@ -576,6 +579,7 @@ async function run(
         ...(await containerProblems()),
         wallClock: clockRun,
         ...fromLogs,
+        setup,
         loadWalBytes: numberIn(counters?.load.after, 'wal', 'wal_bytes') - numberIn(counters?.load.before, 'wal', 'wal_bytes'),
       }
       keep({ ...dropFields, ...cell, linesRead, counters, wallClockReadings: rawClockReadings(clock.readings) })
@@ -619,6 +623,7 @@ async function run(
         ...(path && { path }),
         wallClock: clockRun,
         ...fromLogs,
+        setup,
       }
       keep({
         ...done,
@@ -827,7 +832,8 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
   ]
 }
 
-type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer'> & Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
+type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer' | 'setup'> &
+  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path'>>
 
 function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultLog | undefined): string[] {
   const victims = new Set(faultLog?.downtimes.map(({ container }) => container))
@@ -840,7 +846,7 @@ function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultL
 }
 
 function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): string[] {
-  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures)
+  const excused = excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures, outageTasksOf(run.setup))
   return [
     ...invalidity(metrics, { faultRun: run.faultLog !== undefined }),
     ...(run.slotLoad ? slotLoadProblems(run.slotLoad, run.startsAt) : []),
@@ -852,13 +858,23 @@ function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): strin
   ]
 }
 
+function roomLandingProblems({ setup, faultLog, records }: Pick<Run, 'setup' | 'faultLog' | 'records'>): string[] {
+  if (setup.admissionRate === undefined || !faultLog || faultLog.fault === 'postgres-slowed') return []
+  const landed = landedAt(faultLog)
+  return landed === null ? [] : landingInTheRoom(admissionTimes(records), landed, faultLog.fault === 'redis-wiped')
+}
+
 export function problems(
-  run: Pick<Run, 'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer'>,
+  run: Pick<
+    Run,
+    'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer' | 'setup' | 'records'
+  >,
   metrics: Signals,
 ): string[] {
   const { sparseSampling } = run.verdict
   return [
     ...verdictFreeProblems(run, metrics),
+    ...roomLandingProblems(run),
     ...(sparseSampling ? [sparseSampling] : []),
     ...coincidences(explainedBySteps(run.verdict, run.wallClock.steps)),
   ]

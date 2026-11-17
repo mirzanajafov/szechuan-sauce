@@ -580,6 +580,7 @@ describe("a session's fault readings", () => {
         orphans: { givenBack: 1, foundHeld: 2 },
         conflicts: 3,
         unknownOutcomes: 1,
+        room: null,
       },
       {
         plan: baseline,
@@ -598,6 +599,7 @@ describe("a session's fault readings", () => {
         orphans: null,
         conflicts: null,
         unknownOutcomes: 0,
+        room: null,
       },
     ])
   })

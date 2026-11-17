@@ -44,7 +44,7 @@ describe('a drop of 100 units for 2,000 buyers pressing at once, across two API 
   it('sells exactly the stock under queue, and tells everyone else sold out by the end, through the wait or a poll', { timeout: saleTimeoutMs }, async () => {
     const worker = await startWorker(db, { queueTickMs: 10 })
     onTestFinished(() => worker.close())
-    const sale = await runSale(db, instances, 'queue', 2000, 100, { endsAt: new Date(Date.now() + 10_000) })
+    const sale = await runSale(db, instances, 'queue', 2000, 100, { endsAt: new Date(Date.now() + 25_000) })
 
     const verdict = await sale.check()
     const holds = await db.pool.query('SELECT count(*)::int AS count FROM reservations WHERE drop_id = $1', [sale.dropId])

@@ -34,8 +34,10 @@ import type { Verdict, Violation } from '@szechuan/invariants'
 import {
   aClockStep,
   aDowntime,
+  aDropSetup,
   aFaultLog,
   aJudgedRun,
+  aRecord,
   aRedisOutage,
   aRefusedWrite,
   aSettledDrop,
@@ -47,6 +49,18 @@ import {
   runStartMicros,
 } from './builders.ts'
 
+const admittedAt = (endedAt: number) =>
+  aRecord({
+    buyer: 1,
+    type: 'status',
+    key: null,
+    scheduledAt: endedAt - 10,
+    sentAt: endedAt - 10,
+    leftQueueAt: endedAt - 10,
+    endedAt,
+    status: 200,
+    answer: { outcome: 'admitted', admission: 'an admission', expiresAt: '2026-11-11T06:40:00.000Z' },
+  })
 const fine = { scheduleLagP99Ms: 1, requests: { count: 100, errorShare: 0, busyShare: 0, rejected: 0 } }
 
 describe('a drop plan', () => {
@@ -84,6 +98,7 @@ describe('an unchecked capacity cell', () => {
       wallClock: aJudgedRun(aVerdict(false)).wallClock,
       tickFailures: [],
       refusedWrites: [],
+      setup: aDropSetup(),
       loadWalBytes: 70_000_000,
     }
     expect(uncheckedProblems(cell, fine)).toEqual([])
@@ -159,10 +174,62 @@ describe('a Redis restart run', () => {
     const dropJobOnPostgres = failed('moving drops along', 'could not move drop 1 from open to ended (Connection terminated unexpectedly)')
     const reconcilerOnPostgres = failed('reconciling the slots of redis drops', 'could not reconcile drop 1 (Connection terminated unexpectedly)')
 
-    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures: [explained, unexplained, dropJobOnPostgres, reconcilerOnPostgres] }), fine)).toEqual([
+    expect(
+      problems(
+        aJudgedRun(aVerdict(false), {
+          faultLog,
+          tickFailures: [explained, unexplained, dropJobOnPostgres, reconcilerOnPostgres],
+          setup: aDropSetup({ approach: 'redis' }),
+        }),
+        fine,
+      ),
+    ).toEqual([
       'szechuan-lab-worker-1 failed sweeping expired holds: too many clients',
       'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
       'szechuan-lab-worker-1 failed reconciling the slots of redis drops: could not reconcile drop 1 (Connection terminated unexpectedly)',
+    ])
+  })
+
+  it("judges an update room drop under a Redis wipe by update's rules: only the room's admissions are excused, and any violation is wrong", () => {
+    const stoppedAt = Date.parse('2026-11-11T06:39:31.462Z')
+    const outage = aRedisOutage({ stopScheduledAt: stoppedAt, stopSentAt: stoppedAt - 20, stoppedAt, answeredAt: Date.parse('2026-11-11T06:39:32.173Z') })
+    const faultLog = aFaultLog({ fault: 'redis-wiped', downtimes: [], outage })
+    const failed = (task: string, failure: string) => ({
+      ...aTickFailure(failure),
+      task,
+      at: '2026-11-11T06:39:32.300Z',
+      recoveredAt: '2026-11-11T06:39:32.500Z',
+    })
+    const tickFailures = [
+      failed('admitting buyers from the room', 'could not admit from the room of drop 1 (Command timed out)'),
+      failed('moving drops along', 'could not flag the end of drop 1 in Redis (Command timed out)'),
+    ]
+    const setup = aDropSetup({ admissionRate: 800 })
+    const records = [admittedAt(stoppedAt - 1500)]
+    const plan = { ...dropPlan('update', 10_000, 1000), admissionRate: 800, fault: 'redis-wiped' } as const
+
+    expect(problems(aJudgedRun(aVerdict(false), { faultLog, tickFailures, setup, records }), fine)).toEqual([
+      'szechuan-lab-worker-1 failed moving drops along: could not flag the end of drop 1 in Redis (Command timed out)',
+    ])
+    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(true), { faultLog, setup, records }))).toBe(false)
+    expect(verdictAsExpected(plan, aJudgedRun(aVerdict(false), { faultLog, setup, records }))).toBe(true)
+  })
+
+  it('makes a room row unusable when its fault landed before the room admitted anyone, or a wipe before a cursor could be saved', () => {
+    const stoppedAt = Date.parse('2026-11-11T06:39:31.462Z')
+    const outage = aRedisOutage({ stopScheduledAt: stoppedAt, stopSentAt: stoppedAt - 20, stoppedAt, answeredAt: Date.parse('2026-11-11T06:39:32.173Z') })
+    const setup = aDropSetup({ admissionRate: 800 })
+    const judged = (fault: 'redis-wiped' | 'redis-tail-lost', admittedBefore: number) =>
+      problems(
+        aJudgedRun(aVerdict(false), { faultLog: aFaultLog({ fault, downtimes: [], outage }), setup, records: [admittedAt(stoppedAt - admittedBefore)] }),
+        fine,
+      )
+
+    expect(judged('redis-tail-lost', 10)).toEqual([])
+    expect(judged('redis-tail-lost', -10)).toEqual(['the fault landed before the room had admitted anyone, so it hit no running room'])
+    expect(judged('redis-wiped', 1500)).toEqual([])
+    expect(judged('redis-wiped', 500)).toEqual([
+      'the wipe landed before the room had admitted anyone a second earlier, so it had no saved cursor to rebuild from',
     ])
   })
 })
@@ -208,7 +275,7 @@ describe("a run's routes to its stores", () => {
     expect(routesOf({ approach: 'update', admissionRate: 800 }, false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
   })
 
-  it('refuses a Redis restart in a run whose approach has no Redis of its own, before it touches Docker', async () => {
+  it('refuses a Redis restart in a run that starts no Redis of its own, before it touches Docker', async () => {
     const asked: string[][] = []
     const host = {
       local: true,
@@ -219,8 +286,8 @@ describe("a run's routes to its stores", () => {
       logs: () => Promise.resolve(),
     }
 
-    await expect(disturbed(host, { system: '0-11', clients: '12-15' }, { fault: 'redis-killed' }, 'update')).rejects.toThrow(
-      'redis-killed needs a redis run, whose Redis is its own',
+    await expect(disturbed(host, { system: '0-11', clients: '12-15' }, { fault: 'redis-killed' }, { approach: 'update' })).rejects.toThrow(
+      'redis-killed needs a run with a Redis of its own, a redis run or a room drop',
     )
     expect(asked).toEqual([])
   })

@@ -3,7 +3,7 @@ import { phoneSolveTimes, positive } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
 import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
-import { excusedByOutage, isRedisRestart, shutdownMsOf } from './redis-restarts.ts'
+import { excusedByOutage, isRedisRestart, outageTasksOf, shutdownMsOf } from './redis-restarts.ts'
 import { laptop } from './host.ts'
 import { type Lab, withLab } from './lab.ts'
 import { progress } from './output.ts'
@@ -17,6 +17,7 @@ import {
   type Plan,
   problems,
   reportedVerdict,
+  needsRedis,
   runPlan,
   unsampledRedisDrop,
   wrongBecause,
@@ -55,7 +56,10 @@ const unsampled = values['no-slot-sampler'] === true
 const roomed = values.room === true
 const admissionRate = roomed ? positive(values.rate, usage) : undefined
 const rateWithRoom = roomed === (values.rate !== undefined)
-const redisOnly = ((fault !== undefined && isRedisRestart(fault)) || unsampled) && approach !== 'redis'
+const redisOnly =
+  approach !== undefined &&
+  ((fault !== undefined && isRedisRestart(fault) && !needsRedis({ approach, ...(admissionRate !== undefined && { admissionRate }) })) ||
+    (unsampled && approach !== 'redis'))
 const undisturbedIfUnsampled = !unsampled || (values.fault === undefined && values.proxied === undefined)
 const asDrop =
   kind === 'drop' &&
@@ -104,7 +108,7 @@ function report(lab: Lab, outcome: Outcome): void {
         landings: run.faultLog?.downtimes.map(landingOf) ?? [],
         ...faultPhases(plan, run),
         ...(run.faultLog?.outage && { redisShutdownMs: shutdownMsOf(run.faultLog.outage) }),
-        excusedTickFailures: excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures),
+        excusedTickFailures: excusedByOutage(run.faultLog?.outage ?? null, run.tickFailures, outageTasksOf(run.setup)),
         path: run.path,
         reconciler: run.reconciler,
         metrics,
