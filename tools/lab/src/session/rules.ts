@@ -1,6 +1,7 @@
 import { fields } from '@szechuan/loadgen'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import { type FaultLog, landedWindow } from '../faults.ts'
+import type { RoomRecovery } from '../room-recovery.ts'
 import { type Landing, landingOf } from '../kills.ts'
 import type { CapacityMetrics, DropMetrics, Phases, Requests } from '../metrics.ts'
 import type { ProxyPath } from '../proxy-path.ts'
@@ -37,6 +38,7 @@ export interface Attempt extends ReportedExplained, ReportedLogs, JudgedVerdict 
   path?: ProxyPath
   faultWindow?: Timed
   phases?: Phases
+  roomRecovery?: RoomRecovery
   database: string
   problems: string[]
   verdict: ReportedVerdict
@@ -340,6 +342,7 @@ interface FaultReading {
   orphans: SettledOrphans | null
   conflicts: number | null
   unknownOutcomes: number | null
+  room: RoomRecovery | null
 }
 
 type FaultRun = Pick<JudgedRun, 'used' | 'attempts'> & {
@@ -371,6 +374,7 @@ export function faultReadings(runs: readonly FaultRun[]): FaultReading[] {
         orphans: reconciler?.orphans ?? null,
         conflicts: reconciler?.conflicts ?? null,
         unknownOutcomes: verdict.unknownOutcomes,
+        room: last.roomRecovery ?? null,
       },
     ]
   })

@@ -57,7 +57,6 @@ export interface RoomMetrics {
   arrivalToAdmission: LatencySummary
   pollsPerHuman: number
   tooEarly: number
-  longestAdmissionGapMs: number | null
   lineFairness: Fairness
 }
 
@@ -180,11 +179,6 @@ function refusedInTheRoom(record: RequestRecord): boolean {
   return rejected(record) || (record.delivery === 'answered' && record.status === 403)
 }
 
-function longestGap(times: readonly number[]): number | null {
-  const sorted = times.toSorted((a, b) => a - b)
-  return sorted.length < 2 ? null : Math.max(...sorted.slice(1).map((time, index) => time - (sorted[index] ?? time)))
-}
-
 function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<number>): RoomMetrics | undefined {
   const visits = records.filter(inTheRoom)
   if (visits.length === 0) return undefined
@@ -213,7 +207,6 @@ function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<num
     arrivalToAdmission: summarize(visitors.flatMap((visitor) => (visitor.admittedAt === undefined ? [] : [visitor.admittedAt - visitor.arrivedAt]))),
     pollsPerHuman: visitors.reduce((sum, visitor) => sum + visitor.polls, 0) / visitors.length,
     tooEarly: visitors.reduce((sum, visitor) => sum + visitor.tooEarly, 0),
-    longestAdmissionGapMs: longestGap(visitors.flatMap((visitor) => visitor.admittedAt ?? [])),
     lineFairness: fairness(visitors.flatMap((visitor) => (visitor.lineKey === undefined ? [] : [{ at: visitor.lineKey, won: visitor.won }]))),
   }
 }
