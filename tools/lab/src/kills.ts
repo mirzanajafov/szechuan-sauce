@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Client } from '@szechuan/db'
 import type { Engine } from './engine.ts'
-import { type Injection, labContainerNeverRestarted, restartedByDocker } from './injection.ts'
+import { faultTimesMs, type Injection, labContainerNeverRestarted, restartedByDocker } from './injection.ts'
 import type { LabApproach } from './runs.ts'
 import { allSucceeded } from './settle.ts'
 import { type HealthProbe, type HealthSample, type HealthTarget, healthTimeoutMs } from './samplers.ts'
@@ -22,7 +22,7 @@ const servedByMs = 60_000
 const servedCheckMs = 100
 const probeAfterKillMs = 1000
 export const takeoverPollMs = 100
-const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
+export const keeperApproaches: readonly LabApproach[] = ['redis', 'queue']
 const labWorker = new RegExp(`^${label}-worker-\\d+$`)
 
 export type Victim = ({ kind: 'container' } & HealthTarget) | { kind: 'lock holder' }
@@ -59,13 +59,13 @@ export interface Downtime {
 const watched = (app: App, index: number): HealthTarget => ({ name: containers[app](index), url: healthUrl(app, index) })
 const container = (app: App, index: number): Victim => ({ kind: 'container', ...watched(app, index) })
 
-export function killsOf(fault: Kill, approach: LabApproach): PlannedKill[] {
-  if (fault === 'api-killed') return [{ afterStartMs: 300, victim: container('api', 1) }]
-  if (keeperApproaches.includes(approach)) return [1000, 12_000].map((afterStartMs): PlannedKill => ({ afterStartMs, victim: { kind: 'lock holder' } }))
-  return [
-    { afterStartMs: 1000, victim: container('worker', 1) },
-    { afterStartMs: 12_000, victim: container('worker', 2) },
-  ]
+function plannedVictim(fault: Kill, approach: LabApproach, kill: number): Victim {
+  if (fault === 'api-killed') return container('api', 1)
+  return keeperApproaches.includes(approach) ? { kind: 'lock holder' } : container('worker', kill + 1)
+}
+
+export function killsOf(fault: Kill, approach: LabApproach, timesMs: readonly number[] = faultTimesMs(fault)): PlannedKill[] {
+  return timesMs.map((afterStartMs, kill) => ({ afterStartMs, victim: plannedVictim(fault, approach, kill) }))
 }
 
 export function healthTargets(fault: Kill, approach: LabApproach, workers: number): HealthTarget[] {
@@ -75,8 +75,8 @@ export function healthTargets(fault: Kill, approach: LabApproach, workers: numbe
   return [...new Map(targets.map((target) => [target.name, target])).values()]
 }
 
-export function probeStartsAfterMs(fault: Kill, approach: LabApproach): number {
-  return Math.min(...killsOf(fault, approach).map(({ afterStartMs }) => afterStartMs)) + probeAfterKillMs
+export function probeStartsAfterMs(timesMs: readonly number[]): number {
+  return Math.min(...timesMs) + probeAfterKillMs
 }
 
 export interface KillInjected {

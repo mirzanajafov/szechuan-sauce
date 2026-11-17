@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util'
 import { positive } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
+import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
 import { excusedByOutage, isRedisRestart, shutdownMsOf } from './redis-restarts.ts'
 import { laptop } from './host.ts'
@@ -22,12 +23,18 @@ import {
 } from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')}] [--proxied] [--no-slot-sampler, redis only and with no fault or proxy] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--no-slot-sampler, redis only and with no fault or proxy] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
     return parseArgs({
-      options: { fault: { type: 'string' }, proxied: { type: 'boolean' }, 'no-slot-sampler': { type: 'boolean' }, 'eight-client-vcpus': { type: 'boolean' } },
+      options: {
+        fault: { type: 'string' },
+        at: { type: 'string' },
+        proxied: { type: 'boolean' },
+        'no-slot-sampler': { type: 'boolean' },
+        'eight-client-vcpus': { type: 'boolean' },
+      },
       allowPositionals: true,
     })
   } catch (error) {
@@ -40,17 +47,27 @@ const split = values['eight-client-vcpus'] ? cpuSplit(8) : seriesSplit
 const [kind, approachArg, sizeArg, stockArg, ...rest] = positionals
 const approach = approaches.find((known): known is LabApproach => known === approachArg)
 const fault = faults.find((known): known is Fault => known === values.fault)
+const faultAtMs = values.at?.split(',').map((time) => (/^\d+$/.test(time) ? Number(time) : Number.NaN))
+const timedAsTaken = faultAtMs === undefined || (fault !== undefined && timesFit(fault, faultAtMs))
 const unsampled = values['no-slot-sampler'] === true
 const redisOnly = ((fault !== undefined && isRedisRestart(fault)) || unsampled) && approach !== 'redis'
 const undisturbedIfUnsampled = !unsampled || (values.fault === undefined && values.proxied === undefined)
-const asDrop = kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined) && !redisOnly && undisturbedIfUnsampled
+const asDrop =
+  kind === 'drop' && rest.length === 0 && (values.fault === undefined || fault !== undefined) && timedAsTaken && !redisOnly && undisturbedIfUnsampled
 const asCapacity =
-  kind === 'capacity' && approach !== 'naive' && stockArg === undefined && values.fault === undefined && values.proxied === undefined && !unsampled
+  kind === 'capacity' &&
+  approach !== 'naive' &&
+  stockArg === undefined &&
+  values.fault === undefined &&
+  faultAtMs === undefined &&
+  values.proxied === undefined &&
+  !unsampled
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
 const proxied = values.proxied === true || fault === 'postgres-slowed'
 const drop = () => dropPlan(approach, size, positive(stockArg, usage))
-const disturbedDrop = (): Plan => (proxied ? { ...drop(), proxied, ...(fault && { fault }) } : { ...drop(), ...(fault && { fault }) })
+const timed = faultAtMs && { faultAtMs }
+const disturbedDrop = (): Plan => (proxied ? { ...drop(), proxied, ...(fault && { fault }), ...timed } : { ...drop(), ...(fault && { fault }), ...timed })
 const plan: Plan = !asDrop ? capacityPlan(approach, size) : unsampled ? unsampledRedisDrop(size, positive(stockArg, usage)) : disturbedDrop()
 
 function report(lab: Lab, outcome: Outcome): void {

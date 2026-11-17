@@ -5,7 +5,6 @@ import { allSucceeded } from './settle.ts'
 import { median } from './statistics.ts'
 import { jitterMs, latencyMs, latencyToxics, type Link } from './toxiproxy.ts'
 
-const slowAfterStartMs = 200
 const slowForMs = 10_000
 const probePairs = 5
 const leastAddedMs = 2 * (latencyMs - jitterMs)
@@ -42,8 +41,8 @@ async function probe(direct: Client, proxied: Client): Promise<ProbePair[]> {
 
 const linkChange = (scheduledAt: number): LinkChange => ({ scheduledAt, answeredAt: null, toxics: null, probe: null })
 
-export function plannedSlowdown(startsAt: number): Slowdown {
-  const slowedAt = startsAt + slowAfterStartMs
+export function plannedSlowdown(startsAt: number, afterStartMs: number): Slowdown {
+  const slowedAt = startsAt + afterStartMs
   return { idle: null, slowed: linkChange(slowedAt), restored: linkChange(slowedAt + slowForMs) }
 }
 
