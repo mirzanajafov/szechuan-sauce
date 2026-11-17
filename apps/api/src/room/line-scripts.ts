@@ -1,11 +1,12 @@
 import type { Redis, Result } from 'ioredis'
+import { luaNowMs } from '../redis/lua-clock.ts'
 
 type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = [number, number]
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
-    joinLine(line: string, cursor: string, stragglers: string, key: string, accountId: string): Result<string, Context>
+    joinLine(line: string, cursor: string, stragglers: string, key: string, accountId: string, expireAtMs: string): Result<string, Context>
     lineStatus(
       line: string,
       polled: string,
@@ -15,8 +16,8 @@ declare module 'ioredis' {
       supply: string,
       key: string,
       accountId: string,
-      nowMs: string,
       ratePerSecond: string,
+      expireAtMs: string,
     ): Result<StatusReply, Context>
     admitNext(
       outstanding: string,
@@ -28,10 +29,13 @@ declare module 'ioredis' {
       admitForMs: string,
       rateBudget: string,
       available: string,
+      expireAtMs: string,
       liveHolds: string,
     ): Result<AdmitReply, Context>
   }
 }
+
+export const roomKeysOutliveTheDropMs = 10 * 60 * 1000
 
 export function roomKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
@@ -50,14 +54,17 @@ if redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[2]) == 1 then
   local cursor = tonumber(redis.call('GET', KEYS[2]))
   if cursor and tonumber(ARGV[1]) <= cursor then
     redis.call('ZADD', KEYS[3], ARGV[1], ARGV[2])
+    redis.call('PEXPIREAT', KEYS[3], ARGV[3])
   end
 end
+redis.call('PEXPIREAT', KEYS[1], ARGV[3])
 return redis.call('ZSCORE', KEYS[1], ARGV[2])
 `
 
-const lineStatus = `
+const lineStatus = `${luaNowMs}
 redis.call('ZADD', KEYS[1], 'NX', ARGV[1], ARGV[2])
-local now = tonumber(ARGV[3])
+redis.call('PEXPIREAT', KEYS[1], ARGV[4])
+local now = nowMs()
 local admittedUntil = tonumber(redis.call('ZSCORE', KEYS[3], ARGV[2]))
 if admittedUntil and admittedUntil > now then
   return {'admitted', admittedUntil}
@@ -82,14 +89,15 @@ local due = tonumber(redis.call('HGET', KEYS[2], ARGV[2]))
 if due and now < due then
   return {'too_early', due - now}
 end
-local retryMs = math.floor((ahead + 1) / tonumber(ARGV[4]) / 2 * 1000)
+local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(1000, math.min(30000, retryMs))
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
+redis.call('PEXPIREAT', KEYS[2], ARGV[4])
 return {'waiting', ahead, retryMs}
 `
 
 const admitNext = `
-redis.call('HSET', KEYS[5], 'available', ARGV[4], 'live', ARGV[5])
+redis.call('HSET', KEYS[5], 'available', ARGV[4], 'live', ARGV[6])
 local now = tonumber(ARGV[1])
 local expiry = now + tonumber(ARGV[2])
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
@@ -112,6 +120,9 @@ if budget - admitted > 0 then
   if #nextUp > 0 then
     redis.call('SET', KEYS[4], nextUp[#nextUp])
   end
+end
+for i = 1, 5 do
+  redis.call('PEXPIREAT', KEYS[i], ARGV[5])
 end
 return {admitted, redis.call('ZCARD', KEYS[1])}
 `

@@ -6,6 +6,7 @@ import { DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository
 import { Periodic } from '../periodic.ts'
 import { slotKeys } from '../slots/drop-slots.ts'
 import { defineRoomScripts, roomKeys } from './line-scripts.ts'
+import { expireAtOf } from './room-line.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 export const admitForMs = 10_000
@@ -70,6 +71,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
         String(admitForMs),
         String(Math.floor(keeper.tokens)),
         String(available),
+        expireAtOf(drop),
         String(drop.liveHolds),
       ),
     )

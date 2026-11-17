@@ -288,7 +288,7 @@ describe('the queue consumer', () => {
     await blocker.query('BEGIN')
     await blocker.query('SELECT available FROM drop_stock WHERE drop_id = $1 FOR UPDATE', [dropId])
 
-    const interrupted = holder.consumer.tick()
+    const interrupted = expect(holder.consumer.tick()).rejects.toThrow(`could not decide queued purchases: drop ${String(dropId)}`)
     await until('the holder to wait on the counter row in its batch', async () => {
       const { rows } = await db.pool.query<{ waiting: boolean }>(
         "SELECT wait_event_type = 'Lock' AS waiting FROM pg_stat_activity WHERE application_name = $1",
@@ -297,7 +297,7 @@ describe('the queue consumer', () => {
       return rows[0]?.waiting === true
     })
     await db.pool.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = $1', [keeperName('queue', dropId)])
-    await expect(interrupted).rejects.toThrow(`could not decide queued purchases: drop ${String(dropId)}`)
+    await interrupted
     await blocker.query('ROLLBACK')
     expect(await requestStatuses(db.pool, dropId)).toEqual(['pending', 'pending', 'pending'])
 

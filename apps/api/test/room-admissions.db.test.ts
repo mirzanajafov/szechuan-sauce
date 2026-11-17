@@ -85,7 +85,7 @@ describe('the room controller', () => {
     expect(await redis.get(roomKeys(dropId).cursor)).toBe('0.001')
 
     const { line, cursor, stragglers } = roomKeys(dropId)
-    await redis.joinLine(line, cursor, stragglers, '0.0005', 'late')
+    await redis.joinLine(line, cursor, stragglers, '0.0005', 'late', String(Date.now() + 3_600_000))
     expect(await redis.zrange(stragglers, '0', '-1')).toEqual(['late'])
 
     await admissions.tick(now + 200)
