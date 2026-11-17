@@ -55,6 +55,7 @@ export interface RoomDropToAdmit {
   admissionRate: number
   available: number | null
   liveHolds: number
+  roomCursor: number | null
 }
 
 export interface QueueDrop {
@@ -168,14 +169,20 @@ export class DropsRepository {
   }
 
   async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
-    const { rows } = await this.db.pool.query<{ id: string; admission_rate: number; available: number | null; live_holds: number }>(
-      `SELECT d.id, d.admission_rate, s.available,
+    const { rows } = await this.db.pool.query<{ id: string; admission_rate: number; available: number | null; live_holds: number; room_cursor: number | null }>(
+      `SELECT d.id, d.admission_rate, s.available, d.room_cursor,
          (SELECT count(*)::int FROM reservations r WHERE r.drop_id = d.id AND r.status = 'held') AS live_holds
        FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
        WHERE d.room AND d.status IN ('selling', 'sold_out')
        ORDER BY d.id`,
     )
-    return rows.map((row) => ({ id: Number(row.id), admissionRate: row.admission_rate, available: row.available, liveHolds: row.live_holds }))
+    return rows.map((row) => ({
+      id: Number(row.id),
+      admissionRate: row.admission_rate,
+      available: row.available,
+      liveHolds: row.live_holds,
+      roomCursor: row.room_cursor,
+    }))
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {

@@ -9,12 +9,14 @@ import { defineRoomScripts, roomKeys } from './line-scripts.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 export const admitForMs = 10_000
+export const rebuildingMs = 30_000
 const cursorSavedEveryMs = 1000
 
 interface Admitting {
   tokens: number
   lastTickAt: number | undefined
   cursorSavedAt: number
+  rebuilding: { until: number; cursor: number } | undefined
 }
 
 @Injectable()
@@ -30,7 +32,10 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
   ) {
     defineRoomScripts(redis)
     this.periodic = new Periodic(RoomAdmissions.name, 'admitting buyers from the room', tickMs, () => this.tick())
-    this.keepers = new DropKeepers<Admitting>(db, { lock: 'room', fresh: () => ({ tokens: 0, lastTickAt: undefined, cursorSavedAt: 0 }) })
+    this.keepers = new DropKeepers<Admitting>(db, {
+      lock: 'room',
+      fresh: () => ({ tokens: 0, lastTickAt: undefined, cursorSavedAt: 0, rebuilding: undefined }),
+    })
   }
 
   onApplicationBootstrap(): void {
@@ -57,9 +62,15 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     const elapsedMs = keeper.lastTickAt === undefined ? 0 : now - keeper.lastTickAt
     keeper.tokens = Math.min((drop.admissionRate * this.tickMs) / 1000 + 1, keeper.tokens + (drop.admissionRate * elapsedMs) / 1000)
     keeper.lastTickAt = now
-    const available = drop.available ?? (await this.redis.scard(slotKeys(drop.id).free))
     const { outstanding, stragglers, line, cursor, supply } = roomKeys(drop.id)
-    const [admitted] = await whileHeld(keeper, () =>
+    const { rebuilding } = keeper
+    if (rebuilding) {
+      if (now < rebuilding.until) return
+      await whileHeld(keeper, () => this.redis.set(cursor, String(rebuilding.cursor), 'NX'))
+      keeper.rebuilding = undefined
+    }
+    const available = drop.available ?? (await this.redis.scard(slotKeys(drop.id).free))
+    const reply = await whileHeld(keeper, () =>
       this.redis.admitNext(
         outstanding,
         stragglers,
@@ -71,9 +82,14 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
         String(Math.floor(keeper.tokens)),
         String(available),
         String(drop.liveHolds),
+        drop.roomCursor === null ? '' : String(drop.roomCursor),
       ),
     )
-    keeper.tokens -= admitted
+    if (reply[0] === 'wiped') {
+      if (drop.roomCursor !== null) keeper.rebuilding = { until: now + rebuildingMs, cursor: drop.roomCursor }
+      return
+    }
+    keeper.tokens -= reply[1]
     if (now - keeper.cursorSavedAt < cursorSavedEveryMs) return
     const saved = await this.redis.get(cursor)
     if (saved === null) return

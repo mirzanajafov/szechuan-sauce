@@ -1,7 +1,7 @@
 import type { Redis, Result } from 'ioredis'
 
 type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['too_early', number] | ['waiting', number, number]
-type AdmitReply = [number, number]
+type AdmitReply = ['wiped'] | ['admitted', number]
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
@@ -29,6 +29,7 @@ declare module 'ioredis' {
       rateBudget: string,
       available: string,
       liveHolds: string,
+      savedCursor: string,
     ): Result<AdmitReply, Context>
   }
 }
@@ -89,6 +90,9 @@ return {'waiting', ahead, retryMs}
 `
 
 const admitNext = `
+if ARGV[6] ~= '' and redis.call('EXISTS', KEYS[4]) == 0 then
+  return {'wiped'}
+end
 redis.call('HSET', KEYS[5], 'available', ARGV[4], 'live', ARGV[5])
 local now = tonumber(ARGV[1])
 local expiry = now + tonumber(ARGV[2])
@@ -113,7 +117,7 @@ if budget - admitted > 0 then
     redis.call('SET', KEYS[4], nextUp[#nextUp])
   end
 end
-return {admitted, redis.call('ZCARD', KEYS[1])}
+return {'admitted', admitted}
 `
 
 export function defineRoomScripts(redis: Redis): void {

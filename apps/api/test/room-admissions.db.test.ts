@@ -4,7 +4,7 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { roomKeys } from '../src/room/line-scripts.ts'
-import { admitForMs, RoomAdmissions } from '../src/room/room-admissions.ts'
+import { admitForMs, rebuildingMs, RoomAdmissions } from '../src/room/room-admissions.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -109,6 +109,21 @@ describe('the room controller', () => {
     expect(await saved()).toBe(0.001)
     await admissions.tick(now + 1100)
     expect(await saved()).toBe(0.01)
+  })
+
+  it('stops admitting when Redis lost its cursor, waits a full poll interval while the polls rebuild the line, then goes on from the cursor Postgres kept', async () => {
+    const dropId = await aSellingRoom(100, 10)
+    const accounts = await lineUp(dropId, 10)
+    await db.pool.query('UPDATE drops SET room_cursor = 0.003 WHERE id = $1', [dropId])
+    const now = Date.now()
+
+    await admissions.tick(now)
+    await admissions.tick(now + rebuildingMs - 1)
+    expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(0)
+    expect(await redis.get(roomKeys(dropId).cursor)).toBeNull()
+
+    await admissions.tick(now + rebuildingMs)
+    expect((await outstanding(dropId)).toSorted()).toEqual(accounts.slice(3))
   })
 
   it('leaves a drop alone before it sells and after it ends', async () => {
