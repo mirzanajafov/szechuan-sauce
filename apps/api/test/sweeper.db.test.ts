@@ -58,6 +58,22 @@ describe('the expiry sweeper', () => {
     expect(await availableIn(db.pool, dropId)).toBe(1297)
   })
 
+  it('logs one line per sweep that released anything, with how many and how long its releases took, and stays quiet otherwise', async () => {
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    onTestFinished(() => {
+      logged.mockRestore()
+    })
+    const dropId = await aSellingDrop(10)
+    await holdsIn(dropId, 3, -1000)
+
+    await sweeper.sweep()
+    await sweeper.sweep()
+
+    const lines = logged.mock.calls.map(([message]) => String(message)).filter((message) => message.startsWith('swept '))
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^swept 3 expired holds in \d+\.\d{2} ms$/)
+  })
+
   it('leaves an order alone once its hold time has passed, and expires and gives back only the holds that are due', async () => {
     const dropId = await drops.create(aDrop({ stock: 5 }))
     await insertOrderPastItsHold(db.pool, dropId)

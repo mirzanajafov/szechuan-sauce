@@ -35,9 +35,17 @@ export interface SettledDrop {
   conflicts: number
 }
 
+export interface Sweep {
+  worker: string
+  at: string
+  released: number
+  wallMs: number
+}
+
 export interface WorkerRead {
   tickFailures: TickFailure[]
   settledDrops: SettledDrop[]
+  sweeps: Sweep[]
   linesRead: number
 }
 
@@ -59,6 +67,15 @@ const wallTime = (kind: string) =>
 const settled = new RegExp(
   String.raw`the slots of drop (?<dropId>\d+) settled, kept since (?<since>its load|a later pass)\. Wall time: passes ${wallTime('passes')}\. Loads ${wallTime('loads')}\. Compares ${wallTime('compares')}\. Orphans (?<givenBack>\d+) given back, (?<foundHeld>\d+) found held\. Conflicts (?<conflicts>\d+)\.`,
 )
+
+const swept = /\[ExpirySweeper\] swept (?<released>\d+) expired holds in (?<wallMs>[\d.]+) ms/
+
+export function parseSweeps(worker: string, lines: readonly string[]): Sweep[] {
+  return timestamped(lines).flatMap(({ at, message }) => {
+    const groups = swept.exec(message)?.groups
+    return groups ? [{ worker, at, released: Number(groups.released), wallMs: Number(groups.wallMs) }] : []
+  })
+}
 
 export function parseTickFailures(worker: string, lines: readonly string[]): TickFailure[] {
   const failures: TickFailure[] = []

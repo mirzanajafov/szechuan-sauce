@@ -1,4 +1,4 @@
-import { phoneSolveTimes } from '@szechuan/loadgen'
+import { phoneSolveTimes, summarize } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
@@ -174,6 +174,16 @@ describe('a Redis restart run', () => {
       'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
       'szechuan-lab-worker-1 failed reconciling the slots of redis drops: could not reconcile drop 1 (Connection terminated unexpectedly)',
     ])
+  })
+
+  it('makes a run with a sweep interval of its own unusable when no hold expired, since it measured no lateness', () => {
+    const expiry = (count: number) => ({ lateness: { ...summarize([]), count }, sweeps: { ticks: 0, p50Ms: 0, p99Ms: 0, totalMs: 0, ticksPerSecond: null } })
+
+    expect(problems({ ...aJudgedRun(aVerdict(false)), sweepTickMs: 50, expiry: expiry(0) }, fine)).toEqual([
+      'no hold expired, so the run measured no lateness at a 50 ms sweep',
+    ])
+    expect(problems({ ...aJudgedRun(aVerdict(false)), sweepTickMs: 50, expiry: expiry(12) }, fine)).toEqual([])
+    expect(problems({ ...aJudgedRun(aVerdict(false)), expiry: expiry(0) }, fine)).toEqual([])
   })
 
   it("judges an update room drop under a Redis wipe by update's rules: only the room's admissions are excused, and any violation is wrong", () => {
@@ -522,19 +532,24 @@ describe("a run's container logs", () => {
   })
 
   describe('of a finished run', () => {
-    const started = { tickFailures: [], settledDrops: [], linesRead: 16 }
+    const started = { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 16 }
     const postgres = { refusedWrites: [refusal], linesRead: 141 }
 
-    it('judge it from every container, with how many lines each gave', () => {
+    it("judge it from every container, with how many lines each gave, and gather every worker's sweeps", () => {
+      const sweep = { worker: 'szechuan-lab-worker-1', at: '2026-11-17T12:00:01.000000001Z', released: 12, wallMs: 3.4 }
       expect(
         readInFull({
-          workers: { 'szechuan-lab-worker-1': { tickFailures: [timedOut], settledDrops: [], linesRead: 18 }, 'szechuan-lab-worker-2': started },
+          workers: {
+            'szechuan-lab-worker-1': { tickFailures: [timedOut], settledDrops: [], sweeps: [sweep], linesRead: 18 },
+            'szechuan-lab-worker-2': started,
+          },
           postgres,
         }),
       ).toEqual({
         tickFailures: [timedOut],
         refusedWrites: [refusal],
         linesRead: { 'szechuan-lab-worker-1': 18, 'szechuan-lab-worker-2': 16, 'szechuan-lab-postgres': 141 },
+        sweeps: [sweep],
       })
     })
 
@@ -571,7 +586,10 @@ describe("a run's container logs", () => {
 
     it("can't judge it from a worker that logged nothing, since a finished run's workers passed their health check and a healthy worker has always logged its start", () => {
       expect(() =>
-        readInFull({ workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], linesRead: 0 } }, postgres }),
+        readInFull({
+          workers: { 'szechuan-lab-worker-1': started, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 0 } },
+          postgres,
+        }),
       ).toThrow("the run can't be judged, since szechuan-lab-worker-2 logged nothing")
     })
 

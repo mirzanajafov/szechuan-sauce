@@ -24,10 +24,12 @@ import {
   refusedConstraints,
   type RefusedWrite,
   type SettledDrop,
+  type Sweep,
   type TickFailure,
   tickFailureLines,
 } from './container-logs.ts'
 import { localEngine } from './engine.ts'
+import { type Expiry, expiryLateness, sweepTimes } from './expiry.ts'
 import { type Fault, type FaultLog, faultProblems, faultsForCheck, type Injected, inject, unexplainedStarts } from './faults.ts'
 import type { Host } from './host.ts'
 import { numberIn } from './json.ts'
@@ -95,6 +97,7 @@ export interface DropSettings {
   sellingSeconds: number
   admissionRate?: number
   solveTimes?: SolveTimes
+  sweepTickMs?: number
 }
 
 interface LoadScript {
@@ -112,6 +115,7 @@ interface UndisturbedDrop {
   databaseConnections?: number
   admissionRate?: number
   admissionShare?: number
+  sweepTickMs?: number
   slotSampler?: never
 }
 
@@ -127,6 +131,7 @@ interface UnsampledDrop {
   faultAtMs?: never
   admissionRate?: never
   admissionShare?: never
+  sweepTickMs?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -175,6 +180,8 @@ export interface Run {
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
   outageTasks: string[]
+  expiry: Expiry
+  sweepTickMs?: number
   reconciler?: SettledDrop | string
 }
 
@@ -218,7 +225,7 @@ export async function withSettleLine(read: () => Promise<LogsRead>, dropId: numb
 export function readInFull(
   { workers, postgres }: LogsRead,
   redisDrop?: number,
-): Pick<Run, 'tickFailures' | 'refusedWrites' | 'reconciler'> & { linesRead: Record<string, number> } {
+): Pick<Run, 'tickFailures' | 'refusedWrites' | 'reconciler'> & { linesRead: Record<string, number>; sweeps: Sweep[] } {
   const read = Object.entries(workers).flatMap(([worker, part]) => (typeof part === 'string' ? [] : [{ worker, ...part }]))
   if (typeof postgres === 'string' || read.length < Object.keys(workers).length) throw new Error("the run can't be judged without every container's log")
   const lines = { ...Object.fromEntries(read.map(({ worker, linesRead }) => [worker, linesRead])), [containers.postgres]: postgres.linesRead }
@@ -227,7 +234,12 @@ export function readInFull(
     throw new Error(
       `the run can't be judged, since ${silent.join(', ')} logged nothing, though a finished run's workers have always logged their start and Postgres the run's checkpoint`,
     )
-  const fromLogs = { tickFailures: read.flatMap(({ tickFailures }) => tickFailures), refusedWrites: postgres.refusedWrites, linesRead: lines }
+  const fromLogs = {
+    tickFailures: read.flatMap(({ tickFailures }) => tickFailures),
+    refusedWrites: postgres.refusedWrites,
+    linesRead: lines,
+    sweeps: read.flatMap(({ sweeps }) => sweeps),
+  }
   if (redisDrop === undefined) return fromLogs
   const reconciler = read.flatMap(({ settledDrops }) => settledDrops).find(({ dropId }) => dropId === redisDrop)
   return {
@@ -519,7 +531,7 @@ async function run(
     }
     await allSucceeded([
       startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes),
-      startWorkers(host, workers, database, cpusets.system, routes),
+      startWorkers(host, workers, database, cpusets.system, routes, setup.sweepTickMs),
     ])
     const drop = await createDrop(url, setup)
     if (redisRun) await untilRedisHas(host, redisKeysOf(drop.id).ready)
@@ -604,7 +616,8 @@ async function run(
         }),
       })
       logs = redisRun ? await withSettleLine(runLogs, drop.id) : await runLogs()
-      const { linesRead, ...fromLogs } = readInFull(logs, redisRun ? drop.id : undefined)
+      const { linesRead, sweeps, ...fromLogs } = readInFull(logs, redisRun ? drop.id : undefined)
+      const lateness = await expiryLateness(url, drop.id)
       const done = {
         database,
         ...dropFields,
@@ -621,10 +634,13 @@ async function run(
         wallClock: clockRun,
         ...fromLogs,
         outageTasks: outageTasksOf(setup),
+        expiry: { lateness, sweeps: sweepTimes(sweeps) },
+        ...(setup.sweepTickMs !== undefined && { sweepTickMs: setup.sweepTickMs }),
       }
       keep({
         ...done,
         linesRead,
+        sweeps,
         counters,
         wallClockReadings: rawClockReadings(clock.readings),
         ...(freeSlots !== undefined && { slots: await slotsRecord(freeSlots) }),
@@ -699,6 +715,7 @@ async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan)
     holdSeconds: 10,
     sellingSeconds: 120,
     ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
+    ...(plan.sweepTickMs !== undefined && { sweepTickMs: plan.sweepTickMs }),
   }
   const done = await run(
     host,
@@ -830,7 +847,7 @@ function slotLoadProblems({ readyBy }: SlotLoad, startsAt: number): string[] {
 }
 
 type JudgedWithoutVerdict = Pick<Run, 'startsAt' | 'stopped' | 'restarted' | 'tickFailures' | 'balancer'> &
-  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path' | 'outageTasks'>>
+  Partial<Pick<Run, 'slotLoad' | 'faultLog' | 'path' | 'outageTasks' | 'expiry' | 'sweepTickMs'>>
 
 function balancerProblems(balancer: readonly BalancerReading[], faultLog: FaultLog | undefined): string[] {
   const victims = new Set(faultLog?.downtimes.map(({ container }) => container))
@@ -852,6 +869,9 @@ function verdictFreeProblems(run: JudgedWithoutVerdict, metrics: Signals): strin
     ...balancerProblems(run.balancer, run.faultLog),
     ...(run.path ? pathProblems(run.path) : []),
     ...tickFailureLines(run.tickFailures.filter((failure) => !excused.includes(failure))),
+    ...(run.sweepTickMs !== undefined && run.expiry?.lateness.count === 0
+      ? [`no hold expired, so the run measured no lateness at a ${String(run.sweepTickMs)} ms sweep`]
+      : []),
   ]
 }
 
@@ -859,7 +879,8 @@ export function problems(
   run: Pick<
     Run,
     'startsAt' | 'slotLoad' | 'stopped' | 'restarted' | 'verdict' | 'faultLog' | 'path' | 'wallClock' | 'tickFailures' | 'balancer' | 'outageTasks'
-  >,
+  > &
+    Partial<Pick<Run, 'expiry' | 'sweepTickMs'>>,
   metrics: Signals,
 ): string[] {
   const { sparseSampling } = run.verdict

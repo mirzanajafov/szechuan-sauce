@@ -270,6 +270,23 @@ describe('e2', () => {
   })
 })
 
+describe('e6', () => {
+  const e6 = planned('e6')
+  const orders = [0, 1, 2].map((stood) => cellOrder(e6, stood))
+
+  it("runs update at 10,000 buyers and 1,000 units at a sweep of 50, 200 and 1,000 ms, held to e1b-all's anchor, which keeps the default sweep", () => {
+    expect(e6.anchorFrom).toBe('e1b-all')
+    expect(e6.anchor).toEqual(dropPlan('update', 10_000, 1000))
+    for (const order of orders)
+      expect(order.map((plan) => plan.kind === 'drop' && plan.sweepTickMs).toSorted((a, b) => Number(a) - Number(b))).toEqual([50, 200, 1000])
+    for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', approach: 'update', burst: 10_000, stock: 1000 })
+  })
+
+  it('runs each sweep first in one of its three sessions', () => {
+    expect(orders.map((order) => order[0]?.kind === 'drop' && order[0].sweepTickMs)).toEqual([50, 200, 1000])
+  })
+})
+
 describe('e3-room', () => {
   const e3Room = planned('e3-room')
   const orders = [0, 1, 2].map((stood) => cellOrder(e3Room, stood))
