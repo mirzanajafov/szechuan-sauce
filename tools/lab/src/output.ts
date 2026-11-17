@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { repo } from './repo.ts'
 
@@ -6,7 +6,9 @@ const day = new Date().toISOString().slice(0, 10)
 
 function writeTo(path: string, contents: string): void {
   mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, contents)
+  const written = `${path}.${String(process.pid)}.tmp`
+  writeFileSync(written, contents)
+  renameSync(written, path)
 }
 
 export function rawPath(experiment: string, name: string): string {
