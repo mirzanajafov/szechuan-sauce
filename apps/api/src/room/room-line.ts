@@ -74,7 +74,7 @@ export class RoomLine {
     switch (reply[0]) {
       case 'admitted': {
         const exp = reply[1]
-        const admission = this.tokens.sign(admissionPurpose, { drop: drop.id, account: session.accountId, sessionHash: sessionHashOf(session.sessionId), exp })
+        const admission = this.tokens.sign(admissionPurpose, { drop: drop.id, account: session.accountId, session: session.sessionId, exp })
         return { outcome: 'admitted', admission, expiresAt: new Date(exp).toISOString() }
       }
       case 'lapsed':
