@@ -313,7 +313,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     pay: latencies(pays),
     requests: requests(records.filter((record) => record.type !== 'poll' && !inTheRoom(record))),
     polls: requests(polls),
-    scheduleLagP99Ms: scheduleLagP99Ms(records.filter((record) => record.type === 'purchase' || inTheRoom(record))),
+    scheduleLagP99Ms: scheduleLagP99Ms(scheduledSends(records)),
     fairness: {
       arrival: fairness(everyone.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
       firstRequest: fairness(everyone.flatMap((buyer) => (buyer.firstHeardAt === undefined ? [] : [{ at: buyer.firstHeardAt, won: buyer.fate === 'won' }]))),
@@ -393,21 +393,26 @@ function phaseOf(purchases: readonly PlacedPurchase[]): Phase | null {
   }
 }
 
-function lagOf(purchases: readonly PlacedPurchase[]): number | null {
-  return purchases.length === 0 ? null : scheduleLagP99Ms(purchases)
+function lagOf(scheduled: readonly Pick<RequestRecord, 'scheduledAt' | 'sentAt'>[]): number | null {
+  return scheduled.length === 0 ? null : scheduleLagP99Ms(scheduled)
+}
+
+function scheduledSends(records: readonly RequestRecord[]): RequestRecord[] {
+  return records.filter((record) => record.type === 'purchase' || inTheRoom(record))
 }
 
 export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
   const purchases = placedPurchases(records)
+  const scheduled = scheduledSends(records)
   return {
     all: phaseOf(purchases),
     before: phaseOf(purchases.filter((purchase) => purchase.endedAt < startedAt)),
     during: phaseOf(purchases.filter((purchase) => purchase.scheduledAt < endedAt && purchase.endedAt >= startedAt)),
     after: phaseOf(purchases.filter((purchase) => purchase.scheduledAt >= endedAt)),
     scheduleLagP99Ms: {
-      before: lagOf(purchases.filter(({ sentAt }) => sentAt < startedAt)),
-      during: lagOf(purchases.filter(({ sentAt }) => sentAt >= startedAt && sentAt < endedAt)),
-      after: lagOf(purchases.filter(({ sentAt }) => sentAt >= endedAt)),
+      before: lagOf(scheduled.filter(({ sentAt }) => sentAt < startedAt)),
+      during: lagOf(scheduled.filter(({ sentAt }) => sentAt >= startedAt && sentAt < endedAt)),
+      after: lagOf(scheduled.filter(({ sentAt }) => sentAt >= endedAt)),
     },
   }
 }

@@ -551,6 +551,22 @@ describe('the phases around a fault', () => {
     expect(phasesAround([sent(2, 900, 40, 1500)], window)).toMatchObject({ before: null, scheduleLagP99Ms: { before: 40, during: null } })
   })
 
+  it("file a room request's schedule lag in the phase it was sent in, since a room run's burst is its challenges and polls", () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 103, leftQueueAt: 103, endedAt: 200 }),
+      aVisit(
+        2,
+        'challenge',
+        201,
+        { challenge: 'a challenge', difficulty: 1, expiresAt: '2026-11-17T12:05:00.000Z' },
+        { scheduledAt: 300, sentAt: 345, endedAt: 350 },
+      ),
+      aVisit(2, 'status', 200, { outcome: 'waiting', ahead: 3, retryAfterMs: 1000 }, { scheduledAt: 1200, sentAt: 1270, endedAt: 1280 }),
+    ]
+
+    expect(phasesAround(records, window).scheduleLagP99Ms).toEqual({ before: 45, during: 70, after: null })
+  })
+
   it('give a phase with no purchase no figures rather than zeros that would read as a perfect phase', () => {
     expect(phasesAround([purchase(1, 2500, 2510)], window)).toMatchObject({ before: null, during: null })
     expect(phasesAround([], window)).toEqual({
