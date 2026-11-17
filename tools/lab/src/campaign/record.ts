@@ -1,5 +1,16 @@
+import { explainedBySteps } from '../clock-steps.ts'
 import { booleanIn, listIn, numberIn, numberOrNullIn, stringIn, stringOrNullIn } from '../json.ts'
+import { judgedVerdict, type Plan, type Run, wrongBecause } from '../runs.ts'
 import { type Kind, kindOf } from './plan.ts'
+
+export interface LineVerdict {
+  violations: number
+  explainedByClockSteps: number
+  maxOversell: number
+  unsold: number
+  stuck: number | null
+  unknownOutcomes: number | null
+}
 
 export interface CampaignLine {
   index: number
@@ -7,7 +18,7 @@ export interface CampaignLine {
   kind: Kind
   faultAtMs: number[]
   database: string
-  verdict: { violations: number; maxOversell: number; unsold: number; stuck: number | null; unknownOutcomes: number | null }
+  verdict: LineVerdict
   wrong: string[]
   problems: string[]
   paths: string[]
@@ -36,7 +47,16 @@ export interface CampaignRecord {
 
 export const newRecord = (seed: number, commit: string): CampaignRecord => ({ seed, commit, lines: [], pauses: [], throws: [] })
 
-export const isFinding = ({ wrong, verdict }: CampaignLine): boolean => wrong.length > 0 || verdict.violations > 0
+export function judgedLine(plan: Plan, run: Pick<Run, 'verdict' | 'wallClock' | 'refusedWrites'>): Pick<CampaignLine, 'verdict' | 'wrong'> {
+  const { violations, maxOversell, unsold, stuck, unknownOutcomes } = run.verdict
+  const explainedByClockSteps = explainedBySteps(run.verdict, run.wallClock.steps).length
+  return {
+    verdict: { violations: violations.length, explainedByClockSteps, maxOversell, unsold, stuck, unknownOutcomes },
+    wrong: wrongBecause(judgedVerdict(plan, run)),
+  }
+}
+
+export const isFinding = ({ wrong }: Pick<CampaignLine, 'wrong'>): boolean => wrong.length > 0
 
 function each<T>(value: unknown, name: string, kind: string, is: (item: unknown) => item is T): T[] {
   return listIn(value, name).map((item) => {
@@ -58,6 +78,7 @@ function lineFrom(value: unknown): CampaignLine {
     database: stringIn(value, 'database'),
     verdict: {
       violations: numberIn(value, 'verdict', 'violations'),
+      explainedByClockSteps: numberIn(value, 'verdict', 'explainedByClockSteps'),
       maxOversell: numberIn(value, 'verdict', 'maxOversell'),
       unsold: numberIn(value, 'verdict', 'unsold'),
       stuck: numberOrNullIn(value, 'verdict', 'stuck'),

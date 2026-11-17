@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { kindName, pathsOf, pathTable, type RunRead } from '../src/campaign/paths.ts'
 import { campaignRun, kindOf, kinds } from '../src/campaign/plan.ts'
-import { type CampaignLine, type CampaignRecord, newRecord, nextIndex, recordFrom } from '../src/campaign/record.ts'
-import { aDowntime, aFaultLog, aLinkChange, aRecord, aRedisOutage, aSettledDrop, aSlowdown, aVerdict } from './builders.ts'
+import { type CampaignLine, type CampaignRecord, isFinding, judgedLine, newRecord, nextIndex, recordFrom } from '../src/campaign/record.ts'
+import { dropPlan } from '../src/runs.ts'
+import {
+  aClockStep,
+  aDowntime,
+  aFaultLog,
+  aJudgedRun,
+  aLinkChange,
+  aRecord,
+  aRedisOutage,
+  aSettledDrop,
+  aSlowdown,
+  aVerdict,
+  committedBeforeTheStart,
+  runStartMicros,
+} from './builders.ts'
 
 const aRunRead = (overrides: Partial<RunRead> = {}): RunRead => ({
   verdict: { ...aVerdict(false), soldOutAt: new Date(4000) },
@@ -18,7 +32,7 @@ const aLine = (index: number, overrides: Partial<CampaignLine> = {}): CampaignLi
   kind: kindOf(index),
   faultAtMs: [300],
   database: `szechuan_run_${String(index)}`,
-  verdict: { violations: 0, maxOversell: 0, unsold: 0, stuck: 0, unknownOutcomes: 0 },
+  verdict: { violations: 0, explainedByClockSteps: 0, maxOversell: 0, unsold: 0, stuck: 0, unknownOutcomes: 0 },
   wrong: [],
   problems: [],
   paths: ['in the sell-out'],
@@ -66,7 +80,7 @@ describe('the campaign plan', () => {
           expect(first).toBeLessThanOrEqual(inTheSellOut ?? 8000)
           expect(later).toHaveLength(1)
           const gap = (later[0] ?? 0) - first
-          expect(gap >= 6000 && gap <= 10_000).toBe(true)
+          expect(gap >= 7000 && gap <= 10_000).toBe(true)
         } else {
           expect(first).toBeLessThanOrEqual(inTheSellOut ?? 15_000)
           expect(later).toHaveLength(0)
@@ -146,6 +160,10 @@ describe('the paths a run hit', () => {
       })
     expect(pathsOf(slowed, aRunRead({ faultLog: slowedFrom(230) }))).toEqual(['in the sell-out', 'sold out inside the slowed window'])
     expect(pathsOf(slowed, aRunRead({ faultLog: slowedFrom(5000) }))).toEqual(['after the sell-out', 'sold out outside it'])
+    expect(pathsOf({ approach: 'optimistic', fault: 'postgres-slowed' }, aRunRead({ faultLog: slowedFrom(5000), verdict: aVerdict(false) }))).toEqual([
+      'in the sell-out',
+      'never sold out',
+    ])
   })
 
   it("counts a restart's settle line, its slot conflicts and a cut that lost writes, and a stop that never came as never landed", () => {
@@ -186,10 +204,31 @@ describe('the paths a run hit', () => {
   })
 })
 
+describe("a campaign run's verdict", () => {
+  const plan = dropPlan('update', 10_000, 1000)
+
+  it('is clean and resumable when a clock step explains its only violation, and counts that violation on the line', () => {
+    const verdict = { ...aVerdict(false), violations: [committedBeforeTheStart(-400)] }
+    const judged = judgedLine(plan, aJudgedRun(verdict, { steps: [aClockStep(runStartMicros, -1600)] }))
+    expect(judged.wrong).toEqual([])
+    expect(judged.verdict).toMatchObject({ violations: 1, explainedByClockSteps: 1 })
+    expect(isFinding(judged)).toBe(false)
+    expect(nextIndex({ ...newRecord(7, 'abc1234'), lines: [aLine(0, judged)] }, 'abc1234')).toBe(1)
+  })
+
+  it('is a finding with one violation no clock step explains, and the campaign never resumes past it', () => {
+    const judged = judgedLine(plan, aJudgedRun(aVerdict(true)))
+    expect(judged.wrong).toEqual(["it gave a verdict that isn't its approach's"])
+    expect(judged.verdict).toMatchObject({ violations: 1, explainedByClockSteps: 0 })
+    expect(isFinding(judged)).toBe(true)
+    expect(() => nextIndex({ ...newRecord(7, 'abc1234'), lines: [aLine(0, judged)] }, 'abc1234')).toThrow('a finding')
+  })
+})
+
 describe("the campaign's record", () => {
   const record: CampaignRecord = {
     ...newRecord(7, 'abc1234'),
-    lines: [aLine(0), aLine(1, { verdict: { violations: 0, maxOversell: 0, unsold: 2, stuck: null, unknownOutcomes: null } })],
+    lines: [aLine(0), aLine(1, { verdict: { violations: 0, explainedByClockSteps: 0, maxOversell: 0, unsold: 2, stuck: null, unknownOutcomes: null } })],
     pauses: [{ startedAt: '2026-11-18T05:00:00.000Z', endedAt: null, because: ['5100 MB of memory free, under 6500'] }],
     throws: [{ index: 2, at: '2026-11-18T05:10:00.000Z', error: 'Error: Docker stalled', runsAgain: true }],
   }
@@ -204,7 +243,6 @@ describe("the campaign's record", () => {
     expect(nextIndex(record, 'abc1234')).toBe(2)
     expect(() => nextIndex(record, 'def5678')).toThrow('ran at abc1234')
     expect(() => nextIndex({ ...record, lines: [aLine(0, { wrong: ["it gave a verdict that isn't its approach's"] })] }, 'abc1234')).toThrow('a finding')
-    expect(() => nextIndex({ ...record, lines: [aLine(0, { verdict: { ...aLine(0).verdict, violations: 1 } })] }, 'abc1234')).toThrow('a finding')
     expect(() => nextIndex({ ...record, lines: [aLine(1)] }, 'abc1234')).toThrow('run 1 where run 0 belongs')
   })
 })

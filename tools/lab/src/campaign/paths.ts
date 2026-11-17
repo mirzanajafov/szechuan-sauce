@@ -13,7 +13,7 @@ const keeperApproaches: readonly Kind['approach'][] = ['redis', 'queue']
 function kindPaths({ approach, fault }: Kind): string[] {
   if (fault === 'api-killed') return ['purchases in flight at the kill', 'buyers left without a final answer', ...(approach === 'redis' ? settleLinePaths : [])]
   if (fault === 'worker-killed') return keeperApproaches.includes(approach) ? keeperPaths : []
-  if (fault === 'postgres-slowed') return ['sold out inside the slowed window', 'sold out outside it']
+  if (fault === 'postgres-slowed') return ['sold out inside the slowed window', 'sold out outside it', 'never sold out']
   return [...settleLinePaths, 'slot conflicts at settling', ...(fault === 'redis-tail-lost' ? ['the cut lost writes'] : [])]
 }
 
@@ -68,7 +68,8 @@ function slowedPaths(run: RunRead): string[] {
   if (from === null) return []
   const to = slowdown?.restored.answeredAt ?? Infinity
   const soldOutAt = run.verdict.soldOutAt?.getTime()
-  return [soldOutAt !== undefined && soldOutAt >= from && soldOutAt <= to ? 'sold out inside the slowed window' : 'sold out outside it']
+  if (soldOutAt === undefined) return ['never sold out']
+  return [soldOutAt >= from && soldOutAt <= to ? 'sold out inside the slowed window' : 'sold out outside it']
 }
 
 function restartPaths(kind: Kind, run: RunRead): string[] {

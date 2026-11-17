@@ -9,9 +9,9 @@ import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
 import { progress, rawPath, readRaw, writeRaw, writeSummary } from '../output.ts'
 import { repo } from '../repo.ts'
-import { judgedVerdict, type Outcome, problems, runPlan, wrongBecause } from '../runs.ts'
+import { type DropPlan, type Outcome, problems, runPlan } from '../runs.ts'
 import { seriesSplit } from '../system.ts'
-import { type CampaignLine, type CampaignRecord, isFinding, newRecord, nextIndex, type Pause, recordFrom } from './record.ts'
+import { type CampaignLine, type CampaignRecord, isFinding, judgedLine, newRecord, nextIndex, type Pause, recordFrom } from './record.ts'
 import { kindName, pathsOf, pathTable } from './paths.ts'
 import { campaignRun } from './plan.ts'
 
@@ -57,8 +57,7 @@ async function pausedUntilGatesHold(record: CampaignRecord): Promise<void> {
   progress('resumed')
 }
 
-async function runWithOneRetry(lab: Lab, record: CampaignRecord, index: number): Promise<Outcome> {
-  const { plan } = campaignRun(seed, index)
+async function runWithOneRetry(lab: Lab, record: CampaignRecord, index: number, plan: DropPlan): Promise<Outcome> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await runPlan(laptop, lab, experiment, plan)
@@ -85,23 +84,21 @@ await withLab(seriesSplit, async (lab) => {
   for (let index = nextIndex(record, lab.commit); index < runsInAll; index += 1) {
     await pausedUntilGatesHold(record)
     const { runSeed, kind, plan } = campaignRun(seed, index)
-    const { run, metrics } = await runWithOneRetry(lab, record, index)
-    const wrong = wrongBecause(judgedVerdict(plan, run))
-    const { violations, maxOversell, unsold, stuck, unknownOutcomes } = run.verdict
+    const { run, metrics } = await runWithOneRetry(lab, record, index, plan)
     const line: CampaignLine = {
       index,
       runSeed,
       kind,
       faultAtMs: plan.faultAtMs ?? [],
       database: run.database,
-      verdict: { violations: violations.length, maxOversell, unsold, stuck, unknownOutcomes },
-      wrong,
+      ...judgedLine(plan, run),
       problems: problems(run, metrics),
       paths: pathsOf(kind, run),
     }
+    const found = isFinding(line)
+    if (!found) await gzipped(rawPath(experiment, run.database))
     record.lines.push(line)
     save(record)
-    const found = isFinding(line)
     progress(
       `run ${String(index + 1)} of ${String(runsInAll)}, ${kindName(kind)} at ${line.faultAtMs.join(' and ')} ms: ${found ? 'FOUND' : 'clean'}, ${line.paths.join(', ')}`,
     )
@@ -109,7 +106,6 @@ await withLab(seriesSplit, async (lab) => {
       process.exitCode = 1
       return
     }
-    await gzipped(rawPath(experiment, run.database))
   }
   writeSummary(experiment, name, { ...record, paths: pathTable(record.lines) })
   progress(`campaign ${String(seed)} done`)

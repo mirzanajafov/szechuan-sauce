@@ -20,7 +20,7 @@ export const kinds: readonly Kind[] = [
 
 const firstTimeMostMs = 15_000
 const firstKillMostMs = 8000
-const secondKillAfterMs = { least: 6000, most: 10_000 }
+const secondKillAfterMs = { least: 7000, most: 10_000 }
 const faultFreeSellOutP50Ms: Partial<Record<CorrectApproach, number>> = { update: 4493, redis: 594, queue: 416 }
 
 export interface CampaignRun {
