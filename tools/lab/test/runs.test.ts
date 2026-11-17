@@ -1,3 +1,4 @@
+import { phoneSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
@@ -21,6 +22,8 @@ import {
   reportedExplained,
   reportedLogs,
   routesOf,
+  containersAfter,
+  solveTimesRefusal,
   samplesSlots,
   unsampledRedisDrop,
   withSettleLine,
@@ -161,6 +164,38 @@ describe('a Redis restart run', () => {
       'szechuan-lab-worker-1 failed moving drops along: could not move drop 1 from open to ended (Connection terminated unexpectedly)',
       'szechuan-lab-worker-1 failed reconciling the slots of redis drops: could not reconcile drop 1 (Connection terminated unexpectedly)',
     ])
+  })
+})
+
+describe('what a run leaves behind', () => {
+  it("removes the run's Redis and its data after a room drop on any approach, as after a redis run, so the next room plan starts clean", async () => {
+    const removedAfter = async (setup: Parameters<typeof containersAfter>[1]) => {
+      const asked: string[][] = []
+      const host = {
+        local: true,
+        docker: (args: readonly string[]) => {
+          asked.push([...args])
+          return Promise.resolve('')
+        },
+        logs: () => Promise.resolve(),
+      }
+      for (const remove of containersAfter(host, setup, {})) await remove()
+      return asked.some((args) => args.join(' ') === 'volume rm -f szechuan-lab-redis-data')
+    }
+    const settings = { stock: 1000, holdSeconds: 10, sellingSeconds: 120 }
+
+    expect(await removedAfter({ approach: 'update', ...settings, admissionRate: 800 })).toBe(true)
+    expect(await removedAfter({ approach: 'redis', ...settings })).toBe(true)
+    expect(await removedAfter({ approach: 'update', ...settings })).toBe(false)
+  })
+
+  it("refuses a room drop on the generator's placeholder solve times to every experiment but once", () => {
+    const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
+
+    expect(solveTimesRefusal('e2', phoneSolveTimes)).toMatch(/placeholder/)
+    expect(solveTimesRefusal('campaign', phoneSolveTimes)).toMatch(/placeholder/)
+    expect(solveTimesRefusal('once', phoneSolveTimes)).toBeUndefined()
+    expect(solveTimesRefusal('e2', measured)).toBeUndefined()
   })
 })
 

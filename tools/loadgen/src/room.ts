@@ -1,12 +1,13 @@
-import type { IssuedChallenge } from '@szechuan/contracts'
 import { solve } from '@szechuan/pow'
-import { statusAnswer } from './answers.ts'
-import { now, sleepUntil } from './clock.ts'
+import { issuedChallenge, joinAnswer, statusAnswer } from './answers.ts'
+import { sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
 import type { Random } from './random.ts'
-import type { Recorder, RequestType } from './records.ts'
+import type { Recorder, RequestRecord, RequestType } from './records.ts'
 import { maxRetries, retryAt } from './retries.ts'
 import { drawSolveMs, type SolveTimes } from './solve-times.ts'
+
+export const labPowDifficulty = 1
 
 export interface RoomVisitor {
   buyer: number
@@ -17,39 +18,42 @@ export interface RoomVisitor {
   solveTimes: SolveTimes
 }
 
-function issued(body: unknown): IssuedChallenge | undefined {
-  const answer = fields(body)
-  const { challenge, difficulty, expiresAt } = answer ?? {}
-  return typeof challenge === 'string' && typeof difficulty === 'number' && typeof expiresAt === 'string' ? { challenge, difficulty, expiresAt } : undefined
+export interface Admitted {
+  admission: string
+  admittedAt: number
 }
 
-function ticketOf(body: unknown): string | false | undefined {
-  const answer = fields(body)
-  if (answer?.outcome === 'joined' && typeof answer.ticket === 'string') return answer.ticket
-  return answer?.outcome === 'refused' || answer?.outcome === 'not_open' || answer?.outcome === 'ended' ? false : undefined
+function transient(record: RequestRecord): boolean {
+  return record.delivery !== 'answered' || record.status === 429 || (record.status ?? 0) >= 500
 }
 
 function retryAfterOf(body: unknown): number | undefined {
   const answer = fields(body)
-  return answer?.outcome === 'busy' && typeof answer.retryAfterMs === 'number' ? answer.retryAfterMs : undefined
+  return (answer?.outcome === 'busy' || answer?.outcome === 'rate_limited') && typeof answer.retryAfterMs === 'number' ? answer.retryAfterMs : undefined
 }
 
 async function untilAnswered<T>(
   random: Random,
   firstAt: number,
-  ask: (at: number) => Promise<{ answer: unknown }>,
+  ask: (at: number) => Promise<RequestRecord>,
   read: (body: unknown) => T | undefined,
-): Promise<T | undefined> {
+): Promise<{ value: T; record: RequestRecord } | undefined> {
   let at = firstAt
   for (let failures = 1; ; failures += 1) {
-    const { answer } = await ask(at)
-    const understood = read(answer)
-    if (understood !== undefined || failures > maxRetries) return understood
-    at = retryAt(random, failures, retryAfterOf(answer))
+    const record = await ask(at)
+    const value = read(record.answer)
+    if (value !== undefined) return { value, record }
+    if (!transient(record) || failures > maxRetries) return undefined
+    at = retryAt(random, failures, retryAfterOf(record.answer), record.endedAt)
   }
 }
 
-export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, authorization: string): Promise<string | undefined> {
+const ticketOf = (body: unknown): string | undefined => {
+  const answer = joinAnswer(body)
+  return answer?.outcome === 'joined' ? answer.ticket : undefined
+}
+
+export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, authorization: string): Promise<Admitted | undefined> {
   const { buyer, dropId, arrivesAt, endsAt, random } = visitor
   const room = `/drops/${String(dropId)}/room`
   const sendAt = async (at: number, type: RequestType, headers: Record<string, string> = {}, body?: object) => {
@@ -68,28 +72,31 @@ export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, aut
     )
   }
 
-  const challenge = await untilAnswered(random, arrivesAt, (at) => sendAt(at, 'challenge'), issued)
-  if (!challenge) return undefined
-  const solvingFrom = now()
-  const { solution } = solve(challenge.challenge, challenge.difficulty)
-  const joinAt = solvingFrom + drawSolveMs(visitor.solveTimes, random)
-  const ticket = await untilAnswered(random, joinAt, (at) => sendAt(at, 'join', {}, { challenge: challenge.challenge, solution }), ticketOf)
-  if (!ticket) return undefined
+  const issued = await untilAnswered(random, arrivesAt, (at) => sendAt(at, 'challenge'), issuedChallenge)
+  if (!issued) return undefined
+  const { challenge, difficulty } = issued.value
+  if (difficulty > labPowDifficulty) {
+    throw new Error(`the API asked for ${String(difficulty)} bits of proof of work, and the lab solves at most ${String(labPowDifficulty)}`)
+  }
+  const { solution } = solve(challenge, difficulty)
+  const joinAt = issued.record.endedAt + drawSolveMs(visitor.solveTimes, random)
+  const joined = await untilAnswered(random, joinAt, (at) => sendAt(at, 'join', {}, { challenge, solution }), ticketOf)
+  if (!joined) return undefined
 
-  let at = now()
+  let at = joined.record.endedAt
   let failures = 0
   while (at < endsAt) {
-    const status = statusAnswer((await sendAt(at, 'status', { ticket })).answer)
-    if (status?.outcome === 'admitted') return status.admission
+    const record = await sendAt(at, 'status', { ticket: joined.value })
+    const status = statusAnswer(record.answer)
+    if (status?.outcome === 'admitted') return { admission: status.admission, admittedAt: record.endedAt }
     if (status?.outcome === 'waiting' || status?.outcome === 'too_early') {
       failures = 0
-      at = now() + status.retryAfterMs
+      at = record.endedAt + status.retryAfterMs
       continue
     }
-    if (status !== undefined && status.outcome !== 'busy') return undefined
     failures += 1
-    if (failures > maxRetries) return undefined
-    at = retryAt(random, failures, status?.retryAfterMs)
+    if (!transient(record) || failures > maxRetries) return undefined
+    at = retryAt(random, failures, retryAfterOf(record.answer), record.endedAt)
   }
   return undefined
 }

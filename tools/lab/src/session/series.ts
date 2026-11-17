@@ -9,6 +9,7 @@ import {
   type LabApproach,
   type Plan,
   postgresApproaches,
+  solveTimesRefusal,
   unsampledRedisDrop,
 } from '../runs.ts'
 
@@ -110,7 +111,7 @@ export function plansOf(planned: Series): Plan[] {
   return [planned.anchor, ...('orders' in planned ? planned.orders : planned.blocks).flat(), ...(planned.probes ?? []).flat()]
 }
 
-export function roomRefusal(plans: readonly Plan[], solveTimes: SolveTimes): string | undefined {
+export function roomRefusal(series: string, plans: readonly Plan[], solveTimes: SolveTimes): string | undefined {
   const roomed = plans.some((plan) => plan.kind === 'drop' && plan.admissionRate !== undefined)
-  return roomed && !solveTimes.measured ? "a room session needs E5's measured solve times, and the generator still holds the placeholder" : undefined
+  return roomed ? solveTimesRefusal(series, solveTimes) : undefined
 }

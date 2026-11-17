@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
+import { labPowDifficulty } from '@szechuan/loadgen'
 import { type LogsRead, parseSettledDrops, parseTickFailures, type PostgresRead, type RefusedWrite, refusedWrite, type WorkerRead } from './container-logs.ts'
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
@@ -273,7 +274,6 @@ async function startApps(
 }
 
 export const defaultDatabaseConnections = 20
-export const labPowDifficulty = 4
 export const settleMs = 30_000
 
 export function startApis(

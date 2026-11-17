@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { positive } from '@szechuan/loadgen'
+import { phoneSolveTimes, positive } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
 import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
@@ -22,7 +22,6 @@ import {
   wrongBecause,
 } from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
-import { phoneSolveTimes } from '@szechuan/loadgen'
 
 const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second>] [--no-slot-sampler, redis only and with no fault or proxy] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 

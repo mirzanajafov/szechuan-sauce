@@ -1,4 +1,4 @@
-export { isHold, payAnswer, purchaseAnswer, statusAnswer } from './answers.ts'
+export { isHold, joinAnswer, payAnswer, purchaseAnswer, statusAnswer } from './answers.ts'
 export { positive } from './arguments.ts'
 export { now, sleepUntil } from './clock.ts'
 export { fields } from './json.ts'
@@ -15,6 +15,7 @@ export {
   ProxyLayer,
 } from './proxy.ts'
 export { seededRandom } from './random.ts'
+export { labPowDifficulty } from './room.ts'
 export { phoneSolveTimes, type SolveTimes } from './solve-times.ts'
 export {
   balancerFrom,

@@ -8,8 +8,10 @@ import {
   humans,
   labBuyer,
   parseShardOutput,
+  phoneSolveTimes,
   type RequestRecord,
   requestTimeoutMs,
+  type SolveTimes,
   toldFrom,
 } from '@szechuan/loadgen'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
@@ -92,6 +94,7 @@ export interface DropSettings {
   holdSeconds: number
   sellingSeconds: number
   admissionRate?: number
+  solveTimes?: SolveTimes
 }
 
 interface LoadScript {
@@ -402,6 +405,12 @@ export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[
   return { records, balancer: [...balancer.values()], failures }
 }
 
+export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): string | undefined {
+  return experiment === 'once' || solveTimes.measured
+    ? undefined
+    : `${experiment} can't run a room drop on the generator's placeholder solve times, only once can`
+}
+
 function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
   return setup.approach === 'redis' || setup.admissionRate !== undefined
 }
@@ -652,25 +661,31 @@ async function run(
       body().catch(async (error: unknown) => {
         throw error instanceof FailedRun ? error : failedWithLogs(error, await runLogs())
       }),
-    [
-      () => removeApps(host),
-      () => host.docker(['rm', '-f', containers.clockSampler]),
-      ...(redisRun ? [() => removeRunRedis(host)] : []),
-      ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
-      ...(disturbance.fault !== undefined && isKill(disturbance.fault) ? [() => host.docker(['rm', '-f', containers.healthProbe])] : []),
-      () => dropRunDatabase(lab.admin, experiment, database),
-      () => clearRuns(lab.admin),
-    ],
+    [...containersAfter(host, setup, disturbance), () => dropRunDatabase(lab.admin, experiment, database), () => clearRuns(lab.admin)],
   )
 }
 
+export function containersAfter(host: Host, setup: DropSettings, disturbance: Disturbance): (() => Promise<unknown>)[] {
+  return [
+    () => removeApps(host),
+    () => host.docker(['rm', '-f', containers.clockSampler]),
+    ...(needsRedis(setup) ? [() => removeRunRedis(host)] : []),
+    ...(disturbance.proxied ? [() => host.docker(['rm', '-f', containers.toxiproxy])] : []),
+    ...(disturbance.fault !== undefined && isKill(disturbance.fault) ? [() => host.docker(['rm', '-f', containers.healthProbe])] : []),
+  ]
+}
+
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
+  if (plan.admissionRate !== undefined) {
+    const refused = solveTimesRefusal(experiment, phoneSolveTimes)
+    if (refused) throw new Error(refused)
+  }
   const setup = {
     approach: plan.approach,
     stock: plan.stock,
     holdSeconds: 10,
     sellingSeconds: 120,
-    ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate }),
+    ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
   }
   const done = await run(
     host,

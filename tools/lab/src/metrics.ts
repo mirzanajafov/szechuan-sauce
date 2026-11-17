@@ -6,6 +6,7 @@ import {
   giveUpOnSoldOutMs,
   heardBody,
   isHold,
+  joinAnswer,
   type LatencySummary,
   latencyFromSchedule,
   payAnswer,
@@ -44,7 +45,7 @@ export interface DropMetrics {
   polls: Requests
   scheduleLagP99Ms: number
   fairness: { arrival: Fairness; firstRequest: Fairness }
-  room: RoomMetrics | null
+  room?: RoomMetrics
 }
 
 export interface RoomMetrics {
@@ -168,15 +169,19 @@ function inTheRoom(record: RequestRecord): boolean {
 }
 
 function lineKeyOf(join: RequestRecord): number | undefined {
-  const answer = fields(join.answer)
-  if (answer?.outcome !== 'joined' || typeof answer.ticket !== 'string') return undefined
+  const answer = joinAnswer(join.answer)
+  if (answer?.outcome !== 'joined') return undefined
   const key = fields(claimsOf(answer.ticket))?.key
   return typeof key === 'number' ? key : undefined
 }
 
-function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<number>): RoomMetrics | null {
+function refusedInTheRoom(record: RequestRecord): boolean {
+  return rejected(record) || (record.delivery === 'answered' && record.status === 403)
+}
+
+function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<number>): RoomMetrics | undefined {
   const visits = records.filter(inTheRoom)
-  if (visits.length === 0) return null
+  if (visits.length === 0) return undefined
   const visitors = [...Map.groupBy(visits, (record) => record.buyer)].map(([buyer, own]) => {
     const statuses = own.filter((record) => record.type === 'status')
     const told = (outcome: string) => statuses.find((record) => statusAnswer(record.answer)?.outcome === outcome)
@@ -194,7 +199,7 @@ function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<num
     }
   })
   return {
-    requests: requests(visits),
+    requests: requests(visits, refusedInTheRoom),
     humans: visitors.length,
     joined: visitors.filter((visitor) => visitor.lineKey !== undefined).length,
     admitted: visitors.filter((visitor) => visitor.admittedAt !== undefined).length,
@@ -206,8 +211,8 @@ function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<num
   }
 }
 
-function requests(records: readonly RequestRecord[]): Requests {
-  return { count: records.length, errorShare: share(records, failed), busyShare: share(records, busy), rejected: records.filter(rejected).length }
+function requests(records: readonly RequestRecord[], refused: (record: RequestRecord) => boolean = rejected): Requests {
+  return { count: records.length, errorShare: share(records, failed), busyShare: share(records, busy), rejected: records.filter(refused).length }
 }
 
 function fairness(contenders: readonly Contender[]): Fairness {
@@ -281,6 +286,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
   const polls = records.filter((record) => record.type === 'poll')
   const pays = records.filter((record) => record.type === 'pay')
   const everyone = buyers(asks, startsAt, pollsByRequest(records))
+  const room = roomMetrics(records, new Set(everyone.flatMap((buyer) => (buyer.fate === 'won' ? [buyer.id] : []))))
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,
@@ -305,7 +311,7 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
       arrival: fairness(everyone.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
       firstRequest: fairness(everyone.flatMap((buyer) => (buyer.firstHeardAt === undefined ? [] : [{ at: buyer.firstHeardAt, won: buyer.fate === 'won' }]))),
     },
-    room: roomMetrics(records, new Set(everyone.flatMap((buyer) => (buyer.fate === 'won' ? [buyer.id] : [])))),
+    ...(room && { room }),
   }
 }
 
@@ -340,10 +346,14 @@ function lagProblems(lag: number, faultRun: boolean): string[] {
 }
 
 export function invalidity({ scheduleLagP99Ms: lag, requests, polls, room }: Signals, { faultRun }: { faultRun: boolean }): string[] {
-  const refused = requests.rejected + (polls?.rejected ?? 0) + (room?.requests.rejected ?? 0)
+  const refused = requests.rejected + (polls?.rejected ?? 0)
+  const refusedInRoom = room?.requests.rejected ?? 0
   return [
     ...lagProblems(lag, faultRun),
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),
+    ...(refusedInRoom === 0
+      ? []
+      : [`the room refused ${String(refusedInRoom)} requests, a bad solution or ticket among them, so with no bots the harness sent something wrong`]),
   ]
 }
 

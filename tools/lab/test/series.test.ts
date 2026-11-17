@@ -210,9 +210,9 @@ describe('a series', () => {
     const roomed = { anchor: dropPlan('update', 2500, 1000), blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800 }]], blockTurn: 0 }
     const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
 
-    expect(roomRefusal(plansOf(roomed), phoneSolveTimes)).toMatch(/placeholder/)
-    expect(roomRefusal(plansOf(roomed), measured)).toBeUndefined()
-    expect([...series.values()].map((planned) => roomRefusal(plansOf(planned), phoneSolveTimes))).toEqual([...series.values()].map(() => undefined))
+    expect(roomRefusal('a room series', plansOf(roomed), phoneSolveTimes)).toMatch(/placeholder/)
+    expect(roomRefusal('a room series', plansOf(roomed), measured)).toBeUndefined()
+    expect([...series].map(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes))).toEqual([...series].map(() => undefined))
   })
 })
 

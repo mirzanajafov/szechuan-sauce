@@ -35,9 +35,10 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   const newKey = (): string => `buyer-${String(human.buyer)}-key-${String((keys += 1))}`
   const authorization = `Bearer ${human.token}`
 
-  const admission = human.room === undefined ? null : await enterTheRoom({ ...human, solveTimes: human.room }, recorder, authorization)
-  if (admission === undefined) return
-  const firstPressAt = admission === null ? human.arrivesAt : now() + random.between(200, 2000)
+  const admitted = human.room === undefined ? null : await enterTheRoom({ ...human, solveTimes: human.room }, recorder, authorization)
+  if (admitted === undefined) return
+  const admission = admitted?.admission
+  const firstPressAt = admitted === null ? human.arrivesAt : admitted.admittedAt + random.between(200, 2000)
 
   const purchase = async (key: string, at: number) => {
     const record = await recorder.send(
@@ -47,7 +48,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
       {
         method: 'POST',
         path: `/drops/${String(human.dropId)}/purchase`,
-        headers: { authorization, 'idempotency-key': key, ...(admission !== null && { admission }) },
+        headers: { authorization, 'idempotency-key': key, ...(admission !== undefined && { admission }) },
       },
       at,
     )

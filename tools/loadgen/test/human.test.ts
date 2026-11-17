@@ -192,13 +192,15 @@ describe('a simulated human in a room drop', () => {
       purchase: [[409, { outcome: 'sold_out', final: true }]],
     })
 
-    const [challenge, join, firstPoll, secondPoll, thirdPoll] = records
+    const [challenge, join, firstPoll, secondPoll, thirdPoll, firstPress] = records
     expect(records.map((record) => record.type)).toEqual(['challenge', 'join', 'status', 'status', 'status', 'purchase'])
     expect(challenge?.scheduledAt).toBe(arrivesAt)
     expect(challenge?.sentAt).toBeGreaterThanOrEqual(arrivesAt)
-    expect(join?.scheduledAt).toBeGreaterThanOrEqual((challenge?.endedAt ?? Infinity) + 50)
-    expect(secondPoll?.scheduledAt).toBeGreaterThanOrEqual((firstPoll?.endedAt ?? Infinity) + 20)
-    expect(thirdPoll?.scheduledAt).toBeGreaterThanOrEqual((secondPoll?.endedAt ?? Infinity) + 10)
+    expect(join?.scheduledAt).toBe((challenge?.endedAt ?? 0) + 50)
+    expect(firstPoll?.scheduledAt).toBe(join?.endedAt)
+    expect(secondPoll?.scheduledAt).toBe((firstPoll?.endedAt ?? 0) + 20)
+    expect(thirdPoll?.scheduledAt).toBe((secondPoll?.endedAt ?? 0) + 10)
+    expect(firstPress?.scheduledAt).toBe((thirdPoll?.endedAt ?? 0) + 200)
     expect(headersOf('status').map(({ ticket }) => ticket)).toEqual(['a ticket', 'a ticket', 'a ticket'])
     expect(headersOf('purchase').map(({ admission }) => admission)).toEqual(['an admission'])
   })
@@ -225,8 +227,32 @@ describe('a simulated human in a room drop', () => {
       ['status', 503],
       ['status', 200],
     ])
-    expect(secondJoin?.scheduledAt).toBeGreaterThanOrEqual((firstJoin?.endedAt ?? Infinity) + 30)
-    expect(secondPoll?.scheduledAt).toBeGreaterThanOrEqual((firstPoll?.endedAt ?? Infinity) + 30)
+    expect(secondJoin?.scheduledAt).toBe((firstJoin?.endedAt ?? 0) + 30)
+    expect(secondPoll?.scheduledAt).toBe((firstPoll?.endedAt ?? 0) + 30)
+  })
+
+  it.each([
+    [
+      'a challenge refused because the drop has no room or has ended',
+      { challenge: [[409, { message: 'drop 7 has ended, so it admits nobody', statusCode: 409 }]] },
+      ['challenge'],
+    ],
+    ['a malformed join', { join: [[400, { message: 'a join needs a challenge and its solution', statusCode: 400 }]] }, ['challenge', 'join']],
+    [
+      'a poll refused for its ticket',
+      { join: [[201, joined]], status: [[403, { outcome: 'refused', reason: 'not a ticket' }]] },
+      ['challenge', 'join', 'status'],
+    ],
+  ] satisfies [string, Record<string, [number, unknown][]>, string[]][])('takes %s as final, without retrying it', async (_, answers, types) => {
+    const { records } = await roomHumanAgainst({ challenge: [[201, issued]], ...answers })
+
+    expect(records.map((record) => record.type)).toEqual(types)
+  })
+
+  it('fails loudly when the API asks for more proof of work than the lab solves', async () => {
+    await expect(roomHumanAgainst({ challenge: [[201, { ...issued, difficulty: 18 }]] })).rejects.toThrow(
+      'the API asked for 18 bits of proof of work, and the lab solves at most 1',
+    )
   })
 
   it.each([

@@ -350,12 +350,24 @@ describe('a drop run with the room', () => {
     expect(metrics.room).toMatchObject({ requests: { count: 4, rejected: 1 }, tooEarly: 1 })
     expect(metrics.scheduleLagP99Ms).toBe(30)
     expect(invalidity(metrics, { faultRun: false })).toContain(
-      'the API refused 1 requests as malformed, unauthorized or not found, so the harness sent something wrong',
+      'the room refused 1 requests, a bad solution or ticket among them, so with no bots the harness sent something wrong',
     )
   })
 
-  it('has no room figures for a drop without the room', () => {
-    expect(dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000).room).toBeNull()
+  it("leaves the room's key out of a drop without the room, so its summary keeps the shape of the committed ones", () => {
+    expect('room' in dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000)).toBe(false)
+  })
+
+  it('makes a run invalid when the room refused a join or a ticket, since with no bots only the harness can send one wrong', () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(100)),
+      aVisit(1, 'join', 403, { outcome: 'refused', reason: 'not solved' }, at(1100)),
+      aRecord({ buyer: 2, ...at(200) }),
+    ]
+
+    expect(invalidity(dropMetrics(records, 0, 2000, 60_000), { faultRun: false })).toEqual([
+      'the room refused 1 requests, a bad solution or ticket among them, so with no bots the harness sent something wrong',
+    ])
   })
 })
 

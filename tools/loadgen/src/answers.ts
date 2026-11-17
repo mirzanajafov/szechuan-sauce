@@ -1,8 +1,25 @@
-import type { PayAnswer, PurchaseAnswer, ReservationStatus, ReservationView, StatusAnswer, TicketRefusal } from '@szechuan/contracts'
+import type {
+  ChallengeRefusal,
+  IssuedChallenge,
+  JoinAnswer,
+  PayAnswer,
+  PurchaseAnswer,
+  ReservationStatus,
+  ReservationView,
+  StatusAnswer,
+  TicketRefusal,
+} from '@szechuan/contracts'
 import { fields, oneOf } from './json.ts'
 
 const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }
 const ticketRefusals: Record<TicketRefusal, true> = { 'not a ticket': true, 'for another session': true, 'for another drop': true }
+const challengeRefusals: Record<ChallengeRefusal, true> = {
+  'not a challenge': true,
+  'for another session': true,
+  'for another drop': true,
+  expired: true,
+  'not solved': true,
+}
 
 export function isTime(value: unknown): value is string {
   return typeof value === 'string' && Number.isFinite(Date.parse(value))
@@ -55,6 +72,29 @@ export function payAnswer(body: unknown): PayAnswer | undefined {
     case 'payment_failed':
     case 'in_progress':
       return { outcome: answer.outcome }
+    case 'busy':
+      return typeof answer.retryAfterMs === 'number' ? { outcome: 'busy', retryAfterMs: answer.retryAfterMs } : undefined
+    default:
+      return undefined
+  }
+}
+
+export function issuedChallenge(body: unknown): IssuedChallenge | undefined {
+  const { challenge, difficulty, expiresAt } = fields(body) ?? {}
+  return typeof challenge === 'string' && typeof difficulty === 'number' && isTime(expiresAt) ? { challenge, difficulty, expiresAt } : undefined
+}
+
+export function joinAnswer(body: unknown): JoinAnswer | undefined {
+  const answer = fields(body)
+  switch (answer?.outcome) {
+    case 'joined':
+      return typeof answer.ticket === 'string' ? { outcome: 'joined', ticket: answer.ticket } : undefined
+    case 'refused':
+      return oneOf(challengeRefusals, answer.reason) ? { outcome: 'refused', reason: answer.reason } : undefined
+    case 'not_open':
+      return isTime(answer.opensAt) ? { outcome: 'not_open', opensAt: answer.opensAt } : undefined
+    case 'ended':
+      return { outcome: 'ended' }
     case 'busy':
       return typeof answer.retryAfterMs === 'number' ? { outcome: 'busy', retryAfterMs: answer.retryAfterMs } : undefined
     default:
