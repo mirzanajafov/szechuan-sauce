@@ -4,11 +4,28 @@ import { repo } from './repo.ts'
 
 const day = new Date().toISOString().slice(0, 10)
 
+const lockedByAnotherProcess = new Set(['EPERM', 'EACCES', 'EBUSY'])
+const renameRetryMs = 50
+
+export function renameOver(from: string, to: string, rename: (from: string, to: string) => void = renameSync, withinMs = 1000): void {
+  const deadline = Date.now() + withinMs
+  for (;;) {
+    try {
+      rename(from, to)
+      return
+    } catch (error) {
+      const locked = error instanceof Error && 'code' in error && lockedByAnotherProcess.has(String(error.code))
+      if (!locked || Date.now() >= deadline) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, renameRetryMs)
+    }
+  }
+}
+
 function writeTo(path: string, contents: string): void {
   mkdirSync(dirname(path), { recursive: true })
   const written = `${path}.${String(process.pid)}.tmp`
   writeFileSync(written, contents)
-  renameSync(written, path)
+  renameOver(written, path)
 }
 
 export function rawPath(experiment: string, name: string): string {
@@ -19,14 +36,19 @@ export function writeRaw(experiment: string, name: string, measured: unknown): v
   writeTo(rawPath(experiment, name), JSON.stringify(measured))
 }
 
-export function readRaw(experiment: string, name: string): unknown {
-  const directory = join(repo, 'bench/raw', experiment)
+export function newestRecord(directory: string, name: string): string | undefined {
   if (!existsSync(directory)) return undefined
-  const newest = readdirSync(directory)
-    .filter((day) => existsSync(join(directory, day, `${name}.json`)))
-    .sort()
-    .at(-1)
-  return newest === undefined ? undefined : JSON.parse(readFileSync(join(directory, newest, `${name}.json`), 'utf8'))
+  const days = readdirSync(directory).sort()
+  const gzipped = days.find((day) => existsSync(join(directory, day, `${name}.json.gz`)))
+  if (gzipped !== undefined)
+    throw new Error(`${join(directory, gzipped, name)}.json.gz is gzipped, so gunzip it before going on, or the record would start again`)
+  const newest = days.filter((day) => existsSync(join(directory, day, `${name}.json`))).at(-1)
+  return newest === undefined ? undefined : join(directory, newest, `${name}.json`)
+}
+
+export function readRaw(experiment: string, name: string): unknown {
+  const path = newestRecord(join(repo, 'bench/raw', experiment), name)
+  return path === undefined ? undefined : JSON.parse(readFileSync(path, 'utf8'))
 }
 
 export function unread(reason: unknown): string {
