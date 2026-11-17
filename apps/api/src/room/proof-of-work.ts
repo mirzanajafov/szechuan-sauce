@@ -48,10 +48,10 @@ export class ProofOfWork {
     private readonly difficulty: number,
   ) {}
 
-  issue(drop: number, session: SessionClaims, now = Date.now()): IssuedChallenge {
-    const exp = now + challengeLifetimeMs
+  issue(drop: { id: number; endsAt: Date }, session: SessionClaims, now = Date.now()): IssuedChallenge {
+    const exp = Math.min(now + challengeLifetimeMs, drop.endsAt.getTime())
     const nonce = randomBytes(16).toString('base64url')
-    const challenge = this.tokens.sign(purpose, { drop, session: session.sessionId, nonce, difficulty: this.difficulty, exp })
+    const challenge = this.tokens.sign(purpose, { drop: drop.id, session: session.sessionId, nonce, difficulty: this.difficulty, exp })
     return { challenge, difficulty: this.difficulty, expiresAt: new Date(exp).toISOString() }
   }
 

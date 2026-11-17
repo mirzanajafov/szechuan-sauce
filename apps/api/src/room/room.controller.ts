@@ -26,6 +26,6 @@ export class RoomController {
     if (!drop.room) throw new ConflictException(`drop ${String(dropId)} has no waiting room, so it needs no proof of work`)
     if (Date.now() >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
     if (!(await this.sessions.isActive(session.sessionId))) throw new UnauthorizedException('the session was revoked')
-    return this.proofOfWork.issue(dropId, session)
+    return this.proofOfWork.issue(drop, session)
   }
 }
