@@ -2,6 +2,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 
 export const subPuzzles = 8
 export const defaultDifficulty = 18
+export const hardestDifficulty = 28
 const seedBytes = 32
 const counterLimit = 2 ** 32
 
