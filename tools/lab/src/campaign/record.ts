@@ -1,5 +1,4 @@
-import { fields } from '@szechuan/loadgen'
-import { numberIn, stringIn } from '../json.ts'
+import { booleanIn, listIn, numberIn, numberOrNullIn, stringIn, stringOrNullIn } from '../json.ts'
 import { type Kind, kindOf } from './plan.ts'
 
 export interface CampaignLine {
@@ -39,12 +38,6 @@ export const newRecord = (seed: number, commit: string): CampaignRecord => ({ se
 
 export const isFinding = ({ wrong, verdict }: CampaignLine): boolean => wrong.length > 0 || verdict.violations > 0
 
-function listIn(value: unknown, name: string): unknown[] {
-  const found = fields(value)?.[name]
-  if (!Array.isArray(found)) throw new Error(`no list at ${name}`)
-  return found
-}
-
 function each<T>(value: unknown, name: string, kind: string, is: (item: unknown) => item is T): T[] {
   return listIn(value, name).map((item) => {
     if (!is(item)) throw new Error(`${name} holds something that isn't ${kind}`)
@@ -54,12 +47,6 @@ function each<T>(value: unknown, name: string, kind: string, is: (item: unknown)
 
 const isString = (item: unknown): item is string => typeof item === 'string'
 const isNumber = (item: unknown): item is number => typeof item === 'number'
-
-function numberOrNullIn(value: unknown, ...path: string[]): number | null {
-  const found = path.reduce((inside, name) => fields(inside)?.[name], value)
-  if (found !== null && typeof found !== 'number') throw new Error(`no number or null at ${path.join('.')}`)
-  return found
-}
 
 function lineFrom(value: unknown): CampaignLine {
   const index = numberIn(value, 'index')
@@ -83,15 +70,11 @@ function lineFrom(value: unknown): CampaignLine {
 }
 
 function pauseFrom(value: unknown): Pause {
-  const endedAt = fields(value)?.endedAt
-  if (endedAt !== null && typeof endedAt !== 'string') throw new Error('a pause has no end time or null')
-  return { startedAt: stringIn(value, 'startedAt'), endedAt, because: each(value, 'because', 'a string', isString) }
+  return { startedAt: stringIn(value, 'startedAt'), endedAt: stringOrNullIn(value, 'endedAt'), because: each(value, 'because', 'a string', isString) }
 }
 
 function thrownFrom(value: unknown): Thrown {
-  const runsAgain = fields(value)?.runsAgain
-  if (typeof runsAgain !== 'boolean') throw new Error('a throw lacks whether its run ran again')
-  return { index: numberIn(value, 'index'), at: stringIn(value, 'at'), error: stringIn(value, 'error'), runsAgain }
+  return { index: numberIn(value, 'index'), at: stringIn(value, 'at'), error: stringIn(value, 'error'), runsAgain: booleanIn(value, 'runsAgain') }
 }
 
 export function recordFrom(value: unknown): CampaignRecord {

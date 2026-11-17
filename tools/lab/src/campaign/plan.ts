@@ -53,8 +53,8 @@ export function campaignRun(seed: number, index: number): CampaignRun {
   const runSeed = runSeedOf(seed, index)
   const random = generator(runSeed)
   const draw = (least: number, most: number) => least + Math.floor(random() * (most - least + 1))
-  const inTheSellOut = Math.floor(index / kinds.length) % 2 === 0 ? faultFreeSellOutP50Ms[kind.approach] : undefined
-  const first = draw(0, inTheSellOut ?? (kind.fault === 'worker-killed' ? firstKillMostMs : firstTimeMostMs))
+  const sellOutMs = Math.floor(index / kinds.length) % 2 === 0 ? faultFreeSellOutP50Ms[kind.approach] : undefined
+  const first = draw(0, sellOutMs ?? (kind.fault === 'worker-killed' ? firstKillMostMs : firstTimeMostMs))
   const faultAtMs = kind.fault === 'worker-killed' ? [first, first + draw(secondKillAfterMs.least, secondKillAfterMs.most)] : [first]
   const drop = dropPlan(kind.approach, burst, stock)
   const plan: DropPlan = kind.fault === 'postgres-slowed' ? { ...drop, fault: kind.fault, proxied: true, faultAtMs } : { ...drop, fault: kind.fault, faultAtMs }
