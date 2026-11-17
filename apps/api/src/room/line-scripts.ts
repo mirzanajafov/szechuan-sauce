@@ -110,6 +110,7 @@ return redis.call('ZSCORE', KEYS[1], ARGV[2])
 
 const lineStatus = `${luaNowMs}${linePlaces}
 local shortestPollMs = 1000
+local earlyPollForgivenMs = 100
 enterTheLine(KEYS[1], KEYS[4], KEYS[5], ARGV[1], ARGV[2], ARGV[4])
 local now = nowMs()
 local admittedUntil = tonumber(redis.call('ZSCORE', KEYS[3], ARGV[2]))
@@ -120,7 +121,7 @@ if not admitted and not straggling and atOrBefore(cursor, redis.call('ZSCORE', K
   return {'lapsed'}
 end
 local due = tonumber(redis.call('HGET', KEYS[2], ARGV[2]))
-if due and now < due then
+if due and now < due - earlyPollForgivenMs then
   return {'too_early', due - now}
 end
 if admitted then

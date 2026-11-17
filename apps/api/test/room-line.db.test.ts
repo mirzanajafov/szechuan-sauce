@@ -217,6 +217,21 @@ describe("a ticket's status", () => {
     expect(early.retryAfter).toBe('1')
   })
 
+  it("forgives a poll up to 100 ms before its due time by Redis's clock, the jitter of clocks and transit, and refuses one earlier", async () => {
+    const dropId = await aRoomDrop()
+    const buyer = await aBuyer()
+    const ticket = await joinedTicket(dropId, buyer)
+    const dueIn = async (ms: number) => {
+      const [seconds, micros] = await redis.time()
+      await redis.hset(roomKeys(dropId).polled, buyer.accountId, String(Number(seconds) * 1000 + Math.floor(Number(micros) / 1000) + ms))
+    }
+
+    await dueIn(50)
+    expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting' })
+    await dueIn(200)
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
+  })
+
   it('puts a ticket the line lost back in at its own key, which repairs a lost tail (§9.4)', async () => {
     const dropId = await aRoomDrop()
     const buyer = await aBuyer()
