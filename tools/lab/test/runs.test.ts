@@ -165,11 +165,12 @@ describe('a Redis restart run', () => {
 })
 
 describe("a run's routes to its stores", () => {
-  it("pins the lab Redis's fixed address for a redis run's APIs and workers, and reaches Postgres through Toxiproxy only in a proxied run", () => {
-    expect(routesOf('redis', false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
-    expect(routesOf('redis', true)).toEqual({ postgres: 'proxied', redisAddress: '10.77.0.10' })
-    expect(routesOf('update', false)).toEqual({ postgres: 'direct' })
-    expect(routesOf('queue', true)).toEqual({ postgres: 'proxied' })
+  it("pins the lab Redis's fixed address for the APIs and workers of a redis run or any room drop, and reaches Postgres through Toxiproxy only in a proxied run", () => {
+    expect(routesOf({ approach: 'redis' }, false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
+    expect(routesOf({ approach: 'redis' }, true)).toEqual({ postgres: 'proxied', redisAddress: '10.77.0.10' })
+    expect(routesOf({ approach: 'update' }, false)).toEqual({ postgres: 'direct' })
+    expect(routesOf({ approach: 'queue' }, true)).toEqual({ postgres: 'proxied' })
+    expect(routesOf({ approach: 'update', admissionRate: 800 }, false)).toEqual({ postgres: 'direct', redisAddress: '10.77.0.10' })
   })
 
   it('refuses a Redis restart in a run whose approach has no Redis of its own, before it touches Docker', async () => {

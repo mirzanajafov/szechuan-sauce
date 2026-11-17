@@ -402,8 +402,12 @@ export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[
   return { records, balancer: [...balancer.values()], failures }
 }
 
-export function routesOf(approach: LabApproach, proxied: boolean): Routes {
-  return { postgres: proxied ? 'proxied' : 'direct', ...(approach === 'redis' && { redisAddress: labRedisAddress }) }
+function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
+  return setup.approach === 'redis' || setup.admissionRate !== undefined
+}
+
+export function routesOf(setup: Pick<DropSettings, 'approach' | 'admissionRate'>, proxied: boolean): Routes {
+  return { postgres: proxied ? 'proxied' : 'direct', ...(needsRedis(setup) && { redisAddress: labRedisAddress }) }
 }
 
 export async function disturbed(
@@ -493,9 +497,9 @@ async function run(
     await createDatabase(lab.admin, database, template)
     await withClient(url, (db) => db.query('CHECKPOINT'))
     const settle = capacityRun ? await settleWithCounters(lab.admin) : undefined
-    if (redisRun) await startRedis(host, cpusets.system, runRedisSettings, redisData)
+    if (needsRedis(setup)) await startRedis(host, cpusets.system, runRedisSettings, redisData)
     const { toxiproxy, injected } = await disturbed(host, cpusets, disturbance, setup.approach)
-    const routes = routesOf(setup.approach, toxiproxy !== undefined)
+    const routes = routesOf(setup, toxiproxy !== undefined)
     const aofRecord = () => (injected && 'aof' in injected ? { aof: { records: injected.aof.records, failure: injected.aof.failure() ?? null } } : {})
     const healthRecord = () => {
       const probe = injected && 'health' in injected ? injected.health() : undefined
