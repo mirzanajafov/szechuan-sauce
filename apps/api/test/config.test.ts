@@ -1,4 +1,4 @@
-import { defaultDifficulty } from '@szechuan/pow'
+import { defaultDifficulty, hardestDifficulty } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
 import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
@@ -59,6 +59,8 @@ describe('the proof-of-work difficulty', () => {
   it("defaults to the pow package's, so the two agree until E5 sets it", () => {
     expect(loadApiConfig(env).powDifficulty).toBe(defaultDifficulty)
     expect(loadApiConfig({ ...env, POW_DIFFICULTY: '4' }).powDifficulty).toBe(4)
+    expect(loadApiConfig({ ...env, POW_DIFFICULTY: String(hardestDifficulty) }).powDifficulty).toBe(hardestDifficulty)
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: String(hardestDifficulty + 1) })).toThrow('between 1 and 28')
   })
 
   it.each(['0', '29', '32', '18.5'])('rejects "%s", since past 28 bits a sub-puzzle can run out of 32-bit counters', (raw) => {
