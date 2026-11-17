@@ -29,6 +29,12 @@ export type PayAnswer =
   | { outcome: 'too_late'; reservation: ReservationView }
   | { outcome: 'busy'; retryAfterMs: number }
 
+export interface IssuedChallenge {
+  challenge: string
+  difficulty: number
+  expiresAt: string
+}
+
 export type CancelAnswer =
   | { outcome: 'cancelled'; reservation: ReservationView }
   | { outcome: 'already_ended'; reservation: ReservationView }

@@ -1,0 +1,17 @@
+import { type DynamicModule, Module } from '@nestjs/common'
+import { DropsModule } from '../drops/drops.module.ts'
+import { SignedTokens } from '../tokens/signed-tokens.ts'
+import { ProofOfWork } from './proof-of-work.ts'
+import { RoomController } from './room.controller.ts'
+
+@Module({})
+export class RoomModule {
+  static register(difficulty: number): DynamicModule {
+    return {
+      module: RoomModule,
+      imports: [DropsModule],
+      controllers: [RoomController],
+      providers: [{ provide: ProofOfWork, useFactory: (tokens: SignedTokens) => new ProofOfWork(tokens, difficulty), inject: [SignedTokens] }],
+    }
+  }
+}

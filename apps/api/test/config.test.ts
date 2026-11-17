@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { defaultDifficulty } from '@szechuan/pow'
 import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
@@ -51,5 +52,16 @@ describe('the worker configuration', () => {
 
     expect(config.database).toEqual({ url: env.DATABASE_URL, poolSize: 8, statementTimeoutMs: 10_000 })
     expect(config).toMatchObject({ redisUrl: env.REDIS_URL, dropTickMs: 200, sweepTickMs: 200, reconcileTickMs: 1000, queueTickMs: 10, queueIdleMs: 200 })
+  })
+})
+
+describe('the proof-of-work difficulty', () => {
+  it("defaults to the shared solver's, so the API and the /pow page ask the same until E5 sets it", () => {
+    expect(loadApiConfig(env).powDifficulty).toBe(defaultDifficulty)
+    expect(loadApiConfig({ ...env, POW_DIFFICULTY: '4' }).powDifficulty).toBe(4)
+  })
+
+  it.each(['0', '33', '18.5'])('rejects "%s"', (raw) => {
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(`POW_DIFFICULTY must be an integer between 1 and 32, got "${raw}"`)
   })
 })

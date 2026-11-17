@@ -8,6 +8,7 @@ import { HealthModule } from './health/health.module.ts'
 import { PurchasesModule } from './purchases/purchases.module.ts'
 import { RedisModule } from './redis/redis.module.ts'
 import { ReservationsApiModule } from './reservations/reservations-api.module.ts'
+import { RoomModule } from './room/room.module.ts'
 import { SessionsModule } from './sessions/sessions.module.ts'
 
 @Module({})
@@ -23,6 +24,7 @@ export class AppModule {
         DropsApiModule,
         PurchasesModule,
         ReservationsApiModule,
+        RoomModule.register(config.powDifficulty),
       ],
       providers: [{ provide: APP_FILTER, useClass: BusyFilter }],
     }

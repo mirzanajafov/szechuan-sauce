@@ -1,5 +1,6 @@
 import { type DynamicModule, Module } from '@nestjs/common'
 import type { SessionKeys } from '../config.ts'
+import { SignedTokens } from '../tokens/signed-tokens.ts'
 import { SessionTokens } from './session-tokens.ts'
 import { SessionsController } from './sessions.controller.ts'
 import { SessionsRepository } from './sessions.repository.ts'
@@ -11,8 +12,12 @@ export class SessionsModule {
       module: SessionsModule,
       global: true,
       controllers: [SessionsController],
-      providers: [SessionsRepository, { provide: SessionTokens, useValue: new SessionTokens(keys) }],
-      exports: [SessionTokens],
+      providers: [
+        SessionsRepository,
+        { provide: SessionTokens, useValue: new SessionTokens(keys) },
+        { provide: SignedTokens, useValue: new SignedTokens(keys) },
+      ],
+      exports: [SessionTokens, SignedTokens],
     }
   }
 }

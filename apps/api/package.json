@@ -25,6 +25,7 @@
     "@szechuan/db": "workspace:*",
     "@szechuan/invariants": "workspace:*",
     "@szechuan/loadgen": "workspace:*",
+    "@szechuan/pow": "workspace:*",
     "@types/node": "catalog:",
     "@types/pg": "^8.23.1",
     "fastify": "5.12.7",
