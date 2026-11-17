@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { lineKeys } from '../src/room/line-scripts.ts'
+import { roomKeys } from '../src/room/line-scripts.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { SignedTokens } from '../src/tokens/signed-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
@@ -81,7 +81,7 @@ describe('joining the line', () => {
     const first = await join(dropId, buyer)
     expect(first.status).toBe(201)
     const ticket = first.answer.outcome === 'joined' ? first.answer.ticket : ''
-    expect(Number(await redis.zscore(lineKeys(dropId).line, buyer.accountId))).toBe(keyOf(ticket))
+    expect(Number(await redis.zscore(roomKeys(dropId).line, buyer.accountId))).toBe(keyOf(ticket))
     expect(keyOf(ticket)).toBeGreaterThanOrEqual(1)
 
     expect(keyOf(await joinedTicket(dropId, buyer))).toBe(keyOf(ticket))
@@ -97,7 +97,7 @@ describe('joining the line', () => {
       answer: { outcome: 'refused', reason: 'not solved' },
     })
     expect(await join(dropId, aBuyer(), { challenge, solution })).toEqual({ status: 403, answer: { outcome: 'refused', reason: 'for another session' } })
-    expect(await redis.zcard(lineKeys(dropId).line)).toBe(0)
+    expect(await redis.zcard(roomKeys(dropId).line)).toBe(0)
   })
 
   it('answers 400 without a challenge, 404 for a missing drop, 409 for a drop without a room and ended after the end', async () => {
@@ -128,7 +128,7 @@ describe("a ticket's status", () => {
 
     const crowded = aBuyer()
     const crowdedTicket = await joinedTicket(dropId, crowded)
-    await redis.zadd(lineKeys(dropId).line, ...Array.from({ length: 100 }, (_, index) => [String(index / 1000), `ahead-${String(index)}`]).flat())
+    await redis.zadd(roomKeys(dropId).line, ...Array.from({ length: 100 }, (_, index) => [String(index / 1000), `ahead-${String(index)}`]).flat())
     expect((await status(dropId, crowded, crowdedTicket)).answer).toMatchObject({ outcome: 'waiting', retryAfterMs: 30_000 })
   })
 
@@ -149,10 +149,10 @@ describe("a ticket's status", () => {
     const dropId = await aRoomDrop()
     const buyer = aBuyer()
     const ticket = await joinedTicket(dropId, buyer)
-    await redis.del(lineKeys(dropId).line)
+    await redis.del(roomKeys(dropId).line)
 
     expect((await status(dropId, buyer, ticket)).answer.outcome).toBe('waiting')
-    expect(Number(await redis.zscore(lineKeys(dropId).line, buyer.accountId))).toBe(keyOf(ticket))
+    expect(Number(await redis.zscore(roomKeys(dropId).line, buyer.accountId))).toBe(keyOf(ticket))
   })
 
   it("refuses a ticket that isn't one, is another session's or is for another drop", async () => {

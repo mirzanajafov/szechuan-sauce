@@ -36,6 +36,8 @@ export type TicketRefusal = 'not a ticket' | 'for another session' | 'for anothe
 export type JoinAnswer = { outcome: 'joined'; ticket: string } | { outcome: 'refused'; reason: ChallengeRefusal } | { outcome: 'ended' }
 
 export type StatusAnswer =
+  | { outcome: 'admitted'; admission: string; expiresAt: string }
+  | { outcome: 'lapsed' }
   | { outcome: 'waiting'; ahead: number; retryAfterMs: number }
   | { outcome: 'too_early'; retryAfterMs: number }
   | { outcome: 'refused'; reason: TicketRefusal }

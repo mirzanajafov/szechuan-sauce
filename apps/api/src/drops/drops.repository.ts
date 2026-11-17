@@ -50,6 +50,12 @@ export interface LifecycleDrop extends LifecycleFacts {
   id: number
 }
 
+export interface RoomDropToAdmit {
+  id: number
+  admissionRate: number
+  available: number | null
+}
+
 export interface QueueDrop {
   id: number
   startsAt: Date
@@ -157,6 +163,19 @@ export class DropsRepository {
       hasLiveHolds: row.has_live_holds,
       hasPendingRequests: row.has_pending_requests,
     }))
+  }
+
+  async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
+    const { rows } = await this.db.pool.query<{ id: string; admission_rate: number; available: number | null }>(
+      `SELECT d.id, d.admission_rate, s.available FROM drops d LEFT JOIN drop_stock s ON s.drop_id = d.id
+       WHERE d.room AND d.status IN ('selling', 'sold_out')
+       ORDER BY d.id`,
+    )
+    return rows.map((row) => ({ id: Number(row.id), admissionRate: row.admission_rate, available: row.available }))
+  }
+
+  async saveRoomCursor(id: number, cursor: number): Promise<void> {
+    await this.db.pool.query('UPDATE drops SET room_cursor = $2 WHERE id = $1', [id, cursor])
   }
 
   async queueDropsToDecide(): Promise<QueueDrop[]> {

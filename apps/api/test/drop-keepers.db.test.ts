@@ -25,10 +25,12 @@ function aWorkersKeepers(lock: string) {
   const database = new Database(databaseConfig(db.url))
   const keepers = new DropKeepers<Counted>(database, {
     lock,
-    channel,
     fresh: () => ({ notifications: 0 }),
-    notified: (keeper) => {
-      keeper.notifications += 1
+    notifications: {
+      channel,
+      notified: (keeper) => {
+        keeper.notifications += 1
+      },
     },
   })
   onTestFinished(async () => {

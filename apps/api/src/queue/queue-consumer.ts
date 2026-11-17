@@ -35,10 +35,12 @@ export class QueueConsumer implements OnApplicationBootstrap, OnApplicationShutd
     this.periodic = new Periodic(QueueConsumer.name, 'deciding queued purchases', tickMs, () => this.tick())
     this.keepers = new DropKeepers<Deciding>(db, {
       lock: 'queue',
-      channel: unitsBack,
       fresh: () => ({ woken: false, highestSeen: 0, lastBatchAt: 0 }),
-      notified: (keeper) => {
-        keeper.woken = true
+      notifications: {
+        channel: unitsBack,
+        notified: (keeper) => {
+          keeper.woken = true
+        },
       },
     })
   }
