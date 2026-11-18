@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { brokenRules, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from '../src/quiet.ts'
+import { sampleSeconds, shortestJudgedMs } from '../src/watch.ts'
 import { aQuietRun } from './builders.ts'
 
 describe('the quiet rules during a run', () => {
@@ -52,6 +53,22 @@ describe('the quiet rules during a run', () => {
   it('name the rule each breach broke, so a planted load can be matched to the rule it has to break', () => {
     expect(brokenRules(aQuietRun({ othersCoresMean: 2 }))).toEqual(['othersMean'])
     expect(brokenRules(aQuietRun({ outsideVmMeanPercent: 20, othersIoMBpsMax: 50 }))).toEqual(['windowsMean', 'othersIo'])
+  })
+
+  it("won't judge a Windows mean over fewer samples than any committed run was judged on", () => {
+    expect(noiseDuring(aQuietRun({ windowsSamples: 3 }))).toEqual(["the window held 3 of Windows' samples, under the 4 a mean needs"])
+    expect(noiseDuring(aQuietRun({ windowsSamples: 4 }))).toEqual([])
+  })
+
+  it('hold a short step open long enough to see that many complete intervals, wherever the sampler is in its cycle', () => {
+    const intervalMs = sampleSeconds * 1000
+    for (let phaseMs = 0; phaseMs < intervalMs; phaseMs += 125) {
+      const windows = Array.from({ length: 20 }, (_, index) => ({ at: phaseMs + index * intervalMs, processorPerformance: 100, outsideVmPercent: 1 }))
+      const vm = windows.map(({ at }) => ({ at, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }))
+      const startedAt = 2 * intervalMs
+
+      expect(quietDuring(windows, vm, { startedAt, endedAt: startedAt + shortestJudgedMs }, intervalMs).windowsSamples).toBeGreaterThanOrEqual(4)
+    }
   })
 
   it('leave the clock out when there is no clean run to compare it with yet', () => {

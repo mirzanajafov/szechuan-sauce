@@ -1,14 +1,14 @@
 import { runningWslDistros, windowsEnvironment, windowsProcesses } from './environment.ts'
 import { laptop } from './host.ts'
 import { writeRaw } from './output.ts'
-import { type ClockReference, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from './quiet.ts'
+import { type ClockReference, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, quietLimits, turboNoise } from './quiet.ts'
 import { startVmSampler, startWindowsSampler, vmSamples } from './samplers.ts'
 import { allSucceeded } from './settle.ts'
 import { foreignContainers, labVmSampler } from './system.ts'
 import type { Timed } from './timed.ts'
 
 export const sampleSeconds = 5
-export const shortestJudgedMs = 3 * sampleSeconds * 1000
+export const shortestJudgedMs = (quietLimits.leastWindowsSamples + 1) * sampleSeconds * 1000
 
 async function setupNoise(): Promise<string[]> {
   const [environment, foreign, distros] = await Promise.all([windowsEnvironment(), foreignContainers(laptop), runningWslDistros()])

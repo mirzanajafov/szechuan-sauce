@@ -4,7 +4,7 @@ import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { laptop } from '../host.ts'
 import { numberIn } from '../json.ts'
 import { withLab } from '../lab.ts'
-import { type Appendfsync, calibratedReferenceCell, claimBench, claimScriptCell, createReferenceTable, generatorStep } from '../measures.ts'
+import { type Appendfsync, calibratedReferenceCell, claimBench, claimScriptCell, createReferenceTable, generatorStep, seededClaimRedis } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, quietLimits } from '../quiet.ts'
 import { capacityPlan, databaseConnectionsOf, uncheckedCapacityCell, uncheckedProblems } from '../runs.ts'
@@ -17,6 +17,7 @@ import {
   images,
   postgresSettings,
   removeApps,
+  removeRunRedis,
   seriesSplit,
   settleMs,
   startApis,
@@ -115,13 +116,19 @@ const passes = await withLab(seriesSplit, async (lab) => {
     progress('queue wal levels done')
 
     const claimRuns = await abba('everysec', 'always', null, async (appendfsync) => {
-      const measured = await timed(async () => {
-        const heldUntil = Date.now() + shortestJudgedMs
-        const claims = await claimScriptCell(laptop, cpusets, appendfsync)
-        await sleep(Math.max(0, heldUntil - Date.now()))
-        return claims
-      })
-      return judged(`claims ${appendfsync}`, measured)
+      try {
+        const sha = await seededClaimRedis(laptop, cpusets, appendfsync)
+        await sleep(settleMs)
+        const measured = await timed(async () => {
+          const heldUntil = Date.now() + shortestJudgedMs
+          const claims = await claimScriptCell(laptop, cpusets, sha)
+          await sleep(Math.max(0, heldUntil - Date.now()))
+          return { appendfsync, ...claims }
+        })
+        return await judged(`claims ${appendfsync}`, measured)
+      } finally {
+        await removeRunRedis(laptop)
+      }
     })
     progress('claim script done')
     const walMeans = (walLevel: WalLevel) =>

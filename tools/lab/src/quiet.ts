@@ -4,6 +4,7 @@ import { mean } from './statistics.ts'
 import type { Timed } from './timed.ts'
 
 export const quietLimits = {
+  leastWindowsSamples: 4,
   windowsMeanPercent: 12,
   windowsMaxPercent: 30,
   othersMeanCores: 1,
@@ -70,7 +71,11 @@ export function noiseDuring(stats: QuietStats, against: ClockReference | null = 
     othersIo: `the VM outside the lab reached ${stats.othersIoMBpsMax.toFixed(1)} MB/s of IO`,
   }
   const clockMoved = against !== null && Math.abs(stats.processorPerformanceMean - against.clock) > quietLimits.clockDrift * against.clock
+  const fewSamples = stats.windowsSamples < quietLimits.leastWindowsSamples
   return [
+    ...(fewSamples
+      ? [`the window held ${String(stats.windowsSamples)} of Windows' samples, under the ${String(quietLimits.leastWindowsSamples)} a mean needs`]
+      : []),
     ...brokenRules(stats).map((rule) => reasons[rule]),
     ...(clockMoved ? [`the clock averaged ${stats.processorPerformanceMean.toFixed(0)}% of base against ${against.clock.toFixed(0)}% in ${against.from}`] : []),
   ]
