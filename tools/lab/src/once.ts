@@ -24,7 +24,7 @@ import {
 } from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second>] [--no-slot-sampler, redis only and with no fault or proxy] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second>] [--fleet 20|1000] [--limits] [--no-slot-sampler, redis only and with no fault, proxy, fleet or limits] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -36,6 +36,8 @@ function parsedArgs() {
         'no-slot-sampler': { type: 'boolean' },
         room: { type: 'boolean' },
         rate: { type: 'string' },
+        fleet: { type: 'string' },
+        limits: { type: 'boolean' },
         'eight-client-vcpus': { type: 'boolean' },
       },
       allowPositionals: true,
@@ -56,9 +58,14 @@ const unsampled = values['no-slot-sampler'] === true
 const roomed = values.room === true
 const admissionRate = roomed ? positive(values.rate, usage) : undefined
 const rateWithRoom = roomed === (values.rate !== undefined)
+const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
+const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
+const botsOrLimits = values.fleet !== undefined || defenses !== undefined
 const redisOnly =
   approach !== undefined &&
-  ((fault !== undefined && isRedisRestart(fault) && !needsRedis({ approach, ...(admissionRate !== undefined && { admissionRate }) })) ||
+  ((fault !== undefined &&
+    isRedisRestart(fault) &&
+    !needsRedis({ approach, ...(admissionRate !== undefined && { admissionRate }), ...(defenses && { defenses }) })) ||
     (unsampled && approach !== 'redis'))
 const undisturbedIfUnsampled = !unsampled || (values.fault === undefined && values.proxied === undefined)
 const asDrop =
@@ -67,7 +74,8 @@ const asDrop =
   (values.fault === undefined || fault !== undefined) &&
   timedAsTaken &&
   rateWithRoom &&
-  !(roomed && unsampled) &&
+  (values.fleet === undefined || fleetAddresses !== undefined) &&
+  !(unsampled && (roomed || botsOrLimits)) &&
   !redisOnly &&
   undisturbedIfUnsampled
 const asCapacity =
@@ -79,11 +87,17 @@ const asCapacity =
   !roomed &&
   values.rate === undefined &&
   values.proxied === undefined &&
-  !unsampled
+  !unsampled &&
+  !botsOrLimits
 if (!approach || !(asDrop || asCapacity)) throw new Error(usage)
 const size = positive(sizeArg, usage)
 const proxied = values.proxied === true || fault === 'postgres-slowed'
-const drop = () => ({ ...dropPlan(approach, size, positive(stockArg, usage)), ...(admissionRate !== undefined && { admissionRate }) })
+const drop = () => ({
+  ...dropPlan(approach, size, positive(stockArg, usage)),
+  ...(admissionRate !== undefined && { admissionRate }),
+  ...(fleetAddresses !== undefined && { fleet: { addresses: fleetAddresses } }),
+  ...(defenses && { defenses }),
+})
 const timed = faultAtMs && { faultAtMs }
 const disturbedDrop = (): Plan => (proxied ? { ...drop(), proxied, ...(fault && { fault }), ...timed } : { ...drop(), ...(fault && { fault }), ...timed })
 const plan: Plan = !asDrop ? capacityPlan(approach, size) : unsampled ? unsampledRedisDrop(size, positive(stockArg, usage)) : disturbedDrop()
