@@ -20,7 +20,19 @@ async function humanAgainst(answer: (request: IncomingMessage, response: ServerR
   const proxy = new ProxyLayer([server.origin], 8)
   onTestFinished(() => proxy.close())
   const recorder = new Recorder(proxy)
-  await actAsHuman({ buyer: 1, token: 'token', dropId: 7, arrivesAt: now(), endsAt: now() + 60_000, random: plain, ...overrides }, recorder)
+  await actAsHuman(
+    {
+      buyer: 1,
+      client: { actor: 'human', address: '198.18.0.9' },
+      token: 'token',
+      dropId: 7,
+      arrivesAt: now(),
+      endsAt: now() + 60_000,
+      random: plain,
+      ...overrides,
+    },
+    recorder,
+  )
   return recorder.records
 }
 

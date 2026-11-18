@@ -88,6 +88,14 @@ describe('a drop plan', () => {
     })
     expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('sweepTickMs')
   })
+
+  it("hands its drop the defenses it names, refuses limits without the proof of work, and names none when it says nothing, so the committed plans' setups keep their shape", () => {
+    const defended = { ...dropPlan('update', 10_000, 1000), defenses: { limits: true, proofOfWork: true } }
+
+    expect(dropSetup(defended).defenses).toEqual({ limits: true, proofOfWork: true })
+    expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('defenses')
+    expect(() => dropSetup({ ...defended, defenses: { limits: true, proofOfWork: false } })).toThrow('a plan with the limits on needs the proof of work on too')
+  })
 })
 
 describe('an unchecked capacity cell', () => {

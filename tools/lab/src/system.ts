@@ -285,6 +285,13 @@ async function startApps(
 export const defaultDatabaseConnections = 20
 export const settleMs = 30_000
 
+export interface Defenses {
+  limits: boolean
+  proofOfWork: boolean
+}
+
+const unlimited: Defenses = { limits: false, proofOfWork: true }
+
 export function startApis(
   host: Host,
   count: number,
@@ -292,14 +299,16 @@ export function startApis(
   cpus?: string,
   databaseConnections = defaultDatabaseConnections,
   routes: Routes = direct,
+  defenses: Defenses = unlimited,
 ): Promise<void> {
   const environment = {
     DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
     REDIS_URL: networkRedisUrl,
     SESSION_KEYS: sessionKey,
     DATABASE_POOL_SIZE: String(databaseConnections),
-    POW_DIFFICULTY: String(labPowDifficulty),
-    LIMITS: 'off',
+    POW_DIFFICULTY: String(defenses.proofOfWork ? labPowDifficulty : 0),
+    LIMITS: defenses.limits ? 'on' : 'off',
+    ...(defenses.limits && { TRUSTED_PROXIES: dynamicAddresses }),
   }
   return startApps(host, 'api', count, environment, cpus, routes.redisAddress)
 }

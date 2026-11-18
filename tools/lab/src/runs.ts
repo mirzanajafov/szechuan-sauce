@@ -59,6 +59,7 @@ import {
   client,
   containers,
   defaultDatabaseConnections,
+  type Defenses,
   dockerTime,
   freeSlotsOf,
   images,
@@ -100,6 +101,7 @@ export interface DropSettings {
   admissionRate?: number
   solveTimes?: SolveTimes
   sweepTickMs?: number
+  defenses?: Defenses
 }
 
 interface LoadScript {
@@ -118,6 +120,7 @@ interface UndisturbedDrop {
   admissionRate?: number
   admissionShare?: number
   sweepTickMs?: number
+  defenses?: Defenses
   slotSampler?: never
 }
 
@@ -134,6 +137,7 @@ interface UnsampledDrop {
   admissionRate?: never
   admissionShare?: never
   sweepTickMs?: never
+  defenses?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -536,7 +540,7 @@ async function run(
       return probe ? { health: { samples: probe.samples, failure: probe.failure() ?? null } } : {}
     }
     await allSucceeded([
-      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes),
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup.defenses),
       startWorkers(host, workers, database, cpusets.system, routes, setup.sweepTickMs),
     ])
     const drop = await createDrop(url, setup)
@@ -710,6 +714,8 @@ export function isRoomPlan(plan: Plan): boolean {
 }
 
 export function dropSetup(plan: DropPlan): DropSettings {
+  if (plan.defenses?.limits && !plan.defenses.proofOfWork)
+    throw new Error('a plan with the limits on needs the proof of work on too, since the API refuses to run limits without it')
   return {
     approach: plan.approach,
     stock: plan.stock,
@@ -717,6 +723,7 @@ export function dropSetup(plan: DropPlan): DropSettings {
     sellingSeconds: 120,
     ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
     ...(plan.sweepTickMs !== undefined && { sweepTickMs: plan.sweepTickMs }),
+    ...(plan.defenses !== undefined && { defenses: plan.defenses }),
   }
 }
 

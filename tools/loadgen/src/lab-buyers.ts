@@ -1,6 +1,14 @@
 import { createHash, createHmac } from 'node:crypto'
+import type { Client } from './records.ts'
 
 export const humans = 200_000
+const humanAddresses = 40_000
+
+export function humanClient(buyer: number): Client {
+  const slot = (Math.imul(buyer, 0x9e3779b1) >>> 0) % humanAddresses
+  return { actor: 'human', address: `198.18.${String(slot >> 8)}.${String(slot & 255)}` }
+}
+
 export const bots = 10_000
 
 export interface LabBuyer {

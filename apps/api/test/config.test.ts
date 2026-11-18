@@ -1,6 +1,6 @@
 import { defaultDifficulty, hardestDifficulty } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
-import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
+import { configWarnings, loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
 const env = {
@@ -105,10 +105,29 @@ describe('the proof-of-work difficulty', () => {
     expect(loadApiConfig(env).powDifficulty).toBe(defaultDifficulty)
     expect(loadApiConfig({ ...env, POW_DIFFICULTY: '4' }).powDifficulty).toBe(4)
     expect(loadApiConfig({ ...env, POW_DIFFICULTY: String(hardestDifficulty) }).powDifficulty).toBe(hardestDifficulty)
-    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: String(hardestDifficulty + 1) })).toThrow('between 1 and 28')
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: String(hardestDifficulty + 1) })).toThrow('between 0 and 28')
   })
 
-  it.each(['0', '29', '32', '18.5'])('rejects "%s", since past 28 bits a sub-puzzle can run out of 32-bit counters', (raw) => {
-    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(`POW_DIFFICULTY must be an integer between 1 and 28, got "${raw}"`)
+  it.each(['29', '32', '18.5', '-1'])('rejects "%s", since past 28 bits a sub-puzzle can run out of 32-bit counters', (raw) => {
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: raw })).toThrow(`POW_DIFFICULTY must be an integer between 0 and 28, got "${raw}"`)
+  })
+
+  it('is off at 0 only when LIMITS=off is said as well, so a deploy can never run without both by one missing variable', () => {
+    expect(loadApiConfig({ ...env, POW_DIFFICULTY: '0', LIMITS: 'off' }).powDifficulty).toBe(0)
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: '0' })).toThrow(
+      'POW_DIFFICULTY=0 turns the proof of work off, which the API allows only when LIMITS=off is said as well',
+    )
+    expect(() => loadApiConfig({ ...env, POW_DIFFICULTY: '0', LIMITS: 'on' })).toThrow('POW_DIFFICULTY=0')
+  })
+})
+
+describe('what the API warns about when it starts', () => {
+  it('names each defense that is off, and nothing for a deploy with both on', () => {
+    expect(configWarnings(loadApiConfig(env))).toEqual([])
+    expect(configWarnings(loadApiConfig({ ...env, LIMITS: 'off' }))).toEqual(['the bot limits are off (LIMITS=off)'])
+    expect(configWarnings(loadApiConfig({ ...env, LIMITS: 'off', POW_DIFFICULTY: '0' }))).toEqual([
+      'the bot limits are off (LIMITS=off)',
+      'the proof of work is off (POW_DIFFICULTY=0)',
+    ])
   })
 })

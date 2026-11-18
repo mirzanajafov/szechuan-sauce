@@ -308,11 +308,18 @@ describe('the lab system', () => {
     ])
   })
 
-  it("turns the APIs' limits off, since every series so far measured purchase paths without them", async () => {
+  it("turns the APIs' limits off and the proof of work on unless a plan says otherwise, since every series so far measured purchase paths without the limits", async () => {
     const host = recordingHost()
     await startApis(host, 2, defaultDatabase)
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { limits: true, proofOfWork: true })
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { limits: false, proofOfWork: false })
 
-    expect(host.started.map((args) => args.filter((arg) => arg.startsWith('LIMITS=')))).toEqual([['LIMITS=off'], ['LIMITS=off']])
+    expect(host.started.map((args) => args.filter((arg) => /^(LIMITS|TRUSTED_PROXIES|POW_DIFFICULTY)=/.test(arg)).toSorted())).toEqual([
+      ['LIMITS=off', 'POW_DIFFICULTY=1'],
+      ['LIMITS=off', 'POW_DIFFICULTY=1'],
+      ['LIMITS=on', 'POW_DIFFICULTY=1', 'TRUSTED_PROXIES=10.77.0.128/25'],
+      ['LIMITS=off', 'POW_DIFFICULTY=0'],
+    ])
   })
 
   it('hands the workers a sweep interval only when the run has one of its own', async () => {

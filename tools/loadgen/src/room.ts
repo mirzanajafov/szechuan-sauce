@@ -3,7 +3,7 @@ import { issuedChallenge, joinAnswer, statusAnswer } from './answers.ts'
 import { sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
 import type { Random } from './random.ts'
-import type { Recorder, RequestRecord, RequestType } from './records.ts'
+import type { Client, Recorder, RequestRecord, RequestType } from './records.ts'
 import { maxRetries, retryAt } from './retries.ts'
 import { drawSolveMs, type SolveTimes } from './solve-times.ts'
 
@@ -11,6 +11,7 @@ export const labPowDifficulty = 1
 
 export interface RoomVisitor {
   buyer: number
+  client: Client
   dropId: number
   arrivesAt: number
   endsAt: number
@@ -54,12 +55,12 @@ const ticketOf = (body: unknown): string | undefined => {
 }
 
 export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, authorization: string): Promise<Admitted | undefined> {
-  const { buyer, dropId, arrivesAt, endsAt, random } = visitor
+  const { buyer, client, dropId, arrivesAt, endsAt, random } = visitor
   const room = `/drops/${String(dropId)}/room`
   const sendAt = async (at: number, type: RequestType, headers: Record<string, string> = {}, body?: object) => {
     await sleepUntil(at)
     return recorder.send(
-      buyer,
+      { buyer, client },
       type,
       null,
       {

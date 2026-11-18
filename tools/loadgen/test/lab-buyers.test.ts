@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bots, humans, labBuyer } from '../src/lab-buyers.ts'
+import { bots, humanClient, humans, labBuyer } from '../src/lab-buyers.ts'
 
 const last = humans + bots - 1
 
@@ -20,5 +20,16 @@ describe('the lab buyers', () => {
     const ids = [...new Set(indices)].map(labBuyer).flatMap((buyer) => [buyer.accountId, buyer.sessionId])
 
     expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe("a human's address", () => {
+  it('is the same for a buyer in every shard and every run, so a few humans share each of about 40,000, as behind home routers', () => {
+    const addresses = Array.from({ length: 200_000 }, (_, buyer) => humanClient(buyer).address)
+
+    expect(humanClient(1234)).toEqual(humanClient(1234))
+    expect(humanClient(1234).actor).toBe('human')
+    expect(addresses.every((address) => /^198\.18\.\d{1,3}\.\d{1,3}$/.test(address))).toBe(true)
+    expect(new Set(addresses).size).toBe(40_000)
   })
 })

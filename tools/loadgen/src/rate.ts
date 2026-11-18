@@ -22,7 +22,7 @@ async function probe(recorder: Recorder, forMs: number): Promise<void> {
     constantArrivals(perSecond, forMs).map(async (offset, index) => {
       const scheduledAt = startsAt + offset
       await sleepUntil(scheduledAt)
-      await recorder.send(index, 'probe', null, exchange, scheduledAt)
+      await recorder.send({ buyer: index, client: null }, 'probe', null, exchange, scheduledAt)
     }),
   )
 }

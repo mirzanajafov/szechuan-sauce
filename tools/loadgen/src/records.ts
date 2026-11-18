@@ -9,8 +9,23 @@ export type RequestType = 'purchase' | 'poll' | 'pay' | 'cancel' | 'probe' | 'ch
 const requestTypes: Record<RequestType, true> = { purchase: true, poll: true, pay: true, cancel: true, probe: true, challenge: true, join: true, status: true }
 const deliveries: Record<Delivery['kind'], true> = { answered: true, failed: true, dropped: true, timed_out: true }
 
+export type Actor = 'human' | 'hammer' | 'swarm' | 'bypass'
+
+const actors: Record<Actor, true> = { human: true, hammer: true, swarm: true, bypass: true }
+
+export interface Client {
+  actor: Actor
+  address: string
+}
+
+export interface Sender {
+  buyer: number
+  client: Client | null
+}
+
 export interface RequestRecord {
   buyer: number
+  client: Client | null
   type: RequestType
   key: string | null
   scheduledAt: number
@@ -32,10 +47,18 @@ export class Recorder {
     this.proxy = proxy
   }
 
-  async send(buyer: number, type: RequestType, key: string | null, exchange: Exchange, scheduledAt: number, requestId?: string): Promise<RequestRecord> {
+  async send(
+    { buyer, client }: Sender,
+    type: RequestType,
+    key: string | null,
+    exchange: Exchange,
+    scheduledAt: number,
+    requestId?: string,
+  ): Promise<RequestRecord> {
     const sentAt = now()
     const record: RequestRecord = {
       buyer,
+      client,
       type,
       key,
       scheduledAt,
@@ -49,7 +72,8 @@ export class Recorder {
       ...(requestId !== undefined && { requestId }),
     }
     this.records.push(record)
-    const delivery = await this.proxy.send(exchange, scheduledAt + requestTimeoutMs, (late) => {
+    const forwarded = client ? { ...exchange, headers: { ...exchange.headers, 'x-forwarded-for': client.address } } : exchange
+    const delivery = await this.proxy.send(forwarded, scheduledAt + requestTimeoutMs, (late) => {
       record.late = { status: late.status, answer: late.body }
     })
     record.delivery = delivery.kind
@@ -95,16 +119,23 @@ function lateFrom(value: unknown): RequestRecord['late'] | undefined {
   return late && typeof late.status === 'number' ? { status: late.status, answer: late.answer } : undefined
 }
 
+function clientFrom(value: unknown): Client | null | undefined {
+  if (value === null) return null
+  const client = fields(value)
+  return client && oneOf(actors, client.actor) && typeof client.address === 'string' ? { actor: client.actor, address: client.address } : undefined
+}
+
 function recordFrom(value: unknown): RequestRecord | undefined {
   const record = fields(value)
   if (!record) return undefined
+  const client = clientFrom(record.client)
   const { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, requestId } = record
   const late = lateFrom(record.late)
   if (typeof buyer !== 'number' || !oneOf(requestTypes, type) || !oneOf(deliveries, delivery) || (key !== null && typeof key !== 'string')) return undefined
   if (typeof scheduledAt !== 'number' || typeof sentAt !== 'number' || typeof endedAt !== 'number') return undefined
   if ((leftQueueAt !== null && typeof leftQueueAt !== 'number') || (status !== null && typeof status !== 'number')) return undefined
-  if (late === undefined || (requestId !== undefined && typeof requestId !== 'string')) return undefined
-  return { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, late, ...(requestId !== undefined && { requestId }) }
+  if (late === undefined || client === undefined || (requestId !== undefined && typeof requestId !== 'string')) return undefined
+  return { buyer, client, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, late, ...(requestId !== undefined && { requestId }) }
 }
 
 export interface ShardOutput {

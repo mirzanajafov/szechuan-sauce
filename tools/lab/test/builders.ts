@@ -35,6 +35,7 @@ export function aRecord(overrides: Partial<RequestRecord> = {}): RequestRecord {
   const buyer = overrides.buyer ?? 1
   return {
     buyer,
+    client: { actor: 'human', address: '198.18.0.1' },
     type: 'purchase',
     key: `buyer-${String(buyer)}-key-1`,
     scheduledAt: 0,

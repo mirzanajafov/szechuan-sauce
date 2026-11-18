@@ -1,5 +1,5 @@
 import { sleepUntil } from './clock.ts'
-import { labBuyer } from './lab-buyers.ts'
+import { humanClient, labBuyer } from './lab-buyers.ts'
 import { capacityWindow, constantArrivals } from './schedule.ts'
 import { owns, runShard } from './shard.ts'
 
@@ -15,7 +15,7 @@ await runShard('usage: capacity.ts <origin>[,<origin>...] <drop id> <per second>
           const key = `buyer-${String(buyer)}-key-1`
           await sleepUntil(at)
           await recorder.send(
-            buyer,
+            { buyer, client: humanClient(buyer) },
             'purchase',
             key,
             { method: 'POST', path: `/drops/${String(dropId)}/purchase`, headers: { authorization: `Bearer ${token}`, 'idempotency-key': key } },

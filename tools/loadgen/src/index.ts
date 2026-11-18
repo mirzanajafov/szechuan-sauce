@@ -18,7 +18,9 @@ export { seededRandom } from './random.ts'
 export { labPowDifficulty } from './room.ts'
 export { phoneSolveTimes, type SolveTimes } from './solve-times.ts'
 export {
+  type Actor,
   balancerFrom,
+  type Client,
   heardBody,
   latencyFromSchedule,
   type LatencySummary,

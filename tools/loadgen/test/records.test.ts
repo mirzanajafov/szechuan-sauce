@@ -17,8 +17,29 @@ describe('latency summaries', () => {
   })
 })
 
+describe("a request's client address", () => {
+  it("goes out as the X-Forwarded-For entry the edge would append, and a read of the generator's own sends none", async () => {
+    const heard: (string | undefined)[] = []
+    const server = await startServer((request, response) => {
+      const forwarded = request.headers['x-forwarded-for']
+      heard.push(Array.isArray(forwarded) ? forwarded.join(', ') : forwarded)
+      reply(response, 200, {})
+    })
+    onTestFinished(() => server.close())
+    const proxy = new ProxyLayer([server.origin], 4)
+    onTestFinished(() => proxy.close())
+    const recorder = new Recorder(proxy)
+    const exchange: Exchange = { method: 'GET', path: '/drops/1', headers: {} }
+
+    await recorder.send({ buyer: 1, client: { actor: 'human', address: '198.18.4.2' } }, 'probe', null, exchange, now())
+    await recorder.send({ buyer: -1, client: null }, 'probe', null, exchange, now())
+
+    expect(heard).toEqual(['198.18.4.2', undefined])
+  })
+})
+
 describe("a shard's printed output", () => {
-  it("reads back exactly as the generator recorded its requests and its balancer's counts, answered or not, a poll's request id included", async () => {
+  it("reads back exactly as the generator recorded its requests and its balancer's counts, answered or not, with who sent each and a poll's request id", async () => {
     const server = await startServer((_, response) => {
       reply(response, 409, { outcome: 'sold_out', final: true })
     })
@@ -27,9 +48,11 @@ describe("a shard's printed output", () => {
     onTestFinished(() => proxy.close())
     const recorder = new Recorder(proxy)
     const exchange: Exchange = { method: 'POST', path: '/drops/1/purchase', headers: {} }
-    await recorder.send(1, 'purchase', 'buyer-1-key-1', exchange, now())
-    await recorder.send(2, 'purchase', 'buyer-2-key-1', exchange, now() - 20_000)
-    await recorder.send(1, 'poll', null, { method: 'GET', path: '/purchase-requests/17', headers: {} }, now(), '17')
+    const human = { buyer: 1, client: { actor: 'human', address: '198.18.0.1' } } as const
+    await recorder.send(human, 'purchase', 'buyer-1-key-1', exchange, now())
+    await recorder.send({ buyer: 200_000, client: { actor: 'hammer', address: '198.19.0.1' } }, 'purchase', 'bot-key-1', exchange, now() - 20_000)
+    await recorder.send(human, 'poll', null, { method: 'GET', path: '/purchase-requests/17', headers: {} }, now(), '17')
+    await recorder.send({ buyer: -1, client: null }, 'probe', null, { method: 'GET', path: '/drops/1', headers: {} }, now())
 
     const printed = JSON.stringify({ records: recorder.records, balancer: proxy.balancer })
 
