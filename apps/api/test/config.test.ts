@@ -1,5 +1,6 @@
 import { defaultDifficulty, hardestDifficulty } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
+import { adapterFor } from '../src/bootstrap.ts'
 import { configWarnings, loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
@@ -83,6 +84,17 @@ describe('the trusted proxies', () => {
       'fd00::/8',
     ])
   })
+
+  it.each(['0.0.0.0/0', '::/0', '10.77.0.0/24,0.0.0.0/0'])('refuse "%s", since a /0 block would let any client name its own address', (raw) => {
+    expect(() => loadApiConfig({ ...env, TRUSTED_PROXIES: raw })).toThrow("TRUSTED_PROXIES can't hold a /0 block, which would trust every address")
+  })
+
+  it.each(['10.0.0.0/1', '10.77.0.21/32', 'fd00::1/128', '0.0.0.0/1,::/1', '10.77.0.0/24,172.30.0.0/16,fd00::/8'])(
+    'build the server\'s adapter from "%s", so every value the config accepts is one the proxy check can run with',
+    (raw) => {
+      expect(() => adapterFor(loadApiConfig({ ...env, TRUSTED_PROXIES: raw }).trustedProxies)).not.toThrow()
+    },
+  )
 
   it.each(['10.0.0.1', '10.0.0.0/33', 'fd00::/129', 'proxy/8', '10.0.0.0/8/1', '10.0.0.0/08x'])('refuse "%s"', (raw) => {
     expect(() => loadApiConfig({ ...env, TRUSTED_PROXIES: raw })).toThrow(

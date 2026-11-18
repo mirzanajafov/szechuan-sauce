@@ -122,6 +122,8 @@ function parseTrustedProxies(value: string): string[] {
     const longest = version === 6 ? 128 : 32
     if (version === 0 || rest.length > 0 || !/^\d{1,3}$/.test(prefix) || Number(prefix) > longest)
       throw new Error(`TRUSTED_PROXIES must be a comma-separated list of CIDR blocks such as 10.0.0.0/8, got "${entry}"`)
+    if (Number(prefix) === 0)
+      throw new Error(`TRUSTED_PROXIES can't hold a /0 block, which would trust every address, so any client could name its own, got "${entry}"`)
     return entry
   })
 }
