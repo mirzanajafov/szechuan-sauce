@@ -8,18 +8,7 @@ import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import {
-  isDisturbed,
-  judgedVerdict,
-  type Plan,
-  problems,
-  reportedExplained,
-  reportedLogs,
-  reportedVerdict,
-  runPlan,
-  sharesCapacity,
-  wrongBecause,
-} from '../runs.ts'
+import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -46,7 +35,7 @@ import {
   skippedRuns,
   tryAgain,
 } from './rules.ts'
-import { capacityLender, heldCapacities, withAdmissionRate } from './room-rates.ts'
+import { capacityLender, heldCapacities, roomApproaches, roomCells, withAdmissionRate } from './room-rates.ts'
 import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
@@ -130,7 +119,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const opening = judgedAnchor(first.numbers, { ...anchor, numbers }, `${first.from}'s first session`)
     const anchorStands = anchorReasons(opening).length === 0
     const stood = past.filter((session) => session.stood).length
-    const cellPlans = cellOrder(planned, stood)
+    const { cells: cellPlans, leftOut: roomCellsLeftOut } = roomCells(cellOrder(planned, stood), roomCapacities)
     const ranCells = anchorStands || rehearsal ? await runsUntilSentBack(cellPlans, (plan) => attempt(plan, cellRole(plan)), rehearsal) : null
     const cells = ranCells?.ran ?? []
     let closing: typeof anchor | undefined
@@ -175,6 +164,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       ...e0,
       anchor: { ...opening, first: first.numbers, firstOf: first.from },
       ...(roomCapacities && { roomCapacities: Object.fromEntries(roomCapacities.capacities), roomCapacitiesFrom: roomCapacities.from }),
+      ...(roomCellsLeftOut.length > 0 && { roomCellsLeftOut }),
       closingAnchor,
       runAgain,
       ...(cellPlans.some((plan) => cellRole(plan) === 'unsampled twin') && { samplerPairs: runAgain && !rehearsal ? null : samplerPairs(ran) }),
@@ -207,7 +197,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 const roomRefused = roomRefusal(name, plansOf(chosen), phoneSolveTimes)
 if (roomRefused) throw new Error(roomRefused)
 const summaries = readSummaries(name, 'session-')
-const roomCapacities = plansOf(chosen).some(sharesCapacity) ? heldCapacities(name, summaries, readSummaries(capacityLender, 'session-')) : undefined
+const approachesInRoom = roomApproaches(plansOf(chosen))
+const roomCapacities = approachesInRoom.length > 0 ? heldCapacities(name, approachesInRoom, summaries, readSummaries(capacityLender, 'session-')) : undefined
 
 await refuseUnlessSetUp(name, "the laptop isn't set up for a session", rehearsal)
 

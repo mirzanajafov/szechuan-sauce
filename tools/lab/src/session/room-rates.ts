@@ -1,5 +1,5 @@
 import { fields } from '@szechuan/loadgen'
-import { approaches, type LabApproach, type Plan, sharesCapacity } from '../runs.ts'
+import { type LabApproach, type Plan, sharesCapacity } from '../runs.ts'
 import { defaultDatabaseConnections } from '../system.ts'
 import { firstThatStood, pastSession } from './rules.ts'
 
@@ -21,39 +21,55 @@ function median(values: readonly number[]): number {
   return sorted.length % 2 === 1 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
 }
 
-function sustainedSteps(summary: unknown, approach: LabApproach): number | undefined {
+function sustainedStep(summary: unknown, approach: LabApproach): number {
   const capacities = fields(summary)?.capacities
   const line = (Array.isArray(capacities) ? capacities : [])
     .map((entry) => fields(entry) ?? {})
     .find((entry) => entry.approach === approach && entry.databaseConnections === defaultDatabaseConnections)
-  return typeof line?.sustained === 'number' ? line.sustained : undefined
+  if (!line) throw new Error(`a session of ${capacityLender} that stood has no ${approach} line on ${String(defaultDatabaseConnections)} connections`)
+  return typeof line.sustained === 'number' ? line.sustained : 0
 }
 
-function measuredCapacities(lenderSummaries: readonly unknown[]): RoomCapacities {
+function measuredCapacities(approachesInRoom: readonly LabApproach[], lenderSummaries: readonly unknown[]): RoomCapacities {
   const stood = lenderSummaries.filter((summary) => pastSession(summary).stood)
   if (stood.length < lenderSessions) {
     throw new Error(`a room session needs all ${String(lenderSessions)} of ${capacityLender}'s sessions to have stood, and ${String(stood.length)} have`)
   }
-  const steps = approaches.map((approach) => [approach, stood.map((summary) => sustainedSteps(summary, capacitySource(approach)))] as const)
-  const missing = steps.filter(([, sustained]) => sustained.some((step) => step === undefined)).map(([approach]) => approach)
-  if (missing.length > 0) throw new Error(`a session of ${capacityLender} that stood has no sustained step for ${missing.join(', ')}`)
-  return new Map(steps.map(([approach, sustained]) => [approach, median(sustained.flatMap((step) => step ?? []))]))
+  return new Map(approachesInRoom.map((approach) => [approach, median(stood.map((summary) => sustainedStep(summary, capacitySource(approach))))]))
 }
 
-function recordedCapacities(value: unknown): RoomCapacities | undefined {
+function recordedCapacities(approachesInRoom: readonly LabApproach[], value: unknown): RoomCapacities | undefined {
   const recorded = fields(value)
-  const entries = approaches.map((approach) => [approach, recorded?.[approach]] as const)
+  const entries = approachesInRoom.map((approach) => [approach, recorded?.[approach]] as const)
   if (entries.some(([, capacity]) => typeof capacity !== 'number')) return undefined
   return new Map(entries.map(([approach, capacity]) => [approach, Number(capacity)]))
 }
 
-export function heldCapacities(series: string, ownSummaries: readonly unknown[], lenderSummaries: readonly unknown[]): HeldCapacities {
+export function roomApproaches(plans: readonly Plan[]): LabApproach[] {
+  return [...new Set(plans.filter(sharesCapacity).map(({ approach }) => approach))]
+}
+
+export function heldCapacities(
+  series: string,
+  approachesInRoom: readonly LabApproach[],
+  ownSummaries: readonly unknown[],
+  lenderSummaries: readonly unknown[],
+): HeldCapacities {
   const own = ownSummaries.map(pastSession)
   const first = firstThatStood(own)
-  if (!first) return { from: `${capacityLender}'s sessions that stood`, capacities: measuredCapacities(lenderSummaries) }
-  const capacities = recordedCapacities(fields(ownSummaries[own.indexOf(first)])?.roomCapacities)
+  if (!first) return { from: `${capacityLender}'s sessions that stood`, capacities: measuredCapacities(approachesInRoom, lenderSummaries) }
+  const capacities = recordedCapacities(approachesInRoom, fields(ownSummaries[own.indexOf(first)])?.roomCapacities)
   if (!capacities) throw new Error(`${series}'s first session that stood recorded no room capacities`)
   return { from: `${series}'s first session that stood`, capacities }
+}
+
+export function roomCells(plans: readonly Plan[], held: HeldCapacities | undefined): { cells: Plan[]; leftOut: string[] } {
+  if (!held) return { cells: [...plans], leftOut: [] }
+  const without = new Set([...held.capacities].flatMap(([approach, capacity]) => (capacity === 0 ? [approach] : [])))
+  return {
+    cells: plans.filter((plan) => !(sharesCapacity(plan) && without.has(plan.approach))),
+    leftOut: [...without].map((approach) => `${approach} runs no room cell, since its capacity from ${held.from} is 0`),
+  }
 }
 
 export function withAdmissionRate(plan: Plan, capacities: RoomCapacities): Plan {
