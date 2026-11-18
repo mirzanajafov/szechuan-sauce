@@ -62,10 +62,13 @@ model drops {
   ended_at       DateTime?   @db.Timestamptz
   settled_at     DateTime?   @db.Timestamptz
   created_at     DateTime    @default(now()) @db.Timestamptz
+  demo           Boolean     @default(false)
 
   drop_stock   drop_stock?
   drop_slots   drop_slots[]
   reservations reservations[]
+
+  @@unique([demo], map: "drops_one_live_demo", where: raw("(demo AND (status <> 'settled'::drop_status))"))
 }
 
 model drop_stock {

@@ -29,6 +29,7 @@ declare module 'ioredis' {
       expireAtMs: string,
     ): Result<StatusReply, Context>
     countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
+    lineCounts(line: string, cursor: string, stragglers: string): Result<[number, number], Context>
     recordSupply(supply: string, unheld: string, liveHolds: string, expireAtMs: string): Result<number, Context>
     admitNext(
       outstanding: string,
@@ -162,6 +163,12 @@ redis.call('PEXPIREAT', KEYS[2], ARGV[4])
 return {'waiting', ahead, retryMs}
 `
 
+const lineCounts = `${linePlaces}
+local joined = redis.call('ZCARD', KEYS[1])
+local waiting = redis.call('ZCARD', KEYS[3]) + joined - passed(KEYS[1], cursorOf(KEYS[2]))
+return { waiting, joined - waiting }
+`
+
 const countOutstanding = `${luaNowMs}
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', nowMs() - tonumber(ARGV[1]))
 return redis.call('ZCARD', KEYS[1])
@@ -216,6 +223,7 @@ export function defineRoomScripts(redis: Redis): void {
   redis.defineCommand('joinLine', { numberOfKeys: 4, lua: joinLine })
   redis.defineCommand('lineStatus', { numberOfKeys: 6, lua: lineStatus })
   redis.defineCommand('countOutstanding', { numberOfKeys: 1, lua: countOutstanding })
+  redis.defineCommand('lineCounts', { numberOfKeys: 3, lua: lineCounts })
   redis.defineCommand('recordSupply', { numberOfKeys: 1, lua: recordSupply })
   redis.defineCommand('admitNext', { numberOfKeys: 4, lua: admitNext })
 }

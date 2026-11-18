@@ -144,3 +144,28 @@ describe('what the API warns about when it starts', () => {
     ])
   })
 })
+
+describe('the demo', () => {
+  const worker = { DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL }
+
+  it('is off in the API and the worker unless DEMO says on, so the lab and CI never load it', () => {
+    expect(loadApiConfig(env).demo).toBeUndefined()
+    expect(loadApiConfig({ ...env, DEMO: 'off', DEMO_ADMISSION_RATE: '400' }).demo).toBeUndefined()
+    expect(loadWorkerConfig(worker).demo).toBeUndefined()
+  })
+
+  it("takes the room's admission rate from DEMO_ADMISSION_RATE, which it requires once the demo is on", () => {
+    expect(loadApiConfig({ ...env, DEMO: 'on', DEMO_ADMISSION_RATE: '400' }).demo).toEqual({ admissionRate: 400 })
+    expect(() => loadApiConfig({ ...env, DEMO: 'on' })).toThrow('DEMO_ADMISSION_RATE is required')
+    expect(() => loadApiConfig({ ...env, DEMO: 'on', DEMO_ADMISSION_RATE: '0' })).toThrow('DEMO_ADMISSION_RATE must be an integer between 1 and 10000, got "0"')
+  })
+
+  it('refuses to run with the bot limits off, since one start per address is one of its bounds', () => {
+    expect(() => loadApiConfig({ ...env, LIMITS: 'off', DEMO: 'on', DEMO_ADMISSION_RATE: '400' })).toThrow(/^DEMO=on needs LIMITS on/)
+  })
+
+  it('publishes the live state every 500 ms in the worker unless DEMO_TICK_MS says otherwise', () => {
+    expect(loadWorkerConfig({ ...worker, DEMO: 'on' }).demo).toEqual({ tickMs: 500 })
+    expect(loadWorkerConfig({ ...worker, DEMO: 'on', DEMO_TICK_MS: '250' }).demo).toEqual({ tickMs: 250 })
+  })
+})

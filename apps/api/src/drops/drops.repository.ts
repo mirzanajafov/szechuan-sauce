@@ -14,6 +14,12 @@ const sellable = `CASE WHEN d.approach = 'redis'
     FROM drop_stock s WHERE s.drop_id = d.id)
 END`
 
+export const suppliesOfCreated = `stock AS (
+  INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
+), slots AS (
+  INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
+)`
+
 export interface DropConfig {
   name: string
   stock: number
@@ -125,11 +131,7 @@ export class DropsRepository {
          INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id, stock, approach
-       ), stock AS (
-         INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
-       ), slots AS (
-         INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
-       )
+       ), ${suppliesOfCreated}
        SELECT id FROM created`,
       [config.name, config.stock, config.approach, config.room, config.opensAt, config.startsAt, config.endsAt, config.holdSeconds, config.admissionRate],
     )

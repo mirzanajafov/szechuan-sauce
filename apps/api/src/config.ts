@@ -20,11 +20,16 @@ const defaultPowDifficulty = 18
 const hardestPowDifficulty = 28
 const workerPoolSize = 8
 const workerStatementTimeoutMs = 10_000
+const highestDemoAdmissionRate = 10_000
 
 export interface DatabaseConfig {
   url: string
   poolSize: number
   statementTimeoutMs: number
+}
+
+export interface DemoConfig {
+  admissionRate: number
 }
 
 export interface ApiConfig {
@@ -35,6 +40,7 @@ export interface ApiConfig {
   powDifficulty: number
   limits: boolean
   trustedProxies: string[]
+  demo: DemoConfig | undefined
 }
 
 export interface WorkerConfig {
@@ -47,6 +53,7 @@ export interface WorkerConfig {
   queueTickMs: number
   queueIdleMs: number
   roomTickMs: number
+  demo: { tickMs: number } | undefined
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
@@ -65,6 +72,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     powDifficulty,
     limits,
     trustedProxies: readTrustedProxies(env, limits),
+    demo: readDemo(env, limits),
   }
 }
 
@@ -83,6 +91,7 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
     queueTickMs: readInteger(env, 'QUEUE_TICK_MS', 10, 10, 60_000),
     queueIdleMs: readInteger(env, 'QUEUE_IDLE_MS', 200, 10, 60_000),
     roomTickMs: readInteger(env, 'ROOM_TICK_MS', 100, 10, 60_000),
+    demo: readSwitch(env, 'DEMO', false) ? { tickMs: readInteger(env, 'DEMO_TICK_MS', 500, 10, 60_000) } : undefined,
   }
 }
 
@@ -92,7 +101,10 @@ function readPort(env: NodeJS.ProcessEnv, name: string, fallback: number): numbe
 
 function readInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
   const raw = env[name]
-  if (raw === undefined || raw === '') return fallback
+  return raw === undefined || raw === '' ? fallback : parseInteger(name, raw, min, max)
+}
+
+function parseInteger(name: string, raw: string, min: number, max: number): number {
   const value = Number(raw)
   if (!/^\d+$/.test(raw) || value < min || value > max) throw new Error(`${name} must be an integer between ${String(min)} and ${String(max)}, got "${raw}"`)
   return value
@@ -103,6 +115,12 @@ function readSwitch(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bo
   if (raw === undefined || raw === '') return fallback
   if (raw !== 'on' && raw !== 'off') throw new Error(`${name} must be on or off, got "${raw}"`)
   return raw === 'on'
+}
+
+function readDemo(env: NodeJS.ProcessEnv, limits: boolean): DemoConfig | undefined {
+  if (!readSwitch(env, 'DEMO', false)) return undefined
+  if (!limits) throw new Error('DEMO=on needs LIMITS on, since the limit of one start per address is one of the bounds of the demo')
+  return { admissionRate: parseInteger('DEMO_ADMISSION_RATE', readRequired(env, 'DEMO_ADMISSION_RATE'), 1, highestDemoAdmissionRate) }
 }
 
 function readTrustedProxies(env: NodeJS.ProcessEnv, limits: boolean): string[] {

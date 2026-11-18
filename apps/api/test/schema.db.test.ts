@@ -88,16 +88,20 @@ describe('the schema', () => {
     ])
   })
 
-  it('holds the partial unique indexes and the slot foreign key that carry I1 and the payment rule', async () => {
+  it('holds the partial unique indexes and the slot foreign key that carry I1, the payment rule and one demo drop at a time', async () => {
     const { rows } = await db.pool.query<{ name: string; definition: string }>(
       `SELECT indexname AS name, indexdef AS definition FROM pg_indexes
-       WHERE indexname IN ('reservations_one_holder_per_slot', 'reservations_one_per_account', 'payments_one_live_per_reservation')
+       WHERE indexname IN ('reservations_one_holder_per_slot', 'reservations_one_per_account', 'payments_one_live_per_reservation', 'drops_one_live_demo')
        UNION ALL
        SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'reservations_drop_id_slot_fkey'
        ORDER BY name`,
     )
 
     expect(rows).toEqual([
+      {
+        name: 'drops_one_live_demo',
+        definition: "CREATE UNIQUE INDEX drops_one_live_demo ON public.drops USING btree (demo) WHERE (demo AND (status <> 'settled'::drop_status))",
+      },
       {
         name: 'payments_one_live_per_reservation',
         definition:
