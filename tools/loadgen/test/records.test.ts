@@ -18,7 +18,7 @@ describe('latency summaries', () => {
 })
 
 describe("a shard's printed output", () => {
-  it("reads back exactly as the generator recorded its requests and its balancer's counts, answered or not", async () => {
+  it("reads back exactly as the generator recorded its requests and its balancer's counts, answered or not, a poll's request id included", async () => {
     const server = await startServer((_, response) => {
       reply(response, 409, { outcome: 'sold_out', final: true })
     })
@@ -29,6 +29,7 @@ describe("a shard's printed output", () => {
     const exchange: Exchange = { method: 'POST', path: '/drops/1/purchase', headers: {} }
     await recorder.send(1, 'purchase', 'buyer-1-key-1', exchange, now())
     await recorder.send(2, 'purchase', 'buyer-2-key-1', exchange, now() - 20_000)
+    await recorder.send(1, 'poll', null, { method: 'GET', path: '/purchase-requests/17', headers: {} }, now(), '17')
 
     const printed = JSON.stringify({ records: recorder.records, balancer: proxy.balancer })
 
