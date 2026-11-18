@@ -1,5 +1,5 @@
 import type { Told, ToldHold } from '@szechuan/invariants'
-import { isHold, payAnswer, purchaseAnswer } from './answers.ts'
+import { isHold, payAnswer, purchaseAnswer } from '@szechuan/contracts'
 import { heardBody, type RequestRecord } from './records.ts'
 
 export function toldFrom(records: readonly RequestRecord[], accountOf: (buyer: number) => string): Told {

@@ -1,4 +1,4 @@
-import { fields } from '@szechuan/loadgen'
+import { fields } from '@szechuan/contracts'
 import { type LabApproach, type Plan, sharesCapacity } from '../runs.ts'
 import { defaultDatabaseConnections } from '../system.ts'
 import { firstThatStood, pastSession } from './rules.ts'

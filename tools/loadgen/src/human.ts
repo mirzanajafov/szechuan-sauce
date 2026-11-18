@@ -1,5 +1,4 @@
-import type { ReservationView } from '@szechuan/contracts'
-import { payAnswer, purchaseAnswer } from './answers.ts'
+import { payAnswer, purchaseAnswer, type ReservationView } from '@szechuan/contracts'
 import { now, sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
 import type { Client, Recorder } from './records.ts'

@@ -1,4 +1,5 @@
-import { balancerFrom, fields } from '@szechuan/loadgen'
+import { fields } from '@szechuan/contracts'
+import { balancerFrom } from '@szechuan/loadgen'
 import { numberIn } from './json.ts'
 
 export interface RateSummary {

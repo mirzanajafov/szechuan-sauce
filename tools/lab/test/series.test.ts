@@ -1,4 +1,5 @@
-import { fields, phoneSolveTimes } from '@szechuan/loadgen'
+import { fields } from '@szechuan/contracts'
+import { phoneSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { faultTimesMs } from '../src/injection.ts'
 import { killsOf } from '../src/kills.ts'

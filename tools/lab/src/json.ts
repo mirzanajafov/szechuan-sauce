@@ -1,4 +1,4 @@
-import { fields } from '@szechuan/loadgen'
+import { fields } from '@szechuan/contracts'
 
 function valueAt(value: unknown, path: readonly string[]): unknown {
   return path.reduce((inside, name) => fields(inside)?.[name], value)

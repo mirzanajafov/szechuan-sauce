@@ -1,4 +1,5 @@
 import type { Approach, DemoChoice, DemoCurrent, DemoDrop, DemoLine, DemoLive, DemoStartAnswer, DemoVerdict, DemoViolation, DropStatus } from './index.ts'
+import { fields } from './json.ts'
 
 const approachSet: Record<Approach, true> = { naive: true, update: true, for_update: true, optimistic: true, redis: true, queue: true }
 
@@ -11,10 +12,6 @@ export const isDropStatus = (value: unknown): value is DropStatus => typeof valu
 export const approaches: readonly Approach[] = Object.keys(approachSet).filter(isApproach)
 
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-
-function fields(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : undefined
-}
 
 export function choiceOf(value: unknown): DemoChoice | undefined {
   const { approach, room } = fields(value) ?? {}

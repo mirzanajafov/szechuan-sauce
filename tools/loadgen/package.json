@@ -10,11 +10,11 @@
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@szechuan/contracts": "workspace:*",
     "@szechuan/pow": "workspace:*",
     "undici": "^8.12.3"
   },
   "devDependencies": {
-    "@szechuan/contracts": "workspace:*",
     "@szechuan/invariants": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import type { PurchaseAnswer } from '@szechuan/contracts'
+import { type PurchaseAnswer, purchaseAnswer } from '@szechuan/contracts'
 import { checkRun, createChangeSlot, dropChangeSlot, type Told, type Verdict } from '@szechuan/invariants'
 import {
   type Delivery,
@@ -9,7 +9,6 @@ import {
   maxRetries,
   now,
   ProxyLayer,
-  purchaseAnswer,
   Recorder,
   type RequestRecord,
   requestTimeoutMs,
