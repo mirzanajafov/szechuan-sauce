@@ -1,7 +1,6 @@
-import { isTime } from './answers.ts'
+import { fields, isTime } from '@szechuan/contracts'
 import { positive, type Shard, shardOf } from './arguments.ts'
 import { now, sleepUntil } from './clock.ts'
-import { fields } from './json.ts'
 import { type LabBuyer, labTokens } from './lab-buyers.ts'
 import { connectionsPerInstance, connectionsPerShard, ProxyLayer } from './proxy.ts'
 import { Recorder, type ShardOutput, type SignedUp } from './records.ts'

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { joinAnswer, payAnswer, purchaseAnswer } from '../src/answers.ts'
+import { joinAnswer, payAnswer, purchaseAnswer } from '../src/index.ts'
 import { aReservationView } from './builders.ts'
 
 const reservation = aReservationView()

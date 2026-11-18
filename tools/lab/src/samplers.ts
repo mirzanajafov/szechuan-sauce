@@ -3,7 +3,7 @@ import { availableParallelism } from 'node:os'
 import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { longestGap, parseSlotSample, redisKeysOf, type SlotSample, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
-import { fields } from '@szechuan/loadgen'
+import { fields } from '@szechuan/contracts'
 import { type ClockReading, type ClockStep, clockSteps } from './clock-steps.ts'
 import { run } from './host.ts'
 

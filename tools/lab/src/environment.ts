@@ -1,5 +1,5 @@
 import { availableParallelism } from 'node:os'
-import { fields } from '@szechuan/loadgen'
+import { fields } from '@szechuan/contracts'
 import { type Host, run } from './host.ts'
 import { repo } from './repo.ts'
 

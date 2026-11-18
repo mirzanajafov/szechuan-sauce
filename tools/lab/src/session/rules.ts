@@ -1,4 +1,4 @@
-import { fields } from '@szechuan/loadgen'
+import { fields } from '@szechuan/contracts'
 import type { ClockReference, QuietStats } from '../quiet.ts'
 import { type FaultLog, landedWindow } from '../faults.ts'
 import type { Expiry } from '../expiry.ts'

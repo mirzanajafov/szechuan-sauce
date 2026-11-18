@@ -1,5 +1,5 @@
+import { fields, oneOf } from '@szechuan/contracts'
 import { now } from './clock.ts'
-import { fields, oneOf } from './json.ts'
 import type { BalancerCounts, Delivery, Exchange, ProxyLayer } from './proxy.ts'
 
 export const requestTimeoutMs = 10_000

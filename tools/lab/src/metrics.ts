@@ -1,20 +1,15 @@
+import { fields, isHold, joinAnswer, payAnswer, purchaseAnswer, statusAnswer } from '@szechuan/contracts'
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
 import {
   type Actor,
   capacityWindow,
   claimsOf,
-  fields,
   giveUpOnSoldOutMs,
   heardBody,
-  isHold,
-  joinAnswer,
   type LatencySummary,
   latencyFromSchedule,
-  payAnswer,
-  purchaseAnswer,
   queueWait,
   type RequestRecord,
-  statusAnswer,
   summarize,
 } from '@szechuan/loadgen'
 import type { Timed } from './timed.ts'

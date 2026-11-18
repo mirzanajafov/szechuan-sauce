@@ -1,4 +1,5 @@
-import { type RequestRecord, statusAnswer } from '@szechuan/loadgen'
+import { statusAnswer } from '@szechuan/contracts'
+import type { RequestRecord } from '@szechuan/loadgen'
 import type { FaultLog } from './faults.ts'
 
 export const recoveryWindowMs = 30_000

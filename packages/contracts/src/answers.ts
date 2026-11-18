@@ -8,7 +8,7 @@ import type {
   ReservationView,
   StatusAnswer,
   TicketRefusal,
-} from '@szechuan/contracts'
+} from './index.ts'
 import { fields, oneOf } from './json.ts'
 
 const statuses: Record<ReservationStatus, true> = { held: true, confirmed: true, expired: true, cancelled: true }

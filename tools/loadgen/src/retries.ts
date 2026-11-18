@@ -1,6 +1,5 @@
-import type { PurchaseAnswer } from '@szechuan/contracts'
+import { fields, type PurchaseAnswer } from '@szechuan/contracts'
 import { now } from './clock.ts'
-import { fields } from './json.ts'
 import type { Random } from './random.ts'
 import type { RequestRecord } from './records.ts'
 

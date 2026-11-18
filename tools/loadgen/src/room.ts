@@ -1,6 +1,5 @@
-import type { IssuedChallenge } from '@szechuan/contracts'
+import { type IssuedChallenge, issuedChallenge, joinAnswer, statusAnswer } from '@szechuan/contracts'
 import { solve } from '@szechuan/pow'
-import { issuedChallenge, joinAnswer, statusAnswer } from './answers.ts'
 import { sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
 import type { Client, Recorder, RequestRecord, RequestType } from './records.ts'
