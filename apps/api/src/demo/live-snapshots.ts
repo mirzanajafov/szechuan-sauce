@@ -3,7 +3,6 @@ import type { DemoLine, DemoLive, DemoVerdict, DemoViolation } from '@szechuan/c
 import { Redis } from 'ioredis'
 import { isDropStatus } from '../drops/drop-status.ts'
 
-export const liveChannel = 'demo:live'
 const keptForSeconds = 24 * 60 * 60
 
 export function demoKeys(dropId: number) {
@@ -21,9 +20,7 @@ export class LiveSnapshots {
   constructor(private readonly redis: Redis) {}
 
   async save(live: DemoLive): Promise<void> {
-    const message = JSON.stringify(live)
-    await this.redis.set(demoKeys(live.dropId).live, message, 'EX', keptForSeconds)
-    await this.redis.publish(liveChannel, message)
+    await this.redis.set(demoKeys(live.dropId).live, JSON.stringify(live), 'EX', keptForSeconds)
   }
 
   async live(dropId: number): Promise<DemoLive | null> {

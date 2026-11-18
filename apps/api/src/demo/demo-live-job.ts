@@ -63,9 +63,10 @@ export class DemoLiveJob implements OnApplicationBootstrap, OnApplicationShutdow
   }
 
   private async sellableOf(drop: LatestDemoDrop, { stock, available, held, confirmed }: DropSupply): Promise<number> {
+    if (drop.status === 'ended' || drop.status === 'settled') return 0
     if (drop.approach === 'redis') return (await this.slots.isLoaded(drop)) ? this.slots.freeCount(drop.id) : stock - held - confirmed
     if (available === null) throw new Error(`drop ${String(drop.id)} sells from drop_stock but has no row there`)
-    return available
+    return (await this.drops.canStillSell(drop.id)) ? available : 0
   }
 
   private async lineOf(dropId: number): Promise<DemoLine> {

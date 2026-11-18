@@ -218,6 +218,13 @@ export class DropsRepository {
     return supply
   }
 
+  async canStillSell(id: number): Promise<boolean> {
+    const { rows } = await this.db.pool.query<{ sells: boolean }>(`SELECT ${sellable} AS sells FROM drops d WHERE d.id = $1`, [id])
+    const [drop] = rows
+    if (!drop) throw new Error(`there is no drop ${String(id)}`)
+    return drop.sells
+  }
+
   async saveRoomCursor(id: number, cursor: number): Promise<void> {
     await this.db.pool.query('UPDATE drops SET room_cursor = $2 WHERE id = $1 AND (room_cursor IS NULL OR room_cursor < $2)', [id, cursor])
   }
