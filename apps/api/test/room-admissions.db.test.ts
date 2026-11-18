@@ -3,6 +3,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { type DropConfig, DropsRepository } from '../src/drops/drops.repository.ts'
+import { joinCapKey } from '../src/limits/rate-limits.ts'
 import { roomKeys } from '../src/room/line-scripts.ts'
 import { rebuildingMs, RoomAdmissions } from '../src/room/room-admissions.ts'
 import { slotKeys } from '../src/slots/drop-slots.ts'
@@ -96,7 +97,7 @@ describe('the room controller', () => {
     expect(await cursorOf(dropId)).toEqual({ score: '0.001', member: 'buyer-000' })
 
     const { line, cursor, stragglers } = roomKeys(dropId)
-    await redis.joinLine(line, cursor, stragglers, '0.0005', 'late', String(Date.now() + 3_600_000))
+    await redis.joinLine(line, cursor, stragglers, joinCapKey(dropId, '127.0.0.1'), '0.0005', 'late', String(Date.now() + 3_600_000), '0')
     expect(await redis.zrange(stragglers, '0', '-1')).toEqual(['late'])
 
     await admissions.tick(now + 200)

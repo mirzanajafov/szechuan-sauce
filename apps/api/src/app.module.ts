@@ -5,6 +5,7 @@ import type { ApiConfig } from './config.ts'
 import { DatabaseModule } from './database/database.module.ts'
 import { DropsApiModule } from './drops/drops-api.module.ts'
 import { HealthModule } from './health/health.module.ts'
+import { LimitsModule } from './limits/limits.module.ts'
 import { PurchasesModule } from './purchases/purchases.module.ts'
 import { RedisModule } from './redis/redis.module.ts'
 import { ReservationsApiModule } from './reservations/reservations-api.module.ts'
@@ -22,6 +23,7 @@ export class AppModule {
         HealthModule,
         DatabaseModule.register(config.database),
         RedisModule.register(config.redisUrl),
+        LimitsModule.register(config.limits, config.redisUrl),
         TokensModule.register(config.sessionKeys),
         SessionsModule,
         DropsApiModule,

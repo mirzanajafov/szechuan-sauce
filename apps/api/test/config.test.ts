@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
-const env = { DATABASE_URL: 'postgresql://localhost/szechuan', REDIS_URL: 'redis://localhost:6379', SESSION_KEYS: `k2:${key},k1:${key}` }
+const env = {
+  DATABASE_URL: 'postgresql://localhost/szechuan',
+  REDIS_URL: 'redis://localhost:6379',
+  SESSION_KEYS: `k2:${key},k1:${key}`,
+  TRUSTED_PROXIES: 'none',
+}
 
 describe('a port from the environment', () => {
   it.each([{}, { PORT: '' }])('falls back to the default when %o', (portEnv) => {
@@ -44,6 +49,46 @@ describe('the API configuration', () => {
       expect(() => loadApiConfig({ ...env, SESSION_KEYS: keys })).toThrow(/^SESSION_KEYS must be a comma-separated list/)
     },
   )
+})
+
+describe('the bot limits', () => {
+  it('are on with only the variables a deploy has to set, so one that forgets LIMITS still runs protected', () => {
+    expect(loadApiConfig(env).limits).toBe(true)
+    expect(loadApiConfig({ ...env, LIMITS: '' }).limits).toBe(true)
+    expect(loadApiConfig({ ...env, LIMITS: 'on' }).limits).toBe(true)
+  })
+
+  it('are off only when LIMITS says off, and anything else is refused', () => {
+    expect(loadApiConfig({ ...env, LIMITS: 'off' }).limits).toBe(false)
+    expect(() => loadApiConfig({ ...env, LIMITS: 'false' })).toThrow('LIMITS must be on or off, got "false"')
+  })
+
+  it("won't start with the limits on until TRUSTED_PROXIES says who is in front, since behind a proxy every client would share its address", () => {
+    const unsaid = { DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL, SESSION_KEYS: env.SESSION_KEYS }
+
+    expect(() => loadApiConfig(unsaid)).toThrow(/^with LIMITS on, TRUSTED_PROXIES must name the proxies in front of the API/)
+    expect(loadApiConfig({ ...unsaid, LIMITS: 'off' }).trustedProxies).toEqual([])
+  })
+})
+
+describe('the trusted proxies', () => {
+  it("are nobody when TRUSTED_PROXIES is none, so every address is the socket's own", () => {
+    expect(loadApiConfig(env).trustedProxies).toEqual([])
+  })
+
+  it('read a comma-separated list of IPv4 and IPv6 blocks', () => {
+    expect(loadApiConfig({ ...env, TRUSTED_PROXIES: '10.77.0.0/24,172.30.0.0/16,fd00::/8' }).trustedProxies).toEqual([
+      '10.77.0.0/24',
+      '172.30.0.0/16',
+      'fd00::/8',
+    ])
+  })
+
+  it.each(['10.0.0.1', '10.0.0.0/33', 'fd00::/129', 'proxy/8', '10.0.0.0/8/1', '10.0.0.0/08x'])('refuse "%s"', (raw) => {
+    expect(() => loadApiConfig({ ...env, TRUSTED_PROXIES: raw })).toThrow(
+      `TRUSTED_PROXIES must be a comma-separated list of CIDR blocks such as 10.0.0.0/8, got "${raw}"`,
+    )
+  })
 })
 
 describe('the worker configuration', () => {

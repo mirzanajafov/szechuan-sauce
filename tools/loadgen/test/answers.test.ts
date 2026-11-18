@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { payAnswer, purchaseAnswer } from '../src/answers.ts'
+import { joinAnswer, payAnswer, purchaseAnswer } from '../src/answers.ts'
 import { aReservationView } from './builders.ts'
 
 const reservation = aReservationView()
@@ -36,5 +36,11 @@ describe('reading the answers', () => {
     })
     expect(payAnswer({ outcome: 'payment_failed' })).toEqual({ outcome: 'payment_failed' })
     expect(payAnswer({ outcome: 'too_late' })).toBeUndefined()
+  })
+
+  it("reads a join the address's cap refused, and one the account's rate refused with the time to wait, which a refusal without that time isn't", () => {
+    expect(joinAnswer({ outcome: 'capped' })).toEqual({ outcome: 'capped' })
+    expect(joinAnswer({ outcome: 'rate_limited', retryAfterMs: 42_000 })).toEqual({ outcome: 'rate_limited', retryAfterMs: 42_000 })
+    expect(joinAnswer({ outcome: 'rate_limited' })).toBeUndefined()
   })
 })

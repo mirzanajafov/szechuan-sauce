@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common'
 import type { JoinAnswer, StatusAnswer, TicketRefusal } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
 import type { ConfiguredDrop } from '../drops/drop-configs.ts'
+import { joinCapKey, RateLimits } from '../limits/rate-limits.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
 import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
@@ -39,6 +40,7 @@ export class RoomLine {
     private readonly orderKeys: OrderKeys,
     private readonly sessions: SessionsRepository,
     private readonly admissions: Admissions,
+    private readonly limits: RateLimits,
   ) {
     defineRoomScripts(redis)
   }
@@ -47,20 +49,24 @@ export class RoomLine {
     if (!(await this.sessions.isActive(session.sessionId))) throw new UnauthorizedException('the session was revoked')
   }
 
-  async join(drop: RoomDrop, session: SessionClaims, challenge: string, solution: unknown, receivedAt = Date.now()): Promise<JoinAnswer> {
+  async join(drop: RoomDrop, session: SessionClaims, address: string, challenge: string, solution: unknown, receivedAt = Date.now()): Promise<JoinAnswer> {
     if (receivedAt >= drop.endsAt.getTime()) return { outcome: 'ended' }
     if (receivedAt < drop.opensAt.getTime()) return { outcome: 'not_open', opensAt: drop.opensAt.toISOString() }
+    const limited = await this.limits.join(session.accountId)
+    if (limited) return limited
     const refusal = this.proofOfWork.refusal(challenge, solution, session, drop.id, receivedAt)
     if (refusal) return { outcome: 'refused', reason: refusal }
     await this.requireActive(session)
     const key = this.orderKeys.keyOf(drop.id, session.accountId, drop.startsAt.getTime(), receivedAt)
     const { line, cursor, stragglers } = roomKeys(drop.id)
-    const kept = Number(await this.redis.joinLine(line, cursor, stragglers, String(key), session.accountId, expireAtOf(drop)))
+    const cap = joinCapKey(drop.id, address)
+    const kept = await this.redis.joinLine(line, cursor, stragglers, cap, String(key), session.accountId, expireAtOf(drop), String(this.limits.joinCap))
+    if (kept === null) return { outcome: 'capped' }
     const ticket = this.tokens.sign(purpose, {
       drop: drop.id,
       account: session.accountId,
       session: session.sessionId,
-      key: kept,
+      key: Number(kept),
       issuedAt: receivedAt,
     })
     return { outcome: 'joined', ticket }

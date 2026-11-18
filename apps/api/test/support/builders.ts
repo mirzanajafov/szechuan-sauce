@@ -16,7 +16,7 @@ export function databaseConfig(url: string, poolSize = 4): DatabaseConfig {
 }
 
 export function apiConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused', poolSize?: number): ApiConfig {
-  return { port: 0, database: databaseConfig(databaseUrl, poolSize), redisUrl: testRedisUrl, sessionKeys, powDifficulty: 4 }
+  return { port: 0, database: databaseConfig(databaseUrl, poolSize), redisUrl: testRedisUrl, sessionKeys, powDifficulty: 4, limits: false, trustedProxies: [] }
 }
 
 export function workerConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused'): WorkerConfig {

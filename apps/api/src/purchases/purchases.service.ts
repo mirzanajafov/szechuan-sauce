@@ -5,6 +5,7 @@ import { busy } from '../busy.ts'
 import { longestPurchaseMs } from '../config.ts'
 import { type ConfiguredDrop, DropConfigs } from '../drops/drop-configs.ts'
 import type { Approach } from '../drops/drop-status.ts'
+import { RateLimits } from '../limits/rate-limits.ts'
 import type { QueuedRequest } from '../queue/purchase-requests.repository.ts'
 import { view } from '../reservations/reservation-view.ts'
 import { isSecondForAccount, type Reservation, ReservationsRepository } from '../reservations/reservations.repository.ts'
@@ -22,6 +23,7 @@ import { UpdateGate } from './update.gate.ts'
 export interface PurchaseRequest {
   dropId: number
   session: SessionClaims
+  address: string
   idempotencyKey: string
   admission: string
 }
@@ -35,6 +37,7 @@ export class PurchasesService {
     private readonly reservations: ReservationsRepository,
     private readonly admissions: Admissions,
     private readonly outstanding: Outstanding,
+    private readonly limits: RateLimits,
     naive: NaiveGate,
     update: UpdateGate,
     forUpdate: ForUpdateGate,
@@ -46,6 +49,8 @@ export class PurchasesService {
   }
 
   async purchase(request: PurchaseRequest): Promise<PurchaseAnswer | undefined> {
+    const limited = await this.limits.purchase(request.session.accountId, request.address)
+    if (limited) return limited
     const drop = await this.configs.find(request.dropId)
     return drop && (await this.purchaseFrom(drop, request))
   }

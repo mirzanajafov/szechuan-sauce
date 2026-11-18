@@ -299,6 +299,7 @@ export function startApis(
     SESSION_KEYS: sessionKey,
     DATABASE_POOL_SIZE: String(databaseConnections),
     POW_DIFFICULTY: String(labPowDifficulty),
+    LIMITS: 'off',
   }
   return startApps(host, 'api', count, environment, cpus, routes.redisAddress)
 }

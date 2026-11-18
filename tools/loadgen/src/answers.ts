@@ -95,8 +95,11 @@ export function joinAnswer(body: unknown): JoinAnswer | undefined {
       return isTime(answer.opensAt) ? { outcome: 'not_open', opensAt: answer.opensAt } : undefined
     case 'ended':
       return { outcome: 'ended' }
+    case 'capped':
+      return { outcome: 'capped' }
+    case 'rate_limited':
     case 'busy':
-      return typeof answer.retryAfterMs === 'number' ? { outcome: 'busy', retryAfterMs: answer.retryAfterMs } : undefined
+      return typeof answer.retryAfterMs === 'number' ? { outcome: answer.outcome, retryAfterMs: answer.retryAfterMs } : undefined
     default:
       return undefined
   }
