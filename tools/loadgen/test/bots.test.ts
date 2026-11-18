@@ -98,11 +98,11 @@ describe('a fleet', () => {
     expect(firstArrival(firstHammer, { room: true })).toBe(startsAt - 2000)
     expect(firstArrival(firstHammer, { signsUp: true })).toBe(startsAt - 10_000)
     expect(firstArrival(firstHammer, { room: true, signsUp: true })).toBe(startsAt - 70_000)
-    expect(firstArrival(firstBypass, { room: true })).toBe(startsAt - 60_000)
+    expect(firstArrival(firstBypass, { room: true })).toBe(startsAt - 60_000 + 100)
     expect(firstArrival(firstBypass, { room: true, signsUp: true })).toBe(startsAt - 70_000)
     expect(firstArrival(firstBypass)).toBeUndefined()
     expect(firstArrival(firstSwarm + 1)).toBe(startsAt + 0.5)
-    expect(firstArrival(firstSwarm + 1, { room: true })).toBe(startsAt - 60_000 + 0.5)
+    expect(firstArrival(firstSwarm + 1, { room: true })).toBe(startsAt - 60_000 + 100 + 0.5)
     expect(firstArrival(1, { signsUp: true })).toBe(startsAt - 10_000 + 0.5)
     expect(firstArrival(1, { room: true, signsUp: true })).toBe(startsAt - 70_000 + 0.5)
     expect(firstArrival(-1)).toBeUndefined()
@@ -197,7 +197,22 @@ describe('the swarm in a room drop', () => {
     expect(signUps.length).toBeGreaterThan(0)
     expect(signUps.every((record) => record.endedAt < opensAt)).toBe(true)
     expect(challenges).toHaveLength(signUps.length)
-    expect(challenges.every((record) => record.scheduledAt >= opensAt)).toBe(true)
+    expect(challenges.every((record) => record.scheduledAt > opensAt)).toBe(true)
+  })
+
+  it('sends no room request at or before the room opens, from the bypass or the swarm', async () => {
+    const { records, opensAt } = await fleetAgainst(
+      ({ path }, response) => {
+        if (path.endsWith('/challenge')) reply(response, 201, { challenge: 'a challenge', difficulty: 0, expiresAt: '2026-11-18T12:05:00.000Z' })
+        else if (path.endsWith('/join')) reply(response, 201, { outcome: 'joined', ticket: ticketOf(7) })
+        else reply(response, 409, soldOut)
+      },
+      { owns: (slot) => slot === firstBypass + 1 || (slot >= firstSwarm && slot < firstSwarm + 3), room: true, opensBeforeMs: 1500 },
+    )
+    const roomRequests = records.filter((record) => record.type === 'challenge' || record.type === 'join' || record.type === 'status')
+
+    expect(new Set(roomRequests.map((record) => record.actor))).toEqual(new Set(['bypass', 'swarm']))
+    expect(roomRequests.every((record) => record.scheduledAt > opensAt)).toBe(true)
   })
 })
 

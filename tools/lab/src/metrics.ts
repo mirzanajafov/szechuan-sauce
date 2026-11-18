@@ -206,7 +206,7 @@ function roomMetrics(records: readonly RequestRecord[], startsAt: number, winner
     const told = (outcome: string) => statuses.find((record) => statusAnswer(record.answer)?.outcome === outcome)
     return {
       won: winners.has(buyer),
-      arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
+      arrivedAt: arrivalOf(own, startsAt),
       lineKey: own
         .filter((record) => record.type === 'join')
         .map(lineKeyOf)
@@ -281,6 +281,10 @@ function decisionLatency(own: readonly RequestRecord[], polls: PollsByRequest): 
   return undefined
 }
 
+function arrivalOf(own: readonly RequestRecord[], startsAt: number): number {
+  return Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt)))
+}
+
 function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsByRequest): Buyer[] {
   const byBuyer = Map.groupBy(
     [...asks].sort((a, b) => a.sentAt - b.sentAt),
@@ -292,7 +296,7 @@ function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsBy
     return {
       id,
       fate,
-      arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
+      arrivedAt: arrivalOf(own, startsAt),
       firstHeardAt: heard.length === 0 ? undefined : Math.min(...heard),
       decisionMs: decisionLatency(own, polls),
     }

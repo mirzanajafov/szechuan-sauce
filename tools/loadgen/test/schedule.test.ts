@@ -21,13 +21,21 @@ describe('the schedule', () => {
     expect(burstArrivals(500, seededRandom(7))).not.toEqual(burstArrivals(500, seededRandom(8)))
   })
 
-  it('moves exactly the share of buyers, picked evenly through the order, to a constant rate over the open window, and leaves the rest as they were', () => {
+  it('moves exactly the share of buyers, picked evenly through the order, to the midpoints of even slots over the open window, and leaves the rest as they were', () => {
     const offsets = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
 
-    expect(withEarlyArrivals(offsets, 0.5, 1000)).toEqual([0, -1000, 20, -800, 40, -600, 60, -400, 80, -200, 100])
+    expect(withEarlyArrivals(offsets, 0.5, 1000)).toEqual([0, -900, 20, -700, 40, -500, 60, -300, 80, -100, 100])
     expect(withEarlyArrivals(offsets, 0, 1000)).toEqual(offsets)
-    expect(withEarlyArrivals(offsets.slice(0, 4), 1, 1000)).toEqual([-1000, -750, -500, -250])
+    expect(withEarlyArrivals(offsets.slice(0, 4), 1, 1000)).toEqual([-875, -625, -375, -125])
     expect(withEarlyArrivals(offsets, 0.3, 1000).filter((offset) => offset < 0)).toHaveLength(3)
+  })
+
+  it('never puts an early buyer at or before the moment the room opens, where the API still refuses the room', () => {
+    const arrivals = burstArrivals(10_000, seededRandom(1))
+    const early = withEarlyArrivals(arrivals, 0.5, 60_000).filter((offset, index) => offset !== arrivals[index])
+
+    expect(early).toHaveLength(5500)
+    expect(Math.min(...early)).toBeGreaterThan(-60_000)
   })
 
   it('sends a constant rate at even spacing', () => {

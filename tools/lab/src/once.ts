@@ -58,7 +58,7 @@ const timedAsTaken = faultAtMs === undefined || (fault !== undefined && timesFit
 const unsampled = values['no-slot-sampler'] === true
 const roomed = values.room === true
 const admissionRate = roomed ? positive(values.rate, usage) : undefined
-const rateWithRoom = roomed === (values.rate !== undefined) && roomed === (values['early-share'] !== undefined)
+const roomOptionsTogether = roomed === (values.rate !== undefined) && roomed === (values['early-share'] !== undefined)
 const earlyShare = roomed ? share(values['early-share'], usage) : undefined
 const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
 const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
@@ -75,7 +75,7 @@ const asDrop =
   rest.length === 0 &&
   (values.fault === undefined || fault !== undefined) &&
   timedAsTaken &&
-  rateWithRoom &&
+  roomOptionsTogether &&
   (values.fleet === undefined || fleetAddresses !== undefined) &&
   !(unsampled && (roomed || botsOrLimits)) &&
   !redisOnly &&

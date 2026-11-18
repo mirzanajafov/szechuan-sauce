@@ -302,6 +302,7 @@ export async function dropRunDatabase(admin: string, experiment: string, databas
 }
 
 export async function createDrop(url: string, setup: DropSettings): Promise<{ id: number; startsAt: number; createdAt: number }> {
+  const [lead, opensBefore] = setup.admissionRate === undefined ? [leadSeconds, 0] : [roomLeadSeconds, roomOpensSeconds]
   const {
     rows: [drop],
   } = await withClient(url, (db) =>
@@ -319,15 +320,7 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
          INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
        )
        SELECT id, starts_at, created_at FROM created`,
-      [
-        setup.stock,
-        setup.approach,
-        setup.sellingSeconds,
-        setup.holdSeconds,
-        setup.admissionRate === undefined ? leadSeconds : roomLeadSeconds,
-        setup.admissionRate ?? null,
-        setup.admissionRate === undefined ? 0 : roomOpensSeconds,
-      ],
+      [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, lead, setup.admissionRate ?? null, opensBefore],
     ),
   )
   if (!drop) throw new Error('inserting the drop returned no row')

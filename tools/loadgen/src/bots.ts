@@ -40,6 +40,7 @@ const hammerEveryMs = 10
 const hammerLeadMs = 2000
 const hammerForMs = 30_000
 const fleetLeadMs = 10_000
+const openingMarginMs = 100
 const swarmPerSecond = 2000
 const firstHammer = humans
 const firstBypass = firstHammer + hammers
@@ -132,13 +133,19 @@ function actAsSwarm(bot: Bot, context: FleetContext, recorder: Recorder, arrives
   )
 }
 
-async function signUpAndBuy(slot: number, firstAt: number, context: FleetContext, recorder: Recorder, signedUp: SignedUp[]): Promise<void> {
+async function signUpAndBuy(
+  slot: number,
+  { signUpAt, buyAt }: { signUpAt: number; buyAt: number },
+  context: FleetContext,
+  recorder: Recorder,
+  signedUp: SignedUp[],
+): Promise<void> {
   const buying: Promise<void>[] = []
-  let at = firstAt
+  let at = signUpAt
   for (let attempt = 0; attempt < signUpTries; attempt += 1) {
     const bot = await signUp(recruit(firstSwarm + slot * signUpTries + attempt, 'swarm', slot), at, recorder, signedUp)
     if (!bot) break
-    buying.push(actAsSwarm(bot, context, recorder, Math.max(now(), context.opensAt + constantArrival(slot, swarmPerSecond))))
+    buying.push(actAsSwarm(bot, context, recorder, buyAt))
     at = now()
   }
   await Promise.all(buying)
@@ -202,6 +209,7 @@ async function actAsBypass(trick: number, bot: Bot, twin: Bot, context: FleetCon
 export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
   const signedUp: SignedUp[] = []
   const leadAt = context.opensAt - fleetLeadMs
+  const firstAskAt = context.room ? context.opensAt + openingMarginMs : context.startsAt
   const seeded = (someone: Recruit): Bot => ({ ...someone, token: context.sign(labBuyer(someone.buyer)) })
   const enlist = (someone: Recruit, at: number, recorder: Recorder): Promise<Bot | undefined> =>
     fleet.signsUp ? signUp(someone, at, recorder, signedUp) : Promise.resolve(seeded(someone))
@@ -221,11 +229,11 @@ export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
     .map((index): Planned => {
       const slot = fleet.addresses + hammers + index
       return {
-        firstSendAt: fleet.signsUp ? leadAt : context.opensAt,
+        firstSendAt: fleet.signsUp ? leadAt : firstAskAt,
         act: async (recorder) => {
           const bot = await enlist(recruit(firstBypass + index, 'bypass', slot), leadAt, recorder)
           const twin = bot && (await enlist(recruit(firstTwin + index, 'bypass', slot), now(), recorder))
-          if (bot && twin) await actAsBypass(index % 4, bot, twin, context, recorder, Math.max(context.opensAt, now()))
+          if (bot && twin) await actAsBypass(index % 4, bot, twin, context, recorder, Math.max(firstAskAt, now()))
         },
       }
     })
@@ -233,13 +241,13 @@ export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
     ? indices(fleet.addresses)
         .filter((slot) => context.owns(slot))
         .map((slot): Planned => {
-          const firstSendAt = leadAt + constantArrival(slot, swarmPerSecond)
-          return { firstSendAt, act: (recorder) => signUpAndBuy(slot, firstSendAt, context, recorder, signedUp) }
+          const times = { signUpAt: leadAt + constantArrival(slot, swarmPerSecond), buyAt: firstAskAt + constantArrival(slot, swarmPerSecond) }
+          return { firstSendAt: times.signUpAt, act: (recorder) => signUpAndBuy(slot, times, context, recorder, signedUp) }
         })
     : indices(unlimitedSwarm)
         .filter((index) => context.owns(firstSwarm + index))
         .map((index): Planned => {
-          const firstSendAt = context.opensAt + constantArrival(index, swarmPerSecond)
+          const firstSendAt = firstAskAt + constantArrival(index, swarmPerSecond)
           const bot = seeded(recruit(firstSwarm + index, 'swarm', index % fleet.addresses))
           return { firstSendAt, act: (recorder) => actAsSwarm(bot, context, recorder, firstSendAt) }
         })
