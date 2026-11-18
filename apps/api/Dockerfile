@@ -23,13 +23,17 @@ RUN pnpm --filter @szechuan/api build \
 
 FROM build AS mutants-build
 RUN pnpm --filter @szechuan/api exec tsc -p tsconfig.mutants.json \
-  && pnpm --config.inject-workspace-packages=true --filter @szechuan/api deploy /out-mutants
+  && pnpm --config.inject-workspace-packages=true --filter @szechuan/api deploy --prod /out-mutants \
+  && testing=$(realpath apps/api/node_modules/@nestjs/testing) \
+  && cp -rL "$testing" /out-mutants/node_modules/@nestjs/testing \
+  && cp -rL "$testing/../../tslib" /out-mutants/node_modules/tslib \
+  && rm -rf /out-mutants/dist \
+  && mv apps/api/dist-mutants /out-mutants/dist-mutants
 
 FROM node:24.21.0-slim AS mutants
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=mutants-build /out-mutants /app
-COPY --from=mutants-build /app/apps/api/dist-mutants /app/dist-mutants
 USER node
 CMD ["node", "dist-mutants/test/mutants/serve.js"]
 

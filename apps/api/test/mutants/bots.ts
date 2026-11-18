@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import type { RateLimited } from '@szechuan/contracts'
+import type { BotMutant, RateLimited } from '@szechuan/contracts'
 import { RateLimits } from '../../src/limits/rate-limits.ts'
 import { Admissions } from '../../src/room/admissions.ts'
 import { RoomLine } from '../../src/room/room-line.ts'
@@ -30,9 +30,9 @@ export const botMutants = {
   M13: [RoomLine, CapsPerAccount],
   M14: [Admissions, AdmitsAnySession],
   M15: [RateLimits, CountsNoAccounts],
-} as const satisfies Record<string, Swap>
+} as const satisfies Record<Exclude<BotMutant, 'M12'>, Swap>
 
-const trustsEveryHop = 'M12'
+const trustsEveryHop: Extract<BotMutant, 'M12'> = 'M12'
 const names = [trustsEveryHop, ...Object.keys(botMutants)]
 
 const isSwapped = (name: string): name is keyof typeof botMutants => Object.hasOwn(botMutants, name)

@@ -5,12 +5,13 @@ import {
   approaches,
   capacityPlan,
   type Disturbance,
-  type DropPlan,
   dropPlan,
   isRoomPlan,
   type LabApproach,
   type Plan,
   postgresApproaches,
+  type UnmutatedDrop,
+  type UnmutatedPlan,
   solveTimesRefusal,
   unsampledRedisDrop,
 } from '../runs.ts'
@@ -21,12 +22,13 @@ interface Turns {
 }
 
 interface Planned {
-  anchor: Plan
+  anchor: UnmutatedPlan
   anchorFrom?: string
-  probes?: Plan[][]
+  probes?: UnmutatedPlan[][]
 }
 
-export type Series = Planned & ((Turns & { blocks: Plan[][]; orders?: never }) | { orders: Plan[][]; blocks?: never; blockTurn?: never; innerTurn?: never })
+export type Series = Planned &
+  ((Turns & { blocks: UnmutatedPlan[][]; orders?: never }) | { orders: UnmutatedPlan[][]; blocks?: never; blockTurn?: never; innerTurn?: never })
 
 const stock = 1000
 const e1bBursts = [2500, 5000, 10_000]
@@ -35,15 +37,15 @@ const cellsOf = (lineup: readonly LabApproach[], bursts: readonly number[]) =>
 const naiveWith = (databaseConnections: number) => e1bBursts.map((burst) => dropPlan('naive', burst, stock, databaseConnections))
 const e1b: Series = { anchor: dropPlan('update', 10_000, stock), blocks: cellsOf(postgresApproaches, e1bBursts) }
 const unsampledBurst = 10_000
-const samplerPair = (sampled: Plan, unsampled: Plan): Plan[] => [sampled, unsampled, unsampled, sampled]
-const e1bAllCell = (approach: LabApproach, burst: number): Plan[] =>
+const samplerPair = (sampled: UnmutatedPlan, unsampled: UnmutatedPlan): UnmutatedPlan[] => [sampled, unsampled, unsampled, sampled]
+const e1bAllCell = (approach: LabApproach, burst: number): UnmutatedPlan[] =>
   approach === 'redis' && burst === unsampledBurst
     ? samplerPair(dropPlan(approach, burst, stock), unsampledRedisDrop(burst, stock))
     : [dropPlan(approach, burst, stock)]
 
 const e3Burst = 10_000
-const e3Drop = (approach: LabApproach, disturbance: Disturbance = {}): DropPlan => ({ ...dropPlan(approach, e3Burst, stock), ...disturbance })
-const e3Units = (approach: LabApproach): Plan[][] => {
+const e3Drop = (approach: LabApproach, disturbance: Disturbance = {}): UnmutatedDrop => ({ ...dropPlan(approach, e3Burst, stock), ...disturbance })
+const e3Units = (approach: LabApproach): UnmutatedPlan[][] => {
   if (approach === 'naive') return [[e3Drop(approach)]]
   const units = [
     [e3Drop(approach, { fault: 'api-killed' })],
@@ -62,8 +64,8 @@ const e3: Series = {
 const e2Burst = 10_000
 const e2Sweep = [0.5, 1, 1.5]
 const earlyShare = 0.5
-const e2Drop = (approach: LabApproach, admissionShare = 0.8): DropPlan => ({ ...dropPlan(approach, e2Burst, stock), admissionShare, earlyShare })
-const e2Order = (session: number): Plan[] => {
+const e2Drop = (approach: LabApproach, admissionShare = 0.8): UnmutatedDrop => ({ ...dropPlan(approach, e2Burst, stock), admissionShare, earlyShare })
+const e2Order = (session: number): UnmutatedPlan[] => {
   const six = turned(approaches, session).map((approach) => e2Drop(approach))
   const sweep = session < e2Sweep.length ? turned(e2Sweep, session).map((share) => e2Drop('update', share)) : []
   return [0, 1, 2].flatMap((third) => {
@@ -74,16 +76,16 @@ const e2Order = (session: number): Plan[] => {
 }
 const e2: Series = { anchor: e1b.anchor, anchorFrom: 'e1b-all', orders: [0, 1, 2, 3, 4].map(e2Order) }
 
-const e3RoomDrop = (approach: LabApproach, disturbance: Disturbance): DropPlan => ({
+const e3RoomDrop = (approach: LabApproach, disturbance: Disturbance): UnmutatedDrop => ({
   ...dropPlan(approach, e3Burst, stock),
   ...disturbance,
   admissionShare: 0.8,
   earlyShare,
 })
 const roomFaultAtMs = [8000]
-const e3RoomUnits = (approach: LabApproach): Plan[][] => {
+const e3RoomUnits = (approach: LabApproach): UnmutatedPlan[][] => {
   if (approach === 'naive') return [[e3RoomDrop(approach, {})]]
-  const late = (fault: Exclude<Fault, 'postgres-slowed'>): Plan[] => [e3RoomDrop(approach, { fault, faultAtMs: roomFaultAtMs })]
+  const late = (fault: Exclude<Fault, 'postgres-slowed'>): UnmutatedPlan[] => [e3RoomDrop(approach, { fault, faultAtMs: roomFaultAtMs })]
   if (approach === 'redis') return redisRestarts.map(late)
   return [
     late('api-killed'),
@@ -107,15 +109,15 @@ const e6: Series = {
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
-const e1aLines = (rate: number): Plan[] => [
+const e1aLines = (rate: number): UnmutatedPlan[] => [
   capacityPlan('update', rate),
   capacityPlan('for_update', rate),
   capacityPlan('optimistic', rate),
   capacityPlan('update', rate, 8),
   capacityPlan('update', rate, 64),
 ]
-const fastLines = (rate: number): Plan[] => [capacityPlan('redis', rate), capacityPlan('queue', rate)]
-const ladder = (lines: (rate: number) => Plan[]) => ({
+const fastLines = (rate: number): UnmutatedPlan[] => [capacityPlan('redis', rate), capacityPlan('queue', rate)]
+const ladder = (lines: (rate: number) => UnmutatedPlan[]) => ({
   blocks: e1aRates.map(lines),
   blockTurn: 2,
   innerTurn: 1,

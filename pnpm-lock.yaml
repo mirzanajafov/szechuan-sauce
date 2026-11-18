@@ -209,6 +209,9 @@ importers:
         specifier: workspace:*
         version: link:../loadgen
     devDependencies:
+      '@szechuan/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2

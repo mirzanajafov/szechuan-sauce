@@ -1,3 +1,4 @@
+import type { BotMutant } from '@szechuan/contracts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
@@ -291,8 +292,11 @@ export type Defenses = { limits: false; proofOfWork: boolean } | { limits: true;
 
 const unlimited: Defenses = { limits: false, proofOfWork: true }
 
-export const botMutants = ['M12', 'M13', 'M14', 'M15'] as const
-export type BotMutant = (typeof botMutants)[number]
+const botMutants: Record<BotMutant, true> = { M12: true, M13: true, M14: true, M15: true }
+
+export function isBotMutant(name: string): name is BotMutant {
+  return Object.hasOwn(botMutants, name)
+}
 
 export function startApis(
   host: Host,

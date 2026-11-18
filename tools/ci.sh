@@ -63,7 +63,15 @@ build apps/api/Dockerfile --tag szechuan-api:"$run"
 build apps/api/Dockerfile --target migrate --tag szechuan-migrate:"$run"
 build apps/api/Dockerfile --target mutants --tag szechuan-api-mutants:"$run"
 build tools/loadgen/Dockerfile --tag szechuan-loadgen:"$run"
-echo "the images build"
+megabytes() {
+  echo $(($(docker image inspect -f '{{.Size}}' "$1") / 1000000))
+}
+echo "the images build, the API at $(megabytes szechuan-api:"$run") MB and its mutants at $(megabytes szechuan-api-mutants:"$run") MB"
+production=$(docker image inspect -f '{{json .Config.Cmd}}' szechuan-api:"$run")
+if [ "$production" != '["node","dist/main.js"]' ] || ! docker run --rm --label szechuan-ci szechuan-api:"$run" sh -c 'test -f dist/main.js && test ! -e dist-mutants'; then
+  echo "the production image runs $production, or carries the mutants, or has no dist/main.js"
+  exit 1
+fi
 
 images_url="postgresql://szechuan:szechuan@$run-postgres:5432/images"
 ci_only_session_key='ci:Y2ktb25seS1zZXNzaW9uLWtleS1ub3QtYS1zZWNyZXQh'
@@ -136,6 +144,7 @@ healthy "$run-api-mutants" 3150
 healthy "$run-worker" 3151
 sleep 5
 settled "$run-api"
+settled "$run-api-mutants"
 settled "$run-worker"
 answers "$run-api" 3150 /drops/1 404 || failed "$run-api did not answer 404 for a drop the empty database doesn't have" "$run-api"
 for script in drop capacity rate; do

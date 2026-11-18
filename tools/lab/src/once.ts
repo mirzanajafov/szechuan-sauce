@@ -22,9 +22,9 @@ import {
   unsampledRedisDrop,
   wrongBecause,
 } from './runs.ts'
-import { botMutants, cpuSplit, seriesSplit } from './system.ts'
+import { cpuSplit, isBotMutant, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start>] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, any number of them, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start>] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -64,7 +64,7 @@ const earlyShare = roomed ? share(values['early-share'], usage) : undefined
 const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
 const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
 const named = values.mutant ?? []
-const mutants = named.flatMap((name) => botMutants.filter((known) => known === name))
+const mutants = [...new Set(named)].filter(isBotMutant)
 const mutantsFit = mutants.length === named.length && (mutants.length === 0 || defenses !== undefined) && (!mutants.includes('M14') || roomed)
 const botsOrLimits = values.fleet !== undefined || defenses !== undefined || mutants.length > 0
 const redisOnly =
@@ -149,5 +149,5 @@ await withLab(
     progress(`lab up at ${lab.commit}`)
     report(lab, await runPlan(laptop, lab, 'once', plan))
   },
-  { mutants: mutants.length > 0 },
+  [plan],
 )

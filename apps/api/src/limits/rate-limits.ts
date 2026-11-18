@@ -37,8 +37,8 @@ end
 return counts
 `
 
-export function joinCapKey(dropId: number, address: string): string {
-  return `rl:join-cap:${address}:${String(dropId)}`
+export function joinCapKey(dropId: number, subject: string): string {
+  return `rl:join-cap:${subject}:${String(dropId)}`
 }
 
 interface UncheckedPurchases {

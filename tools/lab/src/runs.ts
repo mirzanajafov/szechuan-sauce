@@ -1,3 +1,4 @@
+import type { BotMutant } from '@szechuan/contracts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
@@ -57,7 +58,6 @@ import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
   appOrigin,
-  type BotMutant,
   client,
   containers,
   defaultDatabaseConnections,
@@ -349,7 +349,7 @@ function requireHumans(buyers: number): void {
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
 }
 
-export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): UndisturbedDrop {
+export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): UndisturbedDrop & { mutants?: never } {
   requireHumans(burstBuyers(burst))
   return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
@@ -839,6 +839,8 @@ function containerLines({ stopped, restarted }: Pick<Run, 'stopped' | 'restarted
 }
 
 export type Plan = DropPlan | CapacityPlan
+export type UnmutatedDrop = DropPlan & { mutants?: never }
+export type UnmutatedPlan = UnmutatedDrop | CapacityPlan
 
 export type Measured = { kind: 'drop'; metrics: DropMetrics } | { kind: 'capacity'; metrics: CapacityMetrics }
 

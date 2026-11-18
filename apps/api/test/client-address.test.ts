@@ -24,7 +24,8 @@ const client = '198.18.0.7'
 const forged = '6.6.6.6'
 
 async function addressSeen(trustedProxies: string[] | true, remoteAddress: string, forwardedFor?: string): Promise<string> {
-  const app = trustedProxies === true ? await overridden({ module: AddressModule }, [], true) : await createApp({ module: AddressModule }, trustedProxies)
+  const app =
+    trustedProxies === true ? await overridden({ module: AddressModule }, [], { trustProxy: true }) : await createApp({ module: AddressModule }, trustedProxies)
   await app.init()
   await app.getHttpAdapter().getInstance().ready()
   try {
