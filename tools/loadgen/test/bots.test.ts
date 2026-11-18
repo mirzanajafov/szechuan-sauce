@@ -152,6 +152,7 @@ describe('the swarm', () => {
       [firstSwarm + 1, 'purchase', 0.5],
       [firstSwarm + 2, 'purchase', 1],
     ])
+    expect(records.every((record) => record.sentAt >= record.scheduledAt)).toBe(true)
     expect(heard.every((one) => forgedInFrontOf(one, botAddress(0)) || forgedInFrontOf(one, botAddress(1)))).toBe(true)
   })
 
@@ -229,7 +230,7 @@ describe('every bot with the account limit on', () => {
       { owns: (slot) => slot === firstHammer || slot === firstBypass, room: true, signsUp: true, startsInMs: 2100 },
     )
 
-    expect(signedUp.map(({ buyer }) => buyer).sort()).toEqual([firstHammer, firstBypass, firstTwin])
+    expect(signedUp.map(({ buyer }) => buyer).toSorted((a, b) => a - b)).toEqual([firstHammer, firstBypass, firstTwin])
     const hammerPresses = heard.filter(({ path }) => path.endsWith('/purchase'))
     expect(hammerPresses.length).toBeGreaterThan(0)
     expect(hammerPresses.every(({ headers }) => headers.authorization === `Bearer ${String(tokenOf(records, firstHammer))}`)).toBe(true)
