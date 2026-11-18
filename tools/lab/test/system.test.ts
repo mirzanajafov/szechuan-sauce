@@ -322,6 +322,20 @@ describe('the lab system', () => {
     ])
   })
 
+  it('starts the APIs from the mutants image, naming its mutants, only for a run that has any, so the production image never serves one', async () => {
+    const host = recordingHost()
+    const limits = { limits: true, proofOfWork: true } as const
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits, ['M12', 'M13'])
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits)
+    const [mutated, defended] = host.started
+
+    expect(mutated).toContain(images.apiMutants)
+    expect(mutated).toContain('MUTANTS=M12,M13')
+    expect(mutated).toContain('TRUSTED_PROXIES=10.77.0.128/25')
+    expect(defended).toContain(images.api)
+    expect(defended?.some((arg) => arg.startsWith('MUTANTS='))).toBe(false)
+  })
+
   it('hands the workers a sweep interval only when the run has one of its own', async () => {
     const host = recordingHost()
     await startWorkers(host, 1, 'szechuan_run_1', '0-11', { postgres: 'direct' }, 50)

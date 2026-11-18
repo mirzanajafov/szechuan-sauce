@@ -2,12 +2,17 @@ import { type Host, pipe } from './host.ts'
 import { repo } from './repo.ts'
 import { images } from './system.ts'
 
-const dockerfiles = { api: 'apps/api/Dockerfile', loadgen: 'tools/loadgen/Dockerfile' }
+const dockerfiles = {
+  api: { file: 'apps/api/Dockerfile', target: [] },
+  apiMutants: { file: 'apps/api/Dockerfile', target: ['--target', 'mutants'] },
+  loadgen: { file: 'tools/loadgen/Dockerfile', target: [] },
+}
 
 export async function buildFromCommit(built: keyof typeof dockerfiles, commit: string): Promise<void> {
+  const { file, target } = dockerfiles[built]
   await pipe(
     ['git', '-C', repo, '-c', 'core.autocrlf=false', 'archive', '--format=tar', commit],
-    ['docker', 'build', '--quiet', '--tag', images[built], '--file', dockerfiles[built], '-'],
+    ['docker', 'build', '--quiet', ...target, '--tag', images[built], '--file', file, '-'],
   )
 }
 

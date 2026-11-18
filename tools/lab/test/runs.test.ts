@@ -102,6 +102,13 @@ describe('a drop plan', () => {
     expectTypeOf<{ limits: false; proofOfWork: false }>().toExtend<Defenses>()
   })
 
+  it("carries a plan's bot mutants to the APIs, and none for a plan without them", () => {
+    const mutants = ['M13', 'M15'] as const
+
+    expect(dropSetup({ ...dropPlan('update', 10_000, 1000), mutants }).mutants).toEqual(mutants)
+    expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('mutants')
+  })
+
   it("hands the generator its fleet, signing up through the account limit only when the plan's limits are on", () => {
     const fleet = { addresses: 1000 } as const
 

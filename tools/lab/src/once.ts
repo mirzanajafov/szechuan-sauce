@@ -22,9 +22,9 @@ import {
   unsampledRedisDrop,
   wrongBecause,
 } from './runs.ts'
-import { cpuSplit, seriesSplit } from './system.ts'
+import { cpuSplit, isBotMutant, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start>] [--fleet 20|1000] [--limits] [--no-slot-sampler, redis only and with no fault, proxy, fleet or limits] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start>] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -39,6 +39,7 @@ function parsedArgs() {
         'early-share': { type: 'string' },
         fleet: { type: 'string' },
         limits: { type: 'boolean' },
+        mutant: { type: 'string', multiple: true },
         'eight-client-vcpus': { type: 'boolean' },
       },
       allowPositionals: true,
@@ -62,7 +63,10 @@ const roomOptionsTogether = roomed === (values.rate !== undefined) && roomed ===
 const earlyShare = roomed ? share(values['early-share'], usage) : undefined
 const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
 const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
-const botsOrLimits = values.fleet !== undefined || defenses !== undefined
+const named = values.mutant ?? []
+const mutants = [...new Set(named)].filter(isBotMutant)
+const mutantsFit = mutants.length === named.length && (mutants.length === 0 || defenses !== undefined) && (!mutants.includes('M14') || roomed)
+const botsOrLimits = values.fleet !== undefined || defenses !== undefined || mutants.length > 0
 const redisOnly =
   approach !== undefined &&
   ((fault !== undefined &&
@@ -77,6 +81,7 @@ const asDrop =
   timedAsTaken &&
   roomOptionsTogether &&
   (values.fleet === undefined || fleetAddresses !== undefined) &&
+  mutantsFit &&
   !(unsampled && (roomed || botsOrLimits)) &&
   !redisOnly &&
   undisturbedIfUnsampled
@@ -100,6 +105,7 @@ const drop = () => ({
   ...(earlyShare !== undefined && { earlyShare }),
   ...(fleetAddresses !== undefined && { fleet: { addresses: fleetAddresses } }),
   ...(defenses && { defenses }),
+  ...(mutants.length > 0 && { mutants }),
 })
 const timed = faultAtMs && { faultAtMs }
 const disturbedDrop = (): Plan => (proxied ? { ...drop(), proxied, ...(fault && { fault }), ...timed } : { ...drop(), ...(fault && { fault }), ...timed })
@@ -137,7 +143,11 @@ function report(lab: Lab, outcome: Outcome): void {
   process.exitCode = invalid.length === 0 && wrong.length === 0 ? 0 : 1
 }
 
-await withLab(split, async (lab) => {
-  progress(`lab up at ${lab.commit}`)
-  report(lab, await runPlan(laptop, lab, 'once', plan))
-})
+await withLab(
+  split,
+  async (lab) => {
+    progress(`lab up at ${lab.commit}`)
+    report(lab, await runPlan(laptop, lab, 'once', plan))
+  },
+  [plan],
+)

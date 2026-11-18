@@ -1,7 +1,7 @@
 import type { Fault } from '../faults.ts'
 import { kills } from '../kills.ts'
 import { redisRestarts } from '../redis-restarts.ts'
-import { type DropPlan, dropPlan, type LabApproach } from '../runs.ts'
+import { dropPlan, type LabApproach, type UnmutatedDrop } from '../runs.ts'
 
 const burst = 10_000
 const stock = 1000
@@ -27,7 +27,7 @@ export interface CampaignRun {
   index: number
   runSeed: number
   kind: Kind
-  plan: DropPlan
+  plan: UnmutatedDrop
 }
 
 function generator(seed: number): () => number {
@@ -57,6 +57,7 @@ export function campaignRun(seed: number, index: number): CampaignRun {
   const first = draw(0, sellOutMs ?? (kind.fault === 'worker-killed' ? firstKillMostMs : firstTimeMostMs))
   const faultAtMs = kind.fault === 'worker-killed' ? [first, first + draw(secondKillAfterMs.least, secondKillAfterMs.most)] : [first]
   const drop = dropPlan(kind.approach, burst, stock)
-  const plan: DropPlan = kind.fault === 'postgres-slowed' ? { ...drop, fault: kind.fault, proxied: true, faultAtMs } : { ...drop, fault: kind.fault, faultAtMs }
+  const plan: UnmutatedDrop =
+    kind.fault === 'postgres-slowed' ? { ...drop, fault: kind.fault, proxied: true, faultAtMs } : { ...drop, fault: kind.fault, faultAtMs }
   return { index, runSeed, kind, plan }
 }

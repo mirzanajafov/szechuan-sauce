@@ -13,8 +13,10 @@ import { LIMITS_REDIS } from '../src/limits/rate-limits.ts'
 import { Admissions } from '../src/room/admissions.ts'
 import { ProofOfWork } from '../src/room/proof-of-work.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
+import { botMutants } from './mutants/bots.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
+import { overridden } from './support/overridden.ts'
 import { signed } from './support/requests.ts'
 
 let db: TestDatabase
@@ -143,11 +145,11 @@ describe('challenges', () => {
     const asked = statusesOf(await Promise.all(Array.from({ length: 6 }, () => challenge(anAddress(), buyer))))
     const address = anAddress()
     const buyers = await Promise.all(Array.from({ length: 21 }, aBuyer))
-    const fromOneAddress = statusesOf(await Promise.all(buyers.map((each) => challenge(address, each))))
+    const fromOneAddress: number[] = []
+    for (const each of buyers) fromOneAddress.push((await challenge(address, each)).statusCode)
 
     expect(asked).toEqual([201, 201, 201, 201, 201, 429])
-    expect(fromOneAddress.filter((status) => status === 201)).toHaveLength(20)
-    expect(fromOneAddress.filter((status) => status === 429)).toHaveLength(1)
+    expect(fromOneAddress).toEqual([...Array.from({ length: 20 }, () => 201), 429])
   })
 })
 
@@ -177,6 +179,46 @@ describe('joins', () => {
     expect(sixth.status).toBe(429)
     expect(sixth.answer).toMatchObject({ outcome: 'rate_limited' })
     expect(sixth.answer.outcome === 'rate_limited' && sixth.answer.retryAfterMs).toBeLessThanOrEqual(60_000)
+  })
+})
+
+describe('the bot mutants on the limits', () => {
+  let capsPerAccount: NestFastifyApplication
+  let countsNoAccounts: NestFastifyApplication
+
+  beforeAll(async () => {
+    const limitedWith = (swap: (typeof botMutants)[keyof typeof botMutants]) =>
+      overridden(AppModule.register({ ...apiConfig(db.url), limits: true }), [swap], { logger: false })
+    ;[capsPerAccount, countsNoAccounts] = await Promise.all([limitedWith(botMutants.M13), limitedWith(botMutants.M15)])
+    await Promise.all([capsPerAccount.init(), countsNoAccounts.init()])
+    return async () => {
+      await Promise.all([capsPerAccount.close(), countsNoAccounts.close()])
+    }
+  })
+
+  it('M13, the join cap counted per account, lets a fourth account from one address into a drop, where the defended cap answers capped', async () => {
+    const buyers = await Promise.all(Array.from({ length: 8 }, aBuyer))
+    const joined = async (app: NestFastifyApplication, group: readonly SessionClaims[]) => {
+      const from = anAddress()
+      const outcomes: string[] = []
+      for (const buyer of group) outcomes.push((await join(from, buyer, { app })).answer.outcome)
+      return outcomes
+    }
+
+    expect(await joined(limited, buyers.slice(0, 4))).toEqual(['joined', 'joined', 'joined', 'capped'])
+    expect(await joined(capsPerAccount, buyers.slice(4))).toEqual(['joined', 'joined', 'joined', 'joined'])
+  })
+
+  it('M15, no account limit, lets one address make a fourth account in its hour, where the defended limit answers 429', async () => {
+    const made = async (app: NestFastifyApplication) => {
+      const from = anAddress()
+      const statuses: number[] = []
+      for (let account = 0; account < 4; account += 1) statuses.push((await newSession(from, app)).statusCode)
+      return statuses
+    }
+
+    expect(await made(limited)).toEqual([201, 201, 201, 429])
+    expect(await made(countsNoAccounts)).toEqual([201, 201, 201, 201])
   })
 })
 

@@ -1,3 +1,4 @@
+import type { BotMutant } from '@szechuan/contracts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
@@ -105,6 +106,7 @@ export interface DropSettings {
   defenses?: Defenses
   fleet?: FleetPlan
   earlyShare?: number
+  mutants?: readonly BotMutant[]
 }
 
 interface LoadScript {
@@ -131,6 +133,7 @@ interface UndisturbedDrop {
   defenses?: Defenses
   fleet?: FleetPlan
   earlyShare?: number
+  mutants?: readonly BotMutant[]
   slotSampler?: never
 }
 
@@ -150,6 +153,7 @@ interface UnsampledDrop {
   defenses?: never
   fleet?: never
   earlyShare?: never
+  mutants?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -345,7 +349,7 @@ function requireHumans(buyers: number): void {
   if (buyers > humans) throw new Error(`the run needs ${String(buyers)} buyers and the lab template holds ${String(humans)} humans`)
 }
 
-export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): UndisturbedDrop {
+export function dropPlan(approach: LabApproach, burst: number, stock: number, databaseConnections?: number): UndisturbedDrop & { mutants?: never } {
   requireHumans(burstBuyers(burst))
   return { kind: 'drop', approach, burst, stock, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
@@ -564,7 +568,7 @@ async function run(
       return probe ? { health: { samples: probe.samples, failure: probe.failure() ?? null } } : {}
     }
     await allSucceeded([
-      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup.defenses),
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup.defenses, setup.mutants),
       startWorkers(host, workers, database, cpusets.system, routes, setup.sweepTickMs),
     ])
     const drop = await createDrop(url, setup)
@@ -748,6 +752,7 @@ export function dropSetup(plan: DropPlan): DropSettings {
     ...(plan.defenses !== undefined && { defenses: plan.defenses }),
     ...(plan.fleet !== undefined && { fleet: plan.fleet }),
     ...(plan.earlyShare !== undefined && { earlyShare: plan.earlyShare }),
+    ...(plan.mutants !== undefined && { mutants: plan.mutants }),
   }
 }
 
@@ -834,6 +839,8 @@ function containerLines({ stopped, restarted }: Pick<Run, 'stopped' | 'restarted
 }
 
 export type Plan = DropPlan | CapacityPlan
+export type UnmutatedDrop = DropPlan & { mutants?: never }
+export type UnmutatedPlan = UnmutatedDrop | CapacityPlan
 
 export type Measured = { kind: 'drop'; metrics: DropMetrics } | { kind: 'capacity'; metrics: CapacityMetrics }
 

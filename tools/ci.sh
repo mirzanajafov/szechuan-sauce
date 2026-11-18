@@ -9,10 +9,10 @@ run="szechuan-ci-$(date +%s)-$$"
 commit=$(git rev-parse HEAD)
 cleanup() {
   trap '' INT TERM HUP
-  docker rm -f "$run-checks" "$run-migrate" "$run-api" "$run-worker" "$run-loadgen-drop" "$run-loadgen-capacity" "$run-loadgen-rate" \
+  docker rm -f "$run-checks" "$run-migrate" "$run-api" "$run-api-mutants" "$run-worker" "$run-loadgen-drop" "$run-loadgen-capacity" "$run-loadgen-rate" \
     "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
   docker network rm "$run" > /dev/null 2>&1 || true
-  docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-loadgen:"$run" > /dev/null 2>&1 || true
+  docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-api-mutants:"$run" szechuan-loadgen:"$run" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -61,8 +61,17 @@ build() {
 }
 build apps/api/Dockerfile --tag szechuan-api:"$run"
 build apps/api/Dockerfile --target migrate --tag szechuan-migrate:"$run"
+build apps/api/Dockerfile --target mutants --tag szechuan-api-mutants:"$run"
 build tools/loadgen/Dockerfile --tag szechuan-loadgen:"$run"
-echo "the images build"
+megabytes() {
+  echo $(($(docker image inspect -f '{{.Size}}' "$1") / 1000000))
+}
+echo "the images build, the API at $(megabytes szechuan-api:"$run") MB and its mutants at $(megabytes szechuan-api-mutants:"$run") MB"
+production=$(docker image inspect -f '{{json .Config.Cmd}}' szechuan-api:"$run")
+if [ "$production" != '["node","dist/main.js"]' ] || ! docker run --rm --label szechuan-ci szechuan-api:"$run" sh -c 'test -f dist/main.js && test ! -e dist-mutants'; then
+  echo "the production image runs $production, or carries the mutants, or has no dist/main.js"
+  exit 1
+fi
 
 images_url="postgresql://szechuan:szechuan@$run-postgres:5432/images"
 ci_only_session_key='ci:Y2ktb25seS1zZXNzaW9uLWtleS1ub3QtYS1zZWNyZXQh'
@@ -128,11 +137,14 @@ if [ -z "$committed" ] || [ "$applied" != "$committed" ]; then
   exit 1
 fi
 start "$run-api" 256m -e SESSION_KEYS="$ci_only_session_key" -e TRUSTED_PROXIES=none szechuan-api:"$run"
+start "$run-api-mutants" 256m -e SESSION_KEYS="$ci_only_session_key" -e TRUSTED_PROXIES=none -e MUTANTS=M12,M13,M14,M15 szechuan-api-mutants:"$run"
 start "$run-worker" 192m szechuan-api:"$run" node dist/worker.js
 healthy "$run-api" 3150
+healthy "$run-api-mutants" 3150
 healthy "$run-worker" 3151
 sleep 5
 settled "$run-api"
+settled "$run-api-mutants"
 settled "$run-worker"
 answers "$run-api" 3150 /drops/1 404 || failed "$run-api did not answer 404 for a drop the empty database doesn't have" "$run-api"
 for script in drop capacity rate; do

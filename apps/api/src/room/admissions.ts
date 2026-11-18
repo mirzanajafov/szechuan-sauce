@@ -15,8 +15,10 @@ export class Admissions {
   admits(admission: string, drop: number, session: SessionClaims, now: number): boolean {
     const claims = this.tokens.verify(purpose, admission)
     if (!claims || !('drop' in claims) || !('account' in claims) || !('session' in claims) || !('exp' in claims)) return false
-    return (
-      claims.drop === drop && claims.account === session.accountId && claims.session === session.sessionId && typeof claims.exp === 'number' && now < claims.exp
-    )
+    return claims.drop === drop && this.heldBy(claims, session) && typeof claims.exp === 'number' && now < claims.exp
+  }
+
+  protected heldBy(claims: { account: unknown; session: unknown }, session: SessionClaims): boolean {
+    return claims.account === session.accountId && claims.session === session.sessionId
   }
 }

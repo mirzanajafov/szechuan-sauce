@@ -67,3 +67,5 @@ export type CancelAnswer =
   | { outcome: 'cancelled'; reservation: ReservationView }
   | { outcome: 'already_ended'; reservation: ReservationView }
   | { outcome: 'busy'; retryAfterMs: number }
+
+export type BotMutant = 'M12' | 'M13' | 'M14' | 'M15'

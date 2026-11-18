@@ -1,3 +1,4 @@
+import type { BotMutant } from '@szechuan/contracts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
 import { redisKeysOf } from '@szechuan/invariants'
@@ -26,6 +27,7 @@ export const images = {
   python: 'python:3.14.9-alpine',
   toxiproxy: 'ghcr.io/shopify/toxiproxy:2.12.0',
   api: `${label}-api`,
+  apiMutants: `${label}-api-mutants`,
   loadgen: `${label}-loadgen`,
 }
 export const publicImages = [images.postgres, images.redis, images.k6]
@@ -258,6 +260,7 @@ async function startApps(
   environment: Record<string, string>,
   cpus: string | undefined,
   redisAddress: string | undefined,
+  image = images.api,
 ): Promise<void> {
   const { memory, command } = apps[app]
   const settings = Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`])
@@ -274,7 +277,7 @@ async function startApps(
         appLabel,
         ...pinned,
         ...settings,
-        images.api,
+        image,
         ...command,
       ]),
     ),
@@ -289,6 +292,12 @@ export type Defenses = { limits: false; proofOfWork: boolean } | { limits: true;
 
 const unlimited: Defenses = { limits: false, proofOfWork: true }
 
+const botMutants: Record<BotMutant, true> = { M12: true, M13: true, M14: true, M15: true }
+
+export function isBotMutant(name: string): name is BotMutant {
+  return Object.hasOwn(botMutants, name)
+}
+
 export function startApis(
   host: Host,
   count: number,
@@ -297,6 +306,7 @@ export function startApis(
   databaseConnections = defaultDatabaseConnections,
   routes: Routes = direct,
   defenses: Defenses = unlimited,
+  mutants: readonly BotMutant[] = [],
 ): Promise<void> {
   const environment = {
     DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
@@ -306,8 +316,9 @@ export function startApis(
     POW_DIFFICULTY: String(defenses.proofOfWork ? labPowDifficulty : 0),
     LIMITS: defenses.limits ? 'on' : 'off',
     ...(defenses.limits && { TRUSTED_PROXIES: dynamicAddresses }),
+    ...(mutants.length > 0 && { MUTANTS: mutants.join(',') }),
   }
-  return startApps(host, 'api', count, environment, cpus, routes.redisAddress)
+  return startApps(host, 'api', count, environment, cpus, routes.redisAddress, mutants.length > 0 ? images.apiMutants : images.api)
 }
 
 export function startWorkers(host: Host, count: number, database: string, cpus?: string, routes: Routes = direct, sweepTickMs?: number): Promise<void> {

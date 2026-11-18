@@ -5,7 +5,16 @@ import { killsOf } from '../src/kills.ts'
 import { readSummaries } from '../src/output.ts'
 import { isRedisRestart } from '../src/redis-restarts.ts'
 import { clockReference, pastSession } from '../src/session/rules.ts'
-import { approaches, capacityPlan, databaseConnectionsOf, dropPlan, type Plan, postgresApproaches, unsampledRedisDrop } from '../src/runs.ts'
+import {
+  approaches,
+  capacityPlan,
+  databaseConnectionsOf,
+  dropPlan,
+  type Plan,
+  postgresApproaches,
+  type UnmutatedPlan,
+  unsampledRedisDrop,
+} from '../src/runs.ts'
 import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from '../src/session/series.ts'
 
 function blocksOf(series: Series): Plan[][] {
@@ -199,11 +208,12 @@ describe("step 14's series", () => {
 })
 
 describe('a series', () => {
-  it('has turned blocks or fixed orders, never both, and no turns beside its orders', () => {
-    expectTypeOf<{ anchor: Plan; orders: Plan[][] }>().toExtend<Series>()
-    expectTypeOf<{ anchor: Plan; blocks: Plan[][]; blockTurn: number }>().toExtend<Series>()
-    expectTypeOf<{ anchor: Plan; blocks: Plan[][]; orders: Plan[][] }>().not.toExtend<Series>()
-    expectTypeOf<{ anchor: Plan; orders: Plan[][]; blockTurn: number }>().not.toExtend<Series>()
+  it('has turned blocks or fixed orders, never both, no turns beside its orders, and never a plan with a bot mutant', () => {
+    expectTypeOf<{ anchor: UnmutatedPlan; orders: UnmutatedPlan[][] }>().toExtend<Series>()
+    expectTypeOf<{ anchor: UnmutatedPlan; blocks: UnmutatedPlan[][]; blockTurn: number }>().toExtend<Series>()
+    expectTypeOf<{ anchor: UnmutatedPlan; blocks: UnmutatedPlan[][]; orders: UnmutatedPlan[][] }>().not.toExtend<Series>()
+    expectTypeOf<{ anchor: UnmutatedPlan; orders: UnmutatedPlan[][]; blockTurn: number }>().not.toExtend<Series>()
+    expectTypeOf<{ anchor: UnmutatedPlan; orders: Plan[][] }>().not.toExtend<Series>()
   })
 
   it('refuses a room session while the solve times are the placeholder, which is e2 and e3-room among the committed series', () => {
