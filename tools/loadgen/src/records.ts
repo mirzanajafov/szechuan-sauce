@@ -4,9 +4,19 @@ import type { BalancerCounts, Delivery, Exchange, ProxyLayer } from './proxy.ts'
 
 export const requestTimeoutMs = 10_000
 
-export type RequestType = 'purchase' | 'poll' | 'pay' | 'cancel' | 'probe' | 'challenge' | 'join' | 'status'
+export type RequestType = 'purchase' | 'poll' | 'pay' | 'cancel' | 'probe' | 'challenge' | 'join' | 'status' | 'signup'
 
-const requestTypes: Record<RequestType, true> = { purchase: true, poll: true, pay: true, cancel: true, probe: true, challenge: true, join: true, status: true }
+const requestTypes: Record<RequestType, true> = {
+  purchase: true,
+  poll: true,
+  pay: true,
+  cancel: true,
+  probe: true,
+  challenge: true,
+  join: true,
+  status: true,
+  signup: true,
+}
 const deliveries: Record<Delivery['kind'], true> = { answered: true, failed: true, dropped: true, timed_out: true }
 
 export type Actor = 'human' | 'hammer' | 'swarm' | 'bypass'
@@ -16,6 +26,7 @@ const actors: Record<Actor, true> = { human: true, hammer: true, swarm: true, by
 export interface Client {
   actor: Actor
   address: string
+  forge?: () => string
 }
 
 export interface Sender {
@@ -72,7 +83,7 @@ export class Recorder {
       ...(requestId !== undefined && { requestId }),
     }
     this.records.push(record)
-    const forwarded = client ? { ...exchange, headers: forwardedFor(exchange.headers, client.address) } : exchange
+    const forwarded = client ? { ...exchange, headers: forwardedFor(exchange.headers, client) } : exchange
     const delivery = await this.proxy.send(forwarded, scheduledAt + requestTimeoutMs, (late) => {
       record.late = { status: late.status, answer: late.body }
     })
@@ -119,11 +130,8 @@ function lateFrom(value: unknown): RequestRecord['late'] | undefined {
   return late && typeof late.status === 'number' ? { status: late.status, answer: late.answer } : undefined
 }
 
-function forwardedFor(headers: Readonly<Record<string, string>>, address: string): Record<string, string> {
-  const forwarded = (name: string) => name.toLowerCase() === 'x-forwarded-for'
-  const own = Object.entries(headers).flatMap(([name, value]) => (forwarded(name) ? [value] : []))
-  const rest = Object.fromEntries(Object.entries(headers).filter(([name]) => !forwarded(name)))
-  return { ...rest, 'x-forwarded-for': [...own, address].join(', ') }
+function forwardedFor(headers: Readonly<Record<string, string>>, { address, forge }: Client): Record<string, string> {
+  return { ...headers, 'x-forwarded-for': [...(forge ? [forge()] : []), address].join(', ') }
 }
 
 function actorFrom(value: unknown): Actor | null | undefined {
@@ -144,9 +152,24 @@ function recordFrom(value: unknown): RequestRecord | undefined {
   return { buyer, actor, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, late, ...(requestId !== undefined && { requestId }) }
 }
 
+export interface SignedUp {
+  buyer: number
+  accountId: string
+}
+
 export interface ShardOutput {
   records: RequestRecord[]
   balancer: BalancerCounts[]
+  signedUp: SignedUp[]
+}
+
+function signedUpFrom(value: unknown): SignedUp[] {
+  if (!Array.isArray(value)) throw new Error('the generator printed no sign-ups')
+  return value.map((entry: unknown) => {
+    const { buyer, accountId } = fields(entry) ?? {}
+    if (typeof buyer !== 'number' || typeof accountId !== 'string') throw new Error(`a sign-up is malformed: ${JSON.stringify(entry)}`)
+    return { buyer, accountId }
+  })
 }
 
 function countsFrom(value: unknown): BalancerCounts | undefined {
@@ -174,5 +197,5 @@ export function parseShardOutput(json: string): ShardOutput {
     if (!record) throw new Error(`record ${String(index)} is malformed: ${JSON.stringify(value)}`)
     return record
   })
-  return { records, balancer: balancerFrom(output.balancer) }
+  return { records, balancer: balancerFrom(output.balancer), signedUp: signedUpFrom(output.signedUp) }
 }

@@ -20,6 +20,10 @@ export function burstArrivals(buyers: number, random: Random): number[] {
   return [...burst, ...tail]
 }
 
+export function constantArrival(index: number, perSecond: number): number {
+  return (index * 1000) / perSecond
+}
+
 export function constantArrivals(perSecond: number, durationMs: number): number[] {
-  return Array.from({ length: constantCount(perSecond, durationMs) }, (_, index) => (index * 1000) / perSecond)
+  return Array.from({ length: constantCount(perSecond, durationMs) }, (_, index) => constantArrival(index, perSecond))
 }

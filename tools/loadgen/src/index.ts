@@ -16,7 +16,7 @@ export {
 } from './proxy.ts'
 export { seededRandom } from './random.ts'
 export { labPowDifficulty } from './room.ts'
-export { phoneSolveTimes, type SolveTimes } from './solve-times.ts'
+export { phoneSolveTimes, scriptSolveTimes, type SolveTimes } from './solve-times.ts'
 export {
   type Actor,
   balancerFrom,
@@ -28,6 +28,7 @@ export {
   Recorder,
   type RequestRecord,
   requestTimeoutMs,
+  type SignedUp,
   summarize,
 } from './records.ts'
 export { maxRetries, retryable, retryAt } from './retries.ts'

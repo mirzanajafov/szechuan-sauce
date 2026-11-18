@@ -32,13 +32,7 @@ describe("a request's client address", () => {
     const exchange: Exchange = { method: 'GET', path: '/drops/1', headers: {} }
 
     await recorder.send({ buyer: 1, client: { actor: 'human', address: '198.18.4.2' } }, 'probe', null, exchange, now())
-    await recorder.send(
-      { buyer: 2, client: { actor: 'bypass', address: '198.19.0.7' } },
-      'probe',
-      null,
-      { ...exchange, headers: { 'X-Forwarded-For': '6.6.6.6' } },
-      now(),
-    )
+    await recorder.send({ buyer: 2, client: { actor: 'bypass', address: '198.19.0.7', forge: () => '6.6.6.6' } }, 'probe', null, exchange, now())
     await recorder.send({ buyer: -1, client: null }, 'probe', null, exchange, now())
 
     expect(heard).toEqual(['198.18.4.2', '6.6.6.6, 198.19.0.7', undefined])
@@ -46,7 +40,7 @@ describe("a request's client address", () => {
 })
 
 describe("a shard's printed output", () => {
-  it("reads back exactly as the generator recorded its requests and its balancer's counts, answered or not, with who sent each and a poll's request id", async () => {
+  it("reads back exactly as the generator recorded its requests and its balancer's counts, answered or not, with who sent each, a poll's request id and the swarm's sign-ups", async () => {
     const server = await startServer((_, response) => {
       reply(response, 409, { outcome: 'sold_out', final: true })
     })
@@ -61,9 +55,11 @@ describe("a shard's printed output", () => {
     await recorder.send(human, 'poll', null, { method: 'GET', path: '/purchase-requests/17', headers: {} }, now(), '17')
     await recorder.send({ buyer: -1, client: null }, 'probe', null, { method: 'GET', path: '/drops/1', headers: {} }, now())
 
-    const printed = JSON.stringify({ records: recorder.records, balancer: proxy.balancer })
+    const signedUp = [{ buyer: 200_030, accountId: 'an account the swarm made' }]
+    const printed = JSON.stringify({ records: recorder.records, balancer: proxy.balancer, signedUp })
 
-    expect(parseShardOutput(printed)).toEqual({ records: recorder.records, balancer: proxy.balancer })
+    expect(parseShardOutput(printed)).toEqual({ records: recorder.records, balancer: proxy.balancer, signedUp })
+    expect(() => parseShardOutput(JSON.stringify({ records: [], balancer: [] }))).toThrow('the generator printed no sign-ups')
   })
 
   it('refuses a record with a field of the wrong kind', () => {

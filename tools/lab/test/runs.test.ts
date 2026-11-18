@@ -13,6 +13,7 @@ import {
   type DropPlan,
   dropPlan,
   dropSetup,
+  fleetArgument,
   generatorOutputs,
   judgedVerdict,
   loggedSettling,
@@ -98,6 +99,16 @@ describe('a drop plan', () => {
     expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('defenses')
     expectTypeOf<{ limits: true; proofOfWork: false }>().not.toExtend<Defenses>()
     expectTypeOf<{ limits: false; proofOfWork: false }>().toExtend<Defenses>()
+  })
+
+  it("hands the generator its fleet, signing up through the account limit only when the plan's limits are on", () => {
+    const fleet = { addresses: 1000 } as const
+
+    expect(dropSetup({ ...dropPlan('update', 10_000, 1000), fleet }).fleet).toEqual(fleet)
+    expect(fleetArgument({ fleet })).toBe('1000')
+    expect(fleetArgument({ fleet, defenses: { limits: true, proofOfWork: true } })).toBe('1000:signup')
+    expect(fleetArgument({ fleet: { addresses: 20 }, defenses: { limits: false, proofOfWork: false } })).toBe('20')
+    expect(fleetArgument({})).toBeUndefined()
   })
 
   it('starts the lab Redis for a drop with the limits on, since the limits count there, room or no room', () => {
@@ -477,6 +488,7 @@ describe("a run's generator output", () => {
       value: JSON.stringify({
         records: [],
         balancer: counts.map(([failures, checks, markedOut], index) => ({ origin: `http://10.77.0.${String(21 + index)}:3150`, failures, checks, markedOut })),
+        signedUp: [],
       }),
     })
 
@@ -486,15 +498,28 @@ describe("a run's generator output", () => {
     ])
   })
 
+  it("gathers the swarm's sign-ups from every shard, so the checker can tie those bots' holds to their accounts", () => {
+    const balancer = [21, 22].map((last) => ({ origin: `http://10.77.0.${String(last)}:3150`, failures: 0, checks: 0, markedOut: 0 }))
+    const shardWith = (signedUp: object[]): PromiseSettledResult<string> => ({
+      status: 'fulfilled',
+      value: JSON.stringify({ records: [], balancer, signedUp }),
+    })
+
+    expect([...generatorOutputs([shardWith([{ buyer: 200_030, accountId: 'a' }]), shardWith([{ buyer: 200_041, accountId: 'b' }])]).signedUp]).toEqual([
+      [200_030, 'a'],
+      [200_041, 'b'],
+    ])
+  })
+
   it("counts a shard that printed no balancer's counts, or none for an API of the run, as a failed shard, so a run can't pass the balancer's rule on counts that are missing", () => {
     const printed = (value: unknown): PromiseSettledResult<string> => ({ status: 'fulfilled', value: JSON.stringify(value) })
     const first = { origin: 'http://10.77.0.21:3150', failures: 0, checks: 0, markedOut: 0 }
 
     expect(generatorOutputs([printed([])]).failures).toHaveLength(1)
-    expect(generatorOutputs([printed({ records: [], balancer: [] })]).failures).toEqual([
+    expect(generatorOutputs([printed({ records: [], balancer: [], signedUp: [] })]).failures).toEqual([
       new Error("the generator printed no balancer's counts for szechuan-lab-api-1"),
     ])
-    expect(generatorOutputs([printed({ records: [], balancer: [first] })]).failures).toEqual([
+    expect(generatorOutputs([printed({ records: [], balancer: [first], signedUp: [] })]).failures).toEqual([
       new Error("the generator printed no balancer's counts for szechuan-lab-api-2"),
     ])
   })

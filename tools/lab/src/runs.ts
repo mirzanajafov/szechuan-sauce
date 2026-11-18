@@ -9,6 +9,7 @@ import {
   labBuyer,
   parseShardOutput,
   phoneSolveTimes,
+  scriptSolveTimes,
   type RequestRecord,
   requestTimeoutMs,
   type SolveTimes,
@@ -102,11 +103,17 @@ export interface DropSettings {
   solveTimes?: SolveTimes
   sweepTickMs?: number
   defenses?: Defenses
+  fleet?: FleetPlan
 }
 
 interface LoadScript {
   script: 'drop.ts' | 'capacity.ts'
   size: number
+  fleet?: string
+}
+
+export interface FleetPlan {
+  addresses: 20 | 1000
 }
 
 export type Disturbance = ({ fault?: Exclude<Fault, 'postgres-slowed'>; proxied?: false } | { fault?: Fault; proxied: true }) & { faultAtMs?: number[] }
@@ -121,6 +128,7 @@ interface UndisturbedDrop {
   admissionShare?: number
   sweepTickMs?: number
   defenses?: Defenses
+  fleet?: FleetPlan
   slotSampler?: never
 }
 
@@ -138,6 +146,7 @@ interface UnsampledDrop {
   admissionShare?: never
   sweepTickMs?: never
   defenses?: never
+  fleet?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -377,7 +386,12 @@ function recorded(samples: readonly SlotSample[]) {
   return samples.map(({ at, free, pending }) => ({ at, free: [...free], pending: [...pending] }))
 }
 
-async function generate(host: Host, clientVcpus: readonly number[], { script, size }: LoadScript, dropId: number): Promise<PromiseSettledResult<string>[]> {
+async function generate(
+  host: Host,
+  clientVcpus: readonly number[],
+  { script, size, fleet }: LoadScript,
+  dropId: number,
+): Promise<PromiseSettledResult<string>[]> {
   const shards = clientVcpus.map((cpu, index) =>
     client(host, String(cpu), images.loadgen, [
       'node',
@@ -387,6 +401,7 @@ async function generate(host: Host, clientVcpus: readonly number[], { script, si
       String(size),
       `${String(index)}/${String(clientVcpus.length)}`,
       sessionKey,
+      ...(fleet === undefined ? [] : [fleet]),
     ]),
   )
   return Promise.allSettled(shards)
@@ -401,9 +416,11 @@ const apiAt = new Map(Array.from({ length: apiInstances }, (_, index) => [appOri
 export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[]): {
   records: RequestRecord[]
   balancer: BalancerReading[]
+  signedUp: ReadonlyMap<number, string>
   failures: unknown[]
 } {
   const records: RequestRecord[] = []
+  const signedUp = new Map<number, string>()
   const balancer = new Map<string, BalancerReading>()
   const failures: unknown[] = []
   for (const output of outputs) {
@@ -419,6 +436,7 @@ export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[
         return { ...counts, instance }
       })
       for (const record of shard.records) records.push(record)
+      for (const { buyer, accountId } of shard.signedUp) signedUp.set(buyer, accountId)
       for (const { instance, failures: failed, checks, markedOut } of counted) {
         const sum = balancer.get(instance) ?? { instance, failures: 0, checks: 0, markedOut: 0 }
         balancer.set(instance, { instance, failures: sum.failures + failed, checks: sum.checks + checks, markedOut: sum.markedOut + markedOut })
@@ -427,7 +445,7 @@ export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[
       failures.push(error)
     }
   }
-  return { records, balancer: [...balancer.values()], failures }
+  return { records, balancer: [...balancer.values()], signedUp, failures }
 }
 
 export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): string | undefined {
@@ -576,7 +594,7 @@ async function run(
     const load = { startedAt: loadStartedAt, endedAt: loadEndedAt }
     const faultLog = await injecting
     const path = await pathing
-    const { records, balancer, failures } = generatorOutputs(outputs)
+    const { records, balancer, signedUp, failures } = generatorOutputs(outputs)
     const containerProblems = async () => {
       const states = await systemStates(host)
       return { stopped: stoppedOf(states), restarted: unexplainedStarts(states, drop.createdAt, faultLog) }
@@ -610,7 +628,7 @@ async function run(
     try {
       if (failures.length > 0) throw shardsFailed(failures)
       const { endedAt, settledAt } = await settled(url, drop.id)
-      const told = toldFrom(records, (buyer) => labBuyer(buyer).accountId)
+      const told = toldFrom(records, (buyer) => signedUp.get(buyer) ?? labBuyer(buyer).accountId)
       const [, clockRun] = await Promise.all([stopSampler(), wallClockUntil(() => Promise.resolve(settledAt))])
       const freeSlots = redisRun ? await freeSlotsOf(host, drop.id) : undefined
       verdict = await checkRun({
@@ -722,21 +740,28 @@ export function dropSetup(plan: DropPlan): DropSettings {
     ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
     ...(plan.sweepTickMs !== undefined && { sweepTickMs: plan.sweepTickMs }),
     ...(plan.defenses !== undefined && { defenses: plan.defenses }),
+    ...(plan.fleet !== undefined && { fleet: plan.fleet }),
   }
+}
+
+export function fleetArgument({ fleet, defenses }: Pick<DropSettings, 'fleet' | 'defenses'>): string | undefined {
+  return fleet && `${String(fleet.addresses)}${defenses?.limits ? ':signup' : ''}`
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
   if (plan.admissionRate !== undefined) {
-    const refused = solveTimesRefusal(experiment, phoneSolveTimes)
+    const refused = solveTimesRefusal(experiment, phoneSolveTimes) ?? (plan.fleet && solveTimesRefusal(experiment, scriptSolveTimes))
     if (refused) throw new Error(refused)
   }
+  const setup = dropSetup(plan)
+  const fleet = fleetArgument(setup)
   const done = await run(
     host,
     lab,
     experiment,
-    dropSetup(plan),
-    { script: 'drop.ts', size: plan.burst },
+    setup,
+    { script: 'drop.ts', size: plan.burst, ...(fleet !== undefined && { fleet }) },
     databaseConnectionsOf(plan),
     samplesSlots(plan),
     true,
