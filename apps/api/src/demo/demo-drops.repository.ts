@@ -1,0 +1,101 @@
+import { Injectable } from '@nestjs/common'
+import type { RateLimited } from '@szechuan/contracts'
+import type pg from 'pg'
+import { Database } from '../database/database.ts'
+import type { Approach, DropStatus } from '../drops/drop-status.ts'
+import { suppliesOfCreated } from '../drops/drops.repository.ts'
+
+const stock = 1000
+const leadSeconds = 15
+const sellingSeconds = 120
+const holdSeconds = 10
+const startsEveryMs = 10 * 60_000
+
+export interface DemoChoice {
+  approach: Approach
+  room: boolean
+}
+
+export interface DemoDropRecord extends DemoChoice {
+  id: number
+  stock: number
+  status: DropStatus
+  startsAt: Date
+  endsAt: Date
+}
+
+export interface LatestDemoDrop extends DemoDropRecord {
+  createdAt: Date
+  coolingDownMs: number
+}
+
+export type DemoInsert = { kind: 'inserted'; drop: DemoDropRecord } | { kind: 'limited'; limited: RateLimited } | { kind: 'lost' }
+
+interface DemoDropRow {
+  id: string
+  approach: Approach
+  room: boolean
+  stock: number
+  status: DropStatus
+  starts_at: Date
+  ends_at: Date
+}
+
+const demoDropColumns = 'id, approach, room, stock, status, starts_at, ends_at'
+
+@Injectable()
+export class DemoDropsRepository {
+  constructor(private readonly db: Database) {}
+
+  async latest(): Promise<LatestDemoDrop | undefined> {
+    const { rows } = await this.db.pool.query<DemoDropRow & { created_at: Date; now: Date }>(
+      `SELECT ${demoDropColumns}, created_at, clock_timestamp() AS now FROM drops WHERE demo ORDER BY id DESC LIMIT 1`,
+    )
+    const [row] = rows
+    return row && { ...toRecord(row), createdAt: row.created_at, coolingDownMs: Math.max(0, row.created_at.getTime() + startsEveryMs - row.now.getTime()) }
+  }
+
+  start(choice: DemoChoice, admissionRate: number, count: () => Promise<RateLimited | undefined>): Promise<DemoInsert> {
+    return this.db.transaction(
+      async (client) => {
+        const [row] = await insertDemoDrop(client, choice, admissionRate)
+        if (!row) return { kind: 'lost' }
+        const limited = await count()
+        return limited ? { kind: 'limited', limited } : { kind: 'inserted', drop: toRecord(row) }
+      },
+      (insert) => insert.kind === 'inserted',
+    )
+  }
+}
+
+async function insertDemoDrop(client: pg.PoolClient, { approach, room }: DemoChoice, admissionRate: number): Promise<DemoDropRow[]> {
+  const { rows } = await client.query<DemoDropRow>(
+    `WITH c AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS now),
+       planned AS (SELECT now, now + make_interval(secs => $4) AS start FROM c), created AS (
+         INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate, created_at, demo)
+         SELECT 'demo', $1, $2, $3, CASE WHEN $3 THEN now ELSE start END, start, start + make_interval(secs => $5), $6,
+           CASE WHEN $3 THEN $7::int END, now, true
+         FROM planned
+         WHERE NOT EXISTS (
+           SELECT 1 FROM (SELECT created_at FROM drops WHERE demo ORDER BY id DESC LIMIT 1) latest
+           WHERE latest.created_at > planned.now - make_interval(secs => $8))
+         ON CONFLICT (demo) WHERE demo AND status <> 'settled' DO NOTHING
+         RETURNING ${demoDropColumns}
+       ), ${suppliesOfCreated}
+       SELECT ${demoDropColumns} FROM created`,
+    [stock, approach, room, leadSeconds, sellingSeconds, holdSeconds, admissionRate, startsEveryMs / 1000],
+  )
+  return rows
+}
+
+function toRecord(row: DemoDropRow): DemoDropRecord {
+  return {
+    id: Number(row.id),
+    approach: row.approach,
+    room: row.room,
+    stock: row.stock,
+    status: row.status,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
+  }
+}

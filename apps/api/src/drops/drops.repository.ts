@@ -14,6 +14,12 @@ const sellable = `CASE WHEN d.approach = 'redis'
     FROM drop_stock s WHERE s.drop_id = d.id)
 END`
 
+export const suppliesOfCreated = `stock AS (
+  INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
+), slots AS (
+  INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
+)`
+
 export interface DropConfig {
   name: string
   stock: number
@@ -59,10 +65,11 @@ export interface RoomDropToAdmit {
   roomCursor: number | null
 }
 
-export interface RoomSupply {
+export interface DropSupply {
+  stock: number
   available: number | null
-  unheld: number
-  liveHolds: number
+  held: number
+  confirmed: number
 }
 
 export interface QueueDrop {
@@ -125,11 +132,7 @@ export class DropsRepository {
          INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
          RETURNING id, stock, approach
-       ), stock AS (
-         INSERT INTO drop_stock (drop_id, available) SELECT id, stock FROM created WHERE approach <> 'redis'
-       ), slots AS (
-         INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
-       )
+       ), ${suppliesOfCreated}
        SELECT id FROM created`,
       [config.name, config.stock, config.approach, config.room, config.opensAt, config.startsAt, config.endsAt, config.holdSeconds, config.admissionRate],
     )
@@ -198,11 +201,11 @@ export class DropsRepository {
     }))
   }
 
-  async roomSupplyOf(id: number): Promise<RoomSupply> {
-    const { rows } = await this.db.pool.query<{ available: number | null; unheld: number; live_holds: number }>(
-      `SELECT s.available,
-         d.stock - (count(r.id) FILTER (WHERE r.status IN ('held', 'confirmed')))::int AS unheld,
-         (count(r.id) FILTER (WHERE r.status = 'held'))::int AS live_holds
+  async supplyOf(id: number): Promise<DropSupply> {
+    const { rows } = await this.db.pool.query<DropSupply>(
+      `SELECT d.stock, s.available,
+         (count(r.id) FILTER (WHERE r.status = 'held'))::int AS held,
+         (count(r.id) FILTER (WHERE r.status = 'confirmed'))::int AS confirmed
        FROM drops d
        LEFT JOIN drop_stock s ON s.drop_id = d.id
        LEFT JOIN reservations r ON r.drop_id = d.id
@@ -212,7 +215,7 @@ export class DropsRepository {
     )
     const [supply] = rows
     if (!supply) throw new Error(`there is no drop ${String(id)}`)
-    return { available: supply.available, unheld: supply.unheld, liveHolds: supply.live_holds }
+    return supply
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {

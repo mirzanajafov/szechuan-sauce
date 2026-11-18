@@ -3,6 +3,7 @@ import { APP_FILTER } from '@nestjs/core'
 import { BusyFilter } from './busy.ts'
 import type { ApiConfig } from './config.ts'
 import { DatabaseModule } from './database/database.module.ts'
+import { DemoApiModule } from './demo/demo-api.module.ts'
 import { DropsApiModule } from './drops/drops-api.module.ts'
 import { HealthModule } from './health/health.module.ts'
 import { LimitsModule } from './limits/limits.module.ts'
@@ -30,6 +31,7 @@ export class AppModule {
         PurchasesModule,
         ReservationsApiModule,
         RoomModule.register(config.powDifficulty, derivedKey(config.sessionKeys[0].secret, 'order')),
+        ...(config.demo ? [DemoApiModule.register(config.demo)] : []),
       ],
       providers: [{ provide: APP_FILTER, useClass: BusyFilter }],
     }

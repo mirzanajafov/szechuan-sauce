@@ -69,3 +69,52 @@ export type CancelAnswer =
   | { outcome: 'busy'; retryAfterMs: number }
 
 export type BotMutant = 'M12' | 'M13' | 'M14' | 'M15'
+
+export type Approach = 'naive' | 'update' | 'for_update' | 'optimistic' | 'redis' | 'queue'
+
+export type DropStatus = 'scheduled' | 'open' | 'selling' | 'sold_out' | 'ended' | 'settled'
+
+export interface DemoDrop {
+  id: number
+  approach: Approach
+  room: boolean
+  stock: number
+  status: DropStatus
+  startsAt: string
+  endsAt: string
+}
+
+export type DemoStartAnswer =
+  | { outcome: 'started'; drop: DemoDrop }
+  | { outcome: 'running'; drop: DemoDrop }
+  | { outcome: 'cooling_down'; retryAfterMs: number }
+  | RateLimited
+  | { outcome: 'busy'; retryAfterMs: number }
+
+export interface DemoLine {
+  waiting: number
+  admitted: number
+}
+
+export interface DemoLive {
+  dropId: number
+  status: DropStatus
+  sellable: number
+  held: number
+  confirmed: number
+  oversold: number
+  line: DemoLine | null
+}
+
+export interface DemoViolation {
+  invariant: string
+  message: string
+}
+
+export type DemoVerdict = { state: 'pending' } | { state: 'checked'; violations: DemoViolation[] }
+
+export interface DemoCurrent {
+  drop: DemoDrop
+  live: DemoLive | null
+  verdict: DemoVerdict
+}

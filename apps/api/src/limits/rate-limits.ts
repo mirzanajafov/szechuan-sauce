@@ -20,6 +20,8 @@ const challengesPerAccount: Limit = { scope: 'challenges', most: 5, windowMs: 60
 const challengesPerAddress: Limit = { scope: 'challenges', most: 20, windowMs: 60_000 }
 const purchasesPerAccount: Limit = { scope: 'purchases', most: 5, windowMs: 1000 }
 const purchasesPerAddress: Limit = { scope: 'purchases', most: 20, windowMs: 1000 }
+const demoAttemptsPerAddress: Limit = { scope: 'demo-attempts', most: 10, windowMs: 60_000 }
+const demoStartsPerAddress: Limit = { scope: 'demo-starts', most: 1, windowMs: 1_800_000 }
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
@@ -75,6 +77,14 @@ export class RateLimits implements OnApplicationShutdown {
 
   join(accountId: string): Promise<RateLimited | undefined> {
     return this.counted([[joinsPerAccount, accountId]])
+  }
+
+  demoAttempt(address: string): Promise<RateLimited | undefined> {
+    return this.counted([[demoAttemptsPerAddress, address]])
+  }
+
+  demoStart(address: string): Promise<RateLimited | undefined> {
+    return this.counted([[demoStartsPerAddress, address]])
   }
 
   async purchase(accountId: string, address: string): Promise<RateLimited | undefined> {
