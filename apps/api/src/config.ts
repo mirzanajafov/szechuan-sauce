@@ -1,4 +1,5 @@
 import { isIP } from 'node:net'
+import { compile } from '@fastify/proxy-addr'
 
 export interface SessionKey {
   id: string
@@ -122,6 +123,11 @@ function parseTrustedProxies(value: string): string[] {
     const longest = version === 6 ? 128 : 32
     if (version === 0 || rest.length > 0 || !/^\d{1,3}$/.test(prefix) || Number(prefix) > longest)
       throw new Error(`TRUSTED_PROXIES must be a comma-separated list of CIDR blocks such as 10.0.0.0/8, got "${entry}"`)
+    try {
+      compile([entry])
+    } catch (error) {
+      throw new Error(`TRUSTED_PROXIES has "${entry}", which the server's proxy check can't run with`, { cause: error })
+    }
     return entry
   })
 }

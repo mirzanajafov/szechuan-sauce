@@ -84,6 +84,19 @@ describe('the trusted proxies', () => {
     ])
   })
 
+  it.each([
+    ['0.0.0.0/0', '0.0.0.0/0'],
+    ['::/0', '::/0'],
+    ['10.77.0.0/24,0.0.0.0/0', '0.0.0.0/0'],
+    ['fe80::1%eth-0/64', 'fe80::1%eth-0/64'],
+  ])('refuse "%s", naming the entry the server\'s own proxy check would fail on at startup', (raw, entry) => {
+    expect(() => loadApiConfig({ ...env, TRUSTED_PROXIES: raw })).toThrow(`TRUSTED_PROXIES has "${entry}", which the server's proxy check can't run with`)
+  })
+
+  it('accept a mapped IPv4 block, which the proxy check keeps as IPv6', () => {
+    expect(loadApiConfig({ ...env, TRUSTED_PROXIES: '::ffff:10.0.0.0/104' }).trustedProxies).toEqual(['::ffff:10.0.0.0/104'])
+  })
+
   it.each(['10.0.0.1', '10.0.0.0/33', 'fd00::/129', 'proxy/8', '10.0.0.0/8/1', '10.0.0.0/08x'])('refuse "%s"', (raw) => {
     expect(() => loadApiConfig({ ...env, TRUSTED_PROXIES: raw })).toThrow(
       `TRUSTED_PROXIES must be a comma-separated list of CIDR blocks such as 10.0.0.0/8, got "${raw}"`,
