@@ -70,6 +70,7 @@ export interface DropSupply {
   available: number | null
   held: number
   confirmed: number
+  sells: boolean
 }
 
 export interface QueueDrop {
@@ -205,7 +206,8 @@ export class DropsRepository {
     const { rows } = await this.db.pool.query<DropSupply>(
       `SELECT d.stock, s.available,
          (count(r.id) FILTER (WHERE r.status = 'held'))::int AS held,
-         (count(r.id) FILTER (WHERE r.status = 'confirmed'))::int AS confirmed
+         (count(r.id) FILTER (WHERE r.status = 'confirmed'))::int AS confirmed,
+         ${sellable} AS sells
        FROM drops d
        LEFT JOIN drop_stock s ON s.drop_id = d.id
        LEFT JOIN reservations r ON r.drop_id = d.id

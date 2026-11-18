@@ -62,10 +62,11 @@ export class DemoLiveJob implements OnApplicationBootstrap, OnApplicationShutdow
     await whileHeld(keeper, () => this.snapshots.save({ dropId: drop.id, status: drop.status, sellable, held, confirmed, oversold, line }))
   }
 
-  private async sellableOf(drop: LatestDemoDrop, { stock, available, held, confirmed }: DropSupply): Promise<number> {
+  private async sellableOf(drop: LatestDemoDrop, { stock, available, held, confirmed, sells }: DropSupply): Promise<number> {
+    if (drop.status === 'ended' || drop.status === 'settled') return 0
     if (drop.approach === 'redis') return (await this.slots.isLoaded(drop)) ? this.slots.freeCount(drop.id) : stock - held - confirmed
     if (available === null) throw new Error(`drop ${String(drop.id)} sells from drop_stock but has no row there`)
-    return available
+    return sells ? available : 0
   }
 
   private async lineOf(dropId: number): Promise<DemoLine> {

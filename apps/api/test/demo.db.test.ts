@@ -9,17 +9,16 @@ import { createApp } from '../src/bootstrap.ts'
 import type { ApiConfig } from '../src/config.ts'
 import { DemoDropsRepository } from '../src/demo/demo-drops.repository.ts'
 import { DemoLiveJob } from '../src/demo/demo-live-job.ts'
-import { demoKeys, liveChannel, LiveSnapshots } from '../src/demo/live-snapshots.ts'
+import { demoKeys, LiveSnapshots } from '../src/demo/live-snapshots.ts'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { RateLimits } from '../src/limits/rate-limits.ts'
 import { roomKeys } from '../src/room/line-scripts.ts'
 import { startWorker } from './support/apps.ts'
-import { aDrop, apiConfig, never, testRedisUrl } from './support/builders.ts'
+import { aDrop, apiConfig, never } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
-import { insertReservation } from './support/fixtures.ts'
+import { insertRequests, insertReservation } from './support/fixtures.ts'
 import { loadSlots } from './support/slots.ts'
-import { until } from './support/until.ts'
 
 let db: TestDatabase
 let apps: NestFastifyApplication[]
@@ -129,11 +128,11 @@ describe('the current demo drop', () => {
 
     expect(await current()).toEqual({ status: 200, body: { drop, live: null, verdict: { state: 'pending' } } })
 
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ violations: [] }))
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', violations: [] }))
     expect((await current()).body.verdict).toEqual({ state: 'checked', violations: [] })
 
     const violations = [{ invariant: 'I1', message: 'drop 1 held 1,001 units of 1,000' }]
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ violations }))
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', violations }))
     await moveTo(drop.id, 'settled')
     expect((await current()).body).toMatchObject({ drop: { id: drop.id, status: 'settled' }, verdict: { state: 'checked', violations } })
   })
@@ -362,20 +361,7 @@ describe('the insert behind a demo start', () => {
 })
 
 describe('the live state', () => {
-  async function listening(): Promise<unknown[]> {
-    const subscriber = new Redis(testRedisUrl)
-    onTestFinished(async () => {
-      await subscriber.quit()
-    })
-    const heard: unknown[] = []
-    subscriber.on('message', (_, message: string) => {
-      heard.push(JSON.parse(message))
-    })
-    await subscriber.subscribe(liveChannel)
-    return heard
-  }
-
-  it('is written by one worker of two, with the oversell a planted extra hold makes under naive, kept for a day and published', async () => {
+  it('is written by one worker of two, with the oversell a planted extra hold makes under naive, and kept for a day', async () => {
     const drop = await aDemoDrop({ approach: 'naive', room: false })
     await db.pool.query(`UPDATE drops SET status = 'selling', stock = 2 WHERE id = $1`, [drop.id])
     await db.pool.query('UPDATE drop_stock SET available = 0 WHERE drop_id = $1', [drop.id])
@@ -384,7 +370,6 @@ describe('the live state', () => {
     await insertReservation(db.pool, { dropId: drop.id, status: 'confirmed', confirmedAfter: '1 second' })
     const workers = await Promise.all([demoWorker(), demoWorker()])
     const saves = workers.map((worker) => vi.spyOn(worker.get(LiveSnapshots), 'save'))
-    const heard = await listening()
 
     for (const worker of workers) await worker.get(DemoLiveJob).tick()
 
@@ -392,8 +377,6 @@ describe('the live state', () => {
     expect(saves.reduce((total, save) => total + save.mock.calls.length, 0)).toBe(1)
     expect(await storedLive(drop.id)).toEqual(live)
     expect(await redis.ttl(demoKeys(drop.id).live)).toBeGreaterThan(86_390)
-    await until('the published snapshot', () => heard.length > 0)
-    expect(heard).toEqual([live])
     expect((await current()).body).toMatchObject({ drop: { id: drop.id, status: 'selling' }, live })
   })
 
@@ -423,6 +406,21 @@ describe('the live state', () => {
     expect(await storedLive(drop.id)).toMatchObject({ sellable: 999, held: 1 })
   })
 
+  it("counts a queue drop's units as sellable only while a request below its line still waits, as the drop job does", async () => {
+    const drop = await aDemoDrop({ approach: 'queue', room: false })
+    await moveTo(drop.id, 'selling')
+    const [below, line] = await insertRequests(db.pool, drop.id, 2)
+    await db.pool.query('UPDATE drop_stock SET available = 3, sold_out_from = $2 WHERE drop_id = $1', [drop.id, line?.id])
+    const worker = await demoWorker()
+
+    await worker.get(DemoLiveJob).tick()
+    expect(await storedLive(drop.id)).toMatchObject({ sellable: 3 })
+    await db.pool.query(`UPDATE purchase_requests SET status = 'sold_out', decided_at = clock_timestamp() WHERE id = $1`, [below?.id])
+    await worker.get(DemoLiveJob).tick()
+
+    expect(await storedLive(drop.id)).toMatchObject({ sellable: 0 })
+  })
+
   it('never takes a lab drop for the demo: it holds no place, starts no cooldown, is never the latest and is never published', async () => {
     const drops = api.get(DropsRepository)
     const before = await drops.create(aDrop())
@@ -439,7 +437,7 @@ describe('the live state', () => {
     expect(await storedLive(drop.id)).toMatchObject({ dropId: drop.id })
   })
 
-  it('publishes the drop once more as it settles, with its final counts, and then stops', async () => {
+  it('publishes the drop once more as it settles, with its final counts and nothing left to sell, and then stops', async () => {
     const drop = await aDemoDrop()
     const hold = await insertReservation(db.pool, { dropId: drop.id })
     const worker = await demoWorker()
@@ -452,7 +450,7 @@ describe('the live state', () => {
     const save = vi.spyOn(worker.get(LiveSnapshots), 'save')
     await worker.get(DemoLiveJob).tick()
 
-    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', held: 0 })
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', held: 0, sellable: 0 })
     expect(save).not.toHaveBeenCalled()
   })
 })

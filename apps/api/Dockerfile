@@ -15,7 +15,7 @@ CMD ["node_modules/.bin/prisma", "migrate", "deploy"]
 FROM base AS build
 COPY apps/api/package.json apps/api/
 COPY packages/contracts/package.json packages/contracts/
-RUN pnpm install --frozen-lockfile --filter @szechuan/api
+RUN pnpm install --frozen-lockfile --filter @szechuan/api --filter @szechuan/contracts
 COPY packages/contracts packages/contracts
 COPY apps/api apps/api
 RUN pnpm --filter @szechuan/api build \

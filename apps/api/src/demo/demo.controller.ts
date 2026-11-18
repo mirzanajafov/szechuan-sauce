@@ -1,10 +1,8 @@
 import { BadRequestException, Body, Controller, Get, NotFoundException, Post, Res } from '@nestjs/common'
-import type { DemoCurrent, DemoStartAnswer } from '@szechuan/contracts'
+import { approaches, choiceOf, type DemoChoice, type DemoCurrent, type DemoStartAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
 import { retryAfterOf } from '../busy.ts'
 import { ClientAddress } from '../client-address.ts'
-import { approachNames, isApproach } from '../drops/drop-status.ts'
-import type { DemoChoice } from './demo-drops.repository.ts'
 import { DemoService } from './demo.service.ts'
 
 const startStatusOf: Record<DemoStartAnswer['outcome'], number> = {
@@ -15,10 +13,10 @@ const startStatusOf: Record<DemoStartAnswer['outcome'], number> = {
   busy: 503,
 }
 
-function choiceOf(body: unknown): DemoChoice {
-  if (typeof body !== 'object' || body === null || !('approach' in body) || !isApproach(body.approach) || !('room' in body) || typeof body.room !== 'boolean')
-    throw new BadRequestException(`a demo drop needs an approach (one of ${approachNames.join(', ')}) and room as true or false`)
-  return { approach: body.approach, room: body.room }
+function bodyOf(body: unknown): DemoChoice {
+  const choice = choiceOf(body)
+  if (!choice) throw new BadRequestException(`a demo drop needs an approach (one of ${approaches.join(', ')}) and room as true or false`)
+  return choice
 }
 
 @Controller('demo/drops')
@@ -27,7 +25,7 @@ export class DemoController {
 
   @Post()
   async start(@Body() body: unknown, @ClientAddress() address: string, @Res({ passthrough: true }) reply: FastifyReply): Promise<DemoStartAnswer> {
-    const answer = await this.demo.start(choiceOf(body), address)
+    const answer = await this.demo.start(bodyOf(body), address)
     reply.status(startStatusOf[answer.outcome])
     if ('retryAfterMs' in answer) reply.header('retry-after', retryAfterOf(answer.retryAfterMs))
     return answer

@@ -13,8 +13,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "comments:check": "node tools/check-comments.ts",
-    "test": "vitest run --project unit",
-    "test:db": "vitest run --project db"
+    "test": "pnpm --filter @szechuan/contracts build && vitest run --project unit",
+    "test:db": "pnpm --filter @szechuan/contracts build && vitest run --project db"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

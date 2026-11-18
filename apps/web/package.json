@@ -4,16 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev -p 3160",
-    "build": "next build",
+    "dev": "pnpm --filter @szechuan/contracts build && next dev -p 3160",
+    "build": "pnpm --filter @szechuan/contracts build && next build",
     "start": "next start -H 0.0.0.0 -p 3160",
     "typecheck": "tsc"
   },
   "dependencies": {
+    "@szechuan/contracts": "workspace:*",
     "@szechuan/pow": "workspace:*",
     "next": "16.4.6",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "undici": "^8.12.3"
   },
   "devDependencies": {
     "@types/node": "catalog:",
