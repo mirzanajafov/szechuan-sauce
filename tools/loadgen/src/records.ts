@@ -26,6 +26,7 @@ const actors: Record<Actor, true> = { human: true, hammer: true, swarm: true, by
 export interface Client {
   actor: Actor
   address: string
+  forge?: () => string
 }
 
 export interface Sender {
@@ -82,7 +83,7 @@ export class Recorder {
       ...(requestId !== undefined && { requestId }),
     }
     this.records.push(record)
-    const forwarded = client ? { ...exchange, headers: forwardedFor(exchange.headers, client.address) } : exchange
+    const forwarded = client ? { ...exchange, headers: forwardedFor(exchange.headers, client) } : exchange
     const delivery = await this.proxy.send(forwarded, scheduledAt + requestTimeoutMs, (late) => {
       record.late = { status: late.status, answer: late.body }
     })
@@ -129,11 +130,8 @@ function lateFrom(value: unknown): RequestRecord['late'] | undefined {
   return late && typeof late.status === 'number' ? { status: late.status, answer: late.answer } : undefined
 }
 
-function forwardedFor(headers: Readonly<Record<string, string>>, address: string): Record<string, string> {
-  const forwarded = (name: string) => name.toLowerCase() === 'x-forwarded-for'
-  const own = Object.entries(headers).flatMap(([name, value]) => (forwarded(name) ? [value] : []))
-  const rest = Object.fromEntries(Object.entries(headers).filter(([name]) => !forwarded(name)))
-  return { ...rest, 'x-forwarded-for': [...own, address].join(', ') }
+function forwardedFor(headers: Readonly<Record<string, string>>, { address, forge }: Client): Record<string, string> {
+  return { ...headers, 'x-forwarded-for': [...(forge ? [forge()] : []), address].join(', ') }
 }
 
 function actorFrom(value: unknown): Actor | null | undefined {

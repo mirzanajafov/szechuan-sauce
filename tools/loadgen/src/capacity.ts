@@ -3,7 +3,10 @@ import { humanClient, labBuyer } from './lab-buyers.ts'
 import { capacityWindow, constantArrivals } from './schedule.ts'
 import { owns, runShard } from './shard.ts'
 
-await runShard('usage: capacity.ts <origin>[,<origin>...] <drop id> <per second> <shard>/<shards> <session key>', ({ dropId, size, shard, startsAt, sign }) => {
+const usage = 'usage: capacity.ts <origin>[,<origin>...] <drop id> <per second> <shard>/<shards> <session key>'
+
+await runShard(usage, ({ dropId, size, shard, startsAt, sign, options }) => {
+  if (options.length > 0) throw new Error(usage)
   const arrivals = constantArrivals(size, capacityWindow.warmUpMs + capacityWindow.measuredMs)
   const crowd = arrivals.length
   const purchases = arrivals.flatMap((offset, buyer) => (owns(shard, buyer) ? [{ buyer, token: sign(labBuyer(buyer)), at: startsAt + offset }] : []))

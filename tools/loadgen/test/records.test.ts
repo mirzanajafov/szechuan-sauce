@@ -32,13 +32,7 @@ describe("a request's client address", () => {
     const exchange: Exchange = { method: 'GET', path: '/drops/1', headers: {} }
 
     await recorder.send({ buyer: 1, client: { actor: 'human', address: '198.18.4.2' } }, 'probe', null, exchange, now())
-    await recorder.send(
-      { buyer: 2, client: { actor: 'bypass', address: '198.19.0.7' } },
-      'probe',
-      null,
-      { ...exchange, headers: { 'X-Forwarded-For': '6.6.6.6' } },
-      now(),
-    )
+    await recorder.send({ buyer: 2, client: { actor: 'bypass', address: '198.19.0.7', forge: () => '6.6.6.6' } }, 'probe', null, exchange, now())
     await recorder.send({ buyer: -1, client: null }, 'probe', null, exchange, now())
 
     expect(heard).toEqual(['198.18.4.2', '6.6.6.6, 198.19.0.7', undefined])

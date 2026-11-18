@@ -1,6 +1,5 @@
 import { isTime } from './answers.ts'
 import { positive, type Shard, shardOf } from './arguments.ts'
-import { type Fleet, fleetOf } from './bots.ts'
 import { now, sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
 import { type LabBuyer, labTokens } from './lab-buyers.ts'
@@ -55,7 +54,7 @@ export interface ShardContext {
   endsAt: number
   room: boolean
   sign: (buyer: LabBuyer) => string
-  fleet: Fleet | undefined
+  options: readonly string[]
 }
 
 export interface ShardLoad {
@@ -65,14 +64,17 @@ export interface ShardLoad {
 }
 
 export async function runShard(usage: string, plan: (context: ShardContext) => ShardLoad): Promise<void> {
-  const [origins, drop, size, shardArg, sessionKey, fleetArg, ...rest] = process.argv.slice(2)
-  if (!origins || !sessionKey || rest.length > 0) throw new Error(usage)
+  const [origins, drop, size, shardArg, sessionKey, ...options] = process.argv.slice(2)
+  if (!origins || !sessionKey) throw new Error(usage)
   const dropId = positive(drop, usage)
   const shard = shardOf(shardArg, usage)
   const proxy = shardProxy(origins, shard)
   const { startsAt, endsAt, room } = await scheduleOf(proxy, dropId)
-  const fleet = fleetOf(fleetArg, usage)
-  const { firstArrival, send, signedUp = [] } = plan({ dropId, size: positive(size, usage), shard, startsAt, endsAt, room, sign: labTokens(sessionKey), fleet })
+  const {
+    firstArrival,
+    send,
+    signedUp = [],
+  } = plan({ dropId, size: positive(size, usage), shard, startsAt, endsAt, room, sign: labTokens(sessionKey), options })
   await warmUp(proxy, dropId, firstArrival)
   const recorder = new Recorder(proxy)
   await send(recorder)
