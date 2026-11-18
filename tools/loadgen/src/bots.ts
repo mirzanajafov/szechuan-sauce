@@ -106,30 +106,23 @@ async function signUp(someone: Recruit, at: number, recorder: Recorder, signedUp
 async function actAsHammer(bot: Bot, context: FleetContext, recorder: Recorder): Promise<void> {
   const authorization = `Bearer ${bot.token}`
   const key = `bot-${String(bot.buyer)}-key-1`
+  const payKey = `bot-${String(bot.buyer)}-pay-1`
   const purchase = { method: 'POST', path: `/drops/${String(context.dropId)}/purchase`, headers: { authorization, 'idempotency-key': key } } as const
-  const told: { held: ReservationView | undefined; over: boolean } = { held: undefined, over: false }
+  const pay = ({ id }: ReservationView) =>
+    recorder.send(bot, 'pay', payKey, { method: 'POST', path: `/reservations/${id}/pay`, headers: { authorization, 'idempotency-key': payKey } }, now())
+  const told: { paying: Promise<unknown> | undefined; over: boolean } = { paying: undefined, over: false }
   const presses: Promise<void>[] = []
   for (let at = context.startsAt - hammerLeadMs; !told.over && at < Math.min(context.endsAt, context.startsAt + hammerForMs); at += hammerEveryMs) {
     await sleepUntil(at)
     presses.push(
       recorder.send(bot, 'purchase', key, purchase, at).then((record) => {
         const answer = purchaseAnswer(record.answer)
-        if (isHold(answer)) told.held ??= answer.reservation
+        if (isHold(answer)) told.paying ??= pay(answer.reservation)
         told.over ||= isHold(answer) || (answer?.outcome === 'sold_out' && answer.final) || answer?.outcome === 'ended'
       }),
     )
   }
-  await Promise.all(presses)
-  const { held } = told
-  if (!held) return
-  const payKey = `bot-${String(bot.buyer)}-pay-1`
-  await recorder.send(
-    bot,
-    'pay',
-    payKey,
-    { method: 'POST', path: `/reservations/${held.id}/pay`, headers: { authorization, 'idempotency-key': payKey } },
-    now(),
-  )
+  await Promise.all([...presses, told.paying])
 }
 
 function actAsSwarm(bot: Bot, context: FleetContext, recorder: Recorder, arrivesAt: number): Promise<void> {

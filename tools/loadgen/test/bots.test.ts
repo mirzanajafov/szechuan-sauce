@@ -109,21 +109,26 @@ describe('a fleet', () => {
 })
 
 describe('the hammer', () => {
-  it('presses every 10 ms from 2 s before the start from an address of its own, never through the room, and pays once when it holds', async () => {
+  it('presses every 10 ms from 2 s before the start from an address of its own, never through the room, and pays once, the moment it holds', async () => {
     const { records, heard, startsAt } = await fleetAgainst(
       ({ path }, response, startsAt) => {
         if (path.endsWith('/pay')) reply(response, 200, { outcome: 'confirmed', reservation: aReservationView({ status: 'confirmed' }) })
         else if (now() < startsAt) reply(response, 409, { outcome: 'not_started', startsAt: new Date(startsAt).toISOString() })
-        else reply(response, 201, { outcome: 'held', reservation: aReservationView() })
+        else
+          setTimeout(() => {
+            reply(response, 201, { outcome: 'held', reservation: aReservationView() })
+          }, 200)
       },
       { owns: (slot) => slot === firstHammer },
     )
 
     const presses = records.filter((record) => record.type === 'purchase')
+    const pays = records.filter((record) => record.type === 'pay')
     expect(records.every((record) => record.actor === 'hammer' && record.buyer === firstHammer)).toBe(true)
     expect(presses[0]?.scheduledAt).toBe(startsAt - 2000)
     expect(presses.slice(1, 50).every((press, index) => press.scheduledAt - (presses[index]?.scheduledAt ?? 0) === 10)).toBe(true)
-    expect(records.filter((record) => record.type === 'pay')).toHaveLength(1)
+    expect(pays).toHaveLength(1)
+    expect(pays[0]?.sentAt).toBeLessThan(Math.max(...presses.map((press) => press.endedAt)))
     expect(heard.some(({ path }) => path.includes('/room/'))).toBe(false)
     expect(heard.every((one) => forgedInFrontOf(one, botAddress(addresses)))).toBe(true)
   })
