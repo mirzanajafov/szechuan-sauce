@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { phoneSolveTimes, positive } from '@szechuan/loadgen'
+import { phoneSolveTimes, positive, share } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
 import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
@@ -24,7 +24,7 @@ import {
 } from './runs.ts'
 import { cpuSplit, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second>] [--fleet 20|1000] [--limits] [--no-slot-sampler, redis only and with no fault, proxy, fleet or limits] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start>] [--fleet 20|1000] [--limits] [--no-slot-sampler, redis only and with no fault, proxy, fleet or limits] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -36,6 +36,7 @@ function parsedArgs() {
         'no-slot-sampler': { type: 'boolean' },
         room: { type: 'boolean' },
         rate: { type: 'string' },
+        'early-share': { type: 'string' },
         fleet: { type: 'string' },
         limits: { type: 'boolean' },
         'eight-client-vcpus': { type: 'boolean' },
@@ -57,7 +58,8 @@ const timedAsTaken = faultAtMs === undefined || (fault !== undefined && timesFit
 const unsampled = values['no-slot-sampler'] === true
 const roomed = values.room === true
 const admissionRate = roomed ? positive(values.rate, usage) : undefined
-const rateWithRoom = roomed === (values.rate !== undefined)
+const rateWithRoom = roomed === (values.rate !== undefined) && roomed === (values['early-share'] !== undefined)
+const earlyShare = roomed ? share(values['early-share'], usage) : undefined
 const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
 const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
 const botsOrLimits = values.fleet !== undefined || defenses !== undefined
@@ -95,6 +97,7 @@ const proxied = values.proxied === true || fault === 'postgres-slowed'
 const drop = () => ({
   ...dropPlan(approach, size, positive(stockArg, usage)),
   ...(admissionRate !== undefined && { admissionRate }),
+  ...(earlyShare !== undefined && { earlyShare }),
   ...(fleetAddresses !== undefined && { fleet: { addresses: fleetAddresses } }),
   ...(defenses && { defenses }),
 })

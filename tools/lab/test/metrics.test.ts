@@ -318,6 +318,18 @@ describe('a drop run with the room', () => {
     })
   })
 
+  it('times admission from the start for a human who arrived before it, since nobody is admitted earlier', () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(-40_000)),
+      joinedAt(1, 0.3, at(-39_000)),
+      aVisit(1, 'status', 200, waiting, at(-38_000)),
+      aVisit(1, 'status', 200, admitted, at(900, 1000)),
+      aRecord({ buyer: 1, ...at(1200) }),
+    ]
+
+    expect(dropMetrics(records, 0, 3000, 60_000).room?.arrivalToAdmission).toEqual(summarize([1000]))
+  })
+
   it("measures fairness against the line's order by the key in each ticket, apart from fairness against arrival", () => {
     const records = [
       aVisit(1, 'challenge', 201, issued, at(100)),

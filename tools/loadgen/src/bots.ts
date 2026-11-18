@@ -1,6 +1,5 @@
 import type { ReservationView } from '@szechuan/contracts'
 import { isHold, issuedChallenge, joinAnswer, purchaseAnswer, statusAnswer } from './answers.ts'
-import { positive } from './arguments.ts'
 import { now, sleepUntil } from './clock.ts'
 import { actAsHuman, scriptHabits } from './human.ts'
 import { fields } from './json.ts'
@@ -19,6 +18,7 @@ export interface Fleet {
 
 export interface FleetContext {
   dropId: number
+  opensAt: number
   startsAt: number
   endsAt: number
   room: boolean
@@ -45,13 +45,6 @@ const firstHammer = humans
 const firstBypass = firstHammer + hammers
 const firstTwin = firstBypass + bypasses
 const firstSwarm = firstTwin + bypasses
-
-export function fleetOf(value: string | undefined, usage: string): Fleet | undefined {
-  if (value === undefined) return undefined
-  const [addresses, mode, ...rest] = value.split(':')
-  if (rest.length > 0 || (mode !== undefined && mode !== 'signup')) throw new Error(usage)
-  return { addresses: positive(addresses, usage), signsUp: mode === 'signup' }
-}
 
 export function botAddress(slot: number): string {
   return `100.${String(64 + (slot >> 16))}.${String((slot >> 8) & 255)}.${String(slot & 255)}`
@@ -145,7 +138,7 @@ async function signUpAndBuy(slot: number, firstAt: number, context: FleetContext
   for (let attempt = 0; attempt < signUpTries; attempt += 1) {
     const bot = await signUp(recruit(firstSwarm + slot * signUpTries + attempt, 'swarm', slot), at, recorder, signedUp)
     if (!bot) break
-    buying.push(actAsSwarm(bot, context, recorder, context.room ? now() : context.startsAt + constantArrival(slot, swarmPerSecond)))
+    buying.push(actAsSwarm(bot, context, recorder, Math.max(now(), context.opensAt + constantArrival(slot, swarmPerSecond))))
     at = now()
   }
   await Promise.all(buying)
@@ -208,7 +201,7 @@ async function actAsBypass(trick: number, bot: Bot, twin: Bot, context: FleetCon
 
 export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
   const signedUp: SignedUp[] = []
-  const leadAt = context.startsAt - fleetLeadMs
+  const leadAt = context.opensAt - fleetLeadMs
   const seeded = (someone: Recruit): Bot => ({ ...someone, token: context.sign(labBuyer(someone.buyer)) })
   const enlist = (someone: Recruit, at: number, recorder: Recorder): Promise<Bot | undefined> =>
     fleet.signsUp ? signUp(someone, at, recorder, signedUp) : Promise.resolve(seeded(someone))
@@ -228,11 +221,11 @@ export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
     .map((index): Planned => {
       const slot = fleet.addresses + hammers + index
       return {
-        firstSendAt: leadAt,
+        firstSendAt: fleet.signsUp ? leadAt : context.opensAt,
         act: async (recorder) => {
           const bot = await enlist(recruit(firstBypass + index, 'bypass', slot), leadAt, recorder)
           const twin = bot && (await enlist(recruit(firstTwin + index, 'bypass', slot), now(), recorder))
-          if (bot && twin) await actAsBypass(index % 4, bot, twin, context, recorder, Math.max(leadAt, now()))
+          if (bot && twin) await actAsBypass(index % 4, bot, twin, context, recorder, Math.max(context.opensAt, now()))
         },
       }
     })
@@ -246,7 +239,7 @@ export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
     : indices(unlimitedSwarm)
         .filter((index) => context.owns(firstSwarm + index))
         .map((index): Planned => {
-          const firstSendAt = (context.room ? leadAt : context.startsAt) + constantArrival(index, swarmPerSecond)
+          const firstSendAt = context.opensAt + constantArrival(index, swarmPerSecond)
           const bot = seeded(recruit(firstSwarm + index, 'swarm', index % fleet.addresses))
           return { firstSendAt, act: (recorder) => actAsSwarm(bot, context, recorder, firstSendAt) }
         })

@@ -104,12 +104,13 @@ export interface DropSettings {
   sweepTickMs?: number
   defenses?: Defenses
   fleet?: FleetPlan
+  earlyShare?: number
 }
 
 interface LoadScript {
   script: 'drop.ts' | 'capacity.ts'
   size: number
-  fleet?: string
+  options?: readonly string[]
 }
 
 export interface FleetPlan {
@@ -129,6 +130,7 @@ interface UndisturbedDrop {
   sweepTickMs?: number
   defenses?: Defenses
   fleet?: FleetPlan
+  earlyShare?: number
   slotSampler?: never
 }
 
@@ -147,6 +149,7 @@ interface UnsampledDrop {
   sweepTickMs?: never
   defenses?: never
   fleet?: never
+  earlyShare?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -278,6 +281,8 @@ async function databaseNow(admin: string): Promise<Date> {
 const apiInstances = 2
 const workers = 2
 export const leadSeconds = 15
+export const roomLeadSeconds = 80
+export const roomOpensSeconds = 60
 const settleTimeoutMs = 5 * 60_000
 const runPrefix = 'szechuan_run'
 const capacityMs = capacityWindow.warmUpMs + capacityWindow.measuredMs
@@ -304,7 +309,7 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
       `WITH c AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS now),
        planned AS (SELECT c.now + make_interval(secs => $5) AS start, c.now AS created FROM c), created AS (
          INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate)
-         SELECT 'lab', $1, $2, $6::int IS NOT NULL, CASE WHEN $6::int IS NULL THEN start ELSE planned.created END, start,
+         SELECT 'lab', $1, $2, $6::int IS NOT NULL, start - make_interval(secs => $7), start,
            start + make_interval(secs => $3), $4, $6::int
          FROM planned
          RETURNING id, stock, approach, starts_at, created_at
@@ -314,7 +319,15 @@ export async function createDrop(url: string, setup: DropSettings): Promise<{ id
          INSERT INTO drop_slots (drop_id, slot) SELECT id, generate_series(1, stock) FROM created WHERE approach = 'redis'
        )
        SELECT id, starts_at, created_at FROM created`,
-      [setup.stock, setup.approach, setup.sellingSeconds, setup.holdSeconds, leadSeconds, setup.admissionRate ?? null],
+      [
+        setup.stock,
+        setup.approach,
+        setup.sellingSeconds,
+        setup.holdSeconds,
+        setup.admissionRate === undefined ? leadSeconds : roomLeadSeconds,
+        setup.admissionRate ?? null,
+        setup.admissionRate === undefined ? 0 : roomOpensSeconds,
+      ],
     ),
   )
   if (!drop) throw new Error('inserting the drop returned no row')
@@ -389,7 +402,7 @@ function recorded(samples: readonly SlotSample[]) {
 async function generate(
   host: Host,
   clientVcpus: readonly number[],
-  { script, size, fleet }: LoadScript,
+  { script, size, options = [] }: LoadScript,
   dropId: number,
 ): Promise<PromiseSettledResult<string>[]> {
   const shards = clientVcpus.map((cpu, index) =>
@@ -401,7 +414,7 @@ async function generate(
       String(size),
       `${String(index)}/${String(clientVcpus.length)}`,
       sessionKey,
-      ...(fleet === undefined ? [] : [fleet]),
+      ...options,
     ]),
   )
   return Promise.allSettled(shards)
@@ -741,27 +754,38 @@ export function dropSetup(plan: DropPlan): DropSettings {
     ...(plan.sweepTickMs !== undefined && { sweepTickMs: plan.sweepTickMs }),
     ...(plan.defenses !== undefined && { defenses: plan.defenses }),
     ...(plan.fleet !== undefined && { fleet: plan.fleet }),
+    ...(plan.earlyShare !== undefined && { earlyShare: plan.earlyShare }),
   }
 }
 
-export function fleetArgument({ fleet, defenses }: Pick<DropSettings, 'fleet' | 'defenses'>): string | undefined {
-  return fleet && `${String(fleet.addresses)}${defenses?.limits ? ':signup' : ''}`
+export function generatorOptions({ fleet, defenses, earlyShare }: Pick<DropSettings, 'fleet' | 'defenses' | 'earlyShare'>): string[] {
+  return [
+    ...(fleet ? ['--fleet', `${String(fleet.addresses)}${defenses?.limits ? ':signup' : ''}`] : []),
+    ...(earlyShare === undefined ? [] : ['--early-share', String(earlyShare)]),
+  ]
+}
+
+export function earlyShareRefusal(plan: DropPlan): string | undefined {
+  if (isRoomPlan(plan) && plan.earlyShare === undefined) return 'a room plan states the share of its humans who arrive before the start (earlyShare)'
+  if (!isRoomPlan(plan) && plan.earlyShare !== undefined) return 'only a room plan has humans who arrive before the start (earlyShare)'
+  return undefined
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
+  const unstated = earlyShareRefusal(plan)
+  if (unstated) throw new Error(unstated)
   if (plan.admissionRate !== undefined) {
     const refused = solveTimesRefusal(experiment, phoneSolveTimes) ?? (plan.fleet && solveTimesRefusal(experiment, scriptSolveTimes))
     if (refused) throw new Error(refused)
   }
   const setup = dropSetup(plan)
-  const fleet = fleetArgument(setup)
   const done = await run(
     host,
     lab,
     experiment,
     setup,
-    { script: 'drop.ts', size: plan.burst, ...(fleet !== undefined && { fleet }) },
+    { script: 'drop.ts', size: plan.burst, options: generatorOptions(setup) },
     databaseConnectionsOf(plan),
     samplesSlots(plan),
     true,

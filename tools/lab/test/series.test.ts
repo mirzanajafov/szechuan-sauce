@@ -224,11 +224,11 @@ describe('e2', () => {
   const orders = [0, 1, 2, 3, 4].map((stood) => cellOrder(e2, stood))
   const atShare = (order: Plan[], share: number) => order.filter((plan) => plan.kind === 'drop' && plan.admissionShare === share)
 
-  it("is held to e1b-all's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with a share of capacity, never a rate", () => {
+  it("is held to e1b-all's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with a share of capacity, never a rate, and half its humans before the start", () => {
     expect(e2.anchorFrom).toBe('e1b-all')
     expect(e2.anchor).toEqual(dropPlan('update', 10_000, 1000))
     for (const plan of orders.flat()) {
-      expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000 })
+      expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000, earlyShare: 0.5 })
       expect(plan.kind === 'drop' && plan.admissionRate).toBe(undefined)
     }
   })
@@ -295,7 +295,7 @@ describe('e3-room', () => {
   it("is held to e1b-all's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with the room at 0.8 of capacity", () => {
     expect(e3Room.anchorFrom).toBe('e1b-all')
     expect(e3Room.anchor).toEqual(dropPlan('update', 10_000, 1000))
-    for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000, admissionShare: 0.8 })
+    for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000, admissionShare: 0.8, earlyShare: 0.5 })
   })
 
   it("runs update's and queue's API kill, slowed Postgres after its proxied baseline, tail loss and wipe, redis's four restarts and naive's fault-free control, 15 runs a session and 45 in all", () => {

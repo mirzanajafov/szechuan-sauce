@@ -1,18 +1,18 @@
-import { fleetLoad, fleetOf } from './bots.ts'
+import { dropOptions } from './arguments.ts'
+import { fleetLoad } from './bots.ts'
 import { actAsHuman } from './human.ts'
 import { humanClient, labBuyer } from './lab-buyers.ts'
 import { seededRandom } from './random.ts'
-import { burstArrivals } from './schedule.ts'
+import { burstArrivals, withEarlyArrivals } from './schedule.ts'
 import { owns, runShard } from './shard.ts'
 import { phoneSolveTimes } from './solve-times.ts'
 
-const usage = 'usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key> [<fleet addresses>[:signup]]'
+const usage =
+  'usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key> [--fleet <addresses>[:signup]] [--early-share <share>, with a room only and then required]'
 
-await runShard(usage, ({ dropId, size, shard, startsAt, endsAt, room, sign, options }) => {
-  const [fleetArgument, ...rest] = options
-  if (rest.length > 0) throw new Error(usage)
-  const fleet = fleetOf(fleetArgument, usage)
-  const arrivals = burstArrivals(size, seededRandom(size))
+await runShard(usage, ({ dropId, size, shard, opensAt, startsAt, endsAt, room, sign, options }) => {
+  const { fleet, earlyShare } = dropOptions(options, room, usage)
+  const arrivals = withEarlyArrivals(burstArrivals(size, seededRandom(size)), earlyShare, startsAt - opensAt)
   const humans = arrivals.flatMap((offset, buyer) =>
     owns(shard, buyer)
       ? [
@@ -29,9 +29,9 @@ await runShard(usage, ({ dropId, size, shard, startsAt, endsAt, room, sign, opti
         ]
       : [],
   )
-  const bots = fleet && fleetLoad(fleet, { dropId, startsAt, endsAt, room, owns: (slot) => owns(shard, slot), sign })
+  const bots = fleet && fleetLoad(fleet, { dropId, opensAt, startsAt, endsAt, room, owns: (slot) => owns(shard, slot), sign })
   return {
-    firstArrival: Math.min(startsAt + (arrivals[0] ?? 0), bots?.firstArrival ?? Infinity),
+    firstArrival: Math.min(startsAt + Math.min(...arrivals), bots?.firstArrival ?? Infinity),
     send: (recorder) => Promise.all([...humans.map((human) => actAsHuman(human, recorder)), bots?.send(recorder)]),
     ...(bots && { signedUp: bots.signedUp }),
   }

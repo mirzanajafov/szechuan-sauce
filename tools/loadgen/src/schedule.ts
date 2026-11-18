@@ -24,6 +24,12 @@ export function constantArrival(index: number, perSecond: number): number {
   return (index * 1000) / perSecond
 }
 
+export function withEarlyArrivals(offsets: readonly number[], share: number, windowMs: number): number[] {
+  const early = offsets.flatMap((_, index) => (Math.floor((index + 1) * share) > Math.floor(index * share) ? [index] : []))
+  const earlyAt = new Map(early.map((index, rank) => [index, -windowMs + (rank * windowMs) / early.length]))
+  return offsets.map((offset, index) => earlyAt.get(index) ?? offset)
+}
+
 export function constantArrivals(perSecond: number, durationMs: number): number[] {
   return Array.from({ length: constantCount(perSecond, durationMs) }, (_, index) => constantArrival(index, perSecond))
 }

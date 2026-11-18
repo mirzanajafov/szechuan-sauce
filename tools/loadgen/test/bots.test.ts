@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { botAddress, fleetLoad, fleetOf } from '../src/bots.ts'
+import { botAddress, fleetLoad } from '../src/bots.ts'
 import { now } from '../src/clock.ts'
 import { fields } from '../src/json.ts'
 import { humans, labBuyer, labTokens } from '../src/lab-buyers.ts'
@@ -30,14 +30,16 @@ interface Options {
   room?: boolean
   signsUp?: boolean
   startsInMs?: number
+  opensBeforeMs?: number
 }
 
 async function fleetAgainst(
   answer: (heard: Heard, response: ServerResponse, startsAt: number) => void,
-  { owns, room = false, signsUp = false, startsInMs = 2100 }: Options,
+  { owns, room = false, signsUp = false, startsInMs = 2100, opensBeforeMs = 0 }: Options,
 ) {
   const heard: Heard[] = []
   const startsAt = now() + startsInMs
+  const opensAt = startsAt - opensBeforeMs
   const server = await startServer((request: IncomingMessage, response) => {
     let body = ''
     request.on('data', (chunk: Buffer) => (body += chunk.toString('utf8')))
@@ -51,9 +53,9 @@ async function fleetAgainst(
   const proxy = new ProxyLayer([server.origin], 16)
   onTestFinished(() => proxy.close())
   const recorder = new Recorder(proxy)
-  const load = fleetLoad({ addresses, signsUp }, { dropId: 7, startsAt, endsAt: startsAt + 60_000, room, owns, sign })
+  const load = fleetLoad({ addresses, signsUp }, { dropId: 7, opensAt, startsAt, endsAt: startsAt + 60_000, room, owns, sign })
   await load.send(recorder)
-  return { records: recorder.records, heard, signedUp: load.signedUp, startsAt }
+  return { records: recorder.records, heard, signedUp: load.signedUp, opensAt, startsAt }
 }
 
 function forwardedOf({ headers }: Heard): string[] {
@@ -74,36 +76,35 @@ function signUpCounter() {
 }
 
 function tokenOf(records: readonly RequestRecord[], buyer: number): string | undefined {
-  const { token } = fields(records.find((record) => record.type === 'signup' && record.buyer === buyer)?.answer) ?? {}
+  const { token } = fields(records.find((record) => record.type === 'signup' && record.buyer === buyer && record.status === 201)?.answer) ?? {}
   return typeof token === 'string' ? token : undefined
 }
 
 describe('a fleet', () => {
-  it("is read from the generator's sixth argument, with :signup when the account limit is on", () => {
-    expect(fleetOf(undefined, 'usage')).toBeUndefined()
-    expect(fleetOf('1000', 'usage')).toEqual({ addresses: 1000, signsUp: false })
-    expect(fleetOf('20:signup', 'usage')).toEqual({ addresses: 20, signsUp: true })
-    expect(() => fleetOf('20:sometimes', 'usage')).toThrow('usage')
-    expect(() => fleetOf('none', 'usage')).toThrow('usage')
-  })
-
   it('takes its addresses from 100.64.0.0/10, apart from the humans and the trusted range', () => {
     expect(botAddress(0)).toBe('100.64.0.0')
     expect(botAddress(999)).toBe('100.64.3.231')
   })
 
-  it("names its first real send as the shard's first arrival, so the warm-up ends before the bots begin", () => {
+  it("names its first real send as the shard's first arrival, keyed to when the drop opens, so the warm-up ends before the bots begin", () => {
     const startsAt = 1_000_000
     const firstArrival = (owned: number, { room = false, signsUp = false } = {}) =>
-      fleetLoad({ addresses, signsUp }, { dropId: 7, startsAt, endsAt: startsAt + 60_000, room, owns: (slot) => slot === owned, sign }).firstArrival
+      fleetLoad(
+        { addresses, signsUp },
+        { dropId: 7, opensAt: room ? startsAt - 60_000 : startsAt, startsAt, endsAt: startsAt + 60_000, room, owns: (slot) => slot === owned, sign },
+      ).firstArrival
 
     expect(firstArrival(firstHammer)).toBe(startsAt - 2000)
+    expect(firstArrival(firstHammer, { room: true })).toBe(startsAt - 2000)
     expect(firstArrival(firstHammer, { signsUp: true })).toBe(startsAt - 10_000)
-    expect(firstArrival(firstBypass, { room: true })).toBe(startsAt - 10_000)
+    expect(firstArrival(firstHammer, { room: true, signsUp: true })).toBe(startsAt - 70_000)
+    expect(firstArrival(firstBypass, { room: true })).toBe(startsAt - 60_000)
+    expect(firstArrival(firstBypass, { room: true, signsUp: true })).toBe(startsAt - 70_000)
     expect(firstArrival(firstBypass)).toBeUndefined()
     expect(firstArrival(firstSwarm + 1)).toBe(startsAt + 0.5)
-    expect(firstArrival(firstSwarm + 1, { room: true })).toBe(startsAt - 10_000 + 0.5)
+    expect(firstArrival(firstSwarm + 1, { room: true })).toBe(startsAt - 60_000 + 0.5)
     expect(firstArrival(1, { signsUp: true })).toBe(startsAt - 10_000 + 0.5)
+    expect(firstArrival(1, { room: true, signsUp: true })).toBe(startsAt - 70_000 + 0.5)
     expect(firstArrival(-1)).toBeUndefined()
   })
 })
@@ -176,6 +177,27 @@ describe('the swarm', () => {
     expect(records.filter((record) => record.type === 'signup')).toHaveLength(10)
     expect(new Set(signedUp.map(({ accountId }) => accountId)).size).toBe(6)
     expect(records.filter((record) => record.type === 'purchase' && record.actor === 'swarm')).toHaveLength(6)
+  })
+})
+
+describe('the swarm in a room drop', () => {
+  it('signs up before the room opens and joins only once it has', async () => {
+    const signedUpNow = signUpCounter()
+    const { records, opensAt } = await fleetAgainst(
+      ({ path }, response) => {
+        if (path === '/sessions') signedUpNow(response)
+        else if (path.endsWith('/challenge')) reply(response, 201, { challenge: 'a challenge', difficulty: 0, expiresAt: '2026-11-18T12:05:00.000Z' })
+        else reply(response, 409, soldOut)
+      },
+      { owns: (slot) => slot === 0, room: true, signsUp: true, opensBeforeMs: 1500 },
+    )
+
+    const signUps = records.filter((record) => record.type === 'signup' && record.status === 201)
+    const challenges = records.filter((record) => record.type === 'challenge')
+    expect(signUps.length).toBeGreaterThan(0)
+    expect(signUps.every((record) => record.endedAt < opensAt)).toBe(true)
+    expect(challenges).toHaveLength(signUps.length)
+    expect(challenges.every((record) => record.scheduledAt >= opensAt)).toBe(true)
   })
 })
 
