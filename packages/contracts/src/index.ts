@@ -8,6 +8,11 @@ export interface ReservationView {
   confirmedAt: string | null
 }
 
+export interface RateLimited {
+  outcome: 'rate_limited'
+  retryAfterMs: number
+}
+
 export type PurchaseAnswer =
   | { outcome: 'held'; reservation: ReservationView }
   | { outcome: 'replay'; reservation: ReservationView }
@@ -17,7 +22,7 @@ export type PurchaseAnswer =
   | { outcome: 'not_started'; startsAt: string }
   | { outcome: 'queued'; requestId: string }
   | { outcome: 'not_admitted' }
-  | { outcome: 'rate_limited'; retryAfterMs: number }
+  | RateLimited
   | { outcome: 'busy'; retryAfterMs: number }
 
 export type PollAnswer = Extract<PurchaseAnswer, { outcome: 'held' | 'sold_out' | 'queued' }>
@@ -38,6 +43,8 @@ export type JoinAnswer =
   | { outcome: 'refused'; reason: ChallengeRefusal }
   | { outcome: 'not_open'; opensAt: string }
   | { outcome: 'ended' }
+  | { outcome: 'capped' }
+  | RateLimited
   | { outcome: 'busy'; retryAfterMs: number }
 
 export type StatusAnswer =

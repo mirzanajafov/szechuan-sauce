@@ -6,7 +6,16 @@ type AdmitReply = ['wiped'] | ['admitted', number, string | null]
 
 declare module 'ioredis' {
   interface RedisCommander<Context> {
-    joinLine(line: string, cursor: string, stragglers: string, key: string, accountId: string, expireAtMs: string): Result<string, Context>
+    joinLine(
+      line: string,
+      cursor: string,
+      stragglers: string,
+      cap: string,
+      key: string,
+      accountId: string,
+      expireAtMs: string,
+      most: string,
+    ): Result<string | null, Context>
     lineStatus(
       line: string,
       polled: string,
@@ -105,6 +114,12 @@ end
 `
 
 const joinLine = `${linePlaces}
+local most = tonumber(ARGV[4])
+if most > 0 and not redis.call('ZSCORE', KEYS[1], ARGV[2]) then
+  if tonumber(redis.call('GET', KEYS[4]) or '0') >= most then return false end
+  redis.call('INCR', KEYS[4])
+  redis.call('PEXPIREAT', KEYS[4], ARGV[3])
+end
 enterTheLine(KEYS[1], KEYS[2], KEYS[3], ARGV[1], ARGV[2], ARGV[3])
 return redis.call('ZSCORE', KEYS[1], ARGV[2])
 `
@@ -198,7 +213,7 @@ return {'admitted', admitted, cursor and cursor.score or false}
 `
 
 export function defineRoomScripts(redis: Redis): void {
-  redis.defineCommand('joinLine', { numberOfKeys: 3, lua: joinLine })
+  redis.defineCommand('joinLine', { numberOfKeys: 4, lua: joinLine })
   redis.defineCommand('lineStatus', { numberOfKeys: 6, lua: lineStatus })
   redis.defineCommand('countOutstanding', { numberOfKeys: 1, lua: countOutstanding })
   redis.defineCommand('recordSupply', { numberOfKeys: 1, lua: recordSupply })

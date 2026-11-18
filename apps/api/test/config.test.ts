@@ -46,6 +46,39 @@ describe('the API configuration', () => {
   )
 })
 
+describe('the bot limits', () => {
+  it('are on with only the variables a deploy has to set, so one that forgets LIMITS still runs protected', () => {
+    expect(loadApiConfig(env).limits).toBe(true)
+    expect(loadApiConfig({ ...env, LIMITS: '' }).limits).toBe(true)
+    expect(loadApiConfig({ ...env, LIMITS: 'on' }).limits).toBe(true)
+  })
+
+  it('are off only when LIMITS says off, and anything else is refused', () => {
+    expect(loadApiConfig({ ...env, LIMITS: 'off' }).limits).toBe(false)
+    expect(() => loadApiConfig({ ...env, LIMITS: 'false' })).toThrow('LIMITS must be on or off, got "false"')
+  })
+})
+
+describe('the trusted proxies', () => {
+  it("trust nobody by default, so every address is the socket's own", () => {
+    expect(loadApiConfig(env).trustedProxies).toEqual([])
+  })
+
+  it('read a comma-separated list of IPv4 and IPv6 blocks', () => {
+    expect(loadApiConfig({ ...env, TRUSTED_PROXIES: '10.77.0.0/24,172.30.0.0/16,fd00::/8' }).trustedProxies).toEqual([
+      '10.77.0.0/24',
+      '172.30.0.0/16',
+      'fd00::/8',
+    ])
+  })
+
+  it.each(['10.0.0.1', '10.0.0.0/33', 'fd00::/129', 'proxy/8', '10.0.0.0/8/1', '10.0.0.0/08x'])('refuse "%s"', (raw) => {
+    expect(() => loadApiConfig({ ...env, TRUSTED_PROXIES: raw })).toThrow(
+      `TRUSTED_PROXIES must be a comma-separated list of CIDR blocks such as 10.0.0.0/8, got "${raw}"`,
+    )
+  })
+})
+
 describe('the worker configuration', () => {
   it('gives the worker 8 connections with a 10 s statement timeout, a drop tick and a sweep of 200 ms each, a reconciler pass every second, and a queue tick of 10 ms with an idle batch every 200 ms', () => {
     const config = loadWorkerConfig({ DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL })

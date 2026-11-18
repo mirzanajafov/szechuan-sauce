@@ -1,3 +1,5 @@
+import { isIP } from 'node:net'
+
 export interface SessionKey {
   id: string
   secret: Buffer
@@ -30,6 +32,8 @@ export interface ApiConfig {
   redisUrl: string
   sessionKeys: SessionKeys
   powDifficulty: number
+  limits: boolean
+  trustedProxies: string[]
 }
 
 export interface WorkerConfig {
@@ -55,6 +59,8 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     redisUrl: readRequired(env, 'REDIS_URL'),
     sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
     powDifficulty: readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 1, hardestPowDifficulty),
+    limits: readSwitch(env, 'LIMITS', true),
+    trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES ?? ''),
   }
 }
 
@@ -82,6 +88,25 @@ function readInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, min
   const value = Number(raw)
   if (!/^\d+$/.test(raw) || value < min || value > max) throw new Error(`${name} must be an integer between ${String(min)} and ${String(max)}, got "${raw}"`)
   return value
+}
+
+function readSwitch(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
+  const raw = env[name]
+  if (raw === undefined || raw === '') return fallback
+  if (raw !== 'on' && raw !== 'off') throw new Error(`${name} must be on or off, got "${raw}"`)
+  return raw === 'on'
+}
+
+export function parseTrustedProxies(value: string): string[] {
+  if (value === '') return []
+  return value.split(',').map((entry) => {
+    const [address = '', prefix = '', ...rest] = entry.split('/')
+    const version = isIP(address)
+    const longest = version === 6 ? 128 : 32
+    if (version === 0 || rest.length > 0 || !/^\d{1,3}$/.test(prefix) || Number(prefix) > longest)
+      throw new Error(`TRUSTED_PROXIES must be a comma-separated list of CIDR blocks such as 10.0.0.0/8, got "${entry}"`)
+    return entry
+  })
 }
 
 function readRequired(env: NodeJS.ProcessEnv, name: string): string {

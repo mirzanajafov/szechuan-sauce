@@ -1,6 +1,8 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Post, Res } from '@nestjs/common'
 import type { IssuedChallenge, JoinAnswer, StatusAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
+import { retryAfterOf } from '../busy.ts'
+import { ClientAddress } from '../client-address.ts'
 import { DropConfigs } from '../drops/drop-configs.ts'
 import { PositiveIdPipe } from '../positive-id.pipe.ts'
 import { joinStatusOf, roomStatusOf } from '../purchases/answer-statuses.ts'
@@ -41,13 +43,15 @@ export class RoomController {
   async join(
     @Param('id', new PositiveIdPipe('a drop id')) dropId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
+    @ClientAddress() address: string,
     @Body() body: unknown,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<JoinAnswer> {
     const drop = await this.roomDrop(dropId)
     const { challenge, solution } = joinBodyOf(body)
-    const answer = await this.line.join(drop, session, challenge, solution)
+    const answer = await this.line.join(drop, session, address, challenge, solution)
     reply.status(joinStatusOf[answer.outcome])
+    if (answer.outcome === 'rate_limited') reply.header('retry-after', retryAfterOf(answer.retryAfterMs))
     return answer
   }
 
@@ -61,7 +65,7 @@ export class RoomController {
     if (typeof ticket !== 'string') throw new BadRequestException('a status needs the ticket in the Ticket header')
     const answer = await this.line.status(await this.roomDrop(dropId), session, ticket)
     reply.status(roomStatusOf[answer.outcome])
-    if (answer.outcome === 'too_early') reply.header('retry-after', String(Math.ceil(answer.retryAfterMs / 1000)))
+    if (answer.outcome === 'too_early') reply.header('retry-after', retryAfterOf(answer.retryAfterMs))
     return answer
   }
 

@@ -24,6 +24,8 @@ export const joinStatusOf: Record<JoinAnswer['outcome'], number> = {
   refused: 403,
   not_open: 409,
   ended: 409,
+  capped: 403,
+  rate_limited: 429,
   busy: 503,
 }
 

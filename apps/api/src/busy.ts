@@ -6,7 +6,9 @@ import { isRedisDown } from './redis/redis.module.ts'
 
 export const busy = { outcome: 'busy', retryAfterMs: 1000 } as const
 
-export const retryAfter = String(Math.ceil(busy.retryAfterMs / 1000))
+export const retryAfterOf = (retryAfterMs: number): string => String(Math.ceil(retryAfterMs / 1000))
+
+export const retryAfter = retryAfterOf(busy.retryAfterMs)
 
 @Catch()
 export class BusyFilter extends BaseExceptionFilter {

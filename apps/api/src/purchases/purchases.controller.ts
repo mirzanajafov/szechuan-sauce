@@ -1,7 +1,8 @@
 import { Controller, NotFoundException, Param, Post, Res } from '@nestjs/common'
 import type { PurchaseAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
-import { retryAfter } from '../busy.ts'
+import { retryAfter, retryAfterOf } from '../busy.ts'
+import { ClientAddress } from '../client-address.ts'
 import { IdempotencyKeyPipe } from '../idempotency-key.pipe.ts'
 import { PositiveIdPipe } from '../positive-id.pipe.ts'
 import { RequestHeader } from '../request-header.ts'
@@ -20,12 +21,14 @@ export class PurchasesController {
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
     @RequestHeader('idempotency-key', IdempotencyKeyPipe) idempotencyKey: string,
     @RequestHeader('admission') admission: unknown,
+    @ClientAddress() address: string,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<PurchaseAnswer> {
-    const answer = await this.purchases.purchase({ dropId, session, idempotencyKey, admission: typeof admission === 'string' ? admission : '' })
+    const answer = await this.purchases.purchase({ dropId, session, address, idempotencyKey, admission: typeof admission === 'string' ? admission : '' })
     if (!answer) throw new NotFoundException(`drop ${String(dropId)} does not exist`)
     reply.status(statusOf[answer.outcome])
     if (answer.outcome === 'busy') reply.header('retry-after', retryAfter)
+    if (answer.outcome === 'rate_limited') reply.header('retry-after', retryAfterOf(answer.retryAfterMs))
     return answer
   }
 }
