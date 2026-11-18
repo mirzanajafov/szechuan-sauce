@@ -1,4 +1,4 @@
-export { isHold, issuedChallenge, isTime, joinAnswer, payAnswer, purchaseAnswer, statusAnswer } from './answers.ts'
+export { cancelAnswer, createdSession, isHold, issuedChallenge, isTime, joinAnswer, payAnswer, purchaseAnswer, statusAnswer, waitAnswer } from './answers.ts'
 export { fields, oneOf } from './json.ts'
 export { approaches, choiceOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf, verdictOf } from './parse.ts'
 
@@ -65,6 +65,11 @@ export interface IssuedChallenge {
   challenge: string
   difficulty: number
   expiresAt: string
+}
+
+export interface CreatedSession {
+  accountId: string
+  token: string
 }
 
 export type CancelAnswer =

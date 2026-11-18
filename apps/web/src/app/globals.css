@@ -171,3 +171,9 @@ ul {
 dd.note {
   font-size: 0.75rem;
 }
+
+button.quiet {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--line);
+}

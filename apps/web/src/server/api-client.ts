@@ -26,6 +26,7 @@ export interface ApiAnswer {
 
 interface Sending {
   address?: string | undefined
+  headers?: Record<string, string>
   body?: unknown
 }
 
@@ -45,8 +46,9 @@ export class ApiClient {
     })
   }
 
-  async send(method: 'GET' | 'POST', path: string, { address, body }: Sending = {}): Promise<ApiAnswer> {
+  async send(method: 'GET' | 'POST', path: string, { address, headers: extra = {}, body }: Sending = {}): Promise<ApiAnswer> {
     const headers: Record<string, string> = {
+      ...extra,
       ...(address !== undefined && { 'x-forwarded-for': address }),
       ...(body !== undefined && { 'content-type': 'application/json' }),
     }

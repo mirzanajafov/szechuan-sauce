@@ -4,13 +4,10 @@ import { type Approach, approaches, type DemoCurrent, type DemoDrop, type DemoLi
 import { useEffect, useState, useTransition } from 'react'
 import { type DemoView, viewOf } from '../demo-view.ts'
 import { startDrop } from './actions.ts'
+import { Buyer } from './buyer.tsx'
+import { count, type Line, LineOf, secondsLeft, timerOf } from './status-line.tsx'
 
 type Refusal = Exclude<DemoStartAnswer, { outcome: 'started' }>
-
-interface Line {
-  state: string
-  timer?: string | undefined
-}
 
 const approachNotes: Record<Approach, string> = {
   naive: 'Reads the stock, then writes it back, with no lock. It is here to oversell.',
@@ -22,14 +19,6 @@ const approachNotes: Record<Approach, string> = {
 }
 
 const longestReconnectWaitMs = 30_000
-
-const count = (value: number) => value.toLocaleString('en-US')
-
-const secondsLeft = (until: number, now: number | undefined) => (now === undefined ? undefined : Math.max(0, Math.ceil((until - now) / 1000)))
-
-const clock = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`
-
-const timerOf = (text: string, seconds: number | undefined) => (seconds === undefined ? undefined : `${text} ${clock(seconds)}.`)
 
 function useLiveView(initial: DemoView): { view: DemoView; connected: boolean } {
   const [view, setView] = useState(initial)
@@ -76,15 +65,6 @@ function useNow(): number | undefined {
   return now
 }
 
-function LineOf({ line }: { line: Line }) {
-  return (
-    <p>
-      <span role="status">{line.state}</span>
-      {line.timer && <> {line.timer}</>}
-    </p>
-  )
-}
-
 export function Demo({ initial }: { initial: DemoView }) {
   const { view, connected } = useLiveView(initial)
   const now = useNow()
@@ -95,6 +75,7 @@ export function Demo({ initial }: { initial: DemoView }) {
       {view.state === 'unavailable' && <p role="status">The shop cannot be reached right now. This page keeps trying on its own.</p>}
       {view.state === 'none' && <p>No drop has run yet. Start the first one.</p>}
       {current && <DropReport current={current} now={now} />}
+      {current && <Buyer key={current.drop.id} drop={current.drop} now={now} />}
       {(view.state === 'none' || current?.drop.status === 'settled') && <StartForm now={now} />}
     </>
   )

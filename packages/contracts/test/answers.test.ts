@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { joinAnswer, payAnswer, purchaseAnswer } from '../src/index.ts'
+import { cancelAnswer, createdSession, joinAnswer, payAnswer, purchaseAnswer, waitAnswer } from '../src/index.ts'
 import { aReservationView } from './builders.ts'
 
 const reservation = aReservationView()
@@ -42,5 +42,18 @@ describe('reading the answers', () => {
     expect(joinAnswer({ outcome: 'capped' })).toEqual({ outcome: 'capped' })
     expect(joinAnswer({ outcome: 'rate_limited', retryAfterMs: 42_000 })).toEqual({ outcome: 'rate_limited', retryAfterMs: 42_000 })
     expect(joinAnswer({ outcome: 'rate_limited' })).toBeUndefined()
+  })
+})
+
+describe('reading the answers a buyer gets in the demo', () => {
+  it('reads a cancel, a new session and a wait, and refuses anything else', () => {
+    expect(cancelAnswer({ outcome: 'cancelled', reservation })).toEqual({ outcome: 'cancelled', reservation })
+    expect(cancelAnswer({ outcome: 'already_ended', reservation })).toEqual({ outcome: 'already_ended', reservation })
+    expect(cancelAnswer({ outcome: 'cancelled' })).toBeUndefined()
+    expect(createdSession({ accountId: 'a1', token: 't1' })).toEqual({ accountId: 'a1', token: 't1' })
+    expect(createdSession({ accountId: 'a1' })).toBeUndefined()
+    expect(waitAnswer({ outcome: 'rate_limited', retryAfterMs: 1200 })).toEqual({ outcome: 'rate_limited', retryAfterMs: 1200 })
+    expect(waitAnswer({ outcome: 'busy', retryAfterMs: 1000 })).toEqual({ outcome: 'busy', retryAfterMs: 1000 })
+    expect(waitAnswer({ outcome: 'sold_out', final: true })).toBeUndefined()
   })
 })
