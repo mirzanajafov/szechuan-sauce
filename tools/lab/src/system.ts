@@ -285,10 +285,7 @@ async function startApps(
 export const defaultDatabaseConnections = 20
 export const settleMs = 30_000
 
-export interface Defenses {
-  limits: boolean
-  proofOfWork: boolean
-}
+export type Defenses = { limits: false; proofOfWork: boolean } | { limits: true; proofOfWork: true }
 
 const unlimited: Defenses = { limits: false, proofOfWork: true }
 

@@ -14,7 +14,7 @@ await runShard(
         ? [
             {
               buyer,
-              client: humanClient(buyer),
+              client: humanClient(buyer, arrivals.length),
               token: sign(labBuyer(buyer)),
               dropId,
               arrivesAt: startsAt + offset,

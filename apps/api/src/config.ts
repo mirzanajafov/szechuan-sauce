@@ -51,8 +51,7 @@ export interface WorkerConfig {
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const limits = readSwitch(env, 'LIMITS', true)
   const powDifficulty = readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 0, hardestPowDifficulty)
-  if (powDifficulty === 0 && env.LIMITS !== 'off')
-    throw new Error('POW_DIFFICULTY=0 turns the proof of work off, which the API allows only when LIMITS=off is said as well')
+  if (powDifficulty === 0 && limits) throw new Error('POW_DIFFICULTY=0 turns the proof of work off, which the API allows only when LIMITS=off is said as well')
   return {
     port: readPort(env, 'PORT', 3150),
     database: {

@@ -2,11 +2,21 @@ import { createHash, createHmac } from 'node:crypto'
 import type { Client } from './records.ts'
 
 export const humans = 200_000
-const humanAddresses = 40_000
+const humansPerAddress = 2
 
-export function humanClient(buyer: number): Client {
-  const slot = (Math.imul(buyer, 0x9e3779b1) >>> 0) % humanAddresses
-  return { actor: 'human', address: `198.18.${String(slot >> 8)}.${String(slot & 255)}` }
+function mixed(value: number): number {
+  const once = Math.imul(value ^ (value >>> 16), 0x7feb352d)
+  const twice = Math.imul(once ^ (once >>> 15), 0x846ca68b)
+  return (twice ^ (twice >>> 16)) >>> 0
+}
+
+export function humanAddress(buyer: number, crowd: number): string {
+  const slot = mixed(buyer) % Math.max(1, Math.ceil(crowd / humansPerAddress))
+  return `198.${String(18 + (slot >> 16))}.${String((slot >> 8) & 255)}.${String(slot & 255)}`
+}
+
+export function humanClient(buyer: number, crowd: number): Client {
+  return { actor: 'human', address: humanAddress(buyer, crowd) }
 }
 
 export const bots = 10_000

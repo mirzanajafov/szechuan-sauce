@@ -35,7 +35,7 @@ import type { Host } from './host.ts'
 import { numberIn } from './json.ts'
 import { healthTargets, isKill } from './kills.ts'
 import type { Lab } from './lab.ts'
-import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
+import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, humansOf, invalidity, type Signals } from './metrics.ts'
 import { excusedByOutage, isRedisRestart, outageTasksOf } from './redis-restarts.ts'
 import { admissionTimes, landedAt, landingInTheRoom } from './room-recovery.ts'
 import { unread, writeRaw } from './output.ts'
@@ -436,11 +436,11 @@ export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): s
     : `${experiment} can't run a room drop on the generator's placeholder solve times, only once can`
 }
 
-export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
-  return setup.approach === 'redis' || setup.admissionRate !== undefined
+export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate' | 'defenses'>): boolean {
+  return setup.approach === 'redis' || setup.admissionRate !== undefined || setup.defenses?.limits === true
 }
 
-export function routesOf(setup: Pick<DropSettings, 'approach' | 'admissionRate'>, proxied: boolean): Routes {
+export function routesOf(setup: Pick<DropSettings, 'approach' | 'admissionRate' | 'defenses'>, proxied: boolean): Routes {
   return { postgres: proxied ? 'proxied' : 'direct', ...(needsRedis(setup) && { redisAddress: labRedisAddress }) }
 }
 
@@ -714,8 +714,6 @@ export function isRoomPlan(plan: Plan): boolean {
 }
 
 export function dropSetup(plan: DropPlan): DropSettings {
-  if (plan.defenses?.limits && !plan.defenses.proofOfWork)
-    throw new Error('a plan with the limits on needs the proof of work on too, since the API refuses to run limits without it')
   return {
     approach: plan.approach,
     stock: plan.stock,
@@ -906,7 +904,7 @@ function expiryProblems({ setup: { sweepTickMs }, expiry }: Pick<Run, 'setup' | 
 function roomLandingProblems({ setup, faultLog, records }: Pick<Run, 'setup' | 'faultLog' | 'records'>): string[] {
   if (setup.admissionRate === undefined || !faultLog || faultLog.fault === 'postgres-slowed') return []
   const landed = landedAt(faultLog)
-  return landed === null ? [] : landingInTheRoom(admissionTimes(records), landed, faultLog.fault === 'redis-wiped')
+  return landed === null ? [] : landingInTheRoom(admissionTimes(humansOf(records)), landed, faultLog.fault === 'redis-wiped')
 }
 
 export function problems(

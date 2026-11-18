@@ -80,7 +80,7 @@ export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, aut
     throw new Error(`the API asked for ${String(difficulty)} bits of proof of work, and the lab solves at most ${String(labPowDifficulty)}`)
   }
   const { solution } = solve(challenge, difficulty)
-  const joinAt = issued.record.endedAt + drawSolveMs(visitor.solveTimes, random)
+  const joinAt = issued.record.endedAt + (difficulty === 0 ? 0 : drawSolveMs(visitor.solveTimes, random))
   const joined = await untilAnswered(random, joinAt, (at) => sendAt(at, 'join', {}, { challenge, solution }), ticketOf)
   if (!joined) return undefined
 

@@ -584,7 +584,7 @@ describe('the phases around a fault', () => {
 })
 
 describe('a drop with bots in it', () => {
-  const asBot = (actor: 'hammer' | 'swarm', record: RequestRecord): RequestRecord => ({ ...record, client: { actor, address: '198.19.0.1' } })
+  const asBot = (actor: 'hammer' | 'swarm', record: RequestRecord): RequestRecord => ({ ...record, actor })
   const hammer = 200_000
   const swarm = 200_001
   const issued = { challenge: 'a challenge', difficulty: 4, expiresAt: '2026-11-17T12:05:00.000Z' }
@@ -624,6 +624,31 @@ describe('a drop with bots in it', () => {
     ]
 
     expect(invalidity(dropMetrics(records, 0, 2000, 60_000), { faultRun: false })).toEqual([])
+  })
+
+  it("keeps the generator's lag over every send, bots' included, since the bots' shares rest on the same schedule", () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 101, leftQueueAt: 101, endedAt: 120 }),
+      asBot('hammer', aRecord({ buyer: hammer, scheduledAt: 100, sentAt: 140, leftQueueAt: 140, endedAt: 160 })),
+    ]
+
+    expect(dropMetrics(records, 0, 2000, 60_000).scheduleLagP99Ms).toBe(40)
+  })
+
+  it("reports what the defenses cost humans, and doesn't count a human's capped join against the harness", () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(100)),
+      aVisit(1, 'join', 403, { outcome: 'capped' }, at(1100)),
+      aVisit(2, 'challenge', 429, { outcome: 'rate_limited', retryAfterMs: 30_000 }, at(120)),
+      aVisit(2, 'challenge', 201, issued, at(30_200)),
+      aRecord({ buyer: 3, ...at(200) }),
+    ]
+
+    const metrics = dropMetrics(records, 0, 2000, 60_000)
+
+    expect(metrics.turnedAway).toEqual({ capped: 1, rateLimited: 1 })
+    expect(invalidity(metrics, { faultRun: false })).toEqual([])
+    expect('turnedAway' in dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000)).toBe(false)
   })
 
   it("places only humans' purchases in a fault's phases", () => {

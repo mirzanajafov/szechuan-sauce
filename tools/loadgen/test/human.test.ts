@@ -192,6 +192,18 @@ describe('a simulated human in a room drop', () => {
     return { records, headersOf, arrivesAt }
   }
 
+  it('joins as soon as the challenge is answered when the proof of work is off, with no phone solve to wait for', async () => {
+    const { records } = await roomHumanAgainst({
+      challenge: [[201, { ...issued, difficulty: 0 }]],
+      join: [[201, joined]],
+      status: [[200, admitted]],
+      purchase: [[409, { outcome: 'sold_out', final: true }]],
+    })
+
+    const [challenge, join] = records
+    expect(join?.scheduledAt).toBe(challenge?.endedAt)
+  })
+
   it('asks for a challenge at its arrival, joins once its drawn solve time has passed, polls when it is told, and buys with its admission', async () => {
     const { records, headersOf, arrivesAt } = await roomHumanAgainst({
       challenge: [[201, issued]],

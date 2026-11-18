@@ -6,7 +6,7 @@ import { aReservationView } from './builders.ts'
 function aRecord(buyer: number, type: RequestType, answer: unknown, overrides: Partial<RequestRecord> = {}): RequestRecord {
   return {
     buyer,
-    client: { actor: 'human', address: '198.18.0.1' },
+    actor: 'human',
     type,
     key: null,
     scheduledAt: 0,
@@ -53,9 +53,7 @@ describe('what the generator was told', () => {
 describe('what every actor was told', () => {
   it("includes a bot's holds and orders, so the checker holds bots to every invariant a human is held to", () => {
     const bot = 200_001
-    const records = [
-      aRecord(bot, 'purchase', { outcome: 'held', reservation: aReservationView({ id: 'bot-hold' }) }, { client: { actor: 'hammer', address: '198.19.0.1' } }),
-    ]
+    const records = [aRecord(bot, 'purchase', { outcome: 'held', reservation: aReservationView({ id: 'bot-hold' }) }, { actor: 'hammer' })]
 
     expect(toldFrom(records, (buyer) => `account-${String(buyer)}`).holds).toEqual([expect.objectContaining({ accountId: `account-${String(bot)}` })])
   })

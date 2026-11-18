@@ -3,6 +3,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
 import { explainedBySteps } from '../src/clock-steps.ts'
 import type { CapacityMetrics } from '../src/metrics.ts'
+import type { Defenses } from '../src/system.ts'
 import {
   type BalancerReading,
   capacityPlan,
@@ -15,6 +16,7 @@ import {
   generatorOutputs,
   judgedVerdict,
   loggedSettling,
+  needsRedis,
   type Outcome,
   problems,
   readInFull,
@@ -89,12 +91,19 @@ describe('a drop plan', () => {
     expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('sweepTickMs')
   })
 
-  it("hands its drop the defenses it names, refuses limits without the proof of work, and names none when it says nothing, so the committed plans' setups keep their shape", () => {
-    const defended = { ...dropPlan('update', 10_000, 1000), defenses: { limits: true, proofOfWork: true } }
+  it("hands its drop the defenses it names, and names none when it says nothing, so the committed plans' setups keep their shape", () => {
+    const defenses = { limits: true, proofOfWork: true } as const
 
-    expect(dropSetup(defended).defenses).toEqual({ limits: true, proofOfWork: true })
+    expect(dropSetup({ ...dropPlan('update', 10_000, 1000), defenses }).defenses).toEqual(defenses)
     expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('defenses')
-    expect(() => dropSetup({ ...defended, defenses: { limits: true, proofOfWork: false } })).toThrow('a plan with the limits on needs the proof of work on too')
+    expectTypeOf<{ limits: true; proofOfWork: false }>().not.toExtend<Defenses>()
+    expectTypeOf<{ limits: false; proofOfWork: false }>().toExtend<Defenses>()
+  })
+
+  it('starts the lab Redis for a drop with the limits on, since the limits count there, room or no room', () => {
+    expect(needsRedis({ approach: 'update', defenses: { limits: true, proofOfWork: true } })).toBe(true)
+    expect(needsRedis({ approach: 'update', defenses: { limits: false, proofOfWork: false } })).toBe(false)
+    expect(needsRedis({ approach: 'update' })).toBe(false)
   })
 })
 

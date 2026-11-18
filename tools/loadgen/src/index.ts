@@ -3,7 +3,7 @@ export { positive } from './arguments.ts'
 export { now, sleepUntil } from './clock.ts'
 export { fields } from './json.ts'
 export { giveUpOnSoldOutMs } from './human.ts'
-export { bots, claimsOf, humans, labBuyer, labTokens } from './lab-buyers.ts'
+export { bots, claimsOf, humanAddress, humans, labBuyer, labTokens } from './lab-buyers.ts'
 export {
   type Answered,
   type BalancerCounts,
@@ -20,7 +20,6 @@ export { phoneSolveTimes, type SolveTimes } from './solve-times.ts'
 export {
   type Actor,
   balancerFrom,
-  type Client,
   heardBody,
   latencyFromSchedule,
   type LatencySummary,
