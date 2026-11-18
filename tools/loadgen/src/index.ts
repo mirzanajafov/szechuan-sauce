@@ -1,5 +1,5 @@
 export { isHold, joinAnswer, payAnswer, purchaseAnswer, statusAnswer } from './answers.ts'
-export { positive } from './arguments.ts'
+export { positive, share } from './arguments.ts'
 export { now, sleepUntil } from './clock.ts'
 export { fields } from './json.ts'
 export { giveUpOnSoldOutMs } from './human.ts'

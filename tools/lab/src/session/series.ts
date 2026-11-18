@@ -61,7 +61,8 @@ const e3: Series = {
 
 const e2Burst = 10_000
 const e2Sweep = [0.5, 1, 1.5]
-const e2Drop = (approach: LabApproach, admissionShare = 0.8): DropPlan => ({ ...dropPlan(approach, e2Burst, stock), admissionShare })
+const earlyShare = 0.5
+const e2Drop = (approach: LabApproach, admissionShare = 0.8): DropPlan => ({ ...dropPlan(approach, e2Burst, stock), admissionShare, earlyShare })
 const e2Order = (session: number): Plan[] => {
   const six = turned(approaches, session).map((approach) => e2Drop(approach))
   const sweep = session < e2Sweep.length ? turned(e2Sweep, session).map((share) => e2Drop('update', share)) : []
@@ -77,6 +78,7 @@ const e3RoomDrop = (approach: LabApproach, disturbance: Disturbance): DropPlan =
   ...dropPlan(approach, e3Burst, stock),
   ...disturbance,
   admissionShare: 0.8,
+  earlyShare,
 })
 const roomFaultAtMs = [8000]
 const e3RoomUnits = (approach: LabApproach): Plan[][] => {

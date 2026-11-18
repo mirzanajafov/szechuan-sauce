@@ -13,7 +13,8 @@ import {
   type DropPlan,
   dropPlan,
   dropSetup,
-  fleetArgument,
+  earlyShareRefusal,
+  generatorOptions,
   generatorOutputs,
   judgedVerdict,
   loggedSettling,
@@ -105,10 +106,22 @@ describe('a drop plan', () => {
     const fleet = { addresses: 1000 } as const
 
     expect(dropSetup({ ...dropPlan('update', 10_000, 1000), fleet }).fleet).toEqual(fleet)
-    expect(fleetArgument({ fleet })).toBe('1000')
-    expect(fleetArgument({ fleet, defenses: { limits: true, proofOfWork: true } })).toBe('1000:signup')
-    expect(fleetArgument({ fleet: { addresses: 20 }, defenses: { limits: false, proofOfWork: false } })).toBe('20')
-    expect(fleetArgument({})).toBeUndefined()
+    expect(generatorOptions({ fleet })).toEqual(['--fleet', '1000'])
+    expect(generatorOptions({ fleet, defenses: { limits: true, proofOfWork: true } })).toEqual(['--fleet', '1000:signup'])
+    expect(generatorOptions({ fleet: { addresses: 20 }, defenses: { limits: false, proofOfWork: false } })).toEqual(['--fleet', '20'])
+    expect(generatorOptions({})).toEqual([])
+  })
+
+  it("hands the generator a room plan's share of early humans, and refuses a room plan that doesn't state it or a plan without a room that does", () => {
+    const unstated = { ...dropPlan('update', 10_000, 1000), admissionShare: 0.8 }
+    const room = { ...unstated, earlyShare: 0.5 }
+
+    expect(dropSetup({ ...room, admissionRate: 160 }).earlyShare).toBe(0.5)
+    expect(generatorOptions({ fleet: { addresses: 20 }, earlyShare: 0.5 })).toEqual(['--fleet', '20', '--early-share', '0.5'])
+    expect(earlyShareRefusal(room)).toBeUndefined()
+    expect(earlyShareRefusal(dropPlan('update', 10_000, 1000))).toBeUndefined()
+    expect(earlyShareRefusal(unstated)).toMatch('a room plan states the share')
+    expect(earlyShareRefusal({ ...dropPlan('update', 10_000, 1000), earlyShare: 0.5 })).toMatch('only a room plan')
   })
 
   it('starts the lab Redis for a drop with the limits on, since the limits count there, room or no room', () => {

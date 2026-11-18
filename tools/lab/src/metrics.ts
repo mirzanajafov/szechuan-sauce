@@ -198,7 +198,7 @@ function refusedInTheRoom(record: RequestRecord): boolean {
   return rejected(record) || (record.delivery === 'answered' && record.status === 403 && !capped(record))
 }
 
-function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<number>): RoomMetrics | undefined {
+function roomMetrics(records: readonly RequestRecord[], startsAt: number, winners: ReadonlySet<number>): RoomMetrics | undefined {
   const visits = records.filter(inTheRoom)
   if (visits.length === 0) return undefined
   const visitors = [...Map.groupBy(visits, (record) => record.buyer)].map(([buyer, own]) => {
@@ -206,7 +206,7 @@ function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<num
     const told = (outcome: string) => statuses.find((record) => statusAnswer(record.answer)?.outcome === outcome)
     return {
       won: winners.has(buyer),
-      arrivedAt: Math.min(...own.map((record) => record.scheduledAt)),
+      arrivedAt: arrivalOf(own, startsAt),
       lineKey: own
         .filter((record) => record.type === 'join')
         .map(lineKeyOf)
@@ -281,6 +281,10 @@ function decisionLatency(own: readonly RequestRecord[], polls: PollsByRequest): 
   return undefined
 }
 
+function arrivalOf(own: readonly RequestRecord[], startsAt: number): number {
+  return Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt)))
+}
+
 function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsByRequest): Buyer[] {
   const byBuyer = Map.groupBy(
     [...asks].sort((a, b) => a.sentAt - b.sentAt),
@@ -292,7 +296,7 @@ function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsBy
     return {
       id,
       fate,
-      arrivedAt: Math.max(startsAt, Math.min(...own.map((record) => record.scheduledAt))),
+      arrivedAt: arrivalOf(own, startsAt),
       firstHeardAt: heard.length === 0 ? undefined : Math.min(...heard),
       decisionMs: decisionLatency(own, polls),
     }
@@ -343,7 +347,7 @@ export function dropMetrics(everyRecord: readonly RequestRecord[], startsAt: num
   const polls = records.filter((record) => record.type === 'poll')
   const pays = records.filter((record) => record.type === 'pay')
   const everyone = buyers(asks, startsAt, pollsByRequest(records))
-  const room = roomMetrics(records, new Set(everyone.flatMap((buyer) => (buyer.fate === 'won' ? [buyer.id] : []))))
+  const room = roomMetrics(records, startsAt, new Set(everyone.flatMap((buyer) => (buyer.fate === 'won' ? [buyer.id] : []))))
   return {
     humans: everyone.length,
     winners: everyone.filter((buyer) => buyer.fate === 'won').length,

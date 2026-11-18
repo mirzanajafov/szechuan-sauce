@@ -14,7 +14,7 @@ import { createChangeSlot } from '@szechuan/invariants'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { rawPath } from '../src/output.ts'
 import { repo } from '../src/repo.ts'
-import { clearRuns, createDrop, dropRunDatabase, leadSeconds } from '../src/runs.ts'
+import { clearRuns, createDrop, dropRunDatabase, leadSeconds, roomLeadSeconds, roomOpensSeconds } from '../src/runs.ts'
 
 describe('clearing a finished run', () => {
   it('drops a run database together with its change slot, and leaves every other database and slot alone', async () => {
@@ -92,7 +92,7 @@ describe("creating a run's drop", () => {
     expect(rows.counters.map((row) => [Number(row.drop_id), row.available])).toEqual([[update.id, 3]])
   })
 
-  it("opens a room drop's room when it is created, the whole lead before its start, with its admission rate, and a drop without a room at its start", async () => {
+  it('makes a room drop 80 s ahead with its room open for the last 60 s before the start and its admission rate, and a drop without a room 15 s ahead, open at its start', async () => {
     const name = testDatabaseName('szechuan_test')
     await createDatabase(admin, name, testTemplate())
     onTestFinished(() => dropTestDatabase(admin, name))
@@ -103,13 +103,21 @@ describe("creating a run's drop", () => {
     const plain = await createDrop(url, settings)
 
     const { rows } = await withClient(url, (db) =>
-      db.query<{ id: string; room: boolean; opens_at: Date; starts_at: Date; admission_rate: number | null }>(
-        'SELECT id, room, opens_at, starts_at, admission_rate FROM drops ORDER BY id',
+      db.query<{ id: string; room: boolean; created_at: Date; opens_at: Date; starts_at: Date; admission_rate: number | null }>(
+        'SELECT id, room, created_at, opens_at, starts_at, admission_rate FROM drops ORDER BY id',
       ),
     )
-    expect(rows.map((row) => [Number(row.id), row.room, row.starts_at.getTime() - row.opens_at.getTime(), row.admission_rate])).toEqual([
-      [roomed.id, true, leadSeconds * 1000, 800],
-      [plain.id, false, 0, null],
+    expect(
+      rows.map((row) => [
+        Number(row.id),
+        row.room,
+        Math.round((row.starts_at.getTime() - row.created_at.getTime()) / 1000),
+        row.starts_at.getTime() - row.opens_at.getTime(),
+        row.admission_rate,
+      ]),
+    ).toEqual([
+      [roomed.id, true, roomLeadSeconds, roomOpensSeconds * 1000, 800],
+      [plain.id, false, leadSeconds, 0, null],
     ])
   })
 })
