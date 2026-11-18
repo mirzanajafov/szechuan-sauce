@@ -3,7 +3,7 @@ import { Redis } from 'ioredis'
 import { longestPurchaseMs } from '../config.ts'
 import { Database } from '../database/database.ts'
 import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
-import { DropsRepository, type RoomDropToAdmit, type RoomSupply } from '../drops/drops.repository.ts'
+import { type DropSupply, DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
 import { DropSlots } from '../slots/drop-slots.ts'
 import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
@@ -80,7 +80,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
       keeper.rebuilding = undefined
     }
     const countedBefore = await whileHeld(keeper, () => this.redis.countOutstanding(outstanding, String(countedAfterExpiryMs)))
-    const supply = await this.drops.roomSupplyOf(drop.id)
+    const supply = await this.drops.supplyOf(drop.id)
     const available = drop.approach === 'redis' ? await this.slots.freeCount(drop.id) : stockOf(drop, supply)
     await whileHeld(keeper, () => this.recordSupply(drop, supply))
     const reply = await whileHeld(keeper, () =>
@@ -113,17 +113,17 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
 
   private async closeSupply(drop: RoomDropToAdmit, keeper: DropKeeper<Admitting>): Promise<void> {
     if (keeper.supplyClosed) return
-    const supply = await this.drops.roomSupplyOf(drop.id)
+    const supply = await this.drops.supplyOf(drop.id)
     await whileHeld(keeper, () => this.recordSupply(drop, supply))
     keeper.supplyClosed = true
   }
 
-  private recordSupply(drop: RoomDropToAdmit, { unheld, liveHolds }: RoomSupply): Promise<number> {
-    return this.redis.recordSupply(roomKeys(drop.id).supply, String(Math.max(0, unheld)), String(liveHolds), expireAtOf(drop))
+  private recordSupply(drop: RoomDropToAdmit, { stock, held, confirmed }: DropSupply): Promise<number> {
+    return this.redis.recordSupply(roomKeys(drop.id).supply, String(Math.max(0, stock - held - confirmed)), String(held), expireAtOf(drop))
   }
 }
 
-function stockOf(drop: RoomDropToAdmit, { available }: RoomSupply): number {
+function stockOf(drop: RoomDropToAdmit, { available }: DropSupply): number {
   if (available === null) throw new Error(`drop ${String(drop.id)} sells from drop_stock but has no row there`)
   return available
 }

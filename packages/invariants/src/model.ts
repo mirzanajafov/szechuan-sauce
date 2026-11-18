@@ -1,4 +1,6 @@
-export type Approach = 'naive' | 'update' | 'for_update' | 'optimistic' | 'redis' | 'queue'
+import type { Approach } from '@szechuan/contracts'
+
+export type { Approach }
 
 export const reservationStatuses = ['held', 'confirmed', 'expired', 'cancelled'] as const
 

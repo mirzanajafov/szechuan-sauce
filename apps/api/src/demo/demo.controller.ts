@@ -3,7 +3,7 @@ import type { DemoCurrent, DemoStartAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
 import { retryAfterOf } from '../busy.ts'
 import { ClientAddress } from '../client-address.ts'
-import { isApproach } from '../drops/drop-status.ts'
+import { approachNames, isApproach } from '../drops/drop-status.ts'
 import type { DemoChoice } from './demo-drops.repository.ts'
 import { DemoService } from './demo.service.ts'
 
@@ -17,7 +17,7 @@ const startStatusOf: Record<DemoStartAnswer['outcome'], number> = {
 
 function choiceOf(body: unknown): DemoChoice {
   if (typeof body !== 'object' || body === null || !('approach' in body) || !isApproach(body.approach) || !('room' in body) || typeof body.room !== 'boolean')
-    throw new BadRequestException('a demo drop needs an approach (naive, update, for_update, optimistic, redis or queue) and room as true or false')
+    throw new BadRequestException(`a demo drop needs an approach (one of ${approachNames.join(', ')}) and room as true or false`)
   return { approach: body.approach, room: body.room }
 }
 

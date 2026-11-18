@@ -13,6 +13,7 @@
     "@szechuan/db": "workspace:*"
   },
   "devDependencies": {
+    "@szechuan/contracts": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

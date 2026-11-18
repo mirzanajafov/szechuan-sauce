@@ -26,15 +26,23 @@ export class LiveSnapshots {
     await this.redis.publish(liveChannel, message)
   }
 
+  async live(dropId: number): Promise<DemoLive | null> {
+    const key = demoKeys(dropId).live
+    return liveFrom(dropId, key, await this.redis.get(key))
+  }
+
   async read(dropId: number): Promise<DemoReadings> {
     const keys = demoKeys(dropId)
     const [live, verdict] = await this.redis.mget(keys.live, keys.verdict)
     return {
-      live: live == null ? null : parsed(keys.live, live, liveOf),
+      live: liveFrom(dropId, keys.live, live),
       verdict: verdict == null ? { state: 'pending' } : { state: 'checked', violations: parsed(keys.verdict, verdict, violationsOf) },
     }
   }
 }
+
+const liveFrom = (dropId: number, key: string, stored: string | null | undefined): DemoLive | null =>
+  stored == null ? null : parsed(key, stored, (value) => liveOf(value, dropId))
 
 function parsed<T>(key: string, text: string, read: (value: unknown) => T | undefined): T {
   const value = read(JSON.parse(text))
@@ -46,13 +54,13 @@ function fields(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : undefined
 }
 
-const isCount = (value: unknown): value is number => Number.isSafeInteger(value)
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-function liveOf(value: unknown): DemoLive | undefined {
+function liveOf(value: unknown, expectedDropId: number): DemoLive | undefined {
   const { dropId, status, sellable, held, confirmed, oversold, line } = fields(value) ?? {}
   const parsedLine = line === null ? null : lineOf(line)
-  if (!isCount(dropId) || !isDropStatus(status) || !isCount(sellable) || !isCount(held) || !isCount(confirmed) || !isCount(oversold)) return undefined
-  return parsedLine === undefined ? undefined : { dropId, status, sellable, held, confirmed, oversold, line: parsedLine }
+  if (dropId !== expectedDropId || !isDropStatus(status) || !isCount(sellable) || !isCount(held) || !isCount(confirmed) || !isCount(oversold)) return undefined
+  return parsedLine === undefined ? undefined : { dropId: expectedDropId, status, sellable, held, confirmed, oversold, line: parsedLine }
 }
 
 function lineOf(value: unknown): DemoLine | undefined {

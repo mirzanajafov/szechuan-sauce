@@ -18,12 +18,13 @@ export class DemoService {
   ) {}
 
   async start(choice: DemoChoice, address: string): Promise<DemoStartAnswer> {
+    const pressing = await this.limits.demoAttempt(address)
+    if (pressing) return pressing
     const refused = await this.refusal()
     if (refused) return refused
-    const limited = await this.limits.demoStart(address)
-    if (limited) return limited
-    const drop = await this.drops.start(choice, this.admissionRate)
-    if (drop) return { outcome: 'started', drop: view(drop) }
+    const insert = await this.drops.start(choice, this.admissionRate, () => this.limits.demoStart(address))
+    if (insert.kind === 'inserted') return { outcome: 'started', drop: view(insert.drop) }
+    if (insert.kind === 'limited') return insert.limited
     const lostTo = await this.refusal()
     if (!lostTo) throw new Error('a demo start lost a race, but no demo drop stands in its way')
     return lostTo

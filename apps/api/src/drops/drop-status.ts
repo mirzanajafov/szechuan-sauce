@@ -7,6 +7,8 @@ const approaches: Record<Approach, true> = { naive: true, update: true, for_upda
 
 const dropStatuses: Record<DropStatus, true> = { scheduled: true, open: true, selling: true, sold_out: true, ended: true, settled: true }
 
+export const approachNames: readonly string[] = Object.keys(approaches)
+
 export const isApproach = (value: unknown): value is Approach => typeof value === 'string' && Object.hasOwn(approaches, value)
 
 export const isDropStatus = (value: unknown): value is DropStatus => typeof value === 'string' && Object.hasOwn(dropStatuses, value)

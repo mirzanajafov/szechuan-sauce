@@ -138,12 +138,12 @@ describe('the room controller', () => {
     await admissions.tick(now + 100)
     expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(3)
     const drops = worker.get(DropsRepository)
-    const read = drops.roomSupplyOf.bind(drops)
+    const read = drops.supplyOf.bind(drops)
     const holdCommits = async () => {
       await db.pool.query('UPDATE drop_stock SET available = available - 1 WHERE drop_id = $1', [dropId])
       await redis.zrem(roomKeys(dropId).outstanding, 'buyer-000')
     }
-    const reads = vi.spyOn(drops, 'roomSupplyOf').mockImplementation(async (id) => {
+    const reads = vi.spyOn(drops, 'supplyOf').mockImplementation(async (id) => {
       if (when === 'before') await holdCommits()
       const supply = await read(id)
       if (when === 'after') await holdCommits()
@@ -221,7 +221,7 @@ describe('the room controller', () => {
   it('reads nothing on a tick that has no whole token to spend', async () => {
     const dropId = await aSellingRoom(100, 5)
     await lineUp(dropId, 3)
-    const reads = vi.spyOn(worker.get(DropsRepository), 'roomSupplyOf')
+    const reads = vi.spyOn(worker.get(DropsRepository), 'supplyOf')
     onTestFinished(() => {
       reads.mockRestore()
     })

@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common'
+import type { RateLimited } from '@szechuan/contracts'
+import type pg from 'pg'
 import { Database } from '../database/database.ts'
 import type { Approach, DropStatus } from '../drops/drop-status.ts'
 import { suppliesOfCreated } from '../drops/drops.repository.ts'
@@ -23,15 +25,11 @@ export interface DemoDropRecord extends DemoChoice {
 }
 
 export interface LatestDemoDrop extends DemoDropRecord {
+  createdAt: Date
   coolingDownMs: number
 }
 
-export interface DemoCounts {
-  status: DropStatus
-  available: number | null
-  held: number
-  confirmed: number
-}
+export type DemoInsert = { kind: 'inserted'; drop: DemoDropRecord } | { kind: 'limited'; limited: RateLimited } | { kind: 'lost' }
 
 interface DemoDropRow {
   id: string
@@ -54,12 +52,25 @@ export class DemoDropsRepository {
       `SELECT ${demoDropColumns}, created_at, clock_timestamp() AS now FROM drops WHERE demo ORDER BY id DESC LIMIT 1`,
     )
     const [row] = rows
-    return row && { ...toRecord(row), coolingDownMs: Math.max(0, row.created_at.getTime() + startsEveryMs - row.now.getTime()) }
+    return row && { ...toRecord(row), createdAt: row.created_at, coolingDownMs: Math.max(0, row.created_at.getTime() + startsEveryMs - row.now.getTime()) }
   }
 
-  async start({ approach, room }: DemoChoice, admissionRate: number): Promise<DemoDropRecord | undefined> {
-    const { rows } = await this.db.pool.query<DemoDropRow>(
-      `WITH c AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS now),
+  start(choice: DemoChoice, admissionRate: number, count: () => Promise<RateLimited | undefined>): Promise<DemoInsert> {
+    return this.db.transaction(
+      async (client) => {
+        const [row] = await insertDemoDrop(client, choice, admissionRate)
+        if (!row) return { kind: 'lost' }
+        const limited = await count()
+        return limited ? { kind: 'limited', limited } : { kind: 'inserted', drop: toRecord(row) }
+      },
+      (insert) => insert.kind === 'inserted',
+    )
+  }
+}
+
+async function insertDemoDrop(client: pg.PoolClient, { approach, room }: DemoChoice, admissionRate: number): Promise<DemoDropRow[]> {
+  const { rows } = await client.query<DemoDropRow>(
+    `WITH c AS (SELECT date_trunc('milliseconds', clock_timestamp()) AS now),
        planned AS (SELECT now, now + make_interval(secs => $4) AS start FROM c), created AS (
          INSERT INTO drops (name, stock, approach, room, opens_at, starts_at, ends_at, hold_seconds, admission_rate, created_at, demo)
          SELECT 'demo', $1, $2, $3, CASE WHEN $3 THEN now ELSE start END, start, start + make_interval(secs => $5), $6,
@@ -72,33 +83,9 @@ export class DemoDropsRepository {
          RETURNING ${demoDropColumns}
        ), ${suppliesOfCreated}
        SELECT ${demoDropColumns} FROM created`,
-      [stock, approach, room, leadSeconds, sellingSeconds, holdSeconds, admissionRate, startsEveryMs / 1000],
-    )
-    const [row] = rows
-    return row && toRecord(row)
-  }
-
-  async unsettled(): Promise<DemoDropRecord[]> {
-    const { rows } = await this.db.pool.query<DemoDropRow>(`SELECT ${demoDropColumns} FROM drops WHERE demo AND status <> 'settled' ORDER BY id`)
-    return rows.map(toRecord)
-  }
-
-  async countsOf(id: number): Promise<DemoCounts> {
-    const { rows } = await this.db.pool.query<DemoCounts>(
-      `SELECT d.status, s.available,
-         (count(r.id) FILTER (WHERE r.status = 'held'))::int AS held,
-         (count(r.id) FILTER (WHERE r.status = 'confirmed'))::int AS confirmed
-       FROM drops d
-       LEFT JOIN drop_stock s ON s.drop_id = d.id
-       LEFT JOIN reservations r ON r.drop_id = d.id
-       WHERE d.id = $1
-       GROUP BY d.id, s.available`,
-      [id],
-    )
-    const [counts] = rows
-    if (!counts) throw new Error(`there is no drop ${String(id)}`)
-    return counts
-  }
+    [stock, approach, room, leadSeconds, sellingSeconds, holdSeconds, admissionRate, startsEveryMs / 1000],
+  )
+  return rows
 }
 
 function toRecord(row: DemoDropRow): DemoDropRecord {

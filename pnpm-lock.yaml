@@ -171,6 +171,9 @@ importers:
         specifier: workspace:*
         version: link:../db
     devDependencies:
+      '@szechuan/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
