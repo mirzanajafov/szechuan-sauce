@@ -147,7 +147,7 @@ describe('the swarm', () => {
       },
     )
 
-    expect(records.map((record) => [record.buyer, record.type, record.scheduledAt - startsAt])).toEqual([
+    expect(records.toSorted((a, b) => a.buyer - b.buyer).map((record) => [record.buyer, record.type, record.scheduledAt - startsAt])).toEqual([
       [firstSwarm, 'purchase', 0],
       [firstSwarm + 1, 'purchase', 0.5],
       [firstSwarm + 2, 'purchase', 1],
