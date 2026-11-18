@@ -98,13 +98,13 @@ function lateFrom(value: unknown): RequestRecord['late'] | undefined {
 function recordFrom(value: unknown): RequestRecord | undefined {
   const record = fields(value)
   if (!record) return undefined
-  const { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer } = record
+  const { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, requestId } = record
   const late = lateFrom(record.late)
   if (typeof buyer !== 'number' || !oneOf(requestTypes, type) || !oneOf(deliveries, delivery) || (key !== null && typeof key !== 'string')) return undefined
   if (typeof scheduledAt !== 'number' || typeof sentAt !== 'number' || typeof endedAt !== 'number') return undefined
   if ((leftQueueAt !== null && typeof leftQueueAt !== 'number') || (status !== null && typeof status !== 'number')) return undefined
-  if (late === undefined) return undefined
-  return { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, late }
+  if (late === undefined || (requestId !== undefined && typeof requestId !== 'string')) return undefined
+  return { buyer, type, key, scheduledAt, sentAt, leftQueueAt, endedAt, delivery, status, answer, late, ...(requestId !== undefined && { requestId }) }
 }
 
 export interface ShardOutput {
