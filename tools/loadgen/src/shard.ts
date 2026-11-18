@@ -1,10 +1,11 @@
 import { isTime } from './answers.ts'
 import { positive, type Shard, shardOf } from './arguments.ts'
+import { type Fleet, fleetOf } from './bots.ts'
 import { now, sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
 import { type LabBuyer, labTokens } from './lab-buyers.ts'
 import { connectionsPerInstance, connectionsPerShard, ProxyLayer } from './proxy.ts'
-import { Recorder, type ShardOutput } from './records.ts'
+import { Recorder, type ShardOutput, type SignedUp } from './records.ts'
 import { constantArrivals } from './schedule.ts'
 
 const warmUpRate = 250
@@ -54,25 +55,28 @@ export interface ShardContext {
   endsAt: number
   room: boolean
   sign: (buyer: LabBuyer) => string
+  fleet: Fleet | undefined
 }
 
 export interface ShardLoad {
   firstArrival: number
   send: (recorder: Recorder) => Promise<unknown>
+  signedUp?: readonly SignedUp[]
 }
 
 export async function runShard(usage: string, plan: (context: ShardContext) => ShardLoad): Promise<void> {
-  const [origins, drop, size, shardArg, sessionKey] = process.argv.slice(2)
-  if (!origins || !sessionKey) throw new Error(usage)
+  const [origins, drop, size, shardArg, sessionKey, fleetArg, ...rest] = process.argv.slice(2)
+  if (!origins || !sessionKey || rest.length > 0) throw new Error(usage)
   const dropId = positive(drop, usage)
   const shard = shardOf(shardArg, usage)
   const proxy = shardProxy(origins, shard)
   const { startsAt, endsAt, room } = await scheduleOf(proxy, dropId)
-  const { firstArrival, send } = plan({ dropId, size: positive(size, usage), shard, startsAt, endsAt, room, sign: labTokens(sessionKey) })
+  const fleet = fleetOf(fleetArg, usage)
+  const { firstArrival, send, signedUp = [] } = plan({ dropId, size: positive(size, usage), shard, startsAt, endsAt, room, sign: labTokens(sessionKey), fleet })
   await warmUp(proxy, dropId, firstArrival)
   const recorder = new Recorder(proxy)
   await send(recorder)
   await proxy.close()
-  const output: ShardOutput = { records: recorder.records, balancer: proxy.balancer }
+  const output: ShardOutput = { records: recorder.records, balancer: proxy.balancer, signedUp: [...signedUp] }
   process.stdout.write(JSON.stringify(output))
 }

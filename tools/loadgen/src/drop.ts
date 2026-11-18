@@ -1,3 +1,4 @@
+import { fleetLoad } from './bots.ts'
 import { actAsHuman } from './human.ts'
 import { humanClient, labBuyer } from './lab-buyers.ts'
 import { seededRandom } from './random.ts'
@@ -6,8 +7,8 @@ import { owns, runShard } from './shard.ts'
 import { phoneSolveTimes } from './solve-times.ts'
 
 await runShard(
-  'usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key>',
-  ({ dropId, size, shard, startsAt, endsAt, room, sign }) => {
+  'usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key> [<fleet addresses>[:signup]]',
+  ({ dropId, size, shard, startsAt, endsAt, room, sign, fleet }) => {
     const arrivals = burstArrivals(size, seededRandom(size))
     const humans = arrivals.flatMap((offset, buyer) =>
       owns(shard, buyer)
@@ -25,6 +26,11 @@ await runShard(
           ]
         : [],
     )
-    return { firstArrival: startsAt + (arrivals[0] ?? 0), send: (recorder) => Promise.all(humans.map((human) => actAsHuman(human, recorder))) }
+    const bots = fleet && fleetLoad(fleet, { dropId, startsAt, endsAt, room, owns: (slot) => owns(shard, slot), sign })
+    return {
+      firstArrival: Math.min(startsAt + (arrivals[0] ?? 0), bots?.firstArrival ?? Infinity),
+      send: (recorder) => Promise.all([...humans.map((human) => actAsHuman(human, recorder)), bots?.send(recorder)]),
+      ...(bots && { signedUp: bots.signedUp }),
+    }
   },
 )

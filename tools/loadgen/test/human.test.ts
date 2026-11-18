@@ -1,7 +1,7 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { now } from '../src/clock.ts'
-import { actAsHuman, type Human } from '../src/human.ts'
+import { actAsHuman, type Human, type Persona, scriptPersona } from '../src/human.ts'
 import { ProxyLayer } from '../src/proxy.ts'
 import type { Random } from '../src/random.ts'
 import { Recorder } from '../src/records.ts'
@@ -14,7 +14,7 @@ const plain: Random = { next: () => 0.5, between: (min) => min, chance: () => fa
 const reservation = aReservationView()
 const queuedAnswer = { outcome: 'queued', requestId: '7' }
 
-async function humanAgainst(answer: (request: IncomingMessage, response: ServerResponse) => void, overrides: Partial<Human> = {}) {
+async function humanAgainst(answer: (request: IncomingMessage, response: ServerResponse) => void, overrides: Partial<Human> = {}, persona?: Persona) {
   const server = await startServer(answer)
   onTestFinished(() => server.close())
   const proxy = new ProxyLayer([server.origin], 8)
@@ -32,6 +32,7 @@ async function humanAgainst(answer: (request: IncomingMessage, response: ServerR
       ...overrides,
     },
     recorder,
+    persona,
   )
   return recorder.records
 }
@@ -177,7 +178,7 @@ describe('a simulated human in a room drop', () => {
   const joined = { outcome: 'joined', ticket: 'a ticket' }
   const admitted = { outcome: 'admitted', admission: 'an admission', expiresAt: '2026-11-17T12:01:00.000Z' }
 
-  async function roomHumanAgainst(answers: Record<string, [number, unknown][]>) {
+  async function roomHumanAgainst(answers: Record<string, [number, unknown][]>, persona?: Persona) {
     const arrivesAt = now() + 50
     const seen: { kind: string; headers: IncomingHttpHeaders }[] = []
     const answer = scripted(answers)
@@ -187,10 +188,26 @@ describe('a simulated human in a room drop', () => {
         answer(request, response)
       },
       { room, arrivesAt },
+      persona,
     )
     const headersOf = (kind: string) => seen.filter((request) => request.kind === kind).map(({ headers }) => headers)
     return { records, headersOf, arrivesAt }
   }
+
+  it("buys the moment it is admitted with a script's persona, where a human takes a moment", async () => {
+    const { records } = await roomHumanAgainst(
+      {
+        challenge: [[201, issued]],
+        join: [[201, joined]],
+        status: [[200, admitted]],
+        purchase: [[409, { outcome: 'sold_out', final: true }]],
+      },
+      scriptPersona,
+    )
+
+    const status = records.find((record) => record.type === 'status')
+    expect(records.find((record) => record.type === 'purchase')?.scheduledAt).toBe(status?.endedAt)
+  })
 
   it('joins as soon as the challenge is answered when the proof of work is off, with no phone solve to wait for', async () => {
     const { records } = await roomHumanAgainst({
