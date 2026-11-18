@@ -12,10 +12,12 @@ import { QueueConsumer } from '../src/queue/queue-consumer.ts'
 import { Admissions } from '../src/room/admissions.ts'
 import { roomKeys } from '../src/room/line-scripts.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
+import { botMutants } from './mutants/bots.ts'
 import { startWorker } from './support/apps.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers } from './support/fixtures.ts'
+import { overridden } from './support/overridden.ts'
 import { signed } from './support/requests.ts'
 import { until } from './support/until.ts'
 
@@ -51,8 +53,8 @@ async function admitted(dropId: number, buyer: SessionClaims, expiresAt = Date.n
   return admissions.sign(dropId, buyer, expiresAt)
 }
 
-async function purchase(dropId: number, buyer: SessionClaims, admission?: string, key = 'key-00000001') {
-  const response = await app.inject({
+async function purchase(dropId: number, buyer: SessionClaims, admission?: string, key = 'key-00000001', through = app) {
+  const response = await through.inject({
     method: 'POST',
     url: `/drops/${String(dropId)}/purchase`,
     headers: { authorization: `Bearer ${signed(buyer)}`, 'idempotency-key': key, ...(admission === undefined ? {} : { admission }) },
@@ -61,6 +63,26 @@ async function purchase(dropId: number, buyer: SessionClaims, admission?: string
 }
 
 const inTheRoom = async (dropId: number, accountId: string) => (await redis.zscore(roomKeys(dropId).outstanding, accountId)) !== null
+
+describe('the bot mutant M14, any admission', () => {
+  let admitsAnySession: NestFastifyApplication
+
+  beforeAll(async () => {
+    admitsAnySession = await overridden(AppModule.register(apiConfig(db.url)), [botMutants.M14])
+    await admitsAnySession.init()
+    return () => admitsAnySession.close()
+  })
+
+  it("lets a buyer hold on another account's admission, which the defended purchase refuses", async () => {
+    const dropId = await aRoomDrop()
+    const [bot, twin] = await insertBuyers(db.pool, 2)
+    if (!bot || !twin) throw new Error('two buyers were inserted')
+    const botsAdmission = await admitted(dropId, bot)
+
+    expect(await purchase(dropId, twin, botsAdmission)).toEqual({ status: 403, answer: { outcome: 'not_admitted' } })
+    expect(await purchase(dropId, twin, botsAdmission, 'key-00000002', admitsAnySession)).toMatchObject({ status: 201, answer: { outcome: 'held' } })
+  })
+})
 
 describe('a purchase behind the room', () => {
   it('refuses an admission signed for the same account in another session', async () => {

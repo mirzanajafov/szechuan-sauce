@@ -15,7 +15,7 @@ import type { ReservationsRepository } from '../src/reservations/reservations.re
 import { ForgetsTheAccount, InsertsWithoutStock, WritesBackWhatItRead } from './mutants/gates.ts'
 import { diedBetween, IgnoresTheLine, MarksBeforeItReserves } from './mutants/queue.ts'
 import { ConfirmsAnyStatus, ExpiresWithoutGivingBack, SweepsByDeadlineAlone } from './mutants/reservations.ts'
-import { startInstances, startWorker, type Swap } from './support/apps.ts'
+import { startInstances, startWorker } from './support/apps.ts'
 import { aDrop, databaseConfig, sessionTokens } from './support/builders.ts'
 import { aClient, createTestDatabase, type TestDatabase } from './support/database.ts'
 import {
@@ -30,6 +30,7 @@ import {
   insertReservation,
   requestStatuses,
 } from './support/fixtures.ts'
+import type { Swap } from './support/overridden.ts'
 import { purchase } from './support/requests.ts'
 import { runSale, saleTimeoutMs, sampledExpiry } from './support/sales.ts'
 import { freeSlots, loadSlots, slotsAtTheEnd, slotsUpTo } from './support/slots.ts'

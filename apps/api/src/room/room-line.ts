@@ -59,7 +59,7 @@ export class RoomLine {
     await this.requireActive(session)
     const key = this.orderKeys.keyOf(drop.id, session.accountId, drop.startsAt.getTime(), receivedAt)
     const { line, cursor, stragglers } = roomKeys(drop.id)
-    const cap = joinCapKey(drop.id, address)
+    const cap = joinCapKey(drop.id, this.capSubject({ address, accountId: session.accountId }))
     const kept = await this.redis.joinLine(line, cursor, stragglers, cap, String(key), session.accountId, expireAtOf(drop), String(this.limits.joinCap))
     if (kept === null) return { outcome: 'capped' }
     const ticket = this.tokens.sign(purpose, {
@@ -70,6 +70,10 @@ export class RoomLine {
       issuedAt: receivedAt,
     })
     return { outcome: 'joined', ticket }
+  }
+
+  protected capSubject(joiner: { address: string; accountId: string }): string {
+    return joiner.address
   }
 
   async status(drop: RoomDrop, session: SessionClaims, ticket: string, now = Date.now()): Promise<StatusAnswer> {

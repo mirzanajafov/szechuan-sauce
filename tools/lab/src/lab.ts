@@ -11,7 +11,7 @@ export interface Lab {
   split: CpuSplit
 }
 
-export function withLab<T>(split: CpuSplit, work: (lab: Lab) => Promise<T>): Promise<T> {
+export function withLab<T>(split: CpuSplit, work: (lab: Lab) => Promise<T>, { mutants = false }: { mutants?: boolean } = {}): Promise<T> {
   return holdingLab(async () => {
     const commit = await committedCode()
     requireLayout(await dockerInfo(laptop))
@@ -21,10 +21,11 @@ export function withLab<T>(split: CpuSplit, work: (lab: Lab) => Promise<T>): Pro
         missingImages(laptop, labImages).then((missing) => pull(laptop, missing)),
         buildFromCommit('api', commit),
         buildFromCommit('loadgen', commit),
+        ...(mutants ? [buildFromCommit('apiMutants', commit)] : []),
       ])
       await createNetwork(laptop)
       await startPostgres(laptop, split.cpusets.system)
       return work({ commit, admin: await adminUrl(laptop), split })
-    }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.loadgen])])
+    }, [() => removeSystem(laptop), () => removeImages(laptop, [images.api, images.apiMutants, images.loadgen])])
   })
 }

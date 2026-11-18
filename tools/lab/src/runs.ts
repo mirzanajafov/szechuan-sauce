@@ -57,6 +57,7 @@ import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
   appOrigin,
+  type BotMutant,
   client,
   containers,
   defaultDatabaseConnections,
@@ -105,6 +106,7 @@ export interface DropSettings {
   defenses?: Defenses
   fleet?: FleetPlan
   earlyShare?: number
+  mutants?: readonly BotMutant[]
 }
 
 interface LoadScript {
@@ -131,6 +133,7 @@ interface UndisturbedDrop {
   defenses?: Defenses
   fleet?: FleetPlan
   earlyShare?: number
+  mutants?: readonly BotMutant[]
   slotSampler?: never
 }
 
@@ -150,6 +153,7 @@ interface UnsampledDrop {
   defenses?: never
   fleet?: never
   earlyShare?: never
+  mutants?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -564,7 +568,7 @@ async function run(
       return probe ? { health: { samples: probe.samples, failure: probe.failure() ?? null } } : {}
     }
     await allSucceeded([
-      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup.defenses),
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup.defenses, setup.mutants),
       startWorkers(host, workers, database, cpusets.system, routes, setup.sweepTickMs),
     ])
     const drop = await createDrop(url, setup)
@@ -748,6 +752,7 @@ export function dropSetup(plan: DropPlan): DropSettings {
     ...(plan.defenses !== undefined && { defenses: plan.defenses }),
     ...(plan.fleet !== undefined && { fleet: plan.fleet }),
     ...(plan.earlyShare !== undefined && { earlyShare: plan.earlyShare }),
+    ...(plan.mutants !== undefined && { mutants: plan.mutants }),
   }
 }
 
