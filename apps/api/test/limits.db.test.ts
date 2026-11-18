@@ -145,11 +145,11 @@ describe('challenges', () => {
     const asked = statusesOf(await Promise.all(Array.from({ length: 6 }, () => challenge(anAddress(), buyer))))
     const address = anAddress()
     const buyers = await Promise.all(Array.from({ length: 21 }, aBuyer))
-    const fromOneAddress = statusesOf(await Promise.all(buyers.map((each) => challenge(address, each))))
+    const fromOneAddress: number[] = []
+    for (const each of buyers) fromOneAddress.push((await challenge(address, each)).statusCode)
 
     expect(asked).toEqual([201, 201, 201, 201, 201, 429])
-    expect(fromOneAddress.filter((status) => status === 201)).toHaveLength(20)
-    expect(fromOneAddress.filter((status) => status === 429)).toHaveLength(1)
+    expect(fromOneAddress).toEqual([...Array.from({ length: 20 }, () => 201), 429])
   })
 })
 
