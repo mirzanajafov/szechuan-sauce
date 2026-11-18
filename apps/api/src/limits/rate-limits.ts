@@ -1,8 +1,10 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common'
 import type { RateLimited } from '@szechuan/contracts'
-import { type Result, Redis } from 'ioredis'
+import type { Redis, Result } from 'ioredis'
+import { messageOf } from '../periodic.ts'
 
 export const LIMITS_ON = Symbol('LIMITS_ON')
+export const LIMITS_REDIS = Symbol('LIMITS_REDIS')
 
 const joinsPerAddressPerDrop = 3
 
@@ -14,6 +16,8 @@ interface Limit {
 
 const newAccountsPerAddress: Limit = { scope: 'accounts', most: 3, windowMs: 3_600_000 }
 const joinsPerAccount: Limit = { scope: 'joins', most: 5, windowMs: 60_000 }
+const challengesPerAccount: Limit = { scope: 'challenges', most: 5, windowMs: 60_000 }
+const challengesPerAddress: Limit = { scope: 'challenges', most: 20, windowMs: 60_000 }
 const purchasesPerAccount: Limit = { scope: 'purchases', most: 5, windowMs: 1000 }
 const purchasesPerAddress: Limit = { scope: 'purchases', most: 20, windowMs: 1000 }
 
@@ -37,10 +41,18 @@ export function joinCapKey(dropId: number, address: string): string {
   return `rl:join-cap:${address}:${String(dropId)}`
 }
 
+interface UncheckedPurchases {
+  failure: string
+  passed: number
+}
+
 @Injectable()
-export class RateLimits {
+export class RateLimits implements OnApplicationShutdown {
+  private readonly logger = new Logger(RateLimits.name)
+  private unchecked: UncheckedPurchases | undefined
+
   constructor(
-    private readonly redis: Redis,
+    @Inject(LIMITS_REDIS) private readonly redis: Redis,
     @Inject(LIMITS_ON) private readonly on: boolean,
   ) {
     redis.defineCommand('countInWindows', { lua: countInWindows })
@@ -54,15 +66,52 @@ export class RateLimits {
     return this.counted([[newAccountsPerAddress, address]])
   }
 
+  challenge(accountId: string, address: string): Promise<RateLimited | undefined> {
+    return this.counted([
+      [challengesPerAccount, `account:${accountId}`],
+      [challengesPerAddress, `address:${address}`],
+    ])
+  }
+
   join(accountId: string): Promise<RateLimited | undefined> {
     return this.counted([[joinsPerAccount, accountId]])
   }
 
-  purchase(accountId: string, address: string): Promise<RateLimited | undefined> {
-    return this.counted([
-      [purchasesPerAccount, `account:${accountId}`],
-      [purchasesPerAddress, `address:${address}`],
-    ]).catch(() => undefined)
+  async purchase(accountId: string, address: string): Promise<RateLimited | undefined> {
+    try {
+      const limited = await this.counted([
+        [purchasesPerAccount, `account:${accountId}`],
+        [purchasesPerAddress, `address:${address}`],
+      ])
+      this.checkedAgain()
+      return limited
+    } catch (error) {
+      this.passedUnchecked(messageOf(error))
+      return undefined
+    }
+  }
+
+  onApplicationShutdown(): void {
+    if (this.unchecked) this.logger.warn(`${this.uncheckedSoFar(this.unchecked)}, and still unchecked at shutdown`)
+  }
+
+  private passedUnchecked(failure: string): void {
+    if (this.unchecked?.failure !== failure) {
+      if (this.unchecked) this.logger.warn(this.uncheckedSoFar(this.unchecked))
+      this.logger.warn(`the purchase limits failed open, so purchases go through unchecked: ${failure}`)
+      this.unchecked = { failure, passed: 0 }
+    }
+    this.unchecked.passed += 1
+  }
+
+  private checkedAgain(): void {
+    if (!this.unchecked) return
+    this.logger.log(`the purchase limits work again, ${this.uncheckedSoFar(this.unchecked)}`)
+    this.unchecked = undefined
+  }
+
+  private uncheckedSoFar({ failure, passed }: UncheckedPurchases): string {
+    return `unchecked purchases: ${String(passed)} (${failure})`
   }
 
   private async counted(subjects: readonly [Limit, string][]): Promise<RateLimited | undefined> {

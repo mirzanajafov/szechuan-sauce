@@ -127,7 +127,7 @@ if [ -z "$committed" ] || [ "$applied" != "$committed" ]; then
   printf 'the migrate image applied:\n%s\nbut the commit has:\n%s\n' "$applied" "$committed"
   exit 1
 fi
-start "$run-api" 256m -e SESSION_KEYS="$ci_only_session_key" szechuan-api:"$run"
+start "$run-api" 256m -e SESSION_KEYS="$ci_only_session_key" -e TRUSTED_PROXIES=none szechuan-api:"$run"
 start "$run-worker" 192m szechuan-api:"$run" node dist/worker.js
 healthy "$run-api" 3150
 healthy "$run-worker" 3151

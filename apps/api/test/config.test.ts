@@ -3,7 +3,12 @@ import { describe, expect, it } from 'vitest'
 import { loadApiConfig, loadWorkerConfig } from '../src/config.ts'
 
 const key = Buffer.alloc(32, 7).toString('base64')
-const env = { DATABASE_URL: 'postgresql://localhost/szechuan', REDIS_URL: 'redis://localhost:6379', SESSION_KEYS: `k2:${key},k1:${key}` }
+const env = {
+  DATABASE_URL: 'postgresql://localhost/szechuan',
+  REDIS_URL: 'redis://localhost:6379',
+  SESSION_KEYS: `k2:${key},k1:${key}`,
+  TRUSTED_PROXIES: 'none',
+}
 
 describe('a port from the environment', () => {
   it.each([{}, { PORT: '' }])('falls back to the default when %o', (portEnv) => {
@@ -57,10 +62,17 @@ describe('the bot limits', () => {
     expect(loadApiConfig({ ...env, LIMITS: 'off' }).limits).toBe(false)
     expect(() => loadApiConfig({ ...env, LIMITS: 'false' })).toThrow('LIMITS must be on or off, got "false"')
   })
+
+  it("won't start with the limits on until TRUSTED_PROXIES says who is in front, since behind a proxy every client would share its address", () => {
+    const unsaid = { DATABASE_URL: env.DATABASE_URL, REDIS_URL: env.REDIS_URL, SESSION_KEYS: env.SESSION_KEYS }
+
+    expect(() => loadApiConfig(unsaid)).toThrow(/^with LIMITS on, TRUSTED_PROXIES must name the proxies in front of the API/)
+    expect(loadApiConfig({ ...unsaid, LIMITS: 'off' }).trustedProxies).toEqual([])
+  })
 })
 
 describe('the trusted proxies', () => {
-  it("trust nobody by default, so every address is the socket's own", () => {
+  it("are nobody when TRUSTED_PROXIES is none, so every address is the socket's own", () => {
     expect(loadApiConfig(env).trustedProxies).toEqual([])
   })
 

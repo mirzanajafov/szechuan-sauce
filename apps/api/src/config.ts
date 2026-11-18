@@ -49,6 +49,7 @@ export interface WorkerConfig {
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
+  const limits = readSwitch(env, 'LIMITS', true)
   return {
     port: readPort(env, 'PORT', 3150),
     database: {
@@ -59,8 +60,8 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     redisUrl: readRequired(env, 'REDIS_URL'),
     sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
     powDifficulty: readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 1, hardestPowDifficulty),
-    limits: readSwitch(env, 'LIMITS', true),
-    trustedProxies: parseTrustedProxies(env.TRUSTED_PROXIES ?? ''),
+    limits,
+    trustedProxies: readTrustedProxies(env, limits),
   }
 }
 
@@ -97,8 +98,18 @@ function readSwitch(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bo
   return raw === 'on'
 }
 
-export function parseTrustedProxies(value: string): string[] {
-  if (value === '') return []
+function readTrustedProxies(env: NodeJS.ProcessEnv, limits: boolean): string[] {
+  const raw = env.TRUSTED_PROXIES ?? ''
+  if (raw === 'none') return []
+  if (raw !== '') return parseTrustedProxies(raw)
+  if (limits)
+    throw new Error(
+      'with LIMITS on, TRUSTED_PROXIES must name the proxies in front of the API as CIDR blocks, or be none when clients reach it directly, since behind a proxy every client would otherwise share its address',
+    )
+  return []
+}
+
+function parseTrustedProxies(value: string): string[] {
   return value.split(',').map((entry) => {
     const [address = '', prefix = '', ...rest] = entry.split('/')
     const version = isIP(address)

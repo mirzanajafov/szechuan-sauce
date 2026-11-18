@@ -2,13 +2,16 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import type { IssuedChallenge, JoinAnswer, RateLimited } from '@szechuan/contracts'
+import type { JoinAnswer, PurchaseAnswer, RateLimited } from '@szechuan/contracts'
 import { solve } from '@szechuan/pow'
 import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { LIMITS_REDIS } from '../src/limits/rate-limits.ts'
+import { Admissions } from '../src/room/admissions.ts'
+import { ProofOfWork } from '../src/room/proof-of-work.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
@@ -19,6 +22,7 @@ let limited: NestFastifyApplication
 let unlimited: NestFastifyApplication
 let redis: Redis
 let roomDrop: number
+let otherRoomDrop: number
 
 beforeAll(async () => {
   Logger.overrideLogger(false)
@@ -26,12 +30,15 @@ beforeAll(async () => {
   return () => db.drop()
 })
 
+const anHourOpen = () => ({ room: true, admissionRate: 100, endsAt: new Date(Date.now() + 3_600_000) })
+
 beforeAll(async () => {
   limited = await createApp(AppModule.register({ ...apiConfig(db.url), limits: true }))
   unlimited = await createApp(AppModule.register(apiConfig(db.url)))
   await Promise.all([limited.init(), unlimited.init()])
   redis = limited.get(Redis)
-  roomDrop = await limited.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100, endsAt: new Date(Date.now() + 3_600_000) }))
+  roomDrop = await limited.get(DropsRepository).create(aDrop(anHourOpen()))
+  otherRoomDrop = await limited.get(DropsRepository).create(aDrop(anHourOpen()))
   return async () => {
     await Promise.all([limited.close(), unlimited.close()])
   }
@@ -39,6 +46,8 @@ beforeAll(async () => {
 
 const anAddress = () => `198.18.${String(randomInt(256))}.${String(randomInt(1, 255))}`
 const missingDrop = 2_000_000_000
+const loading = () => Object.assign(new Error('LOADING Redis is loading the dataset in memory'), { name: 'ReplyError' })
+const rlKeysOf = async (subject: string) => redis.keys(`rl:*:${subject}:*`)
 
 async function aBuyer(): Promise<SessionClaims> {
   const buyer = { sessionId: randomUUID(), accountId: randomUUID() }
@@ -51,27 +60,31 @@ async function aBuyer(): Promise<SessionClaims> {
 
 const newSession = (from: string, app = limited) => app.inject({ method: 'POST', url: '/sessions', remoteAddress: from })
 
-const purchase = (from: string, buyer: SessionClaims, app = limited) =>
+const purchase = (from: string, buyer: SessionClaims, app = limited, dropId = missingDrop, admission?: string) =>
   app.inject({
     method: 'POST',
-    url: `/drops/${String(missingDrop)}/purchase`,
+    url: `/drops/${String(dropId)}/purchase`,
     remoteAddress: from,
-    headers: { authorization: `Bearer ${signed(buyer)}`, 'idempotency-key': randomUUID() },
+    headers: { authorization: `Bearer ${signed(buyer)}`, 'idempotency-key': randomUUID(), ...(admission === undefined ? {} : { admission }) },
   })
 
-async function join(from: string, buyer: SessionClaims, solution?: string) {
-  const headers = { authorization: `Bearer ${signed(buyer)}` }
-  const issued = (
-    await limited.inject({ method: 'POST', url: `/drops/${String(roomDrop)}/room/challenge`, remoteAddress: from, headers })
-  ).json<IssuedChallenge>()
-  const response = await limited.inject({
+const challenge = (from: string, buyer: SessionClaims, app = limited) =>
+  app.inject({ method: 'POST', url: `/drops/${String(roomDrop)}/room/challenge`, remoteAddress: from, headers: { authorization: `Bearer ${signed(buyer)}` } })
+
+async function join(
+  from: string,
+  buyer: SessionClaims,
+  { app = limited, dropId = roomDrop, solution }: { app?: NestFastifyApplication; dropId?: number; solution?: string } = {},
+) {
+  const issued = limited.get(ProofOfWork).issue({ id: dropId, endsAt: new Date(Date.now() + 3_600_000) }, buyer)
+  const response = await app.inject({
     method: 'POST',
-    url: `/drops/${String(roomDrop)}/room/join`,
+    url: `/drops/${String(dropId)}/room/join`,
     remoteAddress: from,
-    headers,
+    headers: { authorization: `Bearer ${signed(buyer)}` },
     payload: { challenge: issued.challenge, solution: solution ?? solve(issued.challenge, issued.difficulty).solution },
   })
-  return { status: response.statusCode, answer: response.json<JoinAnswer>() }
+  return { status: response.statusCode, answer: response.json<JoinAnswer>(), retryAfter: response.headers['retry-after'] }
 }
 
 const statusesOf = (responses: readonly { statusCode: number }[]) => responses.map(({ statusCode }) => statusCode).toSorted()
@@ -90,6 +103,17 @@ describe('new accounts', () => {
     expect(answer.retryAfterMs).toBeLessThanOrEqual(3_600_000)
     expect(fourth.headers['retry-after']).toBe(String(Math.ceil(answer.retryAfterMs / 1000)))
     expect((await newSession(anAddress())).statusCode).toBe(201)
+  })
+
+  it("let the address make accounts again once its window's key has expired", async () => {
+    const address = anAddress()
+    for (let made = 0; made < 4; made += 1) await newSession(address)
+    expect((await newSession(address)).statusCode).toBe(429)
+
+    await redis.pexpire(`rl:accounts:${address}:3600000`, 1)
+    await sleep(20)
+
+    expect((await newSession(address)).statusCode).toBe(201)
   })
 })
 
@@ -113,6 +137,20 @@ describe('purchases', () => {
   })
 })
 
+describe('challenges', () => {
+  it('let an account ask 5 times a minute and an address 20 times, before the session is even read', async () => {
+    const buyer = await aBuyer()
+    const asked = statusesOf(await Promise.all(Array.from({ length: 6 }, () => challenge(anAddress(), buyer))))
+    const address = anAddress()
+    const buyers = await Promise.all(Array.from({ length: 21 }, aBuyer))
+    const fromOneAddress = statusesOf(await Promise.all(buyers.map((each) => challenge(address, each))))
+
+    expect(asked).toEqual([201, 201, 201, 201, 201, 429])
+    expect(fromOneAddress.filter((status) => status === 201)).toHaveLength(20)
+    expect(fromOneAddress.filter((status) => status === 429)).toHaveLength(1)
+  })
+})
+
 describe('joins', () => {
   it('let an address put 3 accounts in a drop, answer a fourth capped, and charge nothing for a replay or a refused solution', async () => {
     const address = anAddress()
@@ -121,11 +159,12 @@ describe('joins', () => {
 
     expect((await join(address, first)).status).toBe(201)
     expect((await join(address, first)).status).toBe(201)
-    expect((await join(address, second, 'not a solution')).answer.outcome).toBe('refused')
+    expect((await join(address, second, { solution: 'not a solution' })).answer.outcome).toBe('refused')
     expect((await join(address, second)).status).toBe(201)
     expect((await join(address, third)).status).toBe(201)
-    expect(await join(address, fourth)).toEqual({ status: 403, answer: { outcome: 'capped' } })
+    expect(await join(address, fourth)).toMatchObject({ status: 403, answer: { outcome: 'capped' } })
     expect((await join(anAddress(), fourth)).status).toBe(201)
+    expect((await join(address, fourth, { dropId: otherRoomDrop })).status).toBe(201)
   })
 
   it('let an account join 5 times a minute, replays included, and answer the sixth 429 with the time left', async () => {
@@ -142,25 +181,73 @@ describe('joins', () => {
 })
 
 describe('the limits when Redis is down', () => {
-  it('refuse new accounts with 503, since that is where bots scale, and let purchases through, so a blip loses no sale', async () => {
+  it("refuse new accounts, challenges and joins with 503, and let a purchase with an admission hold at once, since the limiter's client doesn't wait for a Redis that isn't there", async () => {
     const down = await createApp(AppModule.register({ ...apiConfig(db.url), redisUrl: 'redis://127.0.0.1:1', limits: true }))
     await down.init()
-    try {
-      expect((await newSession(anAddress(), down)).statusCode).toBe(503)
-      expect((await purchase(anAddress(), await aBuyer(), down)).statusCode).toBe(404)
-    } finally {
-      await down.close()
-    }
+    onTestFinished(() => down.close())
+    const buyer = await aBuyer()
+    const dropId = await limited.get(DropsRepository).create(aDrop({ room: true, admissionRate: 100, stock: 5 }))
+    const admission = limited.get(Admissions).sign(dropId, buyer, Date.now() + 60_000)
+
+    expect((await newSession(anAddress(), down)).statusCode).toBe(503)
+    expect((await challenge(anAddress(), buyer, down)).statusCode).toBe(503)
+    expect((await join(anAddress(), buyer, { app: down })).status).toBe(503)
+    const startedAt = performance.now()
+    const held = await purchase(anAddress(), buyer, down, dropId, admission)
+    const tookMs = performance.now() - startedAt
+
+    expect(held.statusCode).toBe(201)
+    expect(held.json<PurchaseAnswer>().outcome).toBe('held')
+    expect(tookMs).toBeLessThan(1000)
+  })
+
+  it('answer 503 with Retry-After on a reply that says Redis is still loading, on new accounts and joins alike', async () => {
+    const counting = vi.spyOn(limited.get<Redis>(LIMITS_REDIS), 'countInWindows').mockRejectedValue(loading())
+    onTestFinished(() => {
+      counting.mockRestore()
+    })
+
+    const session = await newSession(anAddress())
+    const joined = await join(anAddress(), await aBuyer())
+
+    expect([session.statusCode, session.headers['retry-after']]).toEqual([503, '1'])
+    expect([joined.status, joined.retryAfter]).toEqual([503, '1'])
+  })
+
+  it('let purchases through on a failing limiter, saying so once a failure and counting what went through until it works again', async () => {
+    const warned = vi.spyOn(Logger.prototype, 'warn')
+    const logged = vi.spyOn(Logger.prototype, 'log')
+    const counting = vi.spyOn(limited.get<Redis>(LIMITS_REDIS), 'countInWindows')
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+    const buyer = await aBuyer()
+    const linesOf = (spy: typeof warned) => spy.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('unchecked'))
+
+    counting.mockRejectedValue(loading())
+    for (let attempt = 0; attempt < 3; attempt += 1) expect((await purchase(anAddress(), buyer)).statusCode).toBe(404)
+    counting.mockRejectedValue(new Error('OOM command not allowed when used memory > maxmemory'))
+    expect((await purchase(anAddress(), buyer)).statusCode).toBe(404)
+    counting.mockRestore()
+    expect((await purchase(anAddress(), buyer)).statusCode).toBe(404)
+
+    expect(linesOf(warned)).toEqual([
+      'the purchase limits failed open, so purchases go through unchecked: LOADING Redis is loading the dataset in memory',
+      'unchecked purchases: 3 (LOADING Redis is loading the dataset in memory)',
+      'the purchase limits failed open, so purchases go through unchecked: OOM command not allowed when used memory > maxmemory',
+    ])
+    expect(linesOf(logged)).toEqual(['the purchase limits work again, unchecked purchases: 1 (OOM command not allowed when used memory > maxmemory)'])
   })
 })
 
 describe('the limits switched off', () => {
-  it('touch no counter at all', async () => {
+  it('touch no counter at all, the join cap included', async () => {
     const address = anAddress()
     const buyer = await aBuyer()
 
     expect(statusesOf(await Promise.all(Array.from({ length: 4 }, () => newSession(address, unlimited))))).toEqual([201, 201, 201, 201])
     expect(statusesOf(await Promise.all(Array.from({ length: 6 }, () => purchase(address, buyer, unlimited))))).toEqual([404, 404, 404, 404, 404, 404])
-    expect([...(await redis.keys(`rl:*${address}*`)), ...(await redis.keys(`rl:*${buyer.accountId}*`))]).toEqual([])
+    expect((await join(address, buyer, { app: unlimited })).status).toBe(201)
+    expect([...(await rlKeysOf(address)), ...(await rlKeysOf(buyer.accountId))]).toEqual([])
   })
 })

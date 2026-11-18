@@ -23,7 +23,7 @@ export class AppModule {
         HealthModule,
         DatabaseModule.register(config.database),
         RedisModule.register(config.redisUrl),
-        LimitsModule.register(config.limits),
+        LimitsModule.register(config.limits, config.redisUrl),
         TokensModule.register(config.sessionKeys),
         SessionsModule,
         DropsApiModule,

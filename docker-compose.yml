@@ -60,6 +60,7 @@ services:
     environment:
       DATABASE_URL: *database-url
       REDIS_URL: *redis-url
+      LIMITS: "off"
     ports:
       - "127.0.0.1:3150:3150"
     healthcheck:

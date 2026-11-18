@@ -1,8 +1,9 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, Post, Res } from '@nestjs/common'
-import type { IssuedChallenge, JoinAnswer, StatusAnswer } from '@szechuan/contracts'
+import type { IssuedChallenge, JoinAnswer, RateLimited, StatusAnswer } from '@szechuan/contracts'
 import type { FastifyReply } from 'fastify'
 import { retryAfterOf } from '../busy.ts'
 import { ClientAddress } from '../client-address.ts'
+import { RateLimits } from '../limits/rate-limits.ts'
 import { DropConfigs } from '../drops/drop-configs.ts'
 import { PositiveIdPipe } from '../positive-id.pipe.ts'
 import { joinStatusOf, roomStatusOf } from '../purchases/answer-statuses.ts'
@@ -24,17 +25,25 @@ export class RoomController {
     private readonly drops: DropConfigs,
     private readonly proofOfWork: ProofOfWork,
     private readonly line: RoomLine,
+    private readonly limits: RateLimits,
   ) {}
 
   @Post(':id/room/challenge')
   async challenge(
     @Param('id', new PositiveIdPipe('a drop id')) dropId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
-  ): Promise<IssuedChallenge> {
+    @ClientAddress() address: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<IssuedChallenge | RateLimited> {
     const drop = await this.roomDrop(dropId)
     const now = Date.now()
     if (now >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
     if (now < drop.opensAt.getTime()) throw new ConflictException(`the room of drop ${String(dropId)} opens at ${drop.opensAt.toISOString()}`)
+    const limited = await this.limits.challenge(session.accountId, address)
+    if (limited) {
+      reply.status(429).header('retry-after', retryAfterOf(limited.retryAfterMs))
+      return limited
+    }
     await this.line.requireActive(session)
     return this.proofOfWork.issue(drop, session, now)
   }
