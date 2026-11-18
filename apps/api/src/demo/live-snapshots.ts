@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common'
-import type { DemoLine, DemoLive, DemoVerdict, DemoViolation } from '@szechuan/contracts'
+import { type DemoLive, type DemoVerdict, liveOf, verdictOf } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
-import { isDropStatus } from '../drops/drop-status.ts'
 
 const keptForSeconds = 24 * 60 * 60
 
@@ -33,46 +32,21 @@ export class LiveSnapshots {
     const [live, verdict] = await this.redis.mget(keys.live, keys.verdict)
     return {
       live: liveFrom(dropId, keys.live, live),
-      verdict: verdict == null ? { state: 'pending' } : { state: 'checked', violations: parsed(keys.verdict, verdict, violationsOf) },
+      verdict: verdict == null ? { state: 'pending' } : parsed(keys.verdict, verdict, verdictOf),
     }
   }
 }
 
-const liveFrom = (dropId: number, key: string, stored: string | null | undefined): DemoLive | null =>
-  stored == null ? null : parsed(key, stored, (value) => liveOf(value, dropId))
+function liveFrom(dropId: number, key: string, stored: string | null | undefined): DemoLive | null {
+  if (stored == null) return null
+  return parsed(key, stored, (value) => {
+    const live = liveOf(value)
+    return live?.dropId === dropId ? live : undefined
+  })
+}
 
 function parsed<T>(key: string, text: string, read: (value: unknown) => T | undefined): T {
   const value = read(JSON.parse(text))
   if (value === undefined) throw new Error(`${key} holds ${text}, which is not what the demo writes there`)
   return value
-}
-
-function fields(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value)) : undefined
-}
-
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-
-function liveOf(value: unknown, expectedDropId: number): DemoLive | undefined {
-  const { dropId, status, sellable, held, confirmed, oversold, line } = fields(value) ?? {}
-  const parsedLine = line === null ? null : lineOf(line)
-  if (dropId !== expectedDropId || !isDropStatus(status) || !isCount(sellable) || !isCount(held) || !isCount(confirmed) || !isCount(oversold)) return undefined
-  return parsedLine === undefined ? undefined : { dropId: expectedDropId, status, sellable, held, confirmed, oversold, line: parsedLine }
-}
-
-function lineOf(value: unknown): DemoLine | undefined {
-  const { waiting, admitted } = fields(value) ?? {}
-  return isCount(waiting) && isCount(admitted) ? { waiting, admitted } : undefined
-}
-
-function violationsOf(value: unknown): DemoViolation[] | undefined {
-  const { violations } = fields(value) ?? {}
-  if (!Array.isArray(violations)) return undefined
-  const read = violations.map(violationOf)
-  return read.every((violation) => violation !== undefined) ? read : undefined
-}
-
-function violationOf(value: unknown): DemoViolation | undefined {
-  const { invariant, message } = fields(value) ?? {}
-  return typeof invariant === 'string' && typeof message === 'string' ? { invariant, message } : undefined
 }

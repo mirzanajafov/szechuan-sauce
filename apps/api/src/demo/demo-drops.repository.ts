@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import type { RateLimited } from '@szechuan/contracts'
+import type { DemoChoice, RateLimited } from '@szechuan/contracts'
 import type pg from 'pg'
 import { Database } from '../database/database.ts'
 import type { Approach, DropStatus } from '../drops/drop-status.ts'
@@ -10,11 +10,6 @@ const leadSeconds = 15
 const sellingSeconds = 120
 const holdSeconds = 10
 const startsEveryMs = 10 * 60_000
-
-export interface DemoChoice {
-  approach: Approach
-  room: boolean
-}
 
 export interface DemoDropRecord extends DemoChoice {
   id: number

@@ -1,8 +1,7 @@
 'use server'
 
-import type { DemoStartAnswer } from '@szechuan/contracts'
+import { choiceOf, type DemoStartAnswer } from '@szechuan/contracts'
 import { headers } from 'next/headers'
-import { choiceOf } from '../demo-view.ts'
 import { apiClient } from '../server/api-client.ts'
 import { startDemoDrop } from '../server/demo-api.ts'
 import { visitorAddress } from '../server/visitor-address.ts'

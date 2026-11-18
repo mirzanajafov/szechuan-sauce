@@ -167,3 +167,7 @@ form button {
 ul {
   padding-left: 1.25rem;
 }
+
+dd.note {
+  font-size: 0.75rem;
+}

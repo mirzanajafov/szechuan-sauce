@@ -5,6 +5,7 @@ import { readView } from './demo-api.ts'
 export interface FeedTimings {
   pollMs: number
   freshMs: number
+  staleMs: number
   heartbeatMs: number
 }
 
@@ -14,7 +15,7 @@ export interface FeedCaps {
   queuedMessages: number
 }
 
-const defaultTimings: FeedTimings = { pollMs: 500, freshMs: 1000, heartbeatMs: 15_000 }
+const defaultTimings: FeedTimings = { pollMs: 500, freshMs: 1000, staleMs: 5000, heartbeatMs: 15_000 }
 const defaultCaps: FeedCaps = { streams: 1000, streamsPerAddress: 4, queuedMessages: 16 }
 const encoder = new TextEncoder()
 const heartbeat = encoder.encode(': still here\n\n')
@@ -26,6 +27,7 @@ interface Listener {
 
 interface Latest {
   at: number
+  answeredAt: number | undefined
   view: DemoView
   json: string
   message: Uint8Array
@@ -117,10 +119,13 @@ export class LiveFeed {
   }
 
   private remember(read: DemoView): DemoView {
-    const view = read.state === 'unavailable' && this.latest ? this.latest.view : read
+    const now = Date.now()
+    const answeredAt = read.state === 'unavailable' ? this.latest?.answeredAt : now
+    const lastAnswerHolds = answeredAt !== undefined && now - answeredAt < this.timings.staleMs
+    const view = read.state === 'unavailable' && lastAnswerHolds && this.latest ? this.latest.view : read
     const json = JSON.stringify(view)
     const changed = json !== this.latest?.json
-    this.latest = { at: Date.now(), view, json, message: encoder.encode(`data: ${json}\n\n`) }
+    this.latest = { at: now, answeredAt, view, json, message: encoder.encode(`data: ${json}\n\n`) }
     if (changed) this.broadcast(this.latest.message)
     return view
   }

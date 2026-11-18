@@ -4,7 +4,7 @@ import { type FeedCaps, type FeedTimings, LiveFeed } from '../src/server/live-fe
 import { aDrop, aDropView } from './builders.ts'
 import { until } from './fake-api.ts'
 
-const timings: FeedTimings = { pollMs: 20, freshMs: 1000, heartbeatMs: 60_000 }
+const timings: FeedTimings = { pollMs: 20, freshMs: 1000, staleMs: 60_000, heartbeatMs: 60_000 }
 const caps: FeedCaps = { streams: 10, streamsPerAddress: 4, queuedMessages: 16 }
 const decoder = new TextDecoder()
 
@@ -85,15 +85,18 @@ describe('the live feed', () => {
     expect(read).toHaveBeenCalledTimes(2)
   })
 
-  it('keeps showing the last view it read while the API is unavailable', async () => {
+  it('keeps showing the last view it read through a short API outage, and tells every stream the API is unavailable once that view is stale', async () => {
     const before = aDropView()
     const views: { now: DemoView } = { now: before }
-    const { feed } = aFeed(views, { timings: { ...timings, freshMs: 0 } })
-    await feed.view()
+    const { feed } = aFeed(views, { timings: { ...timings, freshMs: 0, staleMs: 100 } })
+    const stream = listen(feed, '198.51.100.1')
+    expect(await stream.next()).toBe(event(before))
 
     views.now = { state: 'unavailable' }
 
     expect(await feed.view()).toEqual(before)
+    expect(await stream.next()).toBe(event({ state: 'unavailable' }))
+    expect(await feed.view()).toEqual({ state: 'unavailable' })
   })
 
   it('refuses a stream past its caps for the process and for one address, and takes one again once another leaves', () => {
@@ -104,7 +107,11 @@ describe('the live feed', () => {
     listen(feed, '198.51.100.2')
     expect(feed.open('198.51.100.3', new AbortController().signal)).toBeUndefined()
     first.leave()
-    expect(feed.open('198.51.100.3', new AbortController().signal)).toBeDefined()
+    const last = new AbortController()
+    onTestFinished(() => {
+      last.abort()
+    })
+    expect(feed.open('198.51.100.3', last.signal)).toBeDefined()
   })
 
   it('closes a stream whose reader falls behind, rather than queueing for it without end', async () => {

@@ -1,11 +1,16 @@
 'use client'
 
-import type { Approach, DemoCurrent, DemoDrop, DemoLive, DemoStartAnswer, DemoVerdict } from '@szechuan/contracts'
+import { type Approach, approaches, type DemoCurrent, type DemoDrop, type DemoLive, type DemoStartAnswer, type DemoVerdict } from '@szechuan/contracts'
 import { useEffect, useState, useTransition } from 'react'
-import { type DemoView, isApproach, viewOf } from '../demo-view.ts'
+import { type DemoView, viewOf } from '../demo-view.ts'
 import { startDrop } from './actions.ts'
 
 type Refusal = Exclude<DemoStartAnswer, { outcome: 'started' }>
+
+interface Line {
+  state: string
+  timer?: string | undefined
+}
 
 const approachNotes: Record<Approach, string> = {
   naive: 'Reads the stock, then writes it back, with no lock. It is here to oversell.',
@@ -16,7 +21,7 @@ const approachNotes: Record<Approach, string> = {
   queue: 'Requests queue up, and one consumer decides them in order.',
 }
 
-const approachesInOrder = Object.keys(approachNotes).filter(isApproach)
+const longestReconnectWaitMs = 30_000
 
 const count = (value: number) => value.toLocaleString('en-US')
 
@@ -24,18 +29,37 @@ const secondsLeft = (until: number, now: number | undefined) => (now === undefin
 
 const clock = (seconds: number) => `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`
 
-function useLiveView(initial: DemoView): DemoView {
+const timerOf = (text: string, seconds: number | undefined) => (seconds === undefined ? undefined : `${text} ${clock(seconds)}.`)
+
+function useLiveView(initial: DemoView): { view: DemoView; connected: boolean } {
   const [view, setView] = useState(initial)
+  const [connected, setConnected] = useState(true)
   useEffect(() => {
-    const source = new EventSource('/api/live')
-    source.onmessage = (event: MessageEvent<string>) => {
-      setView(viewOf(JSON.parse(event.data)) ?? { state: 'unavailable' })
+    let source: EventSource | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let failures = 0
+    const open = () => {
+      const opened = new EventSource('/api/live')
+      source = opened
+      opened.onmessage = (event: MessageEvent<string>) => {
+        failures = 0
+        setConnected(true)
+        setView(viewOf(JSON.parse(event.data)) ?? { state: 'unavailable' })
+      }
+      opened.onerror = () => {
+        setConnected(false)
+        if (opened.readyState !== EventSource.CLOSED) return
+        retry = setTimeout(open, Math.min(longestReconnectWaitMs, 1000 * 2 ** failures))
+        failures += 1
+      }
     }
+    open()
     return () => {
-      source.close()
+      source?.close()
+      clearTimeout(retry)
     }
   }, [])
-  return view
+  return { view, connected }
 }
 
 function useNow(): number | undefined {
@@ -52,15 +76,26 @@ function useNow(): number | undefined {
   return now
 }
 
+function LineOf({ line }: { line: Line }) {
+  return (
+    <p>
+      <span role="status">{line.state}</span>
+      {line.timer && <> {line.timer}</>}
+    </p>
+  )
+}
+
 export function Demo({ initial }: { initial: DemoView }) {
-  const view = useLiveView(initial)
+  const { view, connected } = useLiveView(initial)
   const now = useNow()
-  if (view.state === 'unavailable') return <p role="status">The demo cannot be reached right now. This page keeps trying on its own.</p>
   const current = view.state === 'drop' ? view.current : undefined
   return (
     <>
-      {current ? <DropReport current={current} now={now} /> : <p>No drop has run yet. Start the first one.</p>}
-      {(!current || current.drop.status === 'settled') && <StartForm now={now} />}
+      {!connected && <p role="status">Reconnecting to the live numbers.</p>}
+      {view.state === 'unavailable' && <p role="status">The shop cannot be reached right now. This page keeps trying on its own.</p>}
+      {view.state === 'none' && <p>No drop has run yet. Start the first one.</p>}
+      {current && <DropReport current={current} now={now} />}
+      {(view.state === 'none' || current?.drop.status === 'settled') && <StartForm now={now} />}
     </>
   )
 }
@@ -71,33 +106,32 @@ function DropReport({ current: { drop, live, verdict }, now }: { current: DemoCu
       <h2 id="drop">
         Drop {drop.id}: <code>{drop.approach}</code>, {drop.room ? 'with the waiting room' : 'no waiting room'}
       </h2>
-      <p role="status">{statusLine(drop, now)}</p>
-      {live ? <Numbers live={live} stock={drop.stock} /> : <p className="muted">The first numbers arrive within a second.</p>}
+      <LineOf line={statusOf(drop, now)} />
+      {live ? <Numbers live={live} drop={drop} /> : <p className="muted">The first numbers arrive within a second.</p>}
       {drop.status === 'settled' && <Verdict verdict={verdict} />}
     </section>
   )
 }
 
-function statusLine(drop: DemoDrop, now: number | undefined): string {
+function statusOf(drop: DemoDrop, now: number | undefined): Line {
   const startsIn = secondsLeft(Date.parse(drop.startsAt), now)
-  const endsIn = secondsLeft(Date.parse(drop.endsAt), now)
   switch (drop.status) {
     case 'scheduled':
-      return startsIn === undefined ? 'Selling starts soon.' : `Selling starts in ${clock(startsIn)}.`
+      return { state: 'Scheduled.', timer: timerOf('Selling starts in', startsIn) }
     case 'open':
-      return startsIn === undefined ? 'The waiting room is open.' : `The waiting room is open. Selling starts in ${clock(startsIn)}.`
+      return { state: 'The waiting room is open.', timer: timerOf('Selling starts in', startsIn) }
     case 'selling':
-      return endsIn === undefined ? 'Selling.' : `Selling. The drop ends in ${clock(endsIn)}.`
+      return { state: 'Selling.', timer: timerOf('The drop ends in', secondsLeft(Date.parse(drop.endsAt), now)) }
     case 'sold_out':
-      return 'Sold out. Holds that go unpaid come back for sale.'
+      return { state: 'Sold out. Holds that go unpaid come back for sale.' }
     case 'ended':
-      return 'Ended. Waiting for the last holds to be paid or to run out.'
+      return { state: 'Ended. Waiting for the last holds to be paid or to run out.' }
     case 'settled':
-      return 'Settled.'
+      return { state: 'Settled.' }
   }
 }
 
-function Numbers({ live, stock }: { live: DemoLive; stock: number }) {
+function Numbers({ live, drop }: { live: DemoLive; drop: DemoDrop }) {
   return (
     <dl>
       <div className={live.oversold > 0 ? 'oversold' : undefined}>
@@ -107,7 +141,7 @@ function Numbers({ live, stock }: { live: DemoLive; stock: number }) {
       <div>
         <dt>Sold</dt>
         <dd>
-          {count(live.confirmed)} <span className="muted">of {count(stock)}</span>
+          {count(live.confirmed)} <span className="muted">of {count(drop.stock)}</span>
         </dd>
       </div>
       <div>
@@ -117,6 +151,7 @@ function Numbers({ live, stock }: { live: DemoLive; stock: number }) {
       <div>
         <dt>Can still sell</dt>
         <dd>{count(live.sellable)}</dd>
+        {drop.approach === 'naive' && live.sellable > 0 && <dd className="muted note">what naive&apos;s counter believes</dd>}
       </div>
       {live.line && (
         <>
@@ -135,11 +170,14 @@ function Numbers({ live, stock }: { live: DemoLive; stock: number }) {
 }
 
 function Verdict({ verdict }: { verdict: DemoVerdict }) {
-  if (verdict.state === 'pending') return <p>Not checked yet. The check runs after the drop settles.</p>
-  if (verdict.violations.length === 0) return <p>Checked: nothing oversold, no stock lost, and every purchase a buyer was told about exists.</p>
+  if (verdict.state === 'pending') return <p>The check has not reported on this drop yet.</p>
+  const broken = verdict.violations.length
+  if (broken === 0) return <p>Checked: nothing oversold, no stock lost, and every purchase the crowd was told about exists.</p>
   return (
     <>
-      <p>Checked: {count(verdict.violations.length)} broken rules.</p>
+      <p>
+        Checked: {count(broken)} broken {broken === 1 ? 'rule' : 'rules'}.
+      </p>
       <ul>
         {verdict.violations.map(({ invariant, message }, index) => (
           <li key={index}>
@@ -151,17 +189,17 @@ function Verdict({ verdict }: { verdict: DemoVerdict }) {
   )
 }
 
-function refusalLine(refusal: Refusal, waitLeft: number | undefined): string {
-  const when = waitLeft === undefined || waitLeft === 0 ? 'now' : `in ${clock(waitLeft)}`
+function refusalOf(refusal: Refusal, waitLeft: number | undefined): Line {
+  const timer = waitLeft === undefined || waitLeft === 0 ? undefined : timerOf('Try again in', waitLeft)
   switch (refusal.outcome) {
     case 'running':
-      return 'Another drop started first, and it is the one above.'
+      return { state: 'Another drop started first, and it is the one above.' }
     case 'cooling_down':
-      return `A drop can start every 10 minutes. The next one can start ${when}.`
+      return { state: 'A drop can start every 10 minutes.', timer }
     case 'rate_limited':
-      return `Too many starts from this address. It can start another ${when}.`
+      return { state: 'Too many starts from this address.', timer }
     case 'busy':
-      return `The demo is busy. Try again ${when}.`
+      return { state: 'The demo is busy.', timer }
   }
 }
 
@@ -169,6 +207,7 @@ function StartForm({ now }: { now: number | undefined }) {
   const [approach, setApproach] = useState<Approach>('update')
   const [room, setRoom] = useState(false)
   const [refused, setRefused] = useState<{ refusal: Refusal; at: number }>()
+  const [failed, setFailed] = useState(false)
   const [starting, startTransition] = useTransition()
   const waitLeft = refused && 'retryAfterMs' in refused.refusal ? secondsLeft(refused.at + refused.refusal.retryAfterMs, now) : undefined
   return (
@@ -176,14 +215,20 @@ function StartForm({ now }: { now: number | undefined }) {
       onSubmit={(event) => {
         event.preventDefault()
         startTransition(async () => {
-          const answer = await startDrop({ approach, room })
-          setRefused(answer.outcome === 'started' ? undefined : { refusal: answer, at: Date.now() })
+          try {
+            const answer = await startDrop({ approach, room })
+            setFailed(false)
+            setRefused(answer.outcome === 'started' ? undefined : { refusal: answer, at: Date.now() })
+          } catch {
+            setRefused(undefined)
+            setFailed(true)
+          }
         })
       }}
     >
       <fieldset>
         <legend>How the stock is taken</legend>
-        {approachesInOrder.map((name) => (
+        {approaches.map((name) => (
           <label key={name} className="choice">
             <input
               type="radio"
@@ -213,7 +258,8 @@ function StartForm({ now }: { now: number | undefined }) {
       <button type="submit" disabled={starting || (waitLeft !== undefined && waitLeft > 0)}>
         {starting ? 'Starting' : 'Start a drop'}
       </button>
-      {refused && <p role="status">{refusalLine(refused.refusal, waitLeft)}</p>}
+      {refused && <LineOf line={refusalOf(refused.refusal, waitLeft)} />}
+      {failed && <p role="status">The drop could not be started. Reload the page and try again.</p>}
     </form>
   )
 }

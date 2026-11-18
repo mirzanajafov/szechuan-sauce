@@ -7,7 +7,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "pnpm --filter @szechuan/contracts build && tsc -p tsconfig.build.json",
     "typecheck": "tsc"
   },
   "dependencies": {
@@ -15,6 +15,7 @@
     "@nestjs/common": "^12.2.0",
     "@nestjs/core": "^12.2.0",
     "@nestjs/platform-fastify": "^12.2.0",
+    "@szechuan/contracts": "workspace:*",
     "ioredis": "^6.0.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
@@ -22,7 +23,6 @@
   },
   "devDependencies": {
     "@nestjs/testing": "^12.2.0",
-    "@szechuan/contracts": "workspace:*",
     "@szechuan/db": "workspace:*",
     "@szechuan/invariants": "workspace:*",
     "@szechuan/loadgen": "workspace:*",

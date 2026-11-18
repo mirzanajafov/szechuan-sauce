@@ -128,11 +128,11 @@ describe('the current demo drop', () => {
 
     expect(await current()).toEqual({ status: 200, body: { drop, live: null, verdict: { state: 'pending' } } })
 
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ violations: [] }))
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', violations: [] }))
     expect((await current()).body.verdict).toEqual({ state: 'checked', violations: [] })
 
     const violations = [{ invariant: 'I1', message: 'drop 1 held 1,001 units of 1,000' }]
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ violations }))
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', violations }))
     await moveTo(drop.id, 'settled')
     expect((await current()).body).toMatchObject({ drop: { id: drop.id, status: 'settled' }, verdict: { state: 'checked', violations } })
   })

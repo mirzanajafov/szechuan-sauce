@@ -1,3 +1,5 @@
+export { approaches, choiceOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf, verdictOf } from './parse.ts'
+
 export type ReservationStatus = 'held' | 'confirmed' | 'expired' | 'cancelled'
 
 export interface ReservationView {
@@ -73,6 +75,11 @@ export type BotMutant = 'M12' | 'M13' | 'M14' | 'M15'
 export type Approach = 'naive' | 'update' | 'for_update' | 'optimistic' | 'redis' | 'queue'
 
 export type DropStatus = 'scheduled' | 'open' | 'selling' | 'sold_out' | 'ended' | 'settled'
+
+export interface DemoChoice {
+  approach: Approach
+  room: boolean
+}
 
 export interface DemoDrop {
   id: number

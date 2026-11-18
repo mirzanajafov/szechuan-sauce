@@ -1,5 +1,5 @@
-import type { DemoStartAnswer } from '@szechuan/contracts'
-import { currentOf, type DemoChoice, type DemoView, startAnswerOf } from '../demo-view.ts'
+import { currentOf, type DemoChoice, type DemoStartAnswer, startAnswerOf } from '@szechuan/contracts'
+import type { DemoView } from '../demo-view.ts'
 import type { ApiClient } from './api-client.ts'
 
 const unavailable: DemoView = { state: 'unavailable' }

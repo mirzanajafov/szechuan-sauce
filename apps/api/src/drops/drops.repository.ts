@@ -70,6 +70,7 @@ export interface DropSupply {
   available: number | null
   held: number
   confirmed: number
+  sells: boolean
 }
 
 export interface QueueDrop {
@@ -205,7 +206,8 @@ export class DropsRepository {
     const { rows } = await this.db.pool.query<DropSupply>(
       `SELECT d.stock, s.available,
          (count(r.id) FILTER (WHERE r.status = 'held'))::int AS held,
-         (count(r.id) FILTER (WHERE r.status = 'confirmed'))::int AS confirmed
+         (count(r.id) FILTER (WHERE r.status = 'confirmed'))::int AS confirmed,
+         ${sellable} AS sells
        FROM drops d
        LEFT JOIN drop_stock s ON s.drop_id = d.id
        LEFT JOIN reservations r ON r.drop_id = d.id
@@ -216,13 +218,6 @@ export class DropsRepository {
     const [supply] = rows
     if (!supply) throw new Error(`there is no drop ${String(id)}`)
     return supply
-  }
-
-  async canStillSell(id: number): Promise<boolean> {
-    const { rows } = await this.db.pool.query<{ sells: boolean }>(`SELECT ${sellable} AS sells FROM drops d WHERE d.id = $1`, [id])
-    const [drop] = rows
-    if (!drop) throw new Error(`there is no drop ${String(id)}`)
-    return drop.sells
   }
 
   async saveRoomCursor(id: number, cursor: number): Promise<void> {

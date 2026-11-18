@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common'
-import type { DemoCurrent, DemoDrop, DemoStartAnswer } from '@szechuan/contracts'
+import type { DemoChoice, DemoCurrent, DemoDrop, DemoStartAnswer } from '@szechuan/contracts'
 import { RateLimits } from '../limits/rate-limits.ts'
-import { type DemoChoice, type DemoDropRecord, DemoDropsRepository } from './demo-drops.repository.ts'
+import { type DemoDropRecord, DemoDropsRepository } from './demo-drops.repository.ts'
 import { LiveSnapshots } from './live-snapshots.ts'
 
 export const DEMO_ADMISSION_RATE = Symbol('DEMO_ADMISSION_RATE')
