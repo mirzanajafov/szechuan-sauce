@@ -16,7 +16,6 @@ import {
   psql,
   redisCli,
   redisData,
-  removeRunRedis,
   runRedisSettings,
   startRedis,
 } from './system.ts'
@@ -161,22 +160,21 @@ export function strayClaims(slotsLeft: number): number {
   return slotsLeft - (claimBench.slots - claimBench.closedLoopClaims - claimBench.roundTripClaims)
 }
 
-export async function claimScriptCell(host: Host, cpus: { system: string; clients: string }, appendfsync: Appendfsync) {
+export async function seededClaimRedis(host: Host, cpus: { system: string }, appendfsync: Appendfsync): Promise<string> {
   await startRedis(host, cpus.system, { ...runRedisSettings, appendfsync }, redisData)
-  try {
-    const { ready, free } = redisKeysOf(1)
-    await redisCli(host, 'SET', ready, claimBench.stamp)
-    await redisCli(host, 'EVAL', "for slot = 1, tonumber(ARGV[1]) do redis.call('SADD', KEYS[1], slot) end", '1', free, String(claimBench.slots))
-    const sha = (await redisCli(host, 'SCRIPT', 'LOAD', claimSlot)).trim()
-    const benchmark = (clients: number, claims: number) => client(host, cpus.clients, images.redis, claimBenchmarkCommand(sha, clients, claims))
-    const claimsPerSecond = parseRedisRate(await benchmark(claimBench.clients, claimBench.closedLoopClaims))
-    const roundTripMs = parseRedisRoundTrip(await benchmark(1, claimBench.roundTripClaims))
-    const strays = strayClaims(Number((await redisCli(host, 'SCARD', free)).trim()))
-    if (strays > claimBench.strays) throw new Error(`${String(strays)} claims popped no slot, so the benchmark measured replies other than fresh claims`)
-    return { appendfsync, claimsPerSecond, roundTripMs, strays }
-  } finally {
-    await removeRunRedis(host)
-  }
+  const { ready, free } = redisKeysOf(1)
+  await redisCli(host, 'SET', ready, claimBench.stamp)
+  await redisCli(host, 'EVAL', "for slot = 1, tonumber(ARGV[1]) do redis.call('SADD', KEYS[1], slot) end", '1', free, String(claimBench.slots))
+  return (await redisCli(host, 'SCRIPT', 'LOAD', claimSlot)).trim()
+}
+
+export async function claimScriptCell(host: Host, cpus: { clients: string }, sha: string) {
+  const benchmark = (clients: number, claims: number) => client(host, cpus.clients, images.redis, claimBenchmarkCommand(sha, clients, claims))
+  const claimsPerSecond = parseRedisRate(await benchmark(claimBench.clients, claimBench.closedLoopClaims))
+  const roundTripMs = parseRedisRoundTrip(await benchmark(1, claimBench.roundTripClaims))
+  const strays = strayClaims(Number((await redisCli(host, 'SCARD', redisKeysOf(1).free)).trim()))
+  if (strays > claimBench.strays) throw new Error(`${String(strays)} claims popped no slot, so the benchmark measured replies other than fresh claims`)
+  return { claimsPerSecond, roundTripMs, strays }
 }
 
 export async function fsyncFloor(host: Host, secondsPerTest: number): Promise<Fsync> {
