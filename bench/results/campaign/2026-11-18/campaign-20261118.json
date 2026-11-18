@@ -1,0 +1,5692 @@
+{
+  "seed": 20261118,
+  "commit": "9744372c882bfeeeb5cf40ae73bb0e73b5ca5cbf",
+  "lines": [
+    {
+      "index": 0,
+      "runSeed": 2293458334,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        1012
+      ],
+      "database": "szechuan_run_de01c17353d84715b5ecc88591417f98",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 1,
+      "runSeed": 2293458335,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        1500,
+        8716
+      ],
+      "database": "szechuan_run_96f338286cf649bfb4c4422727b264f5",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 2,
+      "runSeed": 2293458336,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        1761
+      ],
+      "database": "szechuan_run_e411dcedcaf94743aeb5c21068fa58eb",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 3,
+      "runSeed": 2293458337,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        5070
+      ],
+      "database": "szechuan_run_2a3ac7c5d7fe41e3aacb382a862a73f6",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 4,
+      "runSeed": 2293458338,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        4261,
+        12699
+      ],
+      "database": "szechuan_run_cf37e6d141ef46b3b8b68260875d6543",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 5,
+      "runSeed": 2293458339,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        1303
+      ],
+      "database": "szechuan_run_c8a1ccbc4b46449395bc44ae70796b72",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 6,
+      "runSeed": 2293458340,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        1599
+      ],
+      "database": "szechuan_run_9409134bb11c414d81aacd3f7a91a8fe",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 846,
+        "stuck": 0,
+        "unknownOutcomes": 741
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 7,
+      "runSeed": 2293458341,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7510,
+        14540
+      ],
+      "database": "szechuan_run_cc5ef70ed4c643388d3d008519be49df",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 884,
+        "stuck": 0,
+        "unknownOutcomes": 714
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 8,
+      "runSeed": 2293458342,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        14270
+      ],
+      "database": "szechuan_run_c133037dfa534a47866e9ff6fc099b23",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 901,
+        "stuck": 0,
+        "unknownOutcomes": 648
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 9,
+      "runSeed": 2293458343,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        387
+      ],
+      "database": "szechuan_run_d5a8a94d869a4dab8e52b9c12b1f628f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 10,
+      "runSeed": 2293458344,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        565,
+        10250
+      ],
+      "database": "szechuan_run_50b8d85092eb42acacecab2dc2b066d5",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 11,
+      "runSeed": 2293458345,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        232
+      ],
+      "database": "szechuan_run_9c01a41e14bb4421b887bca790d0d2b1",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 12,
+      "runSeed": 2293458346,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        365
+      ],
+      "database": "szechuan_run_edbee5ed7aee46b48d3a856445641930",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 47,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 13,
+      "runSeed": 2293458347,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        294,
+        7384
+      ],
+      "database": "szechuan_run_314921b61f4346d98106e3b412b88273",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the generator's schedule lag was 84.2 ms at p99, at or over the 50 ms limit for a fault run"
+      ],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "the keeper was in a statement",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 14,
+      "runSeed": 2293458348,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        79
+      ],
+      "database": "szechuan_run_4084bab3010a47f599f6c3ebe599af25",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 3,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 15,
+      "runSeed": 2293458349,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        476
+      ],
+      "database": "szechuan_run_c2ac20ea60ef4484baf3ea77d0404d4f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "orphans found held"
+      ]
+    },
+    {
+      "index": 16,
+      "runSeed": 2293458350,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        207
+      ],
+      "database": "szechuan_run_c2ce1bfcd8434314a6b7fdba287f7c61",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 17,
+      "runSeed": 2293458351,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        394
+      ],
+      "database": "szechuan_run_1d42b01bb24d4f5d85d8665b1588c689",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "slot conflicts at settling",
+        "the cut lost writes"
+      ]
+    },
+    {
+      "index": 18,
+      "runSeed": 2293458352,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        503
+      ],
+      "database": "szechuan_run_d79a5f62a8b44ecb9d9e27815fa49264",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 19,
+      "runSeed": 2293458353,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        4197
+      ],
+      "database": "szechuan_run_19a5a7c33de6486a830bf214d087b39c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 20,
+      "runSeed": 2293458354,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        426,
+        10379
+      ],
+      "database": "szechuan_run_296c2f3c00374f90806290f4f44b7619",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 21,
+      "runSeed": 2293458355,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        4568
+      ],
+      "database": "szechuan_run_626a736ec71540c6aebe4b2d74fc2c8f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 22,
+      "runSeed": 2293458356,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        11723
+      ],
+      "database": "szechuan_run_fe8965bc99554ef18dcae3b39e4d91e1",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 23,
+      "runSeed": 2293458357,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        6691,
+        16577
+      ],
+      "database": "szechuan_run_caafe47d63f64db5b1b86b468d129328",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 24,
+      "runSeed": 2293458358,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        11365
+      ],
+      "database": "szechuan_run_3660f22a8bed46ffa0cc3ff93e3ef91f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 25,
+      "runSeed": 2293458359,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        11195
+      ],
+      "database": "szechuan_run_bdd6a02ebdd44f32ae27e071ea4f3326",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 881,
+        "stuck": 0,
+        "unknownOutcomes": 757
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 26,
+      "runSeed": 2293458360,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7952,
+        15760
+      ],
+      "database": "szechuan_run_8688ec697bde46579128685ad1a1d209",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 902,
+        "stuck": 0,
+        "unknownOutcomes": 717
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 27,
+      "runSeed": 2293458361,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        1257
+      ],
+      "database": "szechuan_run_d46aa89647364ecb8de4212b0a9ac180",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 884,
+        "stuck": 0,
+        "unknownOutcomes": 725
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 28,
+      "runSeed": 2293458362,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        7118
+      ],
+      "database": "szechuan_run_cd32e6676774451f9b7ce7cf24f430cc",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 29,
+      "runSeed": 2293458363,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7538,
+        15925
+      ],
+      "database": "szechuan_run_07b77b6d44e84b5c89210cbb2e3ce696",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 30,
+      "runSeed": 2293458364,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        7626
+      ],
+      "database": "szechuan_run_1c75d45d38c6452d83cd8e79d3152b22",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 31,
+      "runSeed": 2293458365,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        3260
+      ],
+      "database": "szechuan_run_3eecb6935212466d9641904b399feeac",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 27,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 32,
+      "runSeed": 2293458366,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        422,
+        7470
+      ],
+      "database": "szechuan_run_43d76a8647ea404da54bd1ae07209c60",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 1,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "the keeper was in a statement",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 33,
+      "runSeed": 2293458367,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        10251
+      ],
+      "database": "szechuan_run_f34bb8f22d194871ab0801c008b308ae",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 1,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 34,
+      "runSeed": 2293458368,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        3352
+      ],
+      "database": "szechuan_run_f1c3b9381a63443596e40a4bed521883",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "slot conflicts at settling"
+      ]
+    },
+    {
+      "index": 35,
+      "runSeed": 2293458369,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        11323
+      ],
+      "database": "szechuan_run_70ba0dbdac734cf6bd3966c1c3b28b76",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 36,
+      "runSeed": 2293458370,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        14796
+      ],
+      "database": "szechuan_run_55f12c3374d049998b3dfbfb1c38f662",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the cut to 323447 bytes kept all 323447 bytes of the AOF"
+      ],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 37,
+      "runSeed": 2293458371,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        81
+      ],
+      "database": "szechuan_run_84c30a2e2a0c4cae837b7d08acf73121",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 38,
+      "runSeed": 2293458372,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        2234
+      ],
+      "database": "szechuan_run_08ceb69c92604715826fd5ba8790ad98",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 39,
+      "runSeed": 2293458373,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        62,
+        7590
+      ],
+      "database": "szechuan_run_b9bf29dedec34ed4aed8667bb6a912e4",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 40,
+      "runSeed": 2293458374,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        4294
+      ],
+      "database": "szechuan_run_bd0bfcc06e7b4911888ea4fae4a8159a",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 41,
+      "runSeed": 2293458375,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        10610
+      ],
+      "database": "szechuan_run_a0594bfa78f241cf996696febeb58ae8",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 42,
+      "runSeed": 2293458376,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7765,
+        15615
+      ],
+      "database": "szechuan_run_f8a02998f3b6459782545fe279b03748",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 43,
+      "runSeed": 2293458377,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        13324
+      ],
+      "database": "szechuan_run_c726707686c840ecb128443f6231b84b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 44,
+      "runSeed": 2293458378,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        3250
+      ],
+      "database": "szechuan_run_062ab9e8b69a4196ac1e1931d532b85a",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 869,
+        "stuck": 0,
+        "unknownOutcomes": 679
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 45,
+      "runSeed": 2293458379,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        4573,
+        12921
+      ],
+      "database": "szechuan_run_212d4a04581548f7ad3a25fdfc8a5e11",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 880,
+        "stuck": 0,
+        "unknownOutcomes": 742
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 46,
+      "runSeed": 2293458380,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        8095
+      ],
+      "database": "szechuan_run_4af83b65bb7b4f9bad62f6c0b66c1b58",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 876,
+        "stuck": 0,
+        "unknownOutcomes": 751
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 47,
+      "runSeed": 2293458381,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        535
+      ],
+      "database": "szechuan_run_636d68627c7446eb8032889ce112b2aa",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 48,
+      "runSeed": 2293458382,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        498,
+        8454
+      ],
+      "database": "szechuan_run_ce9bee69e4ae46a6aff55077764c2fb8",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 49,
+      "runSeed": 2293458383,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        392
+      ],
+      "database": "szechuan_run_3c035825f6814a358d65461a73cbc2e0",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 50,
+      "runSeed": 2293458384,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        411
+      ],
+      "database": "szechuan_run_e367ce874c5346cdb23f6bf147746814",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 58,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 51,
+      "runSeed": 2293458385,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        137,
+        9650
+      ],
+      "database": "szechuan_run_9571afb0ad464d16afef3026c9b99fad",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "the keeper was in a statement",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 52,
+      "runSeed": 2293458386,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        182
+      ],
+      "database": "szechuan_run_d8af8f0afa584d26ba650ffddcacbfb5",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 1,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 53,
+      "runSeed": 2293458387,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        241
+      ],
+      "database": "szechuan_run_78d176b398ba4d10abce1c8e8ceac067",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 54,
+      "runSeed": 2293458388,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        2
+      ],
+      "database": "szechuan_run_22c6cdbf1c44496e9c2eb1249206c7e0",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 55,
+      "runSeed": 2293458389,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        206
+      ],
+      "database": "szechuan_run_bf76adbd37734831a14c3a159f39ee1d",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "slot conflicts at settling",
+        "the cut lost writes"
+      ]
+    },
+    {
+      "index": 56,
+      "runSeed": 2293458390,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        356
+      ],
+      "database": "szechuan_run_ff7064654bc245889b30a37b3dd8dab7",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 57,
+      "runSeed": 2293458391,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        4326
+      ],
+      "database": "szechuan_run_202eb591da8945e9a848d0b6a2a1e2ce",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 58,
+      "runSeed": 2293458392,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7719,
+        16074
+      ],
+      "database": "szechuan_run_86003b70f820472d9ba0e8399e38c3e7",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 59,
+      "runSeed": 2293458393,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        6175
+      ],
+      "database": "szechuan_run_165bcdf00e104038bf43eb33c83798a4",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 60,
+      "runSeed": 2293458394,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        5875
+      ],
+      "database": "szechuan_run_62420b7d221249059a3b821a5aabdeaa",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 61,
+      "runSeed": 2293458395,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        841,
+        9402
+      ],
+      "database": "szechuan_run_a7d26d4f34a947bba39861b27b1bf328",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 62,
+      "runSeed": 2293458396,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        14938
+      ],
+      "database": "szechuan_run_8b61b33472734e49b3219c5a73aec0fc",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 63,
+      "runSeed": 2293458397,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        13785
+      ],
+      "database": "szechuan_run_4b72df10eb2345faba2f6a59708d599f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 860,
+        "stuck": 0,
+        "unknownOutcomes": 763
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 64,
+      "runSeed": 2293458398,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        4297,
+        13742
+      ],
+      "database": "szechuan_run_9b3c274e200f41e5b7c1cf3b2661409e",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 873,
+        "stuck": 0,
+        "unknownOutcomes": 797
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 65,
+      "runSeed": 2293458399,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        3047
+      ],
+      "database": "szechuan_run_8856e79c302940e28a2e23263b692b8d",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 881,
+        "stuck": 0,
+        "unknownOutcomes": 709
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 66,
+      "runSeed": 2293458400,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        5085
+      ],
+      "database": "szechuan_run_d0b5f83c759f46a89d2b702545fb2a05",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 67,
+      "runSeed": 2293458401,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        5161,
+        12178
+      ],
+      "database": "szechuan_run_62b2c1da87d24d19a3ce4f661f94595f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 68,
+      "runSeed": 2293458402,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        6652
+      ],
+      "database": "szechuan_run_97d17c5f52f94821ab81756edc736f9b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 69,
+      "runSeed": 2293458403,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        3677
+      ],
+      "database": "szechuan_run_53500223ec104915999fa84b802541a0",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 26,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 70,
+      "runSeed": 2293458404,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        3881,
+        12098
+      ],
+      "database": "szechuan_run_90493f44cd5747bea7060461dadaafcf",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "the keeper was in a statement",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 71,
+      "runSeed": 2293458405,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        13721
+      ],
+      "database": "szechuan_run_611463876b604f71a92ef84fd426abf4",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 72,
+      "runSeed": 2293458406,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        12839
+      ],
+      "database": "szechuan_run_fa9c605949404681822f016de15d3346",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "slot conflicts at settling"
+      ]
+    },
+    {
+      "index": 73,
+      "runSeed": 2293458407,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        6581
+      ],
+      "database": "szechuan_run_865c4bb1652e40b995e51912cc5ea759",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 74,
+      "runSeed": 2293458408,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        8772
+      ],
+      "database": "szechuan_run_2914e22ba135412fb93370c2686fabdc",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the cut to 313821 bytes kept all 313821 bytes of the AOF"
+      ],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 75,
+      "runSeed": 2293458409,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        2213
+      ],
+      "database": "szechuan_run_0cdd54fe1e0f4e229183f86e9a573a96",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 76,
+      "runSeed": 2293458410,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        2876
+      ],
+      "database": "szechuan_run_ee66d5e7ac07410d94348fa47beaae61",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 77,
+      "runSeed": 2293458411,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        791,
+        8932
+      ],
+      "database": "szechuan_run_6d17561c33f041b486d00169b4fe00fb",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 78,
+      "runSeed": 2293458412,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        1816
+      ],
+      "database": "szechuan_run_55ce8fed9bc94427a92c1dd41fdce97b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 79,
+      "runSeed": 2293458413,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        8073
+      ],
+      "database": "szechuan_run_da5a4e59ffe4434fa195de31d7b5799f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 80,
+      "runSeed": 2293458414,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        988,
+        8693
+      ],
+      "database": "szechuan_run_37cbbca386d8472a91313ac25abc279b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 81,
+      "runSeed": 2293458415,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        9351
+      ],
+      "database": "szechuan_run_e7f138baabe84f3d8d9f4fa717e4ad4d",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 82,
+      "runSeed": 2293458416,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        8779
+      ],
+      "database": "szechuan_run_b5cf35c3a7aa43659e6edc6e4674c073",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 875,
+        "stuck": 0,
+        "unknownOutcomes": 732
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 83,
+      "runSeed": 2293458417,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        6916,
+        16712
+      ],
+      "database": "szechuan_run_c6e519a0fa244d0aa99e2ec9fbadd2ca",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 871,
+        "stuck": 0,
+        "unknownOutcomes": 767
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 84,
+      "runSeed": 2293458418,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        408
+      ],
+      "database": "szechuan_run_409e01c179614d4b97358bf2f67ab333",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 887,
+        "stuck": 0,
+        "unknownOutcomes": 706
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 85,
+      "runSeed": 2293458419,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        230
+      ],
+      "database": "szechuan_run_a3214ccf1d574a3b9f93d7846b00f0ff",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 86,
+      "runSeed": 2293458420,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        290,
+        9276
+      ],
+      "database": "szechuan_run_89d23b9abf194af6b37b513243d22acc",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 87,
+      "runSeed": 2293458421,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        152
+      ],
+      "database": "szechuan_run_7f58737e993a4384925dc2a558f3ae1c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 88,
+      "runSeed": 2293458422,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        193
+      ],
+      "database": "szechuan_run_e47305ec0ef2482e8ffeb57034034b56",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 65,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 89,
+      "runSeed": 2293458423,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        259,
+        9969
+      ],
+      "database": "szechuan_run_50225a4794ab4d6c8d4f3be72928ff0c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 90,
+      "runSeed": 2293458424,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        135
+      ],
+      "database": "szechuan_run_4c67df07e81d43f99b3318c759c34aa9",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 1,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 91,
+      "runSeed": 2293458425,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        297
+      ],
+      "database": "szechuan_run_f8795a4c4ba648e7a9a0599ded9cd51e",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 92,
+      "runSeed": 2293458426,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        370
+      ],
+      "database": "szechuan_run_0fb976bfe29c439d9aaa13552bcce846",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "orphans found held"
+      ]
+    },
+    {
+      "index": 93,
+      "runSeed": 2293458427,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        172
+      ],
+      "database": "szechuan_run_cb6d34325d944ef899ca9e330fe6391c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "slot conflicts at settling",
+        "the cut lost writes"
+      ]
+    },
+    {
+      "index": 94,
+      "runSeed": 2293458428,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        108
+      ],
+      "database": "szechuan_run_1c45a7afab4245308ca2dfae580e15e8",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 95,
+      "runSeed": 2293458429,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        12206
+      ],
+      "database": "szechuan_run_bffb4fa085f949b087f698b62ccf0de6",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 96,
+      "runSeed": 2293458430,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        6341,
+        13887
+      ],
+      "database": "szechuan_run_c083b6ced609490fa8f3364b0789f6de",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 97,
+      "runSeed": 2293458431,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        14474
+      ],
+      "database": "szechuan_run_ba078fa0d3344a35a2a1e0deb6968162",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 98,
+      "runSeed": 2293458432,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        10399
+      ],
+      "database": "szechuan_run_cd8f05b36c264b88885786e75c3f1bd3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 99,
+      "runSeed": 2293458433,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        6775,
+        16286
+      ],
+      "database": "szechuan_run_a7a5d9d006ba4030934053d8f0ba8374",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 100,
+      "runSeed": 2293458434,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        4970
+      ],
+      "database": "szechuan_run_5e60d1d1502a456fbf71cf94d6f0c1ad",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 101,
+      "runSeed": 2293458435,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        5765
+      ],
+      "database": "szechuan_run_bd73bb09a93b484b8b89223ec438e4f3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 860,
+        "stuck": 0,
+        "unknownOutcomes": 702
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 102,
+      "runSeed": 2293458436,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        3924,
+        12892
+      ],
+      "database": "szechuan_run_8159a239aa554e8aa6d34676f3c835d3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 873,
+        "stuck": 0,
+        "unknownOutcomes": 775
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 103,
+      "runSeed": 2293458437,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        8616
+      ],
+      "database": "szechuan_run_fb94e94df4f945c68ef9b2d6ba64f11d",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 895,
+        "stuck": 0,
+        "unknownOutcomes": 746
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 104,
+      "runSeed": 2293458438,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        14778
+      ],
+      "database": "szechuan_run_aa66d6f8666947d58f48553b4d665cb3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 105,
+      "runSeed": 2293458439,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7095,
+        14323
+      ],
+      "database": "szechuan_run_5a94d2fd594446ef947792801d2f5bd1",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 106,
+      "runSeed": 2293458440,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        6557
+      ],
+      "database": "szechuan_run_ec45fedcd1104017a31e14b5f6558a52",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 107,
+      "runSeed": 2293458441,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        13844
+      ],
+      "database": "szechuan_run_e99977c1a690439aa23e62278f2ed88b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 108,
+      "runSeed": 2293458442,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        2998,
+        11962
+      ],
+      "database": "szechuan_run_c404eb0f4f254eb6bc04d412b9d0cc65",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "the keeper was in a statement",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 109,
+      "runSeed": 2293458443,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        12120
+      ],
+      "database": "szechuan_run_b986029aec524b34a2c478131884deb4",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 110,
+      "runSeed": 2293458444,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        4110
+      ],
+      "database": "szechuan_run_26b879f82c4641569c6bf8853e82acd6",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "slot conflicts at settling"
+      ]
+    },
+    {
+      "index": 111,
+      "runSeed": 2293458445,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        2812
+      ],
+      "database": "szechuan_run_4e7a561942ae4f038462f2e61e8e93d3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 112,
+      "runSeed": 2293458446,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        12451
+      ],
+      "database": "szechuan_run_44e6ccf827c7450c934cece66e34a907",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the cut to 323771 bytes kept all 323771 bytes of the AOF"
+      ],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 113,
+      "runSeed": 2293458447,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        490
+      ],
+      "database": "szechuan_run_f16fbd40323f4219945258795fa49b63",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 114,
+      "runSeed": 2293458448,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        2337
+      ],
+      "database": "szechuan_run_33c3b85dc1c34eec8e35aa96c0d8db88",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 115,
+      "runSeed": 2293458449,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        3488,
+        12471
+      ],
+      "database": "szechuan_run_dd9f319e59ad40b599cc424baafab631",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 116,
+      "runSeed": 2293458450,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        1286
+      ],
+      "database": "szechuan_run_1350066667b344f7b8d9c066a8267aa6",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 117,
+      "runSeed": 2293458451,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        5904
+      ],
+      "database": "szechuan_run_182889f7a2c84a37bc95c6a4773ccb56",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 118,
+      "runSeed": 2293458452,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        5038,
+        12681
+      ],
+      "database": "szechuan_run_a87a7122331748af885970228c68030e",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 119,
+      "runSeed": 2293458453,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        6100
+      ],
+      "database": "szechuan_run_3221c04137ad443ca0d939d318cebdd6",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 120,
+      "runSeed": 2293458454,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        5013
+      ],
+      "database": "szechuan_run_6e6d697ead62425d8035410cb0ed145c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 885,
+        "stuck": 0,
+        "unknownOutcomes": 705
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 121,
+      "runSeed": 2293458455,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7280,
+        15124
+      ],
+      "database": "szechuan_run_6d123385157d434e8b6f3c5405d5e33b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 887,
+        "stuck": 0,
+        "unknownOutcomes": 693
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 122,
+      "runSeed": 2293458456,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        1979
+      ],
+      "database": "szechuan_run_3ec451d3e4cf4804961790321f1cc1ab",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 868,
+        "stuck": 0,
+        "unknownOutcomes": 752
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 123,
+      "runSeed": 2293458457,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        386
+      ],
+      "database": "szechuan_run_1c265d02e2bb4f1a8afb3e59b8b9a9b8",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 124,
+      "runSeed": 2293458458,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        1,
+        9691
+      ],
+      "database": "szechuan_run_df5bcd799cb84e0f9e368f2f496b5066",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 125,
+      "runSeed": 2293458459,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        362
+      ],
+      "database": "szechuan_run_eed305f1b91b402484bbb561d115e931",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 126,
+      "runSeed": 2293458460,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        65
+      ],
+      "database": "szechuan_run_1dd8a5430c5546ab9e51d354b52e398f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 57,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 127,
+      "runSeed": 2293458461,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        151,
+        7179
+      ],
+      "database": "szechuan_run_953b2eff94a54ebea1b7f429dacbf5e0",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "the keeper was in a statement",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 128,
+      "runSeed": 2293458462,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        194
+      ],
+      "database": "szechuan_run_1ca0427463f64dfeadc61a2e5c42ff4b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 2,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 129,
+      "runSeed": 2293458463,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        71
+      ],
+      "database": "szechuan_run_17b70f884700477aae4f6ce1f30ae568",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 130,
+      "runSeed": 2293458464,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        480
+      ],
+      "database": "szechuan_run_2cceb306465749b3b6e5740a8ae4cdb2",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 131,
+      "runSeed": 2293458465,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        436
+      ],
+      "database": "szechuan_run_9e9e9caa67de4dbb8564166541e580d5",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "the cut lost writes"
+      ]
+    },
+    {
+      "index": 132,
+      "runSeed": 2293458466,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        300
+      ],
+      "database": "szechuan_run_1abb9e8ea5094b7f84ad805871171699",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 133,
+      "runSeed": 2293458467,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        7480
+      ],
+      "database": "szechuan_run_5ef605eac1b04d32908dea94a07cb198",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 134,
+      "runSeed": 2293458468,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        4234,
+        11937
+      ],
+      "database": "szechuan_run_9701ed5f3f3243fd8047223fbb175bad",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 135,
+      "runSeed": 2293458469,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        7380
+      ],
+      "database": "szechuan_run_d2c220b383534f8e96a1929b08f92886",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 136,
+      "runSeed": 2293458470,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        6847
+      ],
+      "database": "szechuan_run_0a2b2e156b2644d1aa569a81d317bd6a",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 137,
+      "runSeed": 2293458471,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        750,
+        7824
+      ],
+      "database": "szechuan_run_40d54730898b4dcf94ee5808a906bbd3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 138,
+      "runSeed": 2293458472,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        2999
+      ],
+      "database": "szechuan_run_bfebe809c2ec406d8e4995e895c89871",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 139,
+      "runSeed": 2293458473,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        10393
+      ],
+      "database": "szechuan_run_2c77186f3d1f4306ad6e9758fafdec8a",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 879,
+        "stuck": 0,
+        "unknownOutcomes": 766
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 140,
+      "runSeed": 2293458474,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        1446,
+        10964
+      ],
+      "database": "szechuan_run_9280a0b63b914f9da3fa76b294f9e937",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 880,
+        "stuck": 0,
+        "unknownOutcomes": 774
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 141,
+      "runSeed": 2293458475,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        2806
+      ],
+      "database": "szechuan_run_278a13c7b8634687a652dea4889f6933",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 892,
+        "stuck": 0,
+        "unknownOutcomes": 663
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 142,
+      "runSeed": 2293458476,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        6534
+      ],
+      "database": "szechuan_run_f2b726bc77c54cc080abf23e4991d0af",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 143,
+      "runSeed": 2293458477,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        2387,
+        10421
+      ],
+      "database": "szechuan_run_aeb187d8e6a642448cf2c795d246923e",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 144,
+      "runSeed": 2293458478,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        7052
+      ],
+      "database": "szechuan_run_f63f55f797f8405794e7156bc58211e3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 145,
+      "runSeed": 2293458479,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        14879
+      ],
+      "database": "szechuan_run_1cbbced364134aca8eb3d6039f661412",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 146,
+      "runSeed": 2293458480,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        6460,
+        15133
+      ],
+      "database": "szechuan_run_e13376745ede43cd867ce66ac82d7a38",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "the keeper was in a statement",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 147,
+      "runSeed": 2293458481,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        5165
+      ],
+      "database": "szechuan_run_e4614c69abcb436e82e09e20b8e71ea0",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 1,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the generator's schedule lag was 50.4 ms at p99, at or over the 50 ms limit for a fault run"
+      ],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 148,
+      "runSeed": 2293458482,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        11330
+      ],
+      "database": "szechuan_run_f0d444f096c848ec82f0d2d278f1ae45",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 149,
+      "runSeed": 2293458483,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        7143
+      ],
+      "database": "szechuan_run_f1a16a74e0eb4ec6b1049003631e1aa3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the generator's schedule lag was 51.3 ms at p99, at or over the 50 ms limit for a fault run",
+        "the stop of szechuan-lab-redis landed 200 ms late, more than 100 ms off its schedule"
+      ],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 150,
+      "runSeed": 2293458484,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        4786
+      ],
+      "database": "szechuan_run_088f0db962d94e5786d720cc7a0e0f3c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the cut to 308697 bytes kept all 308697 bytes of the AOF"
+      ],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 151,
+      "runSeed": 2293458485,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        10474
+      ],
+      "database": "szechuan_run_eecdbf7af8cb41af8160d4ee20136a1f",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 152,
+      "runSeed": 2293458486,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        2621
+      ],
+      "database": "szechuan_run_87ee8fd4d5e14e9aa8e732da46b4786b",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 153,
+      "runSeed": 2293458487,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        3581,
+        11084
+      ],
+      "database": "szechuan_run_c38ce5830d514857ad1c9dfbade3bbc1",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 154,
+      "runSeed": 2293458488,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        1288
+      ],
+      "database": "szechuan_run_2fee2d3020b64b959520a58821ad9c40",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 155,
+      "runSeed": 2293458489,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        969
+      ],
+      "database": "szechuan_run_6daf2b78bb774ab4b7bbf0f9785be0c2",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 156,
+      "runSeed": 2293458490,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        2867,
+        11601
+      ],
+      "database": "szechuan_run_85f25461e3e04af48620ea010f7b1a7c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 157,
+      "runSeed": 2293458491,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        6022
+      ],
+      "database": "szechuan_run_4a7be4b3d01d47178d8bf1fee3fcc237",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 158,
+      "runSeed": 2293458492,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        4118
+      ],
+      "database": "szechuan_run_2c33b51734004638acefadf6a90f8e85",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 880,
+        "stuck": 0,
+        "unknownOutcomes": 704
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 159,
+      "runSeed": 2293458493,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        1197,
+        9615
+      ],
+      "database": "szechuan_run_dafe4860af354a4b9faa0f620cf9777a",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 869,
+        "stuck": 0,
+        "unknownOutcomes": 746
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 160,
+      "runSeed": 2293458494,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        9764
+      ],
+      "database": "szechuan_run_420ca045135a4202ace8fe4b1008039e",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 892,
+        "stuck": 0,
+        "unknownOutcomes": 679
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 161,
+      "runSeed": 2293458495,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        229
+      ],
+      "database": "szechuan_run_382838605aef41eb95d08c5c46d27dcb",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 162,
+      "runSeed": 2293458496,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        239,
+        9776
+      ],
+      "database": "szechuan_run_eaab8e6c75fc4a11930ceecd2c7d8b89",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 163,
+      "runSeed": 2293458497,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        487
+      ],
+      "database": "szechuan_run_207f05c45cb74d08be02f6daca312508",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 164,
+      "runSeed": 2293458498,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        385
+      ],
+      "database": "szechuan_run_6b238b13ec104251a2bf42789379d691",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 59,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 165,
+      "runSeed": 2293458499,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        405,
+        10022
+      ],
+      "database": "szechuan_run_c4fbfd723c42486e87c4ddfc3d6e24b3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "the keeper was in a statement",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 166,
+      "runSeed": 2293458500,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        61
+      ],
+      "database": "szechuan_run_9ef21fc97030469297c336dead9db008",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 1,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 167,
+      "runSeed": 2293458501,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        314
+      ],
+      "database": "szechuan_run_52e127900081450ebd5d161ea79fd98e",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 168,
+      "runSeed": 2293458502,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        520
+      ],
+      "database": "szechuan_run_f3ca42b88b9c4fbdbe0c7b33908496ee",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 169,
+      "runSeed": 2293458503,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        412
+      ],
+      "database": "szechuan_run_1049e3bb75bd40aeaf36f526f1212b24",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "slot conflicts at settling",
+        "the cut lost writes"
+      ]
+    },
+    {
+      "index": 170,
+      "runSeed": 2293458504,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        466
+      ],
+      "database": "szechuan_run_60b6c8de4d4f4f7db08dff81ece31c34",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 171,
+      "runSeed": 2293458505,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        12403
+      ],
+      "database": "szechuan_run_b143578844d84ef5a1ba4f6063bd48cf",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 172,
+      "runSeed": 2293458506,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        1897,
+        9807
+      ],
+      "database": "szechuan_run_34e44db3752d4858818c60752890c434",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 173,
+      "runSeed": 2293458507,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        14356
+      ],
+      "database": "szechuan_run_8f19404dad294f68839eb9d80e4924d2",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [
+        "the generator's schedule lag was 111.8 ms at p99, at or over the 50 ms limit for a fault run"
+      ],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 174,
+      "runSeed": 2293458508,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        6139
+      ],
+      "database": "szechuan_run_b9a55905b7224bcf9ffa55e538aa1aae",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 175,
+      "runSeed": 2293458509,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        7108,
+        15920
+      ],
+      "database": "szechuan_run_e88e5cd68a434ef1a4d72e4f47d6c8ec",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 176,
+      "runSeed": 2293458510,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        8279
+      ],
+      "database": "szechuan_run_bd654c13d01c4fe0bbdc98ce1f49ed9c",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 177,
+      "runSeed": 2293458511,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        11621
+      ],
+      "database": "szechuan_run_86358ae0123645ef8f27e5e111409862",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 881,
+        "stuck": 0,
+        "unknownOutcomes": 635
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 178,
+      "runSeed": 2293458512,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        3181,
+        10426
+      ],
+      "database": "szechuan_run_14b4491f7fd143579c2f3402c7071433",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 871,
+        "stuck": 0,
+        "unknownOutcomes": 677
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 179,
+      "runSeed": 2293458513,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        11626
+      ],
+      "database": "szechuan_run_cb871dbfe3bd470cb96d8a4717ee95ae",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 877,
+        "stuck": 0,
+        "unknownOutcomes": 729
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 180,
+      "runSeed": 2293458514,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        1467
+      ],
+      "database": "szechuan_run_04e2d82acbc346f58999e176b8817892",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 181,
+      "runSeed": 2293458515,
+      "kind": {
+        "approach": "redis",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        2016,
+        10314
+      ],
+      "database": "szechuan_run_7db4c1d16fb54bb4870117f0b1b68be2",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 182,
+      "runSeed": 2293458516,
+      "kind": {
+        "approach": "redis",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        14824
+      ],
+      "database": "szechuan_run_022982978eb542378f510c6cb62a00ac",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 183,
+      "runSeed": 2293458517,
+      "kind": {
+        "approach": "queue",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        12832
+      ],
+      "database": "szechuan_run_63dba03bb28b418ea98ae84cb76dd18d",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 184,
+      "runSeed": 2293458518,
+      "kind": {
+        "approach": "queue",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        1723,
+        9599
+      ],
+      "database": "szechuan_run_78a15c04f1bf45e08b61ac17bc2487b1",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out",
+        "between statements",
+        "taken over before the restart",
+        "between statements",
+        "taken over before the restart"
+      ]
+    },
+    {
+      "index": 185,
+      "runSeed": 2293458519,
+      "kind": {
+        "approach": "queue",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        3404
+      ],
+      "database": "szechuan_run_88bd4fc72eb14f38ac504575a202e6fb",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 8,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 186,
+      "runSeed": 2293458520,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-restarted"
+      },
+      "faultAtMs": [
+        12837
+      ],
+      "database": "szechuan_run_8a051a4040954393addf901b740461aa",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 187,
+      "runSeed": 2293458521,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-killed"
+      },
+      "faultAtMs": [
+        2536
+      ],
+      "database": "szechuan_run_8f9c8e9180dc46c586b36692b51c99d5",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 188,
+      "runSeed": 2293458522,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-tail-lost"
+      },
+      "faultAtMs": [
+        4936
+      ],
+      "database": "szechuan_run_c130ab848f5849608acd0445c522a2e4",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "the cut lost writes"
+      ]
+    },
+    {
+      "index": 189,
+      "runSeed": 2293458523,
+      "kind": {
+        "approach": "redis",
+        "fault": "redis-wiped"
+      },
+      "faultAtMs": [
+        9118
+      ],
+      "database": "szechuan_run_bccbb030726c421c9b66c4bce72901cc",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 190,
+      "runSeed": 2293458524,
+      "kind": {
+        "approach": "update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        2499
+      ],
+      "database": "szechuan_run_6ab028ec6be94fb7897648411a186f66",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 191,
+      "runSeed": 2293458525,
+      "kind": {
+        "approach": "update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        4287,
+        12508
+      ],
+      "database": "szechuan_run_10a423207d1c4aeb88d071d4bdbdf0a3",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 192,
+      "runSeed": 2293458526,
+      "kind": {
+        "approach": "update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        2536
+      ],
+      "database": "szechuan_run_7342de81b0644944b60e3f3b7297ad59",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out inside the slowed window"
+      ]
+    },
+    {
+      "index": 193,
+      "runSeed": 2293458527,
+      "kind": {
+        "approach": "for_update",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        9136
+      ],
+      "database": "szechuan_run_87f82a9e9fc24d12a56e2623ecc39e66",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "after the sell-out",
+        "purchases in flight at the kill"
+      ]
+    },
+    {
+      "index": 194,
+      "runSeed": 2293458528,
+      "kind": {
+        "approach": "for_update",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        4699,
+        12517
+      ],
+      "database": "szechuan_run_95bfa2ef2d47420a90fea13e81239d07",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 32,
+        "stuck": 0,
+        "unknownOutcomes": 192
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "after the sell-out"
+      ]
+    },
+    {
+      "index": 195,
+      "runSeed": 2293458529,
+      "kind": {
+        "approach": "for_update",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        3878
+      ],
+      "database": "szechuan_run_221e4b9f85974fc08804bd723028d517",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "sold out outside it"
+      ]
+    },
+    {
+      "index": 196,
+      "runSeed": 2293458530,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        8169
+      ],
+      "database": "szechuan_run_bf4d685f4119454988b7b4d83998b6a7",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 919,
+        "stuck": 0,
+        "unknownOutcomes": 758
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill",
+        "buyers left without a final answer"
+      ]
+    },
+    {
+      "index": 197,
+      "runSeed": 2293458531,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "worker-killed"
+      },
+      "faultAtMs": [
+        1270,
+        9543
+      ],
+      "database": "szechuan_run_d1d3ab8492054322a57d7034bef7ed69",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 861,
+        "stuck": 0,
+        "unknownOutcomes": 785
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "in the sell-out"
+      ]
+    },
+    {
+      "index": 198,
+      "runSeed": 2293458532,
+      "kind": {
+        "approach": "optimistic",
+        "fault": "postgres-slowed"
+      },
+      "faultAtMs": [
+        8242
+      ],
+      "database": "szechuan_run_8bb7c7e64e514a9cab22a2e478113f6a",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 893,
+        "stuck": 0,
+        "unknownOutcomes": 741
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "never sold out"
+      ]
+    },
+    {
+      "index": 199,
+      "runSeed": 2293458533,
+      "kind": {
+        "approach": "redis",
+        "fault": "api-killed"
+      },
+      "faultAtMs": [
+        48
+      ],
+      "database": "szechuan_run_8ac5cbc83fde48c789b9074411fe4bab",
+      "verdict": {
+        "violations": 0,
+        "explainedByClockSteps": 0,
+        "maxOversell": 0,
+        "unsold": 0,
+        "stuck": 0,
+        "unknownOutcomes": 0
+      },
+      "wrong": [],
+      "problems": [],
+      "paths": [
+        "in the sell-out",
+        "purchases in flight at the kill"
+      ]
+    }
+  ],
+  "pauses": [
+    {
+      "startedAt": "2026-11-18T01:39:00.381Z",
+      "endedAt": "2026-11-18T01:52:00.500Z",
+      "because": [
+        "9.3 GB free on the disk, under 10"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T02:40:16.917Z",
+      "endedAt": "2026-11-18T02:41:16.924Z",
+      "because": [
+        "10.0 GB free on the disk, under 10"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T03:29:00.834Z",
+      "endedAt": "2026-11-18T03:30:00.839Z",
+      "because": [
+        "10.0 GB free on the disk, under 10"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T04:16:25.286Z",
+      "endedAt": "2026-11-18T04:17:25.296Z",
+      "because": [
+        "10.0 GB free on the disk, under 10"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T04:40:53.495Z",
+      "endedAt": "2026-11-18T06:13:53.038Z",
+      "because": [
+        "10.0 GB free on the disk, under 10"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T06:14:59.914Z",
+      "endedAt": "2026-11-18T06:16:59.932Z",
+      "because": [
+        "6055 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T06:34:04.302Z",
+      "endedAt": "2026-11-18T06:55:04.447Z",
+      "because": [
+        "9.8 GB free on the disk, under 10"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:03:35.393Z",
+      "endedAt": "2026-11-18T07:05:35.406Z",
+      "because": [
+        "6215 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:06:41.861Z",
+      "endedAt": "2026-11-18T07:08:41.871Z",
+      "because": [
+        "6133 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:09:46.111Z",
+      "endedAt": "2026-11-18T07:10:46.119Z",
+      "because": [
+        "6265 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:11:51.371Z",
+      "endedAt": "2026-11-18T07:13:51.390Z",
+      "because": [
+        "6140 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:15:11.227Z",
+      "endedAt": "2026-11-18T07:17:11.258Z",
+      "because": [
+        "5623 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:18:49.124Z",
+      "endedAt": "2026-11-18T07:20:49.143Z",
+      "because": [
+        "6172 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:22:54.204Z",
+      "endedAt": "2026-11-18T07:25:54.232Z",
+      "because": [
+        "5601 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:30:49.756Z",
+      "endedAt": "2026-11-18T07:31:49.757Z",
+      "because": [
+        "6489 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:49:36.981Z",
+      "endedAt": "2026-11-18T07:53:37.015Z",
+      "because": [
+        "5520 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:55:25.834Z",
+      "endedAt": "2026-11-18T07:57:25.862Z",
+      "because": [
+        "6023 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T07:59:38.304Z",
+      "endedAt": "2026-11-18T08:01:38.327Z",
+      "because": [
+        "6072 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T08:04:05.357Z",
+      "endedAt": "2026-11-18T08:08:05.387Z",
+      "because": [
+        "6052 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T08:10:32.090Z",
+      "endedAt": "2026-11-18T08:17:32.167Z",
+      "because": [
+        "5905 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T08:36:12.475Z",
+      "endedAt": "2026-11-18T08:47:12.579Z",
+      "because": [
+        "4783 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T08:49:13.743Z",
+      "endedAt": "2026-11-18T09:00:13.848Z",
+      "because": [
+        "5548 MB of memory free, under 6500"
+      ]
+    },
+    {
+      "startedAt": "2026-11-18T09:02:41.708Z",
+      "endedAt": "2026-11-18T09:07:41.757Z",
+      "because": [
+        "5301 MB of memory free, under 6500"
+      ]
+    }
+  ],
+  "throws": [],
+  "paths": {
+    "update api-killed": {
+      "in the sell-out": 7,
+      "after the sell-out": 4,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "purchases in flight at the kill": 11,
+      "buyers left without a final answer": 0
+    },
+    "update worker-killed": {
+      "in the sell-out": 8,
+      "after the sell-out": 14,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0
+    },
+    "update postgres-slowed": {
+      "in the sell-out": 6,
+      "after the sell-out": 5,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "sold out inside the slowed window": 6,
+      "sold out outside it": 5,
+      "never sold out": 0
+    },
+    "for_update api-killed": {
+      "in the sell-out": 2,
+      "after the sell-out": 9,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "purchases in flight at the kill": 11,
+      "buyers left without a final answer": 0
+    },
+    "for_update worker-killed": {
+      "in the sell-out": 7,
+      "after the sell-out": 15,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0
+    },
+    "for_update postgres-slowed": {
+      "in the sell-out": 5,
+      "after the sell-out": 6,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "sold out inside the slowed window": 2,
+      "sold out outside it": 9,
+      "never sold out": 0
+    },
+    "optimistic api-killed": {
+      "in the sell-out": 11,
+      "after the sell-out": 0,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "purchases in flight at the kill": 11,
+      "buyers left without a final answer": 11
+    },
+    "optimistic worker-killed": {
+      "in the sell-out": 22,
+      "after the sell-out": 0,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0
+    },
+    "optimistic postgres-slowed": {
+      "in the sell-out": 11,
+      "after the sell-out": 0,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "sold out inside the slowed window": 0,
+      "sold out outside it": 0,
+      "never sold out": 11
+    },
+    "redis api-killed": {
+      "in the sell-out": 5,
+      "after the sell-out": 6,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "purchases in flight at the kill": 10,
+      "buyers left without a final answer": 0,
+      "orphans given back by the reconciler": 0,
+      "orphans found held": 0,
+      "no settle line": 0
+    },
+    "redis worker-killed": {
+      "in the sell-out": 4,
+      "after the sell-out": 16,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "the keeper was in a statement": 0,
+      "between statements": 20,
+      "taken over before the restart": 20,
+      "not taken over before the restart": 0
+    },
+    "redis postgres-slowed": {
+      "in the sell-out": 5,
+      "after the sell-out": 5,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "sold out inside the slowed window": 5,
+      "sold out outside it": 5,
+      "never sold out": 0
+    },
+    "queue api-killed": {
+      "in the sell-out": 2,
+      "after the sell-out": 8,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "purchases in flight at the kill": 9,
+      "buyers left without a final answer": 0
+    },
+    "queue worker-killed": {
+      "in the sell-out": 4,
+      "after the sell-out": 16,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "the keeper was in a statement": 8,
+      "between statements": 12,
+      "taken over before the restart": 20,
+      "not taken over before the restart": 0
+    },
+    "queue postgres-slowed": {
+      "in the sell-out": 5,
+      "after the sell-out": 5,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "sold out inside the slowed window": 5,
+      "sold out outside it": 5,
+      "never sold out": 0
+    },
+    "redis redis-restarted": {
+      "in the sell-out": 4,
+      "after the sell-out": 6,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "orphans given back by the reconciler": 0,
+      "orphans found held": 1,
+      "no settle line": 0,
+      "slot conflicts at settling": 3
+    },
+    "redis redis-killed": {
+      "in the sell-out": 5,
+      "after the sell-out": 5,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "orphans given back by the reconciler": 0,
+      "orphans found held": 1,
+      "no settle line": 0,
+      "slot conflicts at settling": 0
+    },
+    "redis redis-tail-lost": {
+      "in the sell-out": 5,
+      "after the sell-out": 5,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "orphans given back by the reconciler": 0,
+      "orphans found held": 0,
+      "no settle line": 0,
+      "slot conflicts at settling": 4,
+      "the cut lost writes": 6
+    },
+    "redis redis-wiped": {
+      "in the sell-out": 3,
+      "after the sell-out": 7,
+      "while settling": 0,
+      "after settling": 0,
+      "never landed": 0,
+      "orphans given back by the reconciler": 0,
+      "orphans found held": 0,
+      "no settle line": 0,
+      "slot conflicts at settling": 0
+    }
+  }
+}
