@@ -13,7 +13,7 @@ interface Instances {
   swap?: Swap
 }
 
-const built = (root: DynamicModule, swap?: Swap): Promise<NestFastifyApplication> => (swap ? overridden(root, [swap]) : createApp(root))
+const built = (root: DynamicModule, swap?: Swap): Promise<NestFastifyApplication> => (swap ? overridden(root, [swap], { logger: false }) : createApp(root))
 
 export async function startInstances(db: TestDatabase, poolSize: number, { count = 2, swap }: Instances = {}): Promise<NestFastifyApplication[]> {
   return Promise.all(

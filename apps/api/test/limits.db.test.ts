@@ -187,7 +187,8 @@ describe('the bot mutants on the limits', () => {
   let countsNoAccounts: NestFastifyApplication
 
   beforeAll(async () => {
-    const limitedWith = (swap: (typeof botMutants)[keyof typeof botMutants]) => overridden(AppModule.register({ ...apiConfig(db.url), limits: true }), [swap])
+    const limitedWith = (swap: (typeof botMutants)[keyof typeof botMutants]) =>
+      overridden(AppModule.register({ ...apiConfig(db.url), limits: true }), [swap], { logger: false })
     ;[capsPerAccount, countsNoAccounts] = await Promise.all([limitedWith(botMutants.M13), limitedWith(botMutants.M15)])
     await Promise.all([capsPerAccount.init(), countsNoAccounts.init()])
     return async () => {

@@ -68,7 +68,7 @@ describe('the bot mutant M14, any admission', () => {
   let admitsAnySession: NestFastifyApplication
 
   beforeAll(async () => {
-    admitsAnySession = await overridden(AppModule.register(apiConfig(db.url)), [botMutants.M14])
+    admitsAnySession = await overridden(AppModule.register(apiConfig(db.url)), [botMutants.M14], { logger: false })
     await admitsAnySession.init()
     return () => admitsAnySession.close()
   })
