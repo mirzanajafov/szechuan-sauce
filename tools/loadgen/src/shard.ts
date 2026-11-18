@@ -21,7 +21,7 @@ function shardProxy(origins: string, shard: Shard): ProxyLayer {
 }
 
 function readDrop(recorder: Recorder, dropId: number, at: number) {
-  return recorder.send(-1, 'probe', null, { method: 'GET', path: `/drops/${String(dropId)}`, headers: {} }, at)
+  return recorder.send({ buyer: -1, client: null }, 'probe', null, { method: 'GET', path: `/drops/${String(dropId)}`, headers: {} }, at)
 }
 
 async function scheduleOf(proxy: ProxyLayer, dropId: number): Promise<{ startsAt: number; endsAt: number; room: boolean }> {

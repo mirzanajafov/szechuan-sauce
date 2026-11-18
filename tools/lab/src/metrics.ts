@@ -1,5 +1,6 @@
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
 import {
+  type Actor,
   capacityWindow,
   claimsOf,
   fields,
@@ -46,6 +47,24 @@ export interface DropMetrics {
   scheduleLagP99Ms: number
   fairness: { arrival: Fairness; firstRequest: Fairness }
   room?: RoomMetrics
+  turnedAway?: TurnedAway
+  bots?: BotShares
+}
+
+export interface TurnedAway {
+  capped: number
+  rateLimited: number
+}
+
+type Persona = Exclude<Actor, 'human'>
+
+interface Shares {
+  holds: number
+  orders: number
+}
+
+export interface BotShares extends Shares {
+  byPersona: Partial<Record<Persona, Shares>>
 }
 
 export interface RoomMetrics {
@@ -176,7 +195,7 @@ function lineKeyOf(join: RequestRecord): number | undefined {
 }
 
 function refusedInTheRoom(record: RequestRecord): boolean {
-  return rejected(record) || (record.delivery === 'answered' && record.status === 403)
+  return rejected(record) || (record.delivery === 'answered' && record.status === 403 && !capped(record))
 }
 
 function roomMetrics(records: readonly RequestRecord[], winners: ReadonlySet<number>): RoomMetrics | undefined {
@@ -280,7 +299,45 @@ function buyers(asks: readonly RequestRecord[], startsAt: number, polls: PollsBy
   })
 }
 
-export function dropMetrics(records: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {
+export function humansOf(records: readonly RequestRecord[]): RequestRecord[] {
+  return records.filter((record) => record.actor === 'human')
+}
+
+function byBot(record: RequestRecord): record is RequestRecord & { actor: Persona } {
+  return record.actor !== null && record.actor !== 'human'
+}
+
+function capped(record: RequestRecord): boolean {
+  return record.type === 'join' && joinAnswer(record.answer)?.outcome === 'capped'
+}
+
+function rateLimited(record: RequestRecord): boolean {
+  return record.status === 429 && fields(record.answer)?.outcome === 'rate_limited'
+}
+
+function turnedAway(humans: readonly RequestRecord[]): TurnedAway | undefined {
+  const away = { capped: new Set(humans.filter(capped).map((record) => record.buyer)).size, rateLimited: humans.filter(rateLimited).length }
+  return away.capped + away.rateLimited > 0 ? away : undefined
+}
+
+function botShares(records: readonly RequestRecord[]): BotShares | undefined {
+  const bots = records.filter(byBot)
+  if (bots.length === 0) return undefined
+  const holders = (of: readonly RequestRecord[]) => new Set(of.filter(gotHold).map((record) => record.buyer)).size
+  const payers = (of: readonly RequestRecord[]) => new Set(of.filter(paid).map((record) => record.buyer)).size
+  const [everyHolder, everyPayer] = [holders(records), payers(records)]
+  const sharesOf = (of: readonly RequestRecord[]): Shares => ({
+    holds: everyHolder === 0 ? 0 : holders(of) / everyHolder,
+    orders: everyPayer === 0 ? 0 : payers(of) / everyPayer,
+  })
+  const personas = Map.groupBy(bots, (record) => record.actor)
+  return { ...sharesOf(bots), byPersona: Object.fromEntries([...personas].map(([persona, of]) => [persona, sharesOf(of)])) }
+}
+
+export function dropMetrics(everyRecord: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {
+  const records = humansOf(everyRecord)
+  const bots = botShares(everyRecord)
+  const away = turnedAway(records)
   const purchases = records.filter((record) => record.type === 'purchase')
   const asks = records.filter((record) => record.type === 'purchase' || record.type === 'poll' || inTheRoom(record))
   const polls = records.filter((record) => record.type === 'poll')
@@ -306,12 +363,14 @@ export function dropMetrics(records: readonly RequestRecord[], startsAt: number,
     pay: latencies(pays),
     requests: requests(records.filter((record) => record.type !== 'poll' && !inTheRoom(record))),
     polls: requests(polls),
-    scheduleLagP99Ms: scheduleLagP99Ms(scheduledSends(records)),
+    scheduleLagP99Ms: scheduleLagP99Ms(scheduledSends(everyRecord)),
     fairness: {
       arrival: fairness(everyone.map((buyer) => ({ at: buyer.arrivedAt, won: buyer.fate === 'won' }))),
       firstRequest: fairness(everyone.flatMap((buyer) => (buyer.firstHeardAt === undefined ? [] : [{ at: buyer.firstHeardAt, won: buyer.fate === 'won' }]))),
     },
     ...(room && { room }),
+    ...(away && { turnedAway: away }),
+    ...(bots && { bots }),
   }
 }
 
@@ -353,7 +412,7 @@ export function invalidity({ scheduleLagP99Ms: lag, requests, polls, room }: Sig
     ...(refused === 0 ? [] : [`the API refused ${String(refused)} requests as malformed, unauthorized or not found, so the harness sent something wrong`]),
     ...(refusedInRoom === 0
       ? []
-      : [`the room refused ${String(refusedInRoom)} requests, a bad solution or ticket among them, so with no bots the harness sent something wrong`]),
+      : [`the room refused ${String(refusedInRoom)} of the humans' requests, a bad solution or ticket among them, so the harness sent something wrong`]),
   ]
 }
 
@@ -394,9 +453,9 @@ function scheduledSends(records: readonly RequestRecord[]): RequestRecord[] {
   return records.filter((record) => record.type === 'purchase' || inTheRoom(record))
 }
 
-export function phasesAround(records: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
-  const purchases = placedPurchases(records)
-  const scheduled = scheduledSends(records)
+export function phasesAround(everyRecord: readonly RequestRecord[], { startedAt, endedAt }: Timed): Phases {
+  const purchases = placedPurchases(humansOf(everyRecord))
+  const scheduled = scheduledSends(everyRecord)
   return {
     all: phaseOf(purchases),
     before: phaseOf(purchases.filter((purchase) => purchase.endedAt < startedAt)),

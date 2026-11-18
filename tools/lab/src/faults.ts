@@ -14,6 +14,7 @@ import {
   restartRedis,
 } from './redis-restarts.ts'
 import { type Phases, phasesAround } from './metrics.ts'
+import { humansOf } from './metrics.ts'
 import { admissionTimes, landedAt, type RoomRecovery, roomRecovery } from './room-recovery.ts'
 import type { DropPlan, LabApproach, Plan, Run } from './runs.ts'
 import { plannedSlowdown, type Slowdown, slowdownProblems, slowLink } from './slow-link.ts'
@@ -119,7 +120,7 @@ type PhasedRun = Pick<Run, 'faultLog' | 'startsAt' | 'records' | 'endedAt'>
 function roomRecoveryOf(plan: DropPlan, { faultLog, records, endedAt }: PhasedRun): RoomRecovery | undefined {
   if (plan.admissionRate === undefined || plan.fault === undefined || plan.fault === 'postgres-slowed' || !faultLog) return undefined
   const landed = landedAt(faultLog)
-  return landed === null ? undefined : roomRecovery(admissionTimes(records), landed, endedAt)
+  return landed === null ? undefined : roomRecovery(admissionTimes(humansOf(records)), landed, endedAt)
 }
 
 export function phaseWindow(plan: DropPlan, run: PhasedRun): Timed | null {

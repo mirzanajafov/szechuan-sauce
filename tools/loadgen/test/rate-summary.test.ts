@@ -4,6 +4,7 @@ import type { RequestRecord } from '../src/records.ts'
 
 const aRecord = (overrides: Partial<RequestRecord> = {}): RequestRecord => ({
   buyer: 0,
+  actor: null,
   type: 'probe',
   key: null,
   scheduledAt: 0,

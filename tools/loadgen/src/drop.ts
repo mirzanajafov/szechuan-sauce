@@ -1,5 +1,5 @@
 import { actAsHuman } from './human.ts'
-import { labBuyer } from './lab-buyers.ts'
+import { humanClient, labBuyer } from './lab-buyers.ts'
 import { seededRandom } from './random.ts'
 import { burstArrivals } from './schedule.ts'
 import { owns, runShard } from './shard.ts'
@@ -14,6 +14,7 @@ await runShard(
         ? [
             {
               buyer,
+              client: humanClient(buyer, arrivals.length),
               token: sign(labBuyer(buyer)),
               dropId,
               arrivesAt: startsAt + offset,

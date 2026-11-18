@@ -3,7 +3,7 @@ import { issuedChallenge, joinAnswer, statusAnswer } from './answers.ts'
 import { sleepUntil } from './clock.ts'
 import { fields } from './json.ts'
 import type { Random } from './random.ts'
-import type { Recorder, RequestRecord, RequestType } from './records.ts'
+import type { Client, Recorder, RequestRecord, RequestType } from './records.ts'
 import { maxRetries, retryAt } from './retries.ts'
 import { drawSolveMs, type SolveTimes } from './solve-times.ts'
 
@@ -11,6 +11,7 @@ export const labPowDifficulty = 1
 
 export interface RoomVisitor {
   buyer: number
+  client: Client
   dropId: number
   arrivesAt: number
   endsAt: number
@@ -54,12 +55,12 @@ const ticketOf = (body: unknown): string | undefined => {
 }
 
 export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, authorization: string): Promise<Admitted | undefined> {
-  const { buyer, dropId, arrivesAt, endsAt, random } = visitor
+  const { buyer, client, dropId, arrivesAt, endsAt, random } = visitor
   const room = `/drops/${String(dropId)}/room`
   const sendAt = async (at: number, type: RequestType, headers: Record<string, string> = {}, body?: object) => {
     await sleepUntil(at)
     return recorder.send(
-      buyer,
+      { buyer, client },
       type,
       null,
       {
@@ -79,7 +80,7 @@ export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, aut
     throw new Error(`the API asked for ${String(difficulty)} bits of proof of work, and the lab solves at most ${String(labPowDifficulty)}`)
   }
   const { solution } = solve(challenge, difficulty)
-  const joinAt = issued.record.endedAt + drawSolveMs(visitor.solveTimes, random)
+  const joinAt = issued.record.endedAt + (difficulty === 0 ? 0 : drawSolveMs(visitor.solveTimes, random))
   const joined = await untilAnswered(random, joinAt, (at) => sendAt(at, 'join', {}, { challenge, solution }), ticketOf)
   if (!joined) return undefined
 

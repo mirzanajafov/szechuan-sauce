@@ -103,10 +103,10 @@ export async function runSale(
       let at = now()
       let failures = 0
       for (;;) {
-        let answer = purchaseAnswer((await recorder.send(buyer, 'purchase', key, request, at)).answer)
+        let answer = purchaseAnswer((await recorder.send({ buyer, client: null }, 'purchase', key, request, at)).answer)
         while (answer?.outcome === 'queued' && now() < lastTryAt) {
           const poll: Exchange = { method: 'GET', path: `/purchase-requests/${answer.requestId}`, headers: { authorization } }
-          answer = purchaseAnswer((await recorder.send(buyer, 'poll', null, poll, now())).answer)
+          answer = purchaseAnswer((await recorder.send({ buyer, client: null }, 'poll', null, poll, now())).answer)
         }
         if (!retryable(answer)) return
         failures += 1

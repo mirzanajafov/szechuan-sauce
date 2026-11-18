@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bots, humans, labBuyer } from '../src/lab-buyers.ts'
+import { bots, humanAddress, humanClient, humans, labBuyer } from '../src/lab-buyers.ts'
 
 const last = humans + bots - 1
 
@@ -20,5 +20,27 @@ describe('the lab buyers', () => {
     const ids = [...new Set(indices)].map(labBuyer).flatMap((buyer) => [buyer.accountId, buyer.sessionId])
 
     expect(new Set(ids).size).toBe(ids.length)
+  })
+})
+
+describe("a human's address", () => {
+  it('is the same for a buyer in every shard of a run, inside 198.18.0.0/15', () => {
+    expect(humanAddress(1234, 11_000)).toBe(humanAddress(1234, 11_000))
+    expect(humanClient(1234, 11_000)).toEqual({ actor: 'human', address: humanAddress(1234, 11_000) })
+    expect(Array.from({ length: 200_000 }, (_, buyer) => humanAddress(buyer, 200_000)).every((address) => /^198\.1[89]\.\d{1,3}\.\d{1,3}$/.test(address))).toBe(
+      true,
+    )
+  })
+
+  it.each([11_000, 22_000])('is shared by most of the %i humans of a run with one to a few others, as behind home routers', (crowd) => {
+    const perAddress = Map.groupBy(
+      Array.from({ length: crowd }, (_, buyer) => buyer),
+      (buyer) => humanAddress(buyer, crowd),
+    )
+    const sharing = [...perAddress.values()].filter((buyers) => buyers.length > 1).reduce((sum, buyers) => sum + buyers.length, 0)
+
+    expect(perAddress.size).toBeLessThanOrEqual(crowd / 2)
+    expect(sharing / crowd).toBeGreaterThan(0.8)
+    expect(Math.max(...[...perAddress.values()].map((buyers) => buyers.length))).toBeLessThanOrEqual(12)
   })
 })

@@ -20,7 +20,19 @@ async function humanAgainst(answer: (request: IncomingMessage, response: ServerR
   const proxy = new ProxyLayer([server.origin], 8)
   onTestFinished(() => proxy.close())
   const recorder = new Recorder(proxy)
-  await actAsHuman({ buyer: 1, token: 'token', dropId: 7, arrivesAt: now(), endsAt: now() + 60_000, random: plain, ...overrides }, recorder)
+  await actAsHuman(
+    {
+      buyer: 1,
+      client: { actor: 'human', address: '198.18.0.9' },
+      token: 'token',
+      dropId: 7,
+      arrivesAt: now(),
+      endsAt: now() + 60_000,
+      random: plain,
+      ...overrides,
+    },
+    recorder,
+  )
   return recorder.records
 }
 
@@ -179,6 +191,18 @@ describe('a simulated human in a room drop', () => {
     const headersOf = (kind: string) => seen.filter((request) => request.kind === kind).map(({ headers }) => headers)
     return { records, headersOf, arrivesAt }
   }
+
+  it('joins as soon as the challenge is answered when the proof of work is off, with no phone solve to wait for', async () => {
+    const { records } = await roomHumanAgainst({
+      challenge: [[201, { ...issued, difficulty: 0 }]],
+      join: [[201, joined]],
+      status: [[200, admitted]],
+      purchase: [[409, { outcome: 'sold_out', final: true }]],
+    })
+
+    const [challenge, join] = records
+    expect(join?.scheduledAt).toBe(challenge?.endedAt)
+  })
 
   it('asks for a challenge at its arrival, joins once its drawn solve time has passed, polls when it is told, and buys with its admission', async () => {
     const { records, headersOf, arrivesAt } = await roomHumanAgainst({

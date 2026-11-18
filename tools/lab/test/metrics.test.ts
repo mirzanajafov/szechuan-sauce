@@ -1,4 +1,4 @@
-import { capacityWindow, summarize } from '@szechuan/loadgen'
+import { capacityWindow, type RequestRecord, summarize } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import { capacityMetrics, dropMetrics, invalidity, phasesAround } from '../src/metrics.ts'
 import { aConfirmation, aHold, aPayment, aPoll, aRecord, aVisit, joinedAt, notStarted, queued, soldOut } from './builders.ts'
@@ -350,7 +350,7 @@ describe('a drop run with the room', () => {
     expect(metrics.room).toMatchObject({ requests: { count: 4, rejected: 1 }, tooEarly: 1 })
     expect(metrics.scheduleLagP99Ms).toBe(30)
     expect(invalidity(metrics, { faultRun: false })).toContain(
-      'the room refused 1 requests, a bad solution or ticket among them, so with no bots the harness sent something wrong',
+      "the room refused 1 of the humans' requests, a bad solution or ticket among them, so the harness sent something wrong",
     )
   })
 
@@ -358,7 +358,7 @@ describe('a drop run with the room', () => {
     expect('room' in dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000)).toBe(false)
   })
 
-  it('makes a run invalid when the room refused a join or a ticket, since with no bots only the harness can send one wrong', () => {
+  it("makes a run invalid when the room refused a human's join or ticket, since only the harness can send a human's one wrong", () => {
     const records = [
       aVisit(1, 'challenge', 201, issued, at(100)),
       aVisit(1, 'join', 403, { outcome: 'refused', reason: 'not solved' }, at(1100)),
@@ -366,7 +366,7 @@ describe('a drop run with the room', () => {
     ]
 
     expect(invalidity(dropMetrics(records, 0, 2000, 60_000), { faultRun: false })).toEqual([
-      'the room refused 1 requests, a bad solution or ticket among them, so with no bots the harness sent something wrong',
+      "the room refused 1 of the humans' requests, a bad solution or ticket among them, so the harness sent something wrong",
     ])
   })
 })
@@ -580,5 +580,83 @@ describe('the phases around a fault', () => {
     ]
 
     expect(dropMetrics(records, 0, 0, 70_000).purchase.decision).toEqual(summarize([140, 3015, 61_030]))
+  })
+})
+
+describe('a drop with bots in it', () => {
+  const asBot = (actor: 'hammer' | 'swarm', record: RequestRecord): RequestRecord => ({ ...record, actor })
+  const hammer = 200_000
+  const swarm = 200_001
+  const issued = { challenge: 'a challenge', difficulty: 4, expiresAt: '2026-11-17T12:05:00.000Z' }
+  const at = (scheduledAt: number, endedAt = scheduledAt + 10) => ({ scheduledAt, sentAt: scheduledAt, leftQueueAt: scheduledAt, endedAt })
+
+  it("counts buyers, winners, latency and fairness over humans only, and reports the bots' share of holds and orders by persona", () => {
+    const records = [
+      aRecord({ buyer: 1, ...at(100) }),
+      aPayment(1, 'confirmed'),
+      soldOut(2, true, at(150)),
+      asBot('hammer', aRecord({ buyer: hammer, ...at(50) })),
+      asBot('hammer', aPayment(hammer, 'confirmed')),
+      asBot('swarm', aRecord({ buyer: swarm, ...at(60) })),
+    ]
+
+    const metrics = dropMetrics(records, 0, 2000, 60_000)
+
+    expect(metrics).toMatchObject({ humans: 2, winners: 1, bought: 1, losers: 1 })
+    expect(metrics.purchase.all.count).toBe(2)
+    expect(metrics.bots).toEqual({
+      holds: 2 / 3,
+      orders: 1 / 2,
+      byPersona: { hammer: { holds: 1 / 3, orders: 1 / 2 }, swarm: { holds: 1 / 3, orders: 0 } },
+    })
+  })
+
+  it("leaves the bots' key out when no bot sent anything, so every committed series keeps its shape", () => {
+    expect('bots' in dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000)).toBe(false)
+  })
+
+  it("doesn't count a bot's refused or malformed requests against the run, since there a refusal is the defense working", () => {
+    const records = [
+      aRecord({ buyer: 1, ...at(200) }),
+      asBot('swarm', aVisit(swarm, 'challenge', 201, issued, at(100))),
+      asBot('swarm', aVisit(swarm, 'join', 403, { outcome: 'capped' }, at(1100))),
+      asBot('hammer', aRecord({ buyer: hammer, status: 401, answer: { message: 'a forged session' }, ...at(120) })),
+    ]
+
+    expect(invalidity(dropMetrics(records, 0, 2000, 60_000), { faultRun: false })).toEqual([])
+  })
+
+  it("keeps the generator's lag over every send, bots' included, since the bots' shares rest on the same schedule", () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 101, leftQueueAt: 101, endedAt: 120 }),
+      asBot('hammer', aRecord({ buyer: hammer, scheduledAt: 100, sentAt: 140, leftQueueAt: 140, endedAt: 160 })),
+    ]
+
+    expect(dropMetrics(records, 0, 2000, 60_000).scheduleLagP99Ms).toBe(40)
+  })
+
+  it("reports what the defenses cost humans, and doesn't count a human's capped join against the harness", () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(100)),
+      aVisit(1, 'join', 403, { outcome: 'capped' }, at(1100)),
+      aVisit(2, 'challenge', 429, { outcome: 'rate_limited', retryAfterMs: 30_000 }, at(120)),
+      aVisit(2, 'challenge', 201, issued, at(30_200)),
+      aRecord({ buyer: 3, ...at(200) }),
+    ]
+
+    const metrics = dropMetrics(records, 0, 2000, 60_000)
+
+    expect(metrics.turnedAway).toEqual({ capped: 1, rateLimited: 1 })
+    expect(invalidity(metrics, { faultRun: false })).toEqual([])
+    expect('turnedAway' in dropMetrics([aRecord({ buyer: 1 })], 0, 0, 1000)).toBe(false)
+  })
+
+  it("places only humans' purchases in a fault's phases", () => {
+    const records = [
+      aRecord({ buyer: 1, scheduledAt: 100, sentAt: 100, leftQueueAt: 100, endedAt: 120 }),
+      asBot('hammer', aRecord({ buyer: hammer, scheduledAt: 1500, sentAt: 1500, leftQueueAt: 1500, endedAt: 9000 })),
+    ]
+
+    expect(phasesAround(records, { startedAt: 1000, endedAt: 2000 }).all?.requests.count).toBe(1)
   })
 })

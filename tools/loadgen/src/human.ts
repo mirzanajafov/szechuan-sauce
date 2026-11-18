@@ -2,13 +2,14 @@ import type { ReservationView } from '@szechuan/contracts'
 import { payAnswer, purchaseAnswer } from './answers.ts'
 import { now, sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
-import type { Recorder } from './records.ts'
+import type { Client, Recorder } from './records.ts'
 import { maxRetries, retryable, retryAt } from './retries.ts'
 import { enterTheRoom } from './room.ts'
 import type { SolveTimes } from './solve-times.ts'
 
 export interface Human {
   buyer: number
+  client: Client
   token: string
   dropId: number
   arrivesAt: number
@@ -34,6 +35,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   let keys = 0
   const newKey = (): string => `buyer-${String(human.buyer)}-key-${String((keys += 1))}`
   const authorization = `Bearer ${human.token}`
+  const sender = { buyer: human.buyer, client: human.client }
 
   const admitted = human.room === undefined ? null : await enterTheRoom({ ...human, solveTimes: human.room }, recorder, authorization)
   if (admitted === undefined) return
@@ -42,7 +44,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
 
   const purchase = async (key: string, at: number) => {
     const record = await recorder.send(
-      human.buyer,
+      sender,
       'purchase',
       key,
       {
@@ -56,7 +58,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   }
 
   const poll = (requestId: string) =>
-    recorder.send(human.buyer, 'poll', null, { method: 'GET', path: `/purchase-requests/${requestId}`, headers: { authorization } }, now(), requestId)
+    recorder.send(sender, 'poll', null, { method: 'GET', path: `/purchase-requests/${requestId}`, headers: { authorization } }, now(), requestId)
 
   const awaitDecision = async (requestId: string): Promise<ReservationView | undefined> => {
     let failures = 0
@@ -78,7 +80,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
 
   const pay = async (reservation: ReservationView, key: string) => {
     const record = await recorder.send(
-      human.buyer,
+      sender,
       'pay',
       key,
       { method: 'POST', path: `/reservations/${reservation.id}/pay`, headers: { authorization, 'idempotency-key': key } },
@@ -88,7 +90,7 @@ export async function actAsHuman(human: Human, recorder: Recorder): Promise<void
   }
 
   const cancel = (reservation: ReservationView) =>
-    recorder.send(human.buyer, 'cancel', null, { method: 'POST', path: `/reservations/${reservation.id}/cancel`, headers: { authorization } }, now())
+    recorder.send(sender, 'cancel', null, { method: 'POST', path: `/reservations/${reservation.id}/cancel`, headers: { authorization } }, now())
 
   const obtainHold = async (key: string): Promise<ReservationView | undefined> => {
     let at = firstPressAt

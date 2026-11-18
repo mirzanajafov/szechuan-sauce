@@ -35,7 +35,7 @@ import type { Host } from './host.ts'
 import { numberIn } from './json.ts'
 import { healthTargets, isKill } from './kills.ts'
 import type { Lab } from './lab.ts'
-import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, invalidity, type Signals } from './metrics.ts'
+import { type CapacityMetrics, capacityMetrics, type DropMetrics, dropMetrics, humansOf, invalidity, type Signals } from './metrics.ts'
 import { excusedByOutage, isRedisRestart, outageTasksOf } from './redis-restarts.ts'
 import { admissionTimes, landedAt, landingInTheRoom } from './room-recovery.ts'
 import { unread, writeRaw } from './output.ts'
@@ -59,6 +59,7 @@ import {
   client,
   containers,
   defaultDatabaseConnections,
+  type Defenses,
   dockerTime,
   freeSlotsOf,
   images,
@@ -100,6 +101,7 @@ export interface DropSettings {
   admissionRate?: number
   solveTimes?: SolveTimes
   sweepTickMs?: number
+  defenses?: Defenses
 }
 
 interface LoadScript {
@@ -118,6 +120,7 @@ interface UndisturbedDrop {
   admissionRate?: number
   admissionShare?: number
   sweepTickMs?: number
+  defenses?: Defenses
   slotSampler?: never
 }
 
@@ -134,6 +137,7 @@ interface UnsampledDrop {
   admissionRate?: never
   admissionShare?: never
   sweepTickMs?: never
+  defenses?: never
 }
 
 export type DropPlan = (UndisturbedDrop & Disturbance) | UnsampledDrop
@@ -432,11 +436,11 @@ export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): s
     : `${experiment} can't run a room drop on the generator's placeholder solve times, only once can`
 }
 
-export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate'>): boolean {
-  return setup.approach === 'redis' || setup.admissionRate !== undefined
+export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate' | 'defenses'>): boolean {
+  return setup.approach === 'redis' || setup.admissionRate !== undefined || setup.defenses?.limits === true
 }
 
-export function routesOf(setup: Pick<DropSettings, 'approach' | 'admissionRate'>, proxied: boolean): Routes {
+export function routesOf(setup: Pick<DropSettings, 'approach' | 'admissionRate' | 'defenses'>, proxied: boolean): Routes {
   return { postgres: proxied ? 'proxied' : 'direct', ...(needsRedis(setup) && { redisAddress: labRedisAddress }) }
 }
 
@@ -536,7 +540,7 @@ async function run(
       return probe ? { health: { samples: probe.samples, failure: probe.failure() ?? null } } : {}
     }
     await allSucceeded([
-      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes),
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup.defenses),
       startWorkers(host, workers, database, cpusets.system, routes, setup.sweepTickMs),
     ])
     const drop = await createDrop(url, setup)
@@ -717,6 +721,7 @@ export function dropSetup(plan: DropPlan): DropSettings {
     sellingSeconds: 120,
     ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
     ...(plan.sweepTickMs !== undefined && { sweepTickMs: plan.sweepTickMs }),
+    ...(plan.defenses !== undefined && { defenses: plan.defenses }),
   }
 }
 
@@ -899,7 +904,7 @@ function expiryProblems({ setup: { sweepTickMs }, expiry }: Pick<Run, 'setup' | 
 function roomLandingProblems({ setup, faultLog, records }: Pick<Run, 'setup' | 'faultLog' | 'records'>): string[] {
   if (setup.admissionRate === undefined || !faultLog || faultLog.fault === 'postgres-slowed') return []
   const landed = landedAt(faultLog)
-  return landed === null ? [] : landingInTheRoom(admissionTimes(records), landed, faultLog.fault === 'redis-wiped')
+  return landed === null ? [] : landingInTheRoom(admissionTimes(humansOf(records)), landed, faultLog.fault === 'redis-wiped')
 }
 
 export function problems(

@@ -50,6 +50,8 @@ export interface WorkerConfig {
 
 export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const limits = readSwitch(env, 'LIMITS', true)
+  const powDifficulty = readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 0, hardestPowDifficulty)
+  if (powDifficulty === 0 && limits) throw new Error('POW_DIFFICULTY=0 turns the proof of work off, which the API allows only when LIMITS=off is said as well')
   return {
     port: readPort(env, 'PORT', 3150),
     database: {
@@ -59,10 +61,14 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     },
     redisUrl: readRequired(env, 'REDIS_URL'),
     sessionKeys: parseSessionKeys(readRequired(env, 'SESSION_KEYS')),
-    powDifficulty: readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 1, hardestPowDifficulty),
+    powDifficulty,
     limits,
     trustedProxies: readTrustedProxies(env, limits),
   }
+}
+
+export function configWarnings({ limits, powDifficulty }: Pick<ApiConfig, 'limits' | 'powDifficulty'>): string[] {
+  return [...(limits ? [] : ['the bot limits are off (LIMITS=off)']), ...(powDifficulty === 0 ? ['the proof of work is off (POW_DIFFICULTY=0)'] : [])]
 }
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
