@@ -5,7 +5,7 @@ import { humanClient, labBuyer } from './lab-buyers.ts'
 import { seededRandom } from './random.ts'
 import { burstArrivals, withEarlyArrivals } from './schedule.ts'
 import { owns, runShard } from './shard.ts'
-import { phoneSolveTimes } from './solve-times.ts'
+import { phoneSolveTimes, scriptSolveTimes } from './solve-times.ts'
 
 const usage =
   'usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key> [--fleet <addresses>[:signup]] [--early-share <share>, with a room only and then required]'
@@ -29,7 +29,8 @@ await runShard(usage, ({ dropId, size, shard, opensAt, startsAt, endsAt, room, s
         ]
       : [],
   )
-  const bots = fleet && fleetLoad(fleet, { dropId, opensAt, startsAt, endsAt, room, owns: (slot) => owns(shard, slot), sign })
+  const bots =
+    fleet && fleetLoad(fleet, { dropId, opensAt, startsAt, endsAt, ...(room && { room: scriptSolveTimes }), owns: (slot) => owns(shard, slot), sign })
   return {
     firstArrival: Math.min(startsAt + Math.min(...arrivals), bots?.firstArrival ?? Infinity),
     send: (recorder) => Promise.all([...humans.map((human) => actAsHuman(human, recorder)), bots?.send(recorder)]),

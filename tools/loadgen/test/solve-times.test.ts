@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Random } from '../src/random.ts'
-import { drawSolveMs, phoneSolveTimes } from '../src/solve-times.ts'
+import { drawSolveMs } from '../src/solve-times.ts'
 
 function randomAt(next: number): Random {
   return { next: () => next, between: (min) => min, chance: () => false, lognormal: (median, sigma) => median * 10 + sigma }
@@ -8,8 +8,9 @@ function randomAt(next: number): Random {
 
 describe('drawing a solve time', () => {
   it('draws from the lognormal placeholder until the times are measured', () => {
-    expect(phoneSolveTimes.measured).toBe(false)
-    expect(drawSolveMs(phoneSolveTimes, randomAt(0.5))).toBe(10_000.32)
+    const placeholder = { measured: false, medianMs: 1000, sigma: 0.32 } as const
+
+    expect(drawSolveMs(placeholder, randomAt(0.5))).toBe(10_000.32)
   })
 
   it('draws one of the measured samples, each as likely as the others', () => {
