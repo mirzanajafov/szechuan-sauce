@@ -18,8 +18,9 @@ import {
   unsampledRedisDrop,
 } from '../src/runs.ts'
 import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from '../src/session/series.ts'
+import { measuredSolveTimes } from './builders.ts'
 
-const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
+const measured = measuredSolveTimes()
 
 function blocksOf(series: Series): Plan[][] {
   if ('blocks' in series) return series.blocks

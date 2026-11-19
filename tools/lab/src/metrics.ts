@@ -191,8 +191,9 @@ function lineKeyOf(join: RequestRecord): number | undefined {
   return typeof key === 'number' ? key : undefined
 }
 
-function joinedLine(record: RequestRecord): boolean {
-  return record.type === 'join' && lineKeyOf(record) !== undefined
+function lineEntryOf(record: RequestRecord): { key: number; joinedAt: number } | undefined {
+  const key = record.type === 'join' ? lineKeyOf(record) : undefined
+  return key === undefined ? undefined : { key, joinedAt: record.scheduledAt }
 }
 
 function refusedInTheRoom(record: RequestRecord): boolean {
@@ -205,15 +206,12 @@ function roomMetrics(records: readonly RequestRecord[], startsAt: number, winner
   const visitors = [...Map.groupBy(visits, (record) => record.buyer)].map(([buyer, own]) => {
     const statuses = own.filter((record) => record.type === 'status')
     const told = (outcome: string) => statuses.find((record) => statusAnswer(record.answer)?.outcome === outcome)
-    const joins = own.filter(joinedLine).map((record) => record.scheduledAt)
+    const [entry] = own.flatMap((record) => lineEntryOf(record) ?? []).sort((a, b) => a.joinedAt - b.joinedAt)
     return {
       won: winners.has(buyer),
       arrivedAt: arrivalOf(own, startsAt),
-      lineKey: own
-        .filter((record) => record.type === 'join')
-        .map(lineKeyOf)
-        .find((key) => key !== undefined),
-      joinedAt: joins.length === 0 ? undefined : Math.min(...joins),
+      lineKey: entry?.key,
+      joinedAt: entry?.joinedAt,
       admittedAt: told('admitted')?.endedAt,
       lapsed: told('lapsed') !== undefined,
       polls: statuses.length,

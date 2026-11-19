@@ -57,6 +57,7 @@ import {
 import { allSucceeded, cleaningUp } from './settle.ts'
 import {
   apiOrigins,
+  type ApiSettings,
   appOrigin,
   client,
   containers,
@@ -95,7 +96,7 @@ export const postgresApproaches = ['naive', 'update', 'for_update', 'optimistic'
 export const approaches = [...postgresApproaches, 'redis', 'queue'] as const satisfies readonly Approach[]
 export type LabApproach = (typeof approaches)[number]
 
-export interface DropSettings {
+export interface DropSettings extends ApiSettings {
   approach: LabApproach
   stock: number
   holdSeconds: number
@@ -104,11 +105,8 @@ export interface DropSettings {
   solveTimes?: SolveTimes
   scriptSolveTimes?: SolveTimes
   sweepTickMs?: number
-  defenses?: Defenses
   fleet?: FleetPlan
   earlyShare?: number
-  lineOrder?: 'arrival'
-  mutants?: readonly BotMutant[]
 }
 
 interface LoadScript {

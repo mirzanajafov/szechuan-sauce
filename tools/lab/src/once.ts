@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { phoneSolveTimes, positive, scriptSolveTimes, share } from '@szechuan/loadgen'
+import { positive, share } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
 import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
@@ -126,7 +126,8 @@ function report(lab: Lab, outcome: Outcome): void {
         commit: lab.commit,
         cpusets: lab.split.cpusets,
         plan,
-        ...(plan.kind === 'drop' && plan.admissionRate !== undefined && { solveTimes: phoneSolveTimes, ...(plan.fleet && { scriptSolveTimes }) }),
+        ...(run.setup.solveTimes && { solveTimes: run.setup.solveTimes }),
+        ...(run.setup.scriptSolveTimes && { scriptSolveTimes: run.setup.scriptSolveTimes }),
         database: run.database,
         startsAt: new Date(run.startsAt).toISOString(),
         invalid,

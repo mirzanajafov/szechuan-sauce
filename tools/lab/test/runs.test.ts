@@ -53,6 +53,7 @@ import {
   committedAfterTheEnd,
   committedBeforeTheStart,
   labStart,
+  measuredSolveTimes,
   runStartMicros,
 } from './builders.ts'
 
@@ -371,7 +372,7 @@ describe('what a run leaves behind', () => {
   })
 
   it("refuses a room drop on the generator's placeholder phone solve times to every experiment but once, naming them", () => {
-    const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
+    const measured = measuredSolveTimes()
     const room = { ...dropPlan('update', 10_000, 1000), admissionRate: 160, earlyShare: 0.5 }
 
     expect(roomSolveTimesRefusal('e2', room, phoneSolveTimes, measured)).toBe(
@@ -383,7 +384,7 @@ describe('what a run leaves behind', () => {
   })
 
   it("refuses a room plan with the fleet on the script's placeholder solve times as well, naming them, and never a plan without a room", () => {
-    const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
+    const measured = measuredSolveTimes()
     const room = { ...dropPlan('update', 10_000, 1000), admissionRate: 160, earlyShare: 0.5 }
     const fleet = { addresses: 1000 } as const
 

@@ -7,9 +7,11 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
+import { DropConfigs } from '../src/drops/drop-configs.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { roomKeys, roomKeysOutliveTheDropMs } from '../src/room/line-scripts.ts'
 import { ProofOfWork } from '../src/room/proof-of-work.ts'
+import { hasRoom, RoomLine } from '../src/room/room-line.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { SignedTokens } from '../src/tokens/signed-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
@@ -159,15 +161,23 @@ describe('joining the line', () => {
       return answer.outcome === 'joined' ? keyOf(answer.ticket) : Number.NaN
     }
 
-    it('ranks joins before the start in the order they reach the line, under every key after the start', async () => {
+    it("ranks joins before the start in the order they reach the line, ahead of a join in the start's own millisecond", async () => {
       const dropId = await openedDrop()
+      const early = await Promise.all(Array.from({ length: 8 }, () => aBuyer()))
       const keys: number[] = []
-      for (let joined = 0; joined < 8; joined += 1) keys.push(await joinedKey(dropId))
+      for (const buyer of early) keys.push(await joinedKey(dropId, buyer))
+      const drop = await arrival.get(DropConfigs).find(dropId)
+      if (!drop || !hasRoom(drop)) throw new Error(`drop ${String(dropId)} has no room`)
+      const late = await aBuyer()
+      const { challenge, solution } = issuedDirectly(dropId, late)
+      const atTheStart = await arrival.get(RoomLine).join(drop, late, '127.0.0.1', challenge, solution, drop.startsAt.getTime())
 
       expect(keys).toEqual(keys.toSorted((a, b) => a - b))
       expect(new Set(keys).size).toBe(keys.length)
       expect(Math.min(...keys)).toBeGreaterThan(0)
       expect(Math.max(...keys)).toBeLessThan(1)
+      expect(atTheStart.outcome === 'joined' ? keyOf(atTheStart.ticket) : Number.NaN).toBeGreaterThanOrEqual(1)
+      expect(await redis.zrange(roomKeys(dropId).line, '0', '-1')).toEqual([...early.map((buyer) => buyer.accountId), late.accountId])
     })
 
     it('ranks each new human by the order they first joined, and gives a rejoin its first rank back without taking one, so the next human gets the next rank', async () => {
