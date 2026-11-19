@@ -44,9 +44,10 @@ const passes = await withLab(seriesSplit, async (lab) => {
   const steps: unknown[] = []
   const judged = async <T extends Timed>(step: string, measured: T, ownWindowsPercent = 0) => {
     const { setup, noise } = await watch.judge(measured, null, ownWindowsPercent)
-    steps.push({ step, ...measured, noise })
+    const result = { ...measured, ownWindowsPercentTakenOff: ownWindowsPercent, noise }
+    steps.push({ step, ...result })
     refuseNoise('the laptop changed during E5', setup, rehearsal)
-    return { ...measured, noise }
+    return result
   }
   const heldOpen = <T>(measure: () => Promise<T>) =>
     timed(async () => {
@@ -105,7 +106,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
         images: await imageIds(laptop, [images.loadgen]),
         wslVmUpForMs: vmStartedAt === null ? null : solved.startedAt - vmStartedAt,
       },
-      settings: { ...settings, eCore, vCpu, cpusets: lab.split.cpusets, sampleSeconds, quietLimits, ownWindowsPercentForOpenssl: oneCorePercent },
+      settings: { ...settings, eCore, vCpu, cpusets: lab.split.cpusets, sampleSeconds, quietLimits },
       before,
       work: { difficulty: solved.difficulty, subPuzzles: solved.subPuzzles, preimageBytes: solved.preimageBytes },
       openssl: { path: opensslPath, version: opensslVersion.trim(), shaExtensions: shaExtensionsOf(opensslVersion) },
@@ -113,6 +114,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
         challenges: solved.solves,
         hashes: distributionOf(solved.solves.map((solve) => solve.hashes)),
         pureJsOneVcpuMs: distributionOf(solved.solves.map((solve) => solve.ms)),
+        ownWindowsPercentTakenOff: solved.ownWindowsPercentTakenOff,
         noise: solved.noise,
       },
       check: checked,
