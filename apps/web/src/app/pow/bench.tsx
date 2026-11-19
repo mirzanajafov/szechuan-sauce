@@ -2,13 +2,13 @@
 
 import { subPuzzles } from '@szechuan/pow'
 import { useEffect, useId, useRef, useState } from 'react'
-import { type RunEnd, samplesText } from './samples.ts'
+import { type RunStatus, samplesText } from './samples.ts'
 import type { SolveResult } from './solver.ts'
 import { aSolver, solvedIn } from './solving.ts'
 
 const realPercentileFrom = 100
 
-type RunState = { name: 'idle' } | RunEnd
+type BenchState = { name: 'idle' } | RunStatus
 
 function randomChallenge(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
@@ -86,7 +86,7 @@ function Samples({ text }: { text: string }) {
 
 export function Bench({ difficulty, count }: { difficulty: number; count: number }) {
   const [results, setResults] = useState<SolveResult[]>([])
-  const [state, setState] = useState<RunState>({ name: 'idle' })
+  const [state, setState] = useState<BenchState>({ name: 'idle' })
   const [device, setDevice] = useState('')
   const worker = useRef<Worker | null>(null)
 
@@ -141,7 +141,7 @@ export function Bench({ difficulty, count }: { difficulty: number; count: number
               <dd>{totalMs > 0 ? Math.round((totalHashes / totalMs) * 1000).toLocaleString('en') : '-'}</dd>
             </div>
           </dl>
-          <Samples text={samplesText({ device, difficulty, asked: count, end: state, results })} />
+          <Samples text={samplesText({ device, difficulty, asked: count, status: state, results })} />
           <table>
             <thead>
               <tr>

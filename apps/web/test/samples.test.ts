@@ -2,7 +2,7 @@ import { subPuzzles } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
 import { type Run, samplesText } from '../src/app/pow/samples.ts'
 
-const aRun = (run: Partial<Run>): Run => ({ device: 'Pixel 7, 8 cores', difficulty: 14, asked: 100, end: { name: 'complete' }, results: [], ...run })
+const aRun = (run: Partial<Run>): Run => ({ device: 'Pixel 7, 8 cores', difficulty: 14, asked: 100, status: { name: 'complete' }, results: [], ...run })
 const csvOf = (text: string) => {
   const lines = text.split('\n')
   return lines.slice(lines.indexOf('ms,hashes') + 1)
@@ -39,7 +39,7 @@ describe("the /pow page's samples", () => {
   })
 
   it('say a run that has solved nothing yet is still running, with no solves under the header', () => {
-    const text = samplesText(aRun({ end: { name: 'running' } }))
+    const text = samplesText(aRun({ status: { name: 'running' } }))
 
     expect(text.split('\n')[1]).toBe(`run: 14 bits, ${String(subPuzzles)} sub-puzzles a challenge, 0 of 100 solved, still running`)
     expect(csvOf(text)).toEqual([])
@@ -50,7 +50,7 @@ describe("the /pow page's samples", () => {
       { ms: 700, hashes: 90_000 },
       { ms: 800, hashes: 110_000 },
     ]
-    const text = samplesText(aRun({ end: { name: 'failed', reason: 'Error: the worker\nstopped' }, results }))
+    const text = samplesText(aRun({ status: { name: 'failed', reason: 'Error: the worker\nstopped' }, results }))
 
     expect(text.split('\n')[1]).toBe(`run: 14 bits, ${String(subPuzzles)} sub-puzzles a challenge, 2 of 100 solved, failed: Error: the worker stopped`)
     expect(csvOf(text)).toEqual(['700.0,90000', '800.0,110000'])
