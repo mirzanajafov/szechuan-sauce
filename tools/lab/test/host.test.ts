@@ -114,13 +114,13 @@ describe('reading a log', () => {
       'node',
       printing(
         `process.stdout.write(${JSON.stringify(`${checkpoint}\r\n`)})`,
-        'process.stderr.write("Connection to conserver closed.\\r\\n")',
+        'process.stderr.write("Connection to example-host closed.\\r\\n")',
         'process.exitCode = 255',
       ),
       (line) => lines.push(line),
     )
 
-    await expect(reading).rejects.toThrow(/ failed with 255: Connection to conserver closed\.$/)
+    await expect(reading).rejects.toThrow(/ failed with 255: Connection to example-host closed\.$/)
     expect(lines).toEqual([checkpoint])
   })
 })
