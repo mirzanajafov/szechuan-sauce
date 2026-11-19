@@ -1,8 +1,17 @@
 'use client'
 
-import { type Approach, approaches, type DemoCurrent, type DemoDrop, type DemoLive, type DemoStartAnswer, type DemoVerdict } from '@szechuan/contracts'
+import {
+  type Approach,
+  approaches,
+  type DemoCurrent,
+  type DemoDrop,
+  type DemoLive,
+  type DemoStartAnswer,
+  type DemoVerdict,
+  type DropStatus,
+} from '@szechuan/contracts'
 import { useEffect, useState, useTransition } from 'react'
-import { type DemoView, viewOf } from '../demo-view.ts'
+import { type DemoView, shownStatus, viewOf } from '../demo-view.ts'
 import { startDrop } from './actions.ts'
 import { Buyer } from './buyer.tsx'
 import { count, type Line, LineOf, secondsLeft, timerOf } from './status-line.tsx'
@@ -81,22 +90,24 @@ export function Demo({ initial }: { initial: DemoView }) {
   )
 }
 
-function DropReport({ current: { drop, live, verdict }, now }: { current: DemoCurrent; now: number | undefined }) {
+function DropReport({ current, now }: { current: DemoCurrent; now: number | undefined }) {
+  const { drop, live, verdict } = current
+  const status = shownStatus(current)
   return (
     <section aria-labelledby="drop">
       <h2 id="drop">
         Drop {drop.id}: <code>{drop.approach}</code>, {drop.room ? 'with the waiting room' : 'no waiting room'}
       </h2>
-      <LineOf line={statusOf(drop, now)} />
+      <LineOf line={statusOf(drop, status, now)} />
       {live ? <Numbers live={live} drop={drop} /> : <p className="muted">The first numbers arrive within a second.</p>}
-      {drop.status === 'settled' && <Verdict verdict={verdict} />}
+      {status === 'settled' && <Verdict verdict={verdict} />}
     </section>
   )
 }
 
-function statusOf(drop: DemoDrop, now: number | undefined): Line {
+function statusOf(drop: DemoDrop, status: DropStatus, now: number | undefined): Line {
   const startsIn = secondsLeft(Date.parse(drop.startsAt), now)
-  switch (drop.status) {
+  switch (status) {
     case 'scheduled':
       return { state: 'Scheduled.', timer: timerOf('Selling starts in', startsIn) }
     case 'open':
