@@ -2,6 +2,7 @@
 
 import { subPuzzles } from '@szechuan/pow'
 import { useEffect, useRef, useState } from 'react'
+import { samplesText } from './samples.ts'
 import type { SolveResult } from './solver.ts'
 import { aSolver, solvedIn } from './solving.ts'
 
@@ -90,6 +91,12 @@ export function Bench({ difficulty, count }: { difficulty: number; count: number
               <dd>{totalMs > 0 ? Math.round((totalHashes / totalMs) * 1000).toLocaleString('en') : '-'}</dd>
             </div>
           </dl>
+          {!running && (
+            <>
+              <pre className="samples">{samplesText(device, difficulty, results)}</pre>
+              <p className="muted">Press and hold the block, or click it, to select all of it for copying.</p>
+            </>
+          )}
           <table>
             <thead>
               <tr>
