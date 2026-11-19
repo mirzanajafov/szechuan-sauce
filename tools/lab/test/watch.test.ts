@@ -2,60 +2,83 @@ import { describe, expect, it } from 'vitest'
 import { quietWaitMs, untilQuiet } from '../src/watch.ts'
 
 const sampleMs = 10_000
+const pollMs = 5000
 
-function aLaptop(readings: string[][]) {
+function aLaptop(busy: string[][], setup: string[] = []) {
   let clock = 0
-  let read = 0
+  let reads = 0
   return {
-    read: () => {
-      clock += sampleMs
-      const reading = readings[Math.min(read, readings.length - 1)] ?? []
-      read += 1
-      return Promise.resolve(reading)
+    read: {
+      setup: () => Promise.resolve(setup),
+      busy: () => {
+        clock += sampleMs
+        const reading = busy[Math.min(reads, busy.length - 1)] ?? []
+        reads += 1
+        return Promise.resolve(reading)
+      },
     },
     timing: {
+      pollMs,
       now: () => clock,
       pause: (ms: number) => {
         clock += ms
         return Promise.resolve()
       },
     },
-    reads: () => read,
+    reads: () => reads,
   }
 }
 
 describe('the check before the first step', () => {
-  it('goes on after one reading when the laptop is quiet, with nothing busy to record', async () => {
+  it('goes on after one reading when the laptop is quiet, with no wait to record', async () => {
     const laptop = aLaptop([[]])
 
-    expect(await untilQuiet(laptop.read, false, laptop.timing)).toEqual({ noise: [], waitedMs: sampleMs, busyWhileWaiting: [] })
+    expect(await untilQuiet(laptop.read, laptop.timing)).toEqual({ noise: [], waitedMs: 0, busyWhileWaiting: [] })
   })
 
-  it('waits while something is busy after the builds, and records how long and what was busy', async () => {
+  it('waits while something is busy after the builds, and records how long after the first reading each busy one came', async () => {
     const laptop = aLaptop([['msmpeng uses 1.3% of the machine'], ['msmpeng uses 1.1% of the machine'], []])
-    const before = await untilQuiet(laptop.read, false, laptop.timing)
 
-    expect(before.noise).toEqual([])
-    expect(before.busyWhileWaiting).toEqual([
-      { at: sampleMs, noise: ['msmpeng uses 1.3% of the machine'] },
-      { at: 2 * sampleMs + 5000, noise: ['msmpeng uses 1.1% of the machine'] },
-    ])
-    expect(before.waitedMs).toBe(3 * sampleMs + 2 * 5000)
+    expect(await untilQuiet(laptop.read, laptop.timing)).toEqual({
+      noise: [],
+      waitedMs: 2 * (pollMs + sampleMs),
+      busyWhileWaiting: [
+        { afterMs: 0, noise: ['msmpeng uses 1.3% of the machine'] },
+        { afterMs: pollMs + sampleMs, noise: ['msmpeng uses 1.1% of the machine'] },
+      ],
+    })
   })
 
-  it('stops waiting after 3 minutes and hands back the noise still there, for the caller to refuse', async () => {
+  it('stops before a poll would take the wait past 3 minutes, and hands back the noise still there for the caller to refuse', async () => {
     const laptop = aLaptop([['msmpeng uses 1.3% of the machine']])
-    const before = await untilQuiet(laptop.read, false, laptop.timing)
+    const before = await untilQuiet(laptop.read, laptop.timing)
 
     expect(before.noise).toEqual(['msmpeng uses 1.3% of the machine'])
-    expect(before.waitedMs).toBeGreaterThanOrEqual(quietWaitMs)
-    expect(before.waitedMs).toBeLessThan(quietWaitMs + sampleMs + 5000)
+    expect(before.waitedMs).toBe(quietWaitMs)
+    expect(laptop.reads()).toBe(1 + quietWaitMs / (pollMs + sampleMs))
   })
 
-  it("doesn't wait in a rehearsal, which never refuses for noise", async () => {
+  it('never waits past its limit when the polls do not divide it', async () => {
+    const laptop = aLaptop([['msmpeng uses 1.3% of the machine']])
+
+    expect((await untilQuiet(laptop.read, { ...laptop.timing, waitMs: 40_000 })).waitedMs).toBe(2 * (pollMs + sampleMs))
+  })
+
+  it("hands setup noise back after the first reading without waiting, since waiting can't fix the setup", async () => {
+    const laptop = aLaptop([['msmpeng uses 1.3% of the machine'], []], ['container avs-ui is running'])
+
+    expect(await untilQuiet(laptop.read, laptop.timing)).toEqual({
+      noise: ['container avs-ui is running', 'msmpeng uses 1.3% of the machine'],
+      waitedMs: 0,
+      busyWhileWaiting: [],
+    })
+    expect(laptop.reads()).toBe(1)
+  })
+
+  it("doesn't wait when the limit is 0, as in a rehearsal", async () => {
     const laptop = aLaptop([['msmpeng uses 1.3% of the machine'], []])
 
-    expect((await untilQuiet(laptop.read, true, laptop.timing)).noise).toEqual(['msmpeng uses 1.3% of the machine'])
+    expect((await untilQuiet(laptop.read, { ...laptop.timing, waitMs: 0 })).noise).toEqual(['msmpeng uses 1.3% of the machine'])
     expect(laptop.reads()).toBe(1)
   })
 })

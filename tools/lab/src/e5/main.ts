@@ -121,8 +121,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
 
   return cleaningUp(async () => {
     await sleep(settleMs)
-    const before = await watch.quietBefore(rehearsal)
-    refuseNoise("the laptop isn't quiet", before.noise, rehearsal)
+    const { before, settle } = await watch.quietBefore('e5', rehearsal)
     const [firstVmReading] = watch.readings().vm
     if (!firstVmReading) throw new Error('the VM sampler had no reading by the time the lab settled')
 
@@ -162,6 +161,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       },
       settings: { ...settings, vCpu, cpusets: lab.split.cpusets, counterSeconds, opensslLimits, sampleSeconds, quietLimits },
       before,
+      settle,
       work: { difficulty: solved.difficulty, subPuzzles: solved.subPuzzles, preimageBytes: solved.preimageBytes },
       openssl: { path: opensslPath, version: opensslVersion, versionWithoutSha: opensslVersionWithoutSha },
       solves: {

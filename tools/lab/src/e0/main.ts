@@ -59,8 +59,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     await createReferenceTable(laptop)
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
-    const before = await watch.quietBefore(rehearsal)
-    refuseNoise("the laptop isn't quiet", before.noise, rehearsal)
+    const { before, settle } = await watch.quietBefore('e0', rehearsal)
     const planted = await plantedInterference(watch)
     steps.push({ step: 'planted', ...planted })
     await removeApps(laptop)
@@ -147,6 +146,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits, pool },
       before,
+      settle,
       planted,
       g3: generator,
       pool: { ...pools, passes: poolPassed },
