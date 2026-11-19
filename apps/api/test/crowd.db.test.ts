@@ -134,14 +134,20 @@ describe('the crowd on a demo drop, against the API and the worker', () => {
     expect(report).toMatchObject({ buyers: 0, holds: 0, verdict: { state: 'checked', told: 'none sent', violations: [] } })
   })
 
-  it("says it doesn't know what its buyers were told when it restarted after sending them", { timeout: dropTimeoutMs }, async () => {
-    const drop = await aDemoDrop('update', { startsInMs: -1000 })
-    await crowd.redis.set(demoKeys(drop.id).sent, String(buyers))
+  it(
+    "says it doesn't know what its buyers were told when it restarted after sending them, and clears the numbers it left",
+    { timeout: dropTimeoutMs },
+    async () => {
+      const drop = await aDemoDrop('update', { startsInMs: -1000 })
+      await crowd.redis.set(demoKeys(drop.id).sent, String(buyers))
+      await crowd.redis.set(demoKeys(drop.id).crowd, JSON.stringify({ buyers: 700, winners: 90, holdP99Ms: 41, earlierLoserShare: 0.2 }))
 
-    const report = await runDrop(crowd, drop, await proxyTo(instances))
+      const report = await runDrop(crowd, drop, await proxyTo(instances))
 
-    expect(report).toMatchObject({ buyers: 0, verdict: { state: 'checked', told: 'unknown', violations: [] } })
-  })
+      expect(report).toMatchObject({ buyers: 0, verdict: { state: 'checked', told: 'unknown', violations: [] } })
+      expect(await crowd.redis.exists(demoKeys(drop.id).crowd)).toBe(0)
+    },
+  )
 
   it('never reads a drop that is not a demo drop', async () => {
     await aDropFor('update', { demo: false })

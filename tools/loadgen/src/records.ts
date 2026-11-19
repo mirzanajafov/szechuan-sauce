@@ -53,9 +53,11 @@ export interface RequestRecord {
 export class Recorder {
   readonly records: RequestRecord[] = []
   private readonly proxy: ProxyLayer
+  private readonly onDone: ((record: RequestRecord) => void) | undefined
 
-  constructor(proxy: ProxyLayer) {
+  constructor(proxy: ProxyLayer, onDone?: (record: RequestRecord) => void) {
     this.proxy = proxy
+    this.onDone = onDone
   }
 
   async send(
@@ -94,6 +96,7 @@ export class Recorder {
       record.status = delivery.status
       record.answer = delivery.body
     }
+    this.onDone?.(record)
     return record
   }
 }

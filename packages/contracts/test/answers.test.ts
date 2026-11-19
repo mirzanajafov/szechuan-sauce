@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cancelAnswer, createdSession, joinAnswer, payAnswer, purchaseAnswer, waitAnswer } from '../src/index.ts'
+import { cancelAnswer, createdSession, isFinalNo, joinAnswer, payAnswer, purchaseAnswer, waitAnswer } from '../src/index.ts'
 import { aReservationView } from './builders.ts'
 
 const reservation = aReservationView()
@@ -55,5 +55,16 @@ describe('reading the answers a buyer gets in the demo', () => {
     expect(waitAnswer({ outcome: 'rate_limited', retryAfterMs: 1200 })).toEqual({ outcome: 'rate_limited', retryAfterMs: 1200 })
     expect(waitAnswer({ outcome: 'busy', retryAfterMs: 1000 })).toEqual({ outcome: 'busy', retryAfterMs: 1000 })
     expect(waitAnswer({ outcome: 'sold_out', final: true })).toBeUndefined()
+  })
+})
+
+describe('a final no', () => {
+  it('is an ended drop or a sold-out that says it is final, and nothing else', () => {
+    expect(isFinalNo({ outcome: 'ended' })).toBe(true)
+    expect(isFinalNo({ outcome: 'sold_out', final: true })).toBe(true)
+    expect(isFinalNo({ outcome: 'sold_out', final: false })).toBe(false)
+    expect(isFinalNo({ outcome: 'held', reservation })).toBe(false)
+    expect(isFinalNo({ outcome: 'queued', requestId: '7' })).toBe(false)
+    expect(isFinalNo(undefined)).toBe(false)
   })
 })

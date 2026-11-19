@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { IssuedChallenge } from '@szechuan/contracts'
-import { labPowDifficulty, purposeSigner, seededUuid } from '@szechuan/loadgen'
+import { labPowDifficulty, now as clockNow, purposeSigner, seededUuid } from '@szechuan/loadgen'
 import type pg from 'pg'
 
 export interface CrowdBuyer {
@@ -29,7 +29,7 @@ export async function seedBuyers(pool: pg.Pool, count: number): Promise<void> {
 
 export function challengeMinter(
   sessionKey: string,
-  now: () => number = Date.now,
+  now: () => number = clockNow,
 ): (drop: { id: number; endsAt: number }, buyer: CrowdBuyer) => IssuedChallenge {
   const sign = purposeSigner(sessionKey, 'challenge')
   return (drop, buyer) => {

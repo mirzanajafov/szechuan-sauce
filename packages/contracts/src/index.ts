@@ -1,4 +1,16 @@
-export { cancelAnswer, createdSession, isHold, issuedChallenge, isTime, joinAnswer, payAnswer, purchaseAnswer, statusAnswer, waitAnswer } from './answers.ts'
+export {
+  cancelAnswer,
+  createdSession,
+  isFinalNo,
+  isHold,
+  issuedChallenge,
+  isTime,
+  joinAnswer,
+  payAnswer,
+  purchaseAnswer,
+  statusAnswer,
+  waitAnswer,
+} from './answers.ts'
 export { demoKeptForSeconds, demoKeys } from './demo-keys.ts'
 export { fields, oneOf } from './json.ts'
 export { approaches, choiceOf, crowdOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf, verdictOf } from './parse.ts'

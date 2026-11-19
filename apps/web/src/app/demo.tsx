@@ -14,7 +14,7 @@ import {
 } from '@szechuan/contracts'
 import Link from 'next/link'
 import { useEffect, useState, useTransition } from 'react'
-import { type DemoView, shownStatus, viewOf } from '../demo-view.ts'
+import { type DemoView, shownCrowd, shownStatus, viewOf } from '../demo-view.ts'
 import { startDrop } from './actions.ts'
 import { Buyer } from './buyer.tsx'
 import { count, type Line, LineOf, secondsLeft, timerOf } from './status-line.tsx'
@@ -94,8 +94,9 @@ export function Demo({ initial }: { initial: DemoView }) {
 }
 
 function DropReport({ current, now }: { current: DemoCurrent; now: number | undefined }) {
-  const { drop, live, verdict, crowd } = current
+  const { drop, live, verdict } = current
   const status = shownStatus(current)
+  const crowd = shownCrowd(current)
   return (
     <section aria-labelledby="drop">
       <h2 id="drop">
@@ -103,7 +104,7 @@ function DropReport({ current, now }: { current: DemoCurrent; now: number | unde
       </h2>
       <LineOf line={statusOf(drop, status, now)} />
       {live ? <Numbers live={live} drop={drop} /> : <p className="muted">The first numbers arrive within a second.</p>}
-      {crowd && crowd.buyers > 0 && <CrowdNumbers crowd={crowd} />}
+      {crowd && <CrowdNumbers crowd={crowd} />}
       {status === 'settled' && <Verdict verdict={verdict} approach={drop.approach} />}
     </section>
   )
@@ -174,7 +175,7 @@ function CrowdNumbers({ crowd }: { crowd: DemoCrowd }) {
           <dd>{count(crowd.buyers)}</dd>
         </div>
         <div>
-          <dt>Hold p99, crowd</dt>
+          <dt>Press to hold p99, crowd</dt>
           <dd>{crowd.holdP99Ms === null ? '—' : `${count(Math.round(crowd.holdP99Ms))} ms`}</dd>
         </div>
         <div>
@@ -183,10 +184,11 @@ function CrowdNumbers({ crowd }: { crowd: DemoCrowd }) {
         </div>
       </dl>
       <p className="muted">
-        These come from the simulated crowd, which runs on a CPU quota on a shared server, so they show how the drop behaves, not what it measures. Hold p99 is
-        over the crowd&apos;s requests answered with a hold, from when each was due. Earlier arrival lost is, of the crowd&apos;s buyers who have heard a hold
-        so far, the share who arrived after one of its buyers who has heard a final no. The measured numbers are on{' '}
-        <Link href="/results">the results page</Link>.
+        These come from the simulated crowd, which runs on a CPU quota on a shared server, so they show how the drop behaves, not what it measures. Press to
+        hold p99 is, over the crowd&apos;s presses that got a hold, the time from when the press was due to the hold, the wait for a queue&apos;s decision
+        included. Earlier arrival lost is, of the crowd&apos;s buyers who have heard a hold so far, the share who arrived after one of its buyers who has heard
+        a final no, with everyone who came before the start counted as arriving at it. The measured numbers are on <Link href="/results">the results page</Link>
+        .
       </p>
     </>
   )
