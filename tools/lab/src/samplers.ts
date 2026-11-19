@@ -91,10 +91,21 @@ export function childSampler<T extends { at: number }>(
   }
 }
 
-export function parseTypeperf(line: string, at: number, logicalProcessors: number): WindowsSample | undefined {
+export interface CounterSample {
+  at: number
+  values: number[]
+}
+
+export function parseCounters(line: string, at: number, counters: number): CounterSample | undefined {
   const values = [...line.matchAll(/"([^"]*)"/g)].slice(1).map((match) => (match[1]?.trim() ? Number(match[1]) : Number.NaN))
-  if (values.length !== 3 || values.some((value) => Number.isNaN(value) || value < 0)) return undefined
-  const [performance = 0, total = 0, vm = 0] = values
+  if (values.length !== counters || values.some((value) => Number.isNaN(value) || value < 0)) return undefined
+  return { at, values }
+}
+
+export function parseTypeperf(line: string, at: number, logicalProcessors: number): WindowsSample | undefined {
+  const sample = parseCounters(line, at, windowsCounters.length)
+  if (!sample) return undefined
+  const [performance = 0, total = 0, vm = 0] = sample.values
   return { at, processorPerformance: performance, outsideVmPercent: total - vm / logicalProcessors }
 }
 
@@ -106,6 +117,20 @@ export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSam
     intervalSeconds,
     typeperf,
     (line, at) => parseTypeperf(line, at, logicalProcessors),
+    () => {
+      typeperf.kill()
+      return Promise.resolve()
+    },
+  )
+}
+
+export function startCounterSampler(counters: readonly string[], intervalSeconds: number): Sampler<CounterSample> {
+  const typeperf = spawn('typeperf', [...counters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
+  return childSampler(
+    'counters',
+    intervalSeconds,
+    typeperf,
+    (line, at) => parseCounters(line, at, counters.length),
     () => {
       typeperf.kill()
       return Promise.resolve()

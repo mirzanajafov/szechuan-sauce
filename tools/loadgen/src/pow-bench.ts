@@ -1,13 +1,21 @@
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
-import { defaultDifficulty, preimageBytes, solve, subPuzzles, verify } from '@szechuan/pow'
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
+import { fields } from '@szechuan/contracts'
+import { defaultDifficulty, preimageBytes, solve, subPuzzles } from '@szechuan/pow'
 import { positive } from './arguments.ts'
 
-const usage = 'usage: pow-bench.ts solve <challenges> | verify <rounds of 10 checks> | hash <seconds>'
-const solutionsChecked = 10
+const usage = 'usage: pow-bench.ts solve <challenges> | solutions <challenges> | hash <seconds> <workers>'
 const hashesPerTimeCheck = 1000
 
+interface Hashing {
+  hashes: number
+  startedAt: number
+  endedAt: number
+}
+
 const challengeOf = (index: number) => `e5-${String(index)}`
+const now = () => performance.timeOrigin + performance.now()
 
 function solves(challenges: number) {
   return Array.from({ length: challenges }, (_, index) => {
@@ -17,36 +25,65 @@ function solves(challenges: number) {
   })
 }
 
-function checks(rounds: number) {
-  const solved = Array.from({ length: solutionsChecked }, (_, index) => ({
+function solutions(challenges: number) {
+  return Array.from({ length: challenges }, (_, index) => ({
     challenge: challengeOf(index),
+    difficulty: defaultDifficulty,
     solution: solve(challengeOf(index), defaultDifficulty).solution,
   }))
-  const startedAt = performance.now()
-  for (let round = 0; round < rounds; round += 1) {
-    for (const { challenge, solution } of solved) {
-      if (!verify(challenge, defaultDifficulty, solution)) throw new Error(`the solution of ${challenge} didn't verify`)
-    }
-  }
-  return { checks: rounds * solved.length, ms: performance.now() - startedAt }
 }
 
-function hashes(seconds: number) {
+function hashFor(seconds: number): Hashing {
   const preimage = new Uint8Array(preimageBytes)
-  const startedAt = performance.now()
+  const startedAt = now()
   const until = startedAt + seconds * 1000
-  let done = 0
-  while (performance.now() < until) {
+  let hashes = 0
+  while (now() < until) {
     for (let index = 0; index < hashesPerTimeCheck; index += 1) createHash('sha256').update(preimage).digest()
-    done += hashesPerTimeCheck
+    hashes += hashesPerTimeCheck
   }
-  return { hashes: done, ms: performance.now() - startedAt }
+  return { hashes, startedAt, endedAt: now() }
 }
 
-const [mode, size, ...rest] = process.argv.slice(2)
-if (rest.length > 0) throw new Error(usage)
-const work = { difficulty: defaultDifficulty, subPuzzles, preimageBytes }
-if (mode === 'solve') console.log(JSON.stringify({ mode, ...work, solves: solves(positive(size, usage)) }))
-else if (mode === 'verify') console.log(JSON.stringify({ mode, ...work, ...checks(positive(size, usage)) }))
-else if (mode === 'hash') console.log(JSON.stringify({ mode, ...work, ...hashes(positive(size, usage)) }))
-else throw new Error(usage)
+function nextMessage(worker: Worker): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    worker.once('message', resolve)
+    worker.once('error', reject)
+  })
+}
+
+function hashingOf(message: unknown): Hashing {
+  const { hashes, startedAt, endedAt } = fields(message) ?? {}
+  if (typeof hashes !== 'number' || typeof startedAt !== 'number' || typeof endedAt !== 'number') throw new Error('a hashing worker sent no result')
+  return { hashes, startedAt, endedAt }
+}
+
+async function hashOnWorkers(seconds: number, count: number): Promise<Hashing[]> {
+  const barrier = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+  const workers = Array.from({ length: count }, () => new Worker(new URL(import.meta.url), { workerData: { seconds, barrier } }))
+  await Promise.all(workers.map(nextMessage))
+  Atomics.store(barrier, 0, 1)
+  Atomics.notify(barrier, 0)
+  return (await Promise.all(workers.map(nextMessage))).map(hashingOf)
+}
+
+function hashAfterTheBarrier(): void {
+  const { seconds, barrier } = fields(workerData) ?? {}
+  if (typeof seconds !== 'number' || !(barrier instanceof Int32Array)) throw new Error('a hashing worker started without its seconds and barrier')
+  parentPort?.postMessage('ready')
+  Atomics.wait(barrier, 0, 0)
+  parentPort?.postMessage(hashFor(seconds))
+}
+
+async function bench(): Promise<void> {
+  const [mode, size, workers, ...rest] = process.argv.slice(2)
+  const work = { difficulty: defaultDifficulty, subPuzzles, preimageBytes }
+  if (mode === 'solve' && workers === undefined) console.log(JSON.stringify({ mode, ...work, solves: solves(positive(size, usage)) }))
+  else if (mode === 'solutions' && workers === undefined) console.log(JSON.stringify({ mode, ...work, solved: solutions(positive(size, usage)) }))
+  else if (mode === 'hash' && rest.length === 0)
+    console.log(JSON.stringify({ mode, ...work, workers: await hashOnWorkers(positive(size, usage), positive(workers, usage)) }))
+  else throw new Error(usage)
+}
+
+if (isMainThread) await bench()
+else hashAfterTheBarrier()

@@ -84,11 +84,53 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
   }
 }
 
-export async function wslVmStartedAt(): Promise<number | null> {
-  const script =
-    "$vm = Get-CimInstance Win32_Process | Where-Object Name -eq 'vmmemWSL' | Sort-Object CreationDate | Select-Object -First 1; if ($vm) { $vm.CreationDate.ToUniversalTime().ToString('o') }"
-  const output = (await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim()
-  return output === '' ? null : Date.parse(output)
+export interface CpuSet {
+  processor: number
+  core: number
+  efficiencyClass: number
+}
+
+const cpuSetsScript = `Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CpuSets {
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetSystemCpuSetInformation(IntPtr information, int bufferLength, out int returnedLength, IntPtr process, int flags);
+  public static string Describe() {
+    int length;
+    GetSystemCpuSetInformation(IntPtr.Zero, 0, out length, IntPtr.Zero, 0);
+    IntPtr buffer = Marshal.AllocHGlobal(length);
+    try {
+      if (!GetSystemCpuSetInformation(buffer, length, out length, IntPtr.Zero, 0)) throw new System.ComponentModel.Win32Exception();
+      var lines = new System.Text.StringBuilder();
+      for (int offset = 0; offset < length; offset += Marshal.ReadInt32(buffer, offset)) {
+        lines.AppendFormat("{0} {1} {2}\\n", Marshal.ReadByte(buffer, offset + 14), Marshal.ReadByte(buffer, offset + 15), Marshal.ReadByte(buffer, offset + 18));
+      }
+      return lines.ToString();
+    } finally {
+      Marshal.FreeHGlobal(buffer);
+    }
+  }
+}
+'@
+[CpuSets]::Describe()`
+
+export function parseCpuSets(output: string): CpuSet[] {
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [processor, core, efficiencyClass, ...rest] = line.split(/\s+/).map(Number)
+      if (processor === undefined || core === undefined || efficiencyClass === undefined || rest.length > 0 || [processor, core, efficiencyClass].some(Number.isNaN))
+        throw new Error(`cannot read a CPU set from "${line}"`)
+      return { processor, core, efficiencyClass }
+    })
+}
+
+export async function cpuSets(): Promise<CpuSet[]> {
+  const encoded = Buffer.from(cpuSetsScript, 'utf16le').toString('base64')
+  return parseCpuSets(await run('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded]))
 }
 
 export async function runningWslDistros(): Promise<string[]> {

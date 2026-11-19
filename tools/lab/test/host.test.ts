@@ -7,11 +7,11 @@ describe('running commands', () => {
   })
 
   it('feeds a command its input and returns what it printed', async () => {
-    await expect(run('node', ['-e', 'process.stdin.pipe(process.stdout)'], 'spike')).resolves.toBe('spike')
+    await expect(run('node', ['-e', 'process.stdin.pipe(process.stdout)'], { input: 'spike' })).resolves.toBe('spike')
   })
 
   it('fails with the exit status of a command that quits without reading its input, instead of crashing', async () => {
-    await expect(run('node', ['-e', 'process.exit(3)'], 'x'.repeat(4_000_000))).rejects.toThrow('failed with 3')
+    await expect(run('node', ['-e', 'process.exit(3)'], { input: 'x'.repeat(4_000_000) })).rejects.toThrow('failed with 3')
   })
 
   it('fails with the exit status of a pipe whose end quits before reading everything, instead of crashing', async () => {
