@@ -1,0 +1,181 @@
+import type { Approach } from '@szechuan/contracts'
+import { type Campaign, caseOf, type DropRun, type Fault, type Floors, type Role, type Session, type Stop } from './server/results-files.ts'
+
+export interface Spread {
+  median: number
+  min: number
+  max: number
+}
+
+export interface Validity {
+  sessions: number
+  stopped: { name: string; stop: Stop }[]
+  runs: number
+  used: number
+  notCounted: string[]
+  probes: number
+}
+
+export interface Cell {
+  approach: Approach
+  burst: number
+  fault: Fault | null
+  proxied: boolean
+  role: Role
+  runs: number
+  used: number
+  asExpected: number
+  neverSoldOut: number
+  soldOutMs: Spread | undefined
+  holdP50Ms: Spread | undefined
+  holdP99Ms: Spread | undefined
+  soldOutAnswerP50Ms: Spread | undefined
+  errorShare: Spread | undefined
+  maxOversell: Spread | undefined
+  unsold: Spread | undefined
+  stuck: Spread | undefined
+  earlierLoserShare: Spread | undefined
+}
+
+export interface CapacityCell {
+  approach: Approach
+  connections: number
+  sessions: number
+  sustainedNothing: number
+  sustained: Spread | undefined
+  ceiling: Spread | undefined
+  probe: { runs: number; offered: number; achieved: Spread | undefined } | undefined
+}
+
+export interface FaultKind {
+  approach: Approach
+  fault: Fault
+  runs: number
+  wrong: number
+  landed: [string, number][]
+  outcomes: [string, number][]
+}
+
+const landings = new Set(['in the sell-out', 'after the sell-out', 'while settling', 'after settling', 'never landed'])
+
+const present = <T>(value: T | null): value is T => value !== null
+
+export function spreadOf(values: readonly number[]): Spread | undefined {
+  const sorted = [...values].sort((a, b) => a - b)
+  const low = sorted[Math.floor((sorted.length - 1) / 2)]
+  const high = sorted[Math.ceil((sorted.length - 1) / 2)]
+  const min = sorted[0]
+  const max = sorted.at(-1)
+  if (low === undefined || high === undefined || min === undefined || max === undefined) return undefined
+  return { median: (low + high) / 2, min, max }
+}
+
+const stood = (sessions: readonly Session[]) => sessions.filter((session) => session.stop === null)
+
+export function validityOf(sessions: readonly Session[]): Validity {
+  const runs = stood(sessions).flatMap((session) => session.runs)
+  const series = runs.filter((run) => run.role !== 'probe')
+  return {
+    sessions: sessions.length,
+    stopped: sessions.flatMap(({ name, stop }) => (stop === null ? [] : [{ name, stop }])),
+    runs: series.length,
+    used: series.filter((run) => run.used).length,
+    notCounted: series.flatMap((run) => run.notCounted),
+    probes: runs.length - series.length,
+  }
+}
+
+function cellOf(runs: readonly DropRun[], { approach, burst, fault, proxied, role }: DropRun): Cell {
+  const spread = (value: (run: DropRun) => number | null) => spreadOf(runs.map(value).filter(present))
+  const unlessOversold = (value: (run: DropRun) => number | null) => spread((run) => (run.maxOversell > 0 ? null : value(run)))
+  return {
+    approach,
+    burst,
+    fault,
+    proxied,
+    role,
+    runs: runs.length,
+    used: runs.filter((run) => run.used).length,
+    asExpected: runs.filter((run) => run.asExpected).length,
+    neverSoldOut: runs.filter((run) => run.soldOutMs === null).length,
+    soldOutMs: spread((run) => run.soldOutMs),
+    holdP50Ms: spread((run) => run.holdP50Ms),
+    holdP99Ms: spread((run) => run.holdP99Ms),
+    soldOutAnswerP50Ms: spread((run) => run.soldOutAnswerP50Ms),
+    errorShare: spread((run) => run.errorShare),
+    maxOversell: spread((run) => run.maxOversell),
+    unsold: unlessOversold((run) => run.unsold),
+    stuck: unlessOversold((run) => run.stuck),
+    earlierLoserShare: spread((run) => run.earlierLoserShare),
+  }
+}
+
+const anchors = new Set<Role>(['anchor', 'closing anchor'])
+
+export function cellsOf(sessions: readonly Session[]): Cell[] {
+  const counted = stood(sessions)
+    .flatMap((session) => session.drops)
+    .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
+  const groups = Map.groupBy(counted, (run) => [run.approach, run.burst, run.fault, run.proxied, run.role].join('|'))
+  return [...groups.values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
+}
+
+export function ladderOf(sessions: readonly Session[]): number[] {
+  return [...new Set(stood(sessions).flatMap((session) => session.ladder))].sort((a, b) => a - b)
+}
+
+export function capacitiesOf(sessions: readonly Session[]): CapacityCell[] {
+  const line = ({ approach, connections }: { approach: Approach; connections: number }) => `${approach} ${String(connections)}`
+  const probes = Map.groupBy(
+    stood(sessions).flatMap((session) => session.capacityProbes),
+    line,
+  )
+  return [
+    ...Map.groupBy(
+      stood(sessions).flatMap((session) => session.capacities),
+      line,
+    ),
+  ].flatMap(([key, capacities]) => {
+    const [first] = capacities
+    if (first === undefined) return []
+    const probed = probes.get(key) ?? []
+    return [
+      {
+        approach: first.approach,
+        connections: first.connections,
+        sessions: capacities.length,
+        sustainedNothing: capacities.filter(({ sustained }) => sustained === null).length,
+        sustained: spreadOf(capacities.map(({ sustained }) => sustained).filter(present)),
+        ceiling: spreadOf(capacities.map(({ ceiling }) => ceiling)),
+        probe: probed[0] && { runs: probed.length, offered: probed[0].offered, achieved: spreadOf(probed.map(({ achieved }) => achieved)) },
+      },
+    ]
+  })
+}
+
+export function floorsOf(sessions: readonly Session[]): Record<keyof Floors, Spread | undefined> {
+  const floors = stood(sessions).map((session) => session.floors)
+  return {
+    fsyncPerSecond: spreadOf(floors.map((floor) => floor.fsyncPerSecond)),
+    selectP50Ms: spreadOf(floors.map((floor) => floor.selectP50Ms)),
+    emptyEndpointP50Ms: spreadOf(floors.map((floor) => floor.emptyEndpointP50Ms)),
+  }
+}
+
+export function faultKindsOf({ runs, cases }: Campaign): FaultKind[] {
+  return [...Map.groupBy(runs, caseOf)].flatMap(([kind, kindRuns]) => {
+    const [first] = kindRuns
+    if (first === undefined) return []
+    const counted = (cases.get(kind) ?? []).map((path): [string, number] => [path, kindRuns.filter((run) => run.paths.includes(path)).length])
+    return [
+      {
+        approach: first.approach,
+        fault: first.fault,
+        runs: kindRuns.length,
+        wrong: kindRuns.reduce((total, run) => total + run.wrong, 0),
+        landed: counted.filter(([path]) => landings.has(path)),
+        outcomes: counted.filter(([path]) => !landings.has(path)),
+      },
+    ]
+  })
+}
