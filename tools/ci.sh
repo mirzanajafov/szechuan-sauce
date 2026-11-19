@@ -10,7 +10,7 @@ commit=$(git rev-parse HEAD)
 cleanup() {
   trap '' INT TERM HUP
   docker rm -f "$run-checks" "$run-migrate" "$run-api" "$run-api-mutants" "$run-worker" "$run-crowd" "$run-web" "$run-loadgen-drop" "$run-loadgen-capacity" \
-    "$run-loadgen-rate" "$run-loadgen-pow-bench" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
+    "$run-loadgen-rate" "$run-loadgen-pow-bench" "$run-api-solves" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
   docker network rm "$run" > /dev/null 2>&1 || true
   docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-api-mutants:"$run" szechuan-loadgen:"$run" szechuan-crowd:"$run" \
     szechuan-web:"$run" > /dev/null 2>&1 || true
@@ -200,6 +200,9 @@ for script in drop capacity rate pow-bench; do
       ;;
   esac
 done
+timeout --foreground -k 10 60 docker run --rm --init --label szechuan-ci --name "$run-api-solves" szechuan-api:"$run" node --input-type=module \
+  -e "const { solves } = await import('/app/dist/room/proof-of-work.js'); process.exit(typeof solves === 'function' ? 0 : 1)" > /dev/null 2>&1 ||
+  { echo "the API image has no solves in dist/room/proof-of-work.js, which E5 times"; exit 1; }
 echo "the images start"
 
 POSTGRES_PASSWORD=ci SESSION_KEYS="$ci_only_session_key" docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet ||

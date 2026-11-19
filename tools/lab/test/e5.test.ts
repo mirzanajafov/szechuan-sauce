@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  apiCheckInput,
   checksOf,
   coreSecondsPer,
   counterMeans,
@@ -11,7 +12,6 @@ import {
   scriptSolveTimesMs,
   shaExtensionsOf,
   shaExtensionsOff,
-  solutionsOf,
   solvesOf,
 } from '../src/e5/bench.ts'
 
@@ -24,14 +24,22 @@ const speedOutput = (bytes: number, bytesPerSecond: number, cpuSeconds: number) 
 const limits = { leastCpuShare: 0.97, siblingBusyPercentBelow: 10 }
 
 describe("the bench's answers", () => {
-  it('reads each solve with its hash count and time, and the work it was asked for', () => {
-    expect(solvesOf(benchLine('solve', { solves: [{ hashes: 2_100_000, ms: 1400 }] }))).toEqual({ ...work, solves: [{ hashes: 2_100_000, ms: 1400 }] })
+  it('reads each solve with its challenge, hash count, time and solution, and the work it was asked for', () => {
+    const solve = { challenge: 'e5-0', hashes: 2_100_000, ms: 1400, solution: [1, 2, 3, 4, 5, 6, 7, 8] }
+
+    expect(solvesOf(benchLine('solve', { solves: [solve] }))).toEqual({ ...work, solves: [solve] })
   })
 
-  it('reads the solutions the API check is fed, and the time the API took for each check', () => {
-    expect(solutionsOf(benchLine('solutions', { solved: [{ challenge: 'e5-0', difficulty: 18, solution: [1, 2, 3, 4, 5, 6, 7, 8] }] }))).toEqual([
-      { challenge: 'e5-0', difficulty: 18, solution: [1, 2, 3, 4, 5, 6, 7, 8] },
-    ])
+  it('feeds the API check the first solves it was asked for, at the difficulty they were solved at, and reads the time each check took', () => {
+    const solveOf = (index: number) => ({ challenge: `e5-${String(index)}`, hashes: 1, ms: 1, solution: [index] })
+
+    expect(JSON.parse(apiCheckInput({ difficulty: 18, solves: [solveOf(0), solveOf(1), solveOf(2)] }, 2, 10_000))).toEqual({
+      rounds: 10_000,
+      solved: [
+        { challenge: 'e5-0', difficulty: 18, solution: [0] },
+        { challenge: 'e5-1', difficulty: 18, solution: [1] },
+      ],
+    })
     expect(checksOf(JSON.stringify({ mode: 'check', checks: 100_000, ms: 1000 }))).toEqual({ checks: 100_000, ms: 1000, perCheckUs: 10 })
   })
 
@@ -95,7 +103,7 @@ describe('the counters read beside openssl', () => {
       { at: 9000, values: [10, 0, 0] },
     ]
     expect(counterMeans(samples, { startedAt: 1000, endedAt: 3000 }, 1000)).toEqual([99, 3, 1])
-    expect(() => counterMeans(samples, { startedAt: 4000, endedAt: 5000 }, 1000)).toThrow('the counters recorded nothing')
+    expect(() => counterMeans(samples, { startedAt: 4000, endedAt: 5000 }, 1000)).toThrow('a sampler recorded nothing')
   })
 })
 

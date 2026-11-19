@@ -5,7 +5,7 @@ import { fields } from '@szechuan/contracts'
 import { defaultDifficulty, preimageBytes, solve, subPuzzles } from '@szechuan/pow'
 import { positive } from './arguments.ts'
 
-const usage = 'usage: pow-bench.ts solve <challenges> | solutions <challenges> | hash <seconds> <workers>'
+const usage = 'usage: pow-bench.ts solve <challenges> | hash <seconds> <workers>'
 const hashesPerTimeCheck = 1000
 
 interface Hashing {
@@ -19,18 +19,11 @@ const now = () => performance.timeOrigin + performance.now()
 
 function solves(challenges: number) {
   return Array.from({ length: challenges }, (_, index) => {
+    const challenge = challengeOf(index)
     const startedAt = performance.now()
-    const { hashes } = solve(challengeOf(index), defaultDifficulty)
-    return { hashes, ms: performance.now() - startedAt }
+    const { hashes, solution } = solve(challenge, defaultDifficulty)
+    return { challenge, hashes, ms: performance.now() - startedAt, solution }
   })
-}
-
-function solutions(challenges: number) {
-  return Array.from({ length: challenges }, (_, index) => ({
-    challenge: challengeOf(index),
-    difficulty: defaultDifficulty,
-    solution: solve(challengeOf(index), defaultDifficulty).solution,
-  }))
 }
 
 function hashFor(seconds: number): Hashing {
@@ -79,7 +72,6 @@ async function bench(): Promise<void> {
   const [mode, size, workers, ...rest] = process.argv.slice(2)
   const work = { difficulty: defaultDifficulty, subPuzzles, preimageBytes }
   if (mode === 'solve' && workers === undefined) console.log(JSON.stringify({ mode, ...work, solves: solves(positive(size, usage)) }))
-  else if (mode === 'solutions' && workers === undefined) console.log(JSON.stringify({ mode, ...work, solved: solutions(positive(size, usage)) }))
   else if (mode === 'hash' && rest.length === 0)
     console.log(JSON.stringify({ mode, ...work, workers: await hashOnWorkers(positive(size, usage), positive(workers, usage)) }))
   else throw new Error(usage)

@@ -11,6 +11,7 @@ import { client, images, seriesSplit, settleMs } from '../system.ts'
 import { type Timed, timed } from '../timed.ts'
 import { heldOpen, refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import {
+  apiCheckInput,
   apiCheckScript,
   checksOf,
   coreSecondsPer,
@@ -23,7 +24,6 @@ import {
   scriptSolveTimesMs,
   shaExtensionsOf,
   shaExtensionsOff,
-  solutionsOf,
   solvesOf,
 } from './bench.ts'
 
@@ -61,9 +61,13 @@ const passes = await withLab(seriesSplit, async (lab) => {
   const oneCorePercent = 100 / environment.logicalProcessors
   const watch = watchQuiet()
   const steps: unknown[] = []
-  const judged = async <T extends Timed>(step: string, measured: T, ownWindowsPercent = 0, ownNoise: readonly string[] = []) => {
+  const judged = async <T extends Timed>(
+    step: string,
+    measured: T,
+    { ownWindowsPercent = 0, ownNoise = [], clock }: { ownWindowsPercent?: number; ownNoise?: readonly string[]; clock?: number } = {},
+  ) => {
     const { stats, setup, noise } = await watch.judge(measured, null, ownWindowsPercent)
-    const result = { ...measured, clock: stats.processorPerformanceMean, ownWindowsPercentTakenOff: ownWindowsPercent, noise: [...noise, ...ownNoise] }
+    const result = { ...measured, clock: clock ?? stats.processorPerformanceMean, ownWindowsPercentTakenOff: ownWindowsPercent, noise: [...noise, ...ownNoise] }
     steps.push({ step, ...result })
     refuseNoise('the laptop changed during E5', setup, rehearsal)
     return result
@@ -73,13 +77,16 @@ const passes = await withLab(seriesSplit, async (lab) => {
   const opensslPass = async (step: string, set: CpuSet, preimageBytes: number, environmentOverride?: NodeJS.ProcessEnv) => {
     const siblings = processors.filter((other) => other.core === set.core && other.processor !== set.processor)
     const sampler = startCounterSampler(
+      'processor',
       [
+        `\\Processor Information(${String(set.group)},${String(set.processor)})\\% Processor Performance`,
         `\\Processor(${String(set.processor)})\\% Processor Time`,
         `\\Processor(${String(set.processor)})\\% DPC Time`,
         `\\Processor(${String(set.processor)})\\% Interrupt Time`,
         ...siblings.map((sibling) => `\\Processor(${String(sibling.processor)})\\% Processor Time`),
       ],
       counterSeconds,
+      (sample) => sample,
     )
     try {
       const line = opensslSpeedLine(opensslPath, set.processor, settings.opensslSeconds, preimageBytes)
@@ -87,7 +94,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
         opensslSpeedOf(await run('cmd', [line], { verbatim: true, ...(environmentOverride && { environment: environmentOverride }) }), preimageBytes),
       )
       sampler.checkSince(measured.startedAt)
-      const [busyPercent = Number.NaN, dpcPercent = Number.NaN, interruptPercent = Number.NaN, ...siblingsBusy] = counterMeans(
+      const [clock = Number.NaN, busyPercent = Number.NaN, dpcPercent = Number.NaN, interruptPercent = Number.NaN, ...siblingsBusy] = counterMeans(
         sampler.samples,
         measured,
         counterSeconds * 1000,
@@ -105,8 +112,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
           interruptPercent,
           siblings: siblings.map((sibling, index) => ({ processor: sibling.processor, busyPercent: siblingsBusy[index] ?? Number.NaN })),
         },
-        cpuShare * oneCorePercent,
-        opensslNoise(cpuShare, siblingsBusy, opensslLimits),
+        { ownWindowsPercent: cpuShare * oneCorePercent, ownNoise: opensslNoise(cpuShare, siblingsBusy, opensslLimits), clock },
       )
     } finally {
       await sampler.stop()
@@ -122,8 +128,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
 
     const solved = await judged('solve', await heldOpen(async () => solvesOf(await bench(String(vCpu), ['solve', String(settings.solveChallenges)]))))
     progress('solves done')
-    const solutions = solutionsOf(await bench(String(vCpu), ['solutions', String(settings.checkSolutions)]))
-    const checkInput = JSON.stringify({ rounds: settings.checkRounds, solved: solutions })
+    const checkInput = apiCheckInput(solved, settings.checkSolutions, settings.checkRounds)
     const checked = await judged(
       'API check',
       await heldOpen(async () => checksOf(await client(laptop, String(vCpu), images.api, ['node', '--input-type=module', '-e', apiCheckScript], checkInput))),
@@ -155,7 +160,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       settings: { ...settings, vCpu, cpusets: lab.split.cpusets, counterSeconds, opensslLimits, sampleSeconds, quietLimits },
       before,
       work: { difficulty: solved.difficulty, subPuzzles: solved.subPuzzles, preimageBytes: solved.preimageBytes },
-      openssl: { path: opensslPath, version: opensslVersion, versionWithoutSha: opensslVersionWithoutSha, shaExtensions: shaExtensionsOf(opensslVersion) },
+      openssl: { path: opensslPath, version: opensslVersion, versionWithoutSha: opensslVersionWithoutSha },
       solves: {
         challenges: solved.solves,
         hashes: distributionOf(solved.solves.map((solve) => solve.hashes)),

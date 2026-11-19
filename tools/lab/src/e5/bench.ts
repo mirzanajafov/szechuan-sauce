@@ -1,5 +1,6 @@
 import { summarize } from '@szechuan/loadgen'
 import { listIn, numberIn, numbersIn, stringIn } from '../json.ts'
+import { samplesInside } from '../quiet.ts'
 import type { CounterSample } from '../samplers.ts'
 import { mean } from '../statistics.ts'
 import type { Timed } from '../timed.ts'
@@ -11,13 +12,9 @@ export interface Work {
 }
 
 export interface Solve {
+  challenge: string
   hashes: number
   ms: number
-}
-
-export interface Solved {
-  challenge: string
-  difficulty: number
   solution: number[]
 }
 
@@ -42,7 +39,7 @@ for (let round = 0; round < rounds; round += 1) {
 }
 console.log(JSON.stringify({ mode: 'check', checks: rounds * solved.length, ms: performance.now() - startedAt }))`
 
-function benchOutput(output: string, mode: 'solve' | 'solutions' | 'hash' | 'check'): unknown {
+function benchOutput(output: string, mode: 'solve' | 'hash' | 'check'): unknown {
   const value: unknown = JSON.parse(output)
   const answered = stringIn(value, 'mode')
   if (answered !== mode) throw new Error(`the bench answered ${answered} when asked to ${mode}`)
@@ -55,15 +52,19 @@ function workOf(value: unknown): Work {
 
 export function solvesOf(output: string): Work & { solves: Solve[] } {
   const value = benchOutput(output, 'solve')
-  return { ...workOf(value), solves: listIn(value, 'solves').map((solve) => ({ hashes: numberIn(solve, 'hashes'), ms: numberIn(solve, 'ms') })) }
+  return {
+    ...workOf(value),
+    solves: listIn(value, 'solves').map((solve) => ({
+      challenge: stringIn(solve, 'challenge'),
+      hashes: numberIn(solve, 'hashes'),
+      ms: numberIn(solve, 'ms'),
+      solution: numbersIn(solve, 'solution'),
+    })),
+  }
 }
 
-export function solutionsOf(output: string): Solved[] {
-  return listIn(benchOutput(output, 'solutions'), 'solved').map((solved) => ({
-    challenge: stringIn(solved, 'challenge'),
-    difficulty: numberIn(solved, 'difficulty'),
-    solution: numbersIn(solved, 'solution'),
-  }))
+export function apiCheckInput({ difficulty, solves }: Pick<Work, 'difficulty'> & { solves: readonly Solve[] }, solutions: number, rounds: number): string {
+  return JSON.stringify({ rounds, solved: solves.slice(0, solutions).map(({ challenge, solution }) => ({ challenge, difficulty, solution })) })
 }
 
 export function checksOf(output: string): { checks: number; ms: number; perCheckUs: number } {
@@ -113,11 +114,9 @@ export function shaExtensionsOf(version: string): boolean {
   return (BigInt(leafSeven) & shaExtensionsBit) !== 0n
 }
 
-export function counterMeans(samples: readonly CounterSample[], { startedAt, endedAt }: Timed, intervalMs: number): number[] {
-  const inside = samples.filter((sample) => sample.at - intervalMs >= startedAt && sample.at <= endedAt)
-  const [first] = inside
-  if (!first) throw new Error(`the counters recorded nothing from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}`)
-  return first.values.map((_, index) => mean(inside.map((sample) => sample.values[index] ?? Number.NaN)))
+export function counterMeans(samples: readonly CounterSample[], window: Timed, intervalMs: number): number[] {
+  const inside = samplesInside(samples, window, intervalMs)
+  return inside[0].values.map((_, index) => mean(inside.map((sample) => sample.values[index] ?? Number.NaN)))
 }
 
 export function opensslNoise(cpuShare: number, siblingsBusyPercent: readonly number[], limits: OpensslLimits): string[] {
@@ -129,7 +128,7 @@ export function opensslNoise(cpuShare: number, siblingsBusyPercent: readonly num
   ]
 }
 
-export function scriptSolveTimesMs(solves: readonly Solve[], hashesPerSecond: number): number[] {
+export function scriptSolveTimesMs(solves: readonly Pick<Solve, 'hashes'>[], hashesPerSecond: number): number[] {
   return solves.map(({ hashes }) => (hashes / hashesPerSecond) * 1000)
 }
 

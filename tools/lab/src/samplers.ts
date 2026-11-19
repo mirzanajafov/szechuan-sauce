@@ -102,40 +102,36 @@ export function parseCounters(line: string, at: number, counters: number): Count
   return { at, values }
 }
 
-export function parseTypeperf(line: string, at: number, logicalProcessors: number): WindowsSample | undefined {
-  const sample = parseCounters(line, at, windowsCounters.length)
-  if (!sample) return undefined
-  const [performance = 0, total = 0, vm = 0] = sample.values
+export function windowsSampleOf({ at, values }: CounterSample, logicalProcessors: number): WindowsSample {
+  const [performance = 0, total = 0, vm = 0] = values
   return { at, processorPerformance: performance, outsideVmPercent: total - vm / logicalProcessors }
+}
+
+export function startCounterSampler<T extends { at: number }>(
+  name: string,
+  counters: readonly string[],
+  intervalSeconds: number,
+  project: (sample: CounterSample) => T,
+): Sampler<T> {
+  const typeperf = spawn('typeperf', [...counters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
+  return childSampler(
+    name,
+    intervalSeconds,
+    typeperf,
+    (line, at) => {
+      const sample = parseCounters(line, at, counters.length)
+      return sample && project(sample)
+    },
+    () => {
+      typeperf.kill()
+      return Promise.resolve()
+    },
+  )
 }
 
 export function startWindowsSampler(intervalSeconds: number): Sampler<WindowsSample> {
   const logicalProcessors = availableParallelism()
-  const typeperf = spawn('typeperf', [...windowsCounters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
-  return childSampler(
-    'Windows',
-    intervalSeconds,
-    typeperf,
-    (line, at) => parseTypeperf(line, at, logicalProcessors),
-    () => {
-      typeperf.kill()
-      return Promise.resolve()
-    },
-  )
-}
-
-export function startCounterSampler(counters: readonly string[], intervalSeconds: number): Sampler<CounterSample> {
-  const typeperf = spawn('typeperf', [...counters, '-si', String(intervalSeconds)], { stdio: ['ignore', 'pipe', 'inherit'] })
-  return childSampler(
-    'counters',
-    intervalSeconds,
-    typeperf,
-    (line, at) => parseCounters(line, at, counters.length),
-    () => {
-      typeperf.kill()
-      return Promise.resolve()
-    },
-  )
+  return startCounterSampler('Windows', windowsCounters, intervalSeconds, (sample) => windowsSampleOf(sample, logicalProcessors))
 }
 
 const ioBytes = `awk '{ for (i = 2; i <= NF; i++) if ($i ~ /^[rw]bytes=/) { split($i, kv, "="); total += kv[2] } } END { printf "%.0f ", total }'`

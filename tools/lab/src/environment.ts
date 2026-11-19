@@ -86,6 +86,7 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
 
 export interface CpuSet {
   processor: number
+  group: number
   core: number
   efficiencyClass: number
 }
@@ -104,7 +105,7 @@ public static class CpuSets {
       if (!GetSystemCpuSetInformation(buffer, length, out length, IntPtr.Zero, 0)) throw new System.ComponentModel.Win32Exception();
       var lines = new System.Text.StringBuilder();
       for (int offset = 0; offset < length; offset += Marshal.ReadInt32(buffer, offset)) {
-        lines.AppendFormat("{0} {1} {2}\\n", Marshal.ReadByte(buffer, offset + 14), Marshal.ReadByte(buffer, offset + 15), Marshal.ReadByte(buffer, offset + 18));
+        lines.AppendFormat("{0} {1} {2} {3}\\n", Marshal.ReadByte(buffer, offset + 14), Marshal.ReadInt16(buffer, offset + 12), Marshal.ReadByte(buffer, offset + 15), Marshal.ReadByte(buffer, offset + 18));
       }
       return lines.ToString();
     } finally {
@@ -121,10 +122,17 @@ export function parseCpuSets(output: string): CpuSet[] {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [processor, core, efficiencyClass, ...rest] = line.split(/\s+/).map(Number)
-      if (processor === undefined || core === undefined || efficiencyClass === undefined || rest.length > 0 || [processor, core, efficiencyClass].some(Number.isNaN))
+      const [processor, group, core, efficiencyClass, ...rest] = line.split(/\s+/).map(Number)
+      if (
+        processor === undefined ||
+        group === undefined ||
+        core === undefined ||
+        efficiencyClass === undefined ||
+        rest.length > 0 ||
+        [processor, group, core, efficiencyClass].some(Number.isNaN)
+      )
         throw new Error(`cannot read a CPU set from "${line}"`)
-      return { processor, core, efficiencyClass }
+      return { processor, group, core, efficiencyClass }
     })
 }
 

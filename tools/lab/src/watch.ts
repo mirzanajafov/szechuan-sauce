@@ -66,7 +66,8 @@ export function watchQuiet() {
   return {
     quietIn,
     judge: async (window: Timed, reference: ClockReference | null, ownWindowsPercent = 0) => {
-      const stats = withoutOwnLoad(quietIn(window), ownWindowsPercent)
+      const quiet = quietIn(window)
+      const stats = ownWindowsPercent > 0 ? withoutOwnLoad(quiet, ownWindowsPercent) : quiet
       const setup = await setupNoise()
       return { stats, setup, noise: [...noiseDuring(stats, reference), ...setup] }
     },

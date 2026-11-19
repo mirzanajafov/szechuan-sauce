@@ -19,12 +19,16 @@ const expectedProcesses = /^(vmmem|com\.docker|docker desktop|windowsterminal|op
 
 export type QuietStats = ReturnType<typeof quietDuring>
 
-export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], { startedAt, endedAt }: Timed, intervalMs: number) {
-  const inside = <T extends { at: number }>(samples: readonly T[]) => samples.filter((sample) => sample.at - intervalMs >= startedAt && sample.at <= endedAt)
-  const windowsInside = inside(windows)
-  const vmInside = inside(vm)
-  if (windowsInside.length === 0 || vmInside.length === 0)
-    throw new Error(`a sampler recorded nothing from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}`)
+export function samplesInside<T extends { at: number }>(samples: readonly T[], { startedAt, endedAt }: Timed, intervalMs: number): [T, ...T[]] {
+  const [first, ...rest] = samples.filter((sample) => sample.at - intervalMs >= startedAt && sample.at <= endedAt)
+  if (!first) throw new Error(`a sampler recorded nothing from ${new Date(startedAt).toISOString()} to ${new Date(endedAt).toISOString()}`)
+  return [first, ...rest]
+}
+
+export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSample[], window: Timed, intervalMs: number) {
+  const { startedAt, endedAt } = window
+  const windowsInside = samplesInside(windows, window, intervalMs)
+  const vmInside = samplesInside(vm, window, intervalMs)
   if (vmInside.some((sample) => sample.othersCores < 0 || sample.othersIoMBps < 0))
     throw new Error(
       `a cgroup outside the lab went away between ${new Date(startedAt).toISOString()} and ${new Date(endedAt).toISOString()}, so its load can't be read`,
