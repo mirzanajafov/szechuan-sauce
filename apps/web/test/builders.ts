@@ -1,5 +1,6 @@
 import type { DemoCurrent, DemoDrop } from '@szechuan/contracts'
 import type { DemoView } from '../src/demo-view.ts'
+import type { DropRun, Session } from '../src/server/results-files.ts'
 
 export function aDrop(overrides: Partial<DemoDrop> = {}): DemoDrop {
   return {
@@ -26,4 +27,53 @@ export function aCurrent(overrides: Partial<DemoCurrent> = {}): DemoCurrent {
 
 export function aDropView(overrides: Partial<DemoCurrent> = {}): DemoView {
   return { state: 'drop', current: aCurrent(overrides) }
+}
+
+export function aDropRun(overrides: Partial<DropRun> = {}): DropRun {
+  return {
+    approach: 'update',
+    burst: 10_000,
+    fault: null,
+    proxied: false,
+    role: 'cell',
+    used: true,
+    asExpected: true,
+    maxOversell: 0,
+    unsold: 0,
+    stuck: 0,
+    soldOutMs: 3000,
+    winnersP50Ms: 1500,
+    winnersP99Ms: 2900,
+    toldNoP50Ms: 40,
+    errorShare: 0,
+    earlierLoserShare: 0.5,
+    ...overrides,
+  }
+}
+
+export function aSession(overrides: Partial<Session> = {}): Session {
+  return {
+    name: 'session-1',
+    date: '2026-11-17',
+    commit: '97de3a27270375d2705bd37da3fb33ca47aba11a',
+    stoppedBy: null,
+    conditions: {
+      cpu: '12th Gen Intel(R) Core(TM) i7-1270P',
+      logicalProcessors: 16,
+      pluggedIn: true,
+      powerMode: 'best performance',
+      dockerCpus: 16,
+      dockerMemoryGiB: 7.8,
+      systemCpus: '0-11',
+      clientCpus: '12,13,14,15',
+      images: ['postgres:17.10-alpine'],
+    },
+    floors: { fsyncPerSecond: 300, selectP50Ms: 0.043, emptyEndpointP50Ms: 0.195 },
+    runs: 1,
+    used: 1,
+    notCounted: [],
+    drops: [aDropRun()],
+    capacities: [],
+    ...overrides,
+  }
 }

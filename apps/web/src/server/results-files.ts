@@ -1,0 +1,327 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { type Approach, fields, isApproach, oneOf } from '@szechuan/contracts'
+
+const faults = {
+  'api-killed': true,
+  'worker-killed': true,
+  'postgres-slowed': true,
+  'redis-restarted': true,
+  'redis-killed': true,
+  'redis-tail-lost': true,
+  'redis-wiped': true,
+} as const
+
+const roles = { anchor: true, cell: true, 'closing anchor': true, probe: true, 'unsampled twin': true } as const
+
+export type Fault = keyof typeof faults
+
+export type Role = keyof typeof roles
+
+export interface Floors {
+  fsyncPerSecond: number
+  selectP50Ms: number
+  emptyEndpointP50Ms: number
+}
+
+export interface Conditions {
+  cpu: string
+  logicalProcessors: number
+  pluggedIn: boolean
+  powerMode: string
+  dockerCpus: number
+  dockerMemoryGiB: number
+  systemCpus: string
+  clientCpus: string
+  images: string[]
+}
+
+export interface DropRun {
+  approach: Approach
+  burst: number
+  fault: Fault | null
+  proxied: boolean
+  role: Role
+  used: boolean
+  asExpected: boolean
+  maxOversell: number
+  unsold: number
+  stuck: number | null
+  soldOutMs: number | null
+  winnersP50Ms: number | null
+  winnersP99Ms: number | null
+  toldNoP50Ms: number | null
+  errorShare: number
+  earlierLoserShare: number | null
+}
+
+export interface Capacity {
+  approach: Approach
+  connections: number
+  sustained: number | null
+  ceiling: number
+}
+
+export interface Session {
+  name: string
+  date: string
+  commit: string
+  stoppedBy: string | null
+  conditions: Conditions
+  floors: Floors
+  runs: number
+  used: number
+  notCounted: string[]
+  drops: DropRun[]
+  capacities: Capacity[]
+}
+
+export interface E0Run {
+  name: string
+  date: string
+  commit: string
+  passes: boolean
+  noise: string[]
+  plantedCaught: boolean
+  generatorPasses: boolean
+  pool: { vcpus: number; rate: number; lagP99Ms: number }
+  walLevels: { replica: number; logical: number }
+}
+
+export interface CampaignRun {
+  approach: Approach
+  fault: Fault
+  wrong: number
+  paths: string[]
+}
+
+export interface Campaign {
+  date: string
+  commit: string
+  runs: CampaignRun[]
+}
+
+export interface Results {
+  e0: E0Run[]
+  e1a: Session[]
+  e1b: Session[]
+  e1b20k: Session[]
+  e3: Session[]
+  campaigns: Campaign[]
+}
+
+interface SummaryFile {
+  file: string
+  date: string
+  name: string
+}
+
+class Reading {
+  constructor(private readonly file: string) {}
+
+  at(value: unknown, path: readonly string[]): unknown {
+    return path.reduce<unknown>((current, key) => fields(current)?.[key], value)
+  }
+
+  fail(path: readonly string[], wanted: string): never {
+    throw new Error(`${this.file} has no ${wanted} at ${path.join('.')}, so the results page can't read it`)
+  }
+
+  number(value: unknown, ...path: string[]): number {
+    const found = this.at(value, path)
+    return typeof found === 'number' && Number.isFinite(found) ? found : this.fail(path, 'number')
+  }
+
+  numberOrNull(value: unknown, ...path: string[]): number | null {
+    const found = this.at(value, path)
+    if (found === null || found === undefined) return null
+    return typeof found === 'number' && Number.isFinite(found) ? found : this.fail(path, 'number or null')
+  }
+
+  string(value: unknown, ...path: string[]): string {
+    const found = this.at(value, path)
+    return typeof found === 'string' ? found : this.fail(path, 'string')
+  }
+
+  stringOrNull(value: unknown, ...path: string[]): string | null {
+    return this.at(value, path) === null ? null : this.string(value, ...path)
+  }
+
+  boolean(value: unknown, ...path: string[]): boolean {
+    const found = this.at(value, path)
+    return typeof found === 'boolean' ? found : this.fail(path, 'boolean')
+  }
+
+  list(value: unknown, ...path: string[]): unknown[] {
+    const found = this.at(value, path)
+    return Array.isArray(found) ? found : this.fail(path, 'list')
+  }
+
+  strings(value: unknown, ...path: string[]): string[] {
+    return this.list(value, ...path).map((entry) => (typeof entry === 'string' ? entry : this.fail(path, 'list of strings')))
+  }
+
+  keys(value: unknown, ...path: string[]): string[] {
+    return Object.keys(fields(this.at(value, path)) ?? this.fail(path, 'object'))
+  }
+
+  approach(value: unknown, ...path: string[]): Approach {
+    const found = this.at(value, path)
+    return isApproach(found) ? found : this.fail(path, 'approach')
+  }
+
+  fault(value: unknown, ...path: string[]): Fault {
+    const found = this.at(value, path)
+    return oneOf(faults, found) ? found : this.fail(path, 'fault')
+  }
+
+  role(value: unknown, ...path: string[]): Role {
+    const found = this.at(value, path)
+    return oneOf(roles, found) ? found : this.fail(path, 'role')
+  }
+
+  percentileOrNull(latencies: unknown, percentile: 'p50' | 'p99'): number | null {
+    return this.number(latencies, 'count') === 0 ? null : this.number(latencies, percentile)
+  }
+}
+
+function filesOf(root: string, series: string): SummaryFile[] {
+  const folder = join(root, series)
+  return readdirSync(folder, { recursive: true, encoding: 'utf8' })
+    .filter((entry) => entry.endsWith('.json'))
+    .map((entry) => {
+      const [date = '', name = ''] = entry.replaceAll('\\', '/').split('/')
+      return { file: join(folder, entry), date, name: name.replace(/\.json$/, '') }
+    })
+    .sort((a, b) => `${a.date}/${a.name}`.localeCompare(`${b.date}/${b.name}`, 'en', { numeric: true }))
+}
+
+function summaryOf(file: string): unknown {
+  return JSON.parse(readFileSync(file, 'utf8'))
+}
+
+function dropRun(read: Reading, run: unknown): DropRun {
+  const last = read.list(run, 'attempts').at(-1)
+  const purchase = read.at(run, ['metrics', 'purchase'])
+  return {
+    approach: read.approach(run, 'plan', 'approach'),
+    burst: read.number(run, 'plan', 'burst'),
+    fault: read.at(run, ['plan', 'fault']) === undefined ? null : read.fault(run, 'plan', 'fault'),
+    proxied: read.at(run, ['plan', 'proxied']) === true,
+    role: read.role(run, 'role'),
+    used: read.boolean(run, 'used'),
+    asExpected: read.boolean(last, 'verdictAsExpected'),
+    maxOversell: read.number(last, 'verdict', 'maxOversell'),
+    unsold: read.number(last, 'verdict', 'unsold'),
+    stuck: read.numberOrNull(last, 'verdict', 'stuck'),
+    soldOutMs: read.numberOrNull(run, 'metrics', 'timeToSellOutMs'),
+    winnersP50Ms: read.percentileOrNull(read.at(purchase, ['held']), 'p50'),
+    winnersP99Ms: read.percentileOrNull(read.at(purchase, ['held']), 'p99'),
+    toldNoP50Ms: read.percentileOrNull(read.at(purchase, ['toldNo']), 'p50'),
+    errorShare: read.number(run, 'metrics', 'requests', 'errorShare'),
+    earlierLoserShare: read.numberOrNull(run, 'metrics', 'fairness', 'arrival', 'earlierLoserShare'),
+  }
+}
+
+function session({ file, date, name }: SummaryFile): Session {
+  const read = new Reading(file)
+  const summary = summaryOf(file)
+  const runs = read.list(summary, 'runs')
+  return {
+    name,
+    date,
+    commit: read.string(summary, 'commit'),
+    stoppedBy: read.stringOrNull(summary, 'stoppedBy'),
+    conditions: {
+      cpu: read.string(summary, 'environment', 'cpu'),
+      logicalProcessors: read.number(summary, 'environment', 'logicalProcessors'),
+      pluggedIn: read.boolean(summary, 'environment', 'pluggedIn'),
+      powerMode: read.string(summary, 'environment', 'powerMode'),
+      dockerCpus: read.number(summary, 'environment', 'docker', 'cpus'),
+      dockerMemoryGiB: Math.round((read.number(summary, 'environment', 'docker', 'memoryBytes') / 2 ** 30) * 10) / 10,
+      systemCpus: read.string(summary, 'settings', 'cpusets', 'system'),
+      clientCpus: read.string(summary, 'settings', 'cpusets', 'clients'),
+      images: read.keys(summary, 'environment', 'images'),
+    },
+    floors: {
+      fsyncPerSecond: read.number(summary, 'floors', 'fsync', 'opsPerSecond'),
+      selectP50Ms: read.number(summary, 'floors', 'selectOne', 'p50Ms'),
+      emptyEndpointP50Ms: read.number(summary, 'floors', 'emptyEndpoint', 'p50Ms'),
+    },
+    runs: runs.length,
+    used: runs.filter((run) => read.boolean(run, 'used')).length,
+    notCounted: runs.flatMap((run) => {
+      const attempts = read.list(run, 'attempts')
+      return (read.boolean(run, 'used') ? attempts.slice(0, -1) : attempts).map((attempt) => read.strings(attempt, 'problems').join(', '))
+    }),
+    drops: runs.filter((run) => read.string(run, 'plan', 'kind') === 'drop').map((run) => dropRun(read, run)),
+    capacities:
+      read.at(summary, ['capacities']) === undefined
+        ? []
+        : read.list(summary, 'capacities').map((capacity) => ({
+            approach: read.approach(capacity, 'approach'),
+            connections: read.number(capacity, 'databaseConnections'),
+            sustained: read.numberOrNull(capacity, 'sustained'),
+            ceiling: read.number(capacity, 'ceiling'),
+          })),
+  }
+}
+
+function e0Run({ file, date, name }: SummaryFile): E0Run {
+  const read = new Reading(file)
+  const summary = summaryOf(file)
+  const planted = ['idle', 'vmCpu', 'vmIo', 'windowsCpu']
+  const measured = ['walLevels', 'queueWalLevels', 'claimScriptAppendfsync']
+  return {
+    name,
+    date,
+    commit: read.string(summary, 'commit'),
+    passes: read.boolean(summary, 'passes'),
+    noise: [
+      ...read.strings(summary, 'g3', 'noise'),
+      ...read.strings(summary, 'pool', 'noise'),
+      ...measured.flatMap((step) =>
+        read.at(summary, [step]) === undefined ? [] : read.list(summary, step, 'runs').flatMap((run) => read.strings(run, 'noise')),
+      ),
+    ],
+    plantedCaught: planted.every((step) => read.boolean(summary, 'planted', step, 'passes')),
+    generatorPasses: read.boolean(summary, 'g3', 'passes'),
+    pool: {
+      vcpus: read.number(summary, 'pool', 'chosen', 'vcpus'),
+      rate: read.number(summary, 'pool', 'chosen', 'rate'),
+      lagP99Ms: read.number(summary, 'pool', 'chosen', 'worstScheduleLagP99Ms'),
+    },
+    walLevels: {
+      replica: read.number(summary, 'walLevels', 'replica', 'throughput'),
+      logical: read.number(summary, 'walLevels', 'logical', 'throughput'),
+    },
+  }
+}
+
+function campaign({ file, date }: SummaryFile): Campaign {
+  const read = new Reading(file)
+  const summary = summaryOf(file)
+  return {
+    date,
+    commit: read.string(summary, 'commit'),
+    runs: read.list(summary, 'lines').map((line) => ({
+      approach: read.approach(line, 'kind', 'approach'),
+      fault: read.fault(line, 'kind', 'fault'),
+      wrong: read.list(line, 'wrong').length,
+      paths: read.strings(line, 'paths'),
+    })),
+  }
+}
+
+export function readResults(root: string): Results {
+  return {
+    e0: filesOf(root, 'e0').map(e0Run),
+    e1a: filesOf(root, 'e1a-all').map(session),
+    e1b: filesOf(root, 'e1b-all').map(session),
+    e1b20k: filesOf(root, 'e1b-all-20k').map(session),
+    e3: filesOf(root, 'e3').map(session),
+    campaigns: filesOf(root, 'campaign').map(campaign),
+  }
+}
+
+export const committedResults = (): Results => readResults(join(process.cwd(), '..', '..', 'bench', 'results'))

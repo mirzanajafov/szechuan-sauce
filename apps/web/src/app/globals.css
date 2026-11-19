@@ -177,3 +177,49 @@ button.quiet {
   color: var(--text);
   border: 1px solid var(--line);
 }
+
+main.wide {
+  max-width: 80rem;
+}
+
+main.wide p,
+main.wide ul {
+  max-width: 48rem;
+}
+
+a {
+  color: var(--accent);
+}
+
+.scroll {
+  overflow-x: auto;
+  margin: 0 0 1rem;
+}
+
+.scroll table {
+  white-space: nowrap;
+}
+
+td small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+th.text,
+td.text {
+  text-align: left;
+}
+
+td.landed {
+  min-width: 18rem;
+  white-space: normal;
+}
+
+details {
+  margin: 0 0 1rem;
+}
+
+summary {
+  cursor: pointer;
+}
