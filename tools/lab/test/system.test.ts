@@ -336,6 +336,18 @@ describe('the lab system', () => {
     expect(defended?.some((arg) => arg.startsWith('MUTANTS='))).toBe(false)
   })
 
+  it('puts the APIs in arrival order only for a run that asks for it, so every other run keeps the lottery', async () => {
+    const host = recordingHost()
+    const limits = { limits: true, proofOfWork: true } as const
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits, [], 'arrival')
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits)
+    const [arrival, lottery] = host.started
+
+    expect(arrival).toContain('LINE_ORDER=arrival')
+    expect(arrival).toContain(images.api)
+    expect(lottery?.some((arg) => arg.startsWith('LINE_ORDER='))).toBe(false)
+  })
+
   it('hands the workers a sweep interval only when the run has one of its own', async () => {
     const host = recordingHost()
     await startWorkers(host, 1, 'szechuan_run_1', '0-11', { postgres: 'direct' }, 50)

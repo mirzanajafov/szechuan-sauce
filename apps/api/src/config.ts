@@ -8,6 +8,8 @@ export interface SessionKey {
 
 export type SessionKeys = readonly [SessionKey, ...SessionKey[]]
 
+export type LineOrder = 'lottery' | 'arrival'
+
 export const connectionWaitMs = 5000
 export const apiStatementTimeoutMs = 2000
 export const longestPurchaseMs = connectionWaitMs + apiStatementTimeoutMs
@@ -40,6 +42,7 @@ export interface ApiConfig {
   powDifficulty: number
   limits: boolean
   trustedProxies: string[]
+  lineOrder: LineOrder
   demo: DemoConfig | undefined
 }
 
@@ -72,12 +75,17 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     powDifficulty,
     limits,
     trustedProxies: readTrustedProxies(env, limits),
+    lineOrder: readLineOrder(env),
     demo: readDemo(env, limits),
   }
 }
 
-export function configWarnings({ limits, powDifficulty }: Pick<ApiConfig, 'limits' | 'powDifficulty'>): string[] {
-  return [...(limits ? [] : ['the bot limits are off (LIMITS=off)']), ...(powDifficulty === 0 ? ['the proof of work is off (POW_DIFFICULTY=0)'] : [])]
+export function configWarnings({ limits, powDifficulty, lineOrder }: Pick<ApiConfig, 'limits' | 'powDifficulty' | 'lineOrder'>): string[] {
+  return [
+    ...(limits ? [] : ['the bot limits are off (LIMITS=off)']),
+    ...(powDifficulty === 0 ? ['the proof of work is off (POW_DIFFICULTY=0)'] : []),
+    ...(lineOrder === 'arrival' ? ['the line before the start is in arrival order, not a lottery (LINE_ORDER=arrival)'] : []),
+  ]
 }
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
@@ -115,6 +123,13 @@ function readSwitch(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bo
   if (raw === undefined || raw === '') return fallback
   if (raw !== 'on' && raw !== 'off') throw new Error(`${name} must be on or off, got "${raw}"`)
   return raw === 'on'
+}
+
+function readLineOrder(env: NodeJS.ProcessEnv): LineOrder {
+  const raw = env.LINE_ORDER
+  if (raw === undefined || raw === '') return 'lottery'
+  if (raw !== 'lottery' && raw !== 'arrival') throw new Error(`LINE_ORDER must be lottery or arrival, got "${raw}"`)
+  return raw
 }
 
 function readDemo(env: NodeJS.ProcessEnv, limits: boolean): DemoConfig | undefined {

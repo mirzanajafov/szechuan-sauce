@@ -305,6 +305,7 @@ export function startApis(
   routes: Routes = direct,
   defenses: Defenses = unlimited,
   mutants: readonly BotMutant[] = [],
+  lineOrder?: 'arrival',
 ): Promise<void> {
   const environment = {
     DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
@@ -315,6 +316,7 @@ export function startApis(
     LIMITS: defenses.limits ? 'on' : 'off',
     ...(defenses.limits && { TRUSTED_PROXIES: dynamicAddresses }),
     ...(mutants.length > 0 && { MUTANTS: mutants.join(',') }),
+    ...(lineOrder && { LINE_ORDER: lineOrder }),
   }
   return startApps(host, 'api', count, environment, cpus, routes.redisAddress, mutants.length > 0 ? images.apiMutants : images.api)
 }

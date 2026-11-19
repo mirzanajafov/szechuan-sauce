@@ -138,6 +138,36 @@ describe('joining the line', () => {
     expect(key).toBeLessThan(1)
   })
 
+  it('keys joins before the start by when they arrived on an API run with LINE_ORDER=arrival, the order E4 measures the lottery against', async () => {
+    const arrival = await createApp(AppModule.register({ ...apiConfig(db.url), lineOrder: 'arrival' }))
+    await arrival.init()
+    try {
+      const dropId = await aRoomDrop(100, {
+        opensAt: new Date(Date.now() - 1000),
+        startsAt: new Date(Date.now() + 60_000),
+        endsAt: new Date(Date.now() + 300_000),
+      })
+      const keys: number[] = []
+      for (let joined = 0; joined < 8; joined += 1) {
+        const buyer = await aBuyer()
+        const response = await arrival.inject({
+          method: 'POST',
+          url: `/drops/${String(dropId)}/room/join`,
+          headers: bearer(buyer),
+          payload: issuedDirectly(dropId, buyer),
+        })
+        const answer = response.json<JoinAnswer>()
+        keys.push(answer.outcome === 'joined' ? keyOf(answer.ticket) : Number.NaN)
+      }
+
+      expect(keys).toEqual(keys.toSorted((a, b) => a - b))
+      expect(Math.min(...keys)).toBeGreaterThan(0)
+      expect(Math.max(...keys)).toBeLessThan(1)
+    } finally {
+      await arrival.close()
+    }
+  })
+
   it('checks the solution before it reads the session, so a forged join costs no database read', async () => {
     const dropId = await aRoomDrop()
     const buyer = await aBuyer()
