@@ -188,7 +188,7 @@ const answer = await fetch('http://127.0.0.1:3160/', {
 process.exit((await answer.text()).includes('\"outcome\":\"joined\"') ? 0 : 1)" > /dev/null 2>&1 ||
   failed "$run-web did not carry a server action through its gate" "$run-web"
 answers "$run-api" 3150 /drops/1 404 || failed "$run-api did not answer 404 for a drop the empty database doesn't have" "$run-api"
-for script in drop capacity rate; do
+for script in drop capacity rate pow-bench; do
   said=$(timeout --foreground -k 10 60 docker run --rm --init --label szechuan-ci --name "$run-loadgen-$script" szechuan-loadgen:"$run" \
     node "src/$script.ts" 2>&1 || true)
   case $said in
