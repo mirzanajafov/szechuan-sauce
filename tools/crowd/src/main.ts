@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { connectionsPerInstance, ProxyLayer } from '@szechuan/loadgen'
 import { seedBuyers } from './buyers.ts'
@@ -6,6 +7,8 @@ import { type DemoDrop, unsettledDemoDrop } from './drops.ts'
 import { closeCrowd, type DropReport, openCrowd, runDrop, writeVerdict } from './run-drop.ts'
 
 const pollMs = 1000
+const heartbeatFile = '/tmp/crowd-alive'
+const heartbeatMs = 5000
 
 const crowd = openCrowd(readCrowdConfig(process.env))
 let proxy: ProxyLayer | undefined
@@ -26,6 +29,7 @@ function reportLine(drop: DemoDrop, report: DropReport): string {
   return [
     `drop ${String(drop.id)} (${drop.approach}${drop.room ? ', room' : ''}): ${String(report.buyers)} buyers sent,`,
     `${String(report.holds)} holds and ${String(report.orders)} orders told, ${String(report.limited)} requests rate limited,`,
+    `sent ${String(report.scheduleLagP99Ms)} ms behind schedule at p99,`,
     `checked in ${String(report.checkMs)} ms, ${verdict}`,
   ].join(' ')
 }
@@ -46,6 +50,11 @@ async function crowdOn(drop: DemoDrop): Promise<void> {
 
 await seedBuyers(crowd.pool, crowd.config.buyers)
 console.log(`the crowd is ready: ${String(crowd.config.buyers)} buyers over ${String(crowd.config.windowMs)} ms against ${crowd.config.apiUrls.join(', ')}`)
+const beat = () => {
+  writeFileSync(heartbeatFile, new Date().toISOString())
+}
+beat()
+setInterval(beat, heartbeatMs)
 
 let lastDropId: number | undefined
 for (;;) {

@@ -26,6 +26,7 @@ export {
   Recorder,
   type RequestRecord,
   requestTimeoutMs,
+  scheduleLag,
   type SignedUp,
   summarize,
 } from './records.ts'

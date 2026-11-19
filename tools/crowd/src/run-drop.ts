@@ -1,6 +1,6 @@
 import { type DemoCrowd, type DemoTold, type DemoVerdict, demoKeptForSeconds, demoKeys } from '@szechuan/contracts'
 import { checkSettled, type Told } from '@szechuan/invariants'
-import { actAsHuman, labTokens, now, type ProxyLayer, Recorder, toldFrom } from '@szechuan/loadgen'
+import { actAsHuman, labTokens, now, type ProxyLayer, Recorder, scheduleLag, summarize, toldFrom } from '@szechuan/loadgen'
 import { Redis } from 'ioredis'
 import pg from 'pg'
 import { challengeMinter, crowdBuyer } from './buyers.ts'
@@ -23,6 +23,7 @@ export interface DropReport {
   holds: number
   orders: number
   limited: number
+  scheduleLagP99Ms: number
   checkMs: number
   verdict: DemoVerdict
 }
@@ -118,6 +119,7 @@ export async function runDrop(crowd: Crowd, drop: DemoDrop, proxy: ProxyLayer): 
     holds: told?.holds.length ?? 0,
     orders: told?.orders.length ?? 0,
     limited: recorder.records.filter((record) => record.status === 429).length,
+    scheduleLagP99Ms: Math.round(summarize(recorder.records.map(scheduleLag)).p99),
     checkMs,
     verdict,
   }

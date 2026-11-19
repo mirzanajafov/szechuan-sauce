@@ -10,6 +10,7 @@ import {
   latencyFromSchedule,
   queueWait,
   type RequestRecord,
+  scheduleLag,
   summarize,
 } from '@szechuan/loadgen'
 import type { Timed } from './timed.ts'
@@ -175,7 +176,7 @@ function queueWaits(records: readonly RequestRecord[]): LatencySummary {
 }
 
 function scheduleLagP99Ms(scheduled: readonly Pick<RequestRecord, 'scheduledAt' | 'sentAt'>[]): number {
-  return summarize(scheduled.map((record) => record.sentAt - record.scheduledAt)).p99
+  return summarize(scheduled.map(scheduleLag)).p99
 }
 
 function inTheRoom(record: RequestRecord): boolean {
