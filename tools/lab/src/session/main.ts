@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { phoneSolveTimes } from '@szechuan/loadgen'
+import { phoneSolveTimes, scriptSolveTimes } from '@szechuan/loadgen'
 import { explainedBySteps } from '../clock-steps.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { faultPhases } from '../faults.ts'
@@ -194,7 +194,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
   ])
 }
 
-const roomRefused = roomRefusal(name, plansOf(chosen), phoneSolveTimes)
+const roomRefused = roomRefusal(name, plansOf(chosen), phoneSolveTimes, scriptSolveTimes)
 if (roomRefused) throw new Error(roomRefused)
 const summaries = readSummaries(name, 'session-')
 const approachesInRoom = roomApproaches(plansOf(chosen))

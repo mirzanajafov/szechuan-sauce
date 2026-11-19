@@ -1,5 +1,5 @@
 import { fields } from '@szechuan/contracts'
-import { phoneSolveTimes } from '@szechuan/loadgen'
+import { phoneSolveTimes, scriptSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { faultTimesMs } from '../src/injection.ts'
 import { killsOf } from '../src/kills.ts'
@@ -13,10 +13,14 @@ import {
   dropPlan,
   type Plan,
   postgresApproaches,
+  roomFieldsRefusal,
   type UnmutatedPlan,
   unsampledRedisDrop,
 } from '../src/runs.ts'
 import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from '../src/session/series.ts'
+import { measuredSolveTimes } from './builders.ts'
+
+const measured = measuredSolveTimes()
 
 function blocksOf(series: Series): Plan[][] {
   if ('blocks' in series) return series.blocks
@@ -217,16 +221,24 @@ describe('a series', () => {
     expectTypeOf<{ anchor: UnmutatedPlan; orders: Plan[][] }>().not.toExtend<Series>()
   })
 
-  it('refuses a room session while the solve times are the placeholder, which is e2 and e3-room among the committed series', () => {
+  it('refuses a room session while the solve times are the placeholder, which is e2, e3-room and e4 among the series', () => {
     const roomed = { anchor: dropPlan('update', 2500, 1000), blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800 }]], blockTurn: 0 }
-    const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
 
-    expect(roomRefusal('a room series', plansOf(roomed), phoneSolveTimes)).toMatch(/placeholder/)
-    expect(roomRefusal('a room series', plansOf(roomed), measured)).toBeUndefined()
-    expect([...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes) !== undefined).map(([name]) => name)).toEqual([
-      'e2',
-      'e3-room',
-    ])
+    expect(roomRefusal('a room series', plansOf(roomed), phoneSolveTimes, scriptSolveTimes)).toMatch(/placeholder/)
+    expect(roomRefusal('a room series', plansOf(roomed), measured, scriptSolveTimes)).toBeUndefined()
+    expect(
+      [...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes, scriptSolveTimes) !== undefined).map(([name]) => name),
+    ).toEqual(['e2', 'e3-room', 'e4'])
+  })
+
+  it("refuses a room session with the fleet while the script's solve times are the placeholder too, since its swarm solves at a script's speed", () => {
+    const fleeted: Series = {
+      anchor: dropPlan('update', 2500, 1000),
+      blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800, fleet: { addresses: 20 } }]],
+    }
+
+    expect(roomRefusal('a fleet series', plansOf(fleeted), measured, scriptSolveTimes)).toMatch(/placeholder/)
+    expect(roomRefusal('a fleet series', plansOf(fleeted), measured, measured)).toBeUndefined()
   })
 })
 
@@ -452,5 +464,57 @@ describe('e3', () => {
       for (const approach of ['update', 'for_update', 'optimistic', 'redis', 'queue'])
         expect(rows[rows.indexOf(`${approach} 10000 proxied`) + 1]).toBe(`${approach} 10000 postgres-slowed`)
     }
+  })
+})
+
+describe('e4', () => {
+  const e4 = planned('e4')
+  const orders = [0, 1, 2].map((stood) => cellOrder(e4, stood))
+  const [cells = []] = orders
+  const shapeOf = (plan: Plan) =>
+    plan.kind === 'drop' ? [plan.fleet?.addresses, plan.defenses, plan.admissionShare !== undefined, plan.lineOrder ?? 'lottery'] : []
+  const off = { limits: false, proofOfWork: false }
+  const roomAlone = { limits: false, proofOfWork: true }
+  const on = { limits: true, proofOfWork: true }
+
+  it("is held to e1b-all's anchor and runs update against the fleet in every cell, at 10,000 humans and 1,000 units, 8 cells a session and 24 in three", () => {
+    expect(e4.anchorFrom).toBe('e1b-all')
+    expect(e4.anchor).toEqual(dropPlan('update', 10_000, 1000))
+    for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', approach: 'update', burst: 10_000, stock: 1000 })
+    expect(orders.flat()).toHaveLength(24)
+  })
+
+  it('runs everything off and the room alone at 1,000 addresses only, since without the limits nothing counts per address, and the limits alone, everything on and everything on in arrival order at 20 and at 1,000', () => {
+    expect(cells.map(shapeOf)).toEqual([
+      [1000, off, false, 'lottery'],
+      [1000, roomAlone, true, 'lottery'],
+      [20, on, false, 'lottery'],
+      [1000, on, false, 'lottery'],
+      [20, on, true, 'lottery'],
+      [1000, on, true, 'lottery'],
+      [20, on, true, 'arrival'],
+      [1000, on, true, 'arrival'],
+    ])
+  })
+
+  it('runs every room cell at 0.8 of capacity with half its humans before the start, as e2 does, and puts only a room in arrival order', () => {
+    for (const plan of orders.flat()) {
+      if (plan.kind !== 'drop') continue
+      if (plan.admissionShare !== undefined) expect(plan).toMatchObject({ admissionShare: 0.8, earlyShare: 0.5 })
+      expect(roomFieldsRefusal(plan)).toBeUndefined()
+    }
+  })
+
+  it('turns its cells one place per session, so a different cell runs first in each of its three sessions', () => {
+    expect(orders.map(([first]) => first)).toEqual(cells.slice(0, 3))
+    const described = (order: Plan[]) => order.map((plan) => JSON.stringify(plan)).toSorted()
+    for (const order of orders) expect(described(order)).toEqual(described(cells))
+  })
+
+  it("waits for E5: refused until both the phone's and the script's solve times are measured", () => {
+    expect(roomRefusal('e4', plansOf(e4), phoneSolveTimes, scriptSolveTimes)).toMatch(/placeholder/)
+    expect(roomRefusal('e4', plansOf(e4), measured, scriptSolveTimes)).toMatch(/placeholder/)
+    expect(roomRefusal('e4', plansOf(e4), phoneSolveTimes, measured)).toMatch(/placeholder/)
+    expect(roomRefusal('e4', plansOf(e4), measured, measured)).toBeUndefined()
   })
 })

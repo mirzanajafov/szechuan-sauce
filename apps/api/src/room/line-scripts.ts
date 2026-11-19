@@ -1,5 +1,6 @@
 import type { Redis, Result } from 'ioredis'
 import { luaNowMs } from '../redis/lua-clock.ts'
+import { byArrival } from './order-keys.ts'
 
 type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = ['wiped'] | ['admitted', number, string | null]
@@ -11,6 +12,7 @@ declare module 'ioredis' {
       cursor: string,
       stragglers: string,
       cap: string,
+      arrivals: string,
       key: string,
       accountId: string,
       expireAtMs: string,
@@ -59,6 +61,7 @@ export function roomKeys(dropId: number) {
     cursor: `${drop}:cursor`,
     stragglers: `${drop}:stragglers`,
     supply: `${drop}:supply`,
+    arrivals: `${drop}:arrivals`,
   }
 }
 
@@ -115,13 +118,21 @@ end
 `
 
 const joinLine = `${linePlaces}
+local arrivalRanks = 4294967296
+local kept = redis.call('ZSCORE', KEYS[1], ARGV[2])
+if kept then return kept end
 local most = tonumber(ARGV[4])
-if most > 0 and not redis.call('ZSCORE', KEYS[1], ARGV[2]) then
+if most > 0 then
   if tonumber(redis.call('GET', KEYS[4]) or '0') >= most then return false end
   redis.call('INCR', KEYS[4])
   redis.call('PEXPIREAT', KEYS[4], ARGV[3])
 end
-enterTheLine(KEYS[1], KEYS[2], KEYS[3], ARGV[1], ARGV[2], ARGV[3])
+local score = ARGV[1]
+if score == '${byArrival}' then
+  score = redis.call('INCR', KEYS[5]) / arrivalRanks
+  redis.call('PEXPIREAT', KEYS[5], ARGV[3])
+end
+enterTheLine(KEYS[1], KEYS[2], KEYS[3], score, ARGV[2], ARGV[3])
 return redis.call('ZSCORE', KEYS[1], ARGV[2])
 `
 
@@ -220,7 +231,7 @@ return {'admitted', admitted, cursor and cursor.score or false}
 `
 
 export function defineRoomScripts(redis: Redis): void {
-  redis.defineCommand('joinLine', { numberOfKeys: 4, lua: joinLine })
+  redis.defineCommand('joinLine', { numberOfKeys: 5, lua: joinLine })
   redis.defineCommand('lineStatus', { numberOfKeys: 6, lua: lineStatus })
   redis.defineCommand('countOutstanding', { numberOfKeys: 1, lua: countOutstanding })
   redis.defineCommand('lineCounts', { numberOfKeys: 3, lua: lineCounts })

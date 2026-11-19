@@ -4,6 +4,7 @@ import { parseSlotSample, type SlotSample, type SlotSampling, slotSampleEveryMs,
 import { Redis } from 'ioredis'
 import type pg from 'pg'
 import { onTestFinished } from 'vitest'
+import { roomKeys } from '../../src/room/line-scripts.ts'
 import { readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
 import { testRedisUrl } from './builders.ts'
 
@@ -73,7 +74,9 @@ export async function forgetDrops(dropIds: readonly number[]): Promise<void> {
   if (dropIds.length === 0) return
   const redis = new Redis(testRedisUrl)
   try {
-    await redis.unlink(...dropIds.flatMap((dropId) => [...Object.values(slotKeys(dropId)), ...Object.values(demoKeys(dropId))]))
+    await redis.unlink(
+      ...dropIds.flatMap((dropId) => [...Object.values(slotKeys(dropId)), ...Object.values(demoKeys(dropId)), ...Object.values(roomKeys(dropId))]),
+    )
   } finally {
     await redis.quit()
   }

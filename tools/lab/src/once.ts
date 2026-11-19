@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { phoneSolveTimes, positive, share } from '@szechuan/loadgen'
+import { positive, share } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
 import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
@@ -24,7 +24,7 @@ import {
 } from './runs.ts'
 import { cpuSplit, isBotMutant, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start>] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -37,6 +37,7 @@ function parsedArgs() {
         room: { type: 'boolean' },
         rate: { type: 'string' },
         'early-share': { type: 'string' },
+        'arrival-order': { type: 'boolean' },
         fleet: { type: 'string' },
         limits: { type: 'boolean' },
         mutant: { type: 'string', multiple: true },
@@ -61,6 +62,7 @@ const roomed = values.room === true
 const admissionRate = roomed ? positive(values.rate, usage) : undefined
 const roomOptionsTogether = roomed === (values.rate !== undefined) && roomed === (values['early-share'] !== undefined)
 const earlyShare = roomed ? share(values['early-share'], usage) : undefined
+const arrivalOrder = values['arrival-order'] === true
 const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
 const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
 const named = values.mutant ?? []
@@ -80,6 +82,7 @@ const asDrop =
   (values.fault === undefined || fault !== undefined) &&
   timedAsTaken &&
   roomOptionsTogether &&
+  (!arrivalOrder || roomed) &&
   (values.fleet === undefined || fleetAddresses !== undefined) &&
   mutantsFit &&
   !(unsampled && (roomed || botsOrLimits)) &&
@@ -92,6 +95,7 @@ const asCapacity =
   values.fault === undefined &&
   faultAtMs === undefined &&
   !roomed &&
+  !arrivalOrder &&
   values.rate === undefined &&
   values.proxied === undefined &&
   !unsampled &&
@@ -103,6 +107,7 @@ const drop = () => ({
   ...dropPlan(approach, size, positive(stockArg, usage)),
   ...(admissionRate !== undefined && { admissionRate }),
   ...(earlyShare !== undefined && { earlyShare }),
+  ...(arrivalOrder && { lineOrder: 'arrival' as const }),
   ...(fleetAddresses !== undefined && { fleet: { addresses: fleetAddresses } }),
   ...(defenses && { defenses }),
   ...(mutants.length > 0 && { mutants }),
@@ -121,7 +126,8 @@ function report(lab: Lab, outcome: Outcome): void {
         commit: lab.commit,
         cpusets: lab.split.cpusets,
         plan,
-        ...(plan.kind === 'drop' && plan.admissionRate !== undefined && { solveTimes: phoneSolveTimes }),
+        ...(run.setup.solveTimes && { solveTimes: run.setup.solveTimes }),
+        ...(run.setup.scriptSolveTimes && { scriptSolveTimes: run.setup.scriptSolveTimes }),
         database: run.database,
         startsAt: new Date(run.startsAt).toISOString(),
         invalid,

@@ -1,5 +1,5 @@
 import type { Verdict, Violation } from '@szechuan/invariants'
-import type { RequestRecord } from '@szechuan/loadgen'
+import type { RequestRecord, SolveTimes } from '@szechuan/loadgen'
 import type { ClockReading, ClockStep } from '../src/clock-steps.ts'
 import type { RefusedWrite, SettledDrop, TickFailure } from '../src/container-logs.ts'
 import type { FaultLog } from '../src/faults.ts'
@@ -12,6 +12,10 @@ import type { QuietStats } from '../src/quiet.ts'
 import type { Expiry } from '../src/expiry.ts'
 import type { BalancerReading, DropSettings, Run, SlotLoad } from '../src/runs.ts'
 import type { ClockRecord } from '../src/samplers.ts'
+
+export function measuredSolveTimes(): SolveTimes {
+  return { measured: true, device: 'a test phone', samplesMs: [900] }
+}
 
 export function aHold(buyer: number) {
   return {

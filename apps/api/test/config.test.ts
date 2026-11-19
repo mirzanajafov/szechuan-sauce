@@ -134,6 +134,25 @@ describe('the proof-of-work difficulty', () => {
   })
 })
 
+describe('the order of the line before the start', () => {
+  it('is the lottery unless LINE_ORDER says arrival, so a deploy that never sets it runs the lottery', () => {
+    expect(loadApiConfig(env).lineOrder).toBe('lottery')
+    expect(loadApiConfig({ ...env, LINE_ORDER: '' }).lineOrder).toBe('lottery')
+    expect(loadApiConfig({ ...env, LINE_ORDER: 'lottery' }).lineOrder).toBe('lottery')
+    expect(loadApiConfig({ ...env, LINE_ORDER: 'arrival' }).lineOrder).toBe('arrival')
+  })
+
+  it.each(['fifo', 'Arrival', 'random', ' lottery'])('refuses "%s"', (raw) => {
+    expect(() => loadApiConfig({ ...env, LINE_ORDER: raw })).toThrow(`LINE_ORDER must be lottery or arrival, got "${raw}"`)
+  })
+
+  it('is refused in arrival order next to the demo, so the public site always runs the lottery', () => {
+    const demo = { ...env, DEMO: 'on', DEMO_ADMISSION_RATE: '100' }
+    expect(() => loadApiConfig({ ...demo, LINE_ORDER: 'arrival' })).toThrow('DEMO=on needs the lottery')
+    expect(loadApiConfig({ ...demo, LINE_ORDER: 'lottery' }).lineOrder).toBe('lottery')
+  })
+})
+
 describe('what the API warns about when it starts', () => {
   it('names each defense that is off, and nothing for a deploy with both on', () => {
     expect(configWarnings(loadApiConfig(env))).toEqual([])
@@ -141,6 +160,12 @@ describe('what the API warns about when it starts', () => {
     expect(configWarnings(loadApiConfig({ ...env, LIMITS: 'off', POW_DIFFICULTY: '0' }))).toEqual([
       'the bot limits are off (LIMITS=off)',
       'the proof of work is off (POW_DIFFICULTY=0)',
+    ])
+  })
+
+  it('names a line in arrival order, since only the lab measures it', () => {
+    expect(configWarnings(loadApiConfig({ ...env, LINE_ORDER: 'arrival' }))).toEqual([
+      'the line before the start is in arrival order, not a lottery (LINE_ORDER=arrival)',
     ])
   })
 })
