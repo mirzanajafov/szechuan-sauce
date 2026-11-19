@@ -102,6 +102,7 @@ export interface DropSettings {
   sellingSeconds: number
   admissionRate?: number
   solveTimes?: SolveTimes
+  scriptSolveTimes?: SolveTimes
   sweepTickMs?: number
   defenses?: Defenses
   fleet?: FleetPlan
@@ -461,15 +462,15 @@ export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[
   return { records, balancer: [...balancer.values()], signedUp, failures }
 }
 
-export function solveTimesRefusal(experiment: string, solveTimes: SolveTimes): string | undefined {
+function solveTimesRefusal(experiment: string, solveTimes: SolveTimes, whose: 'phone' | 'script'): string | undefined {
   return experiment === 'once' || solveTimes.measured
     ? undefined
-    : `${experiment} can't run a room drop on the generator's placeholder solve times, only once can`
+    : `${experiment} can't run a room drop on the generator's placeholder ${whose} solve times, only once can`
 }
 
 export function roomSolveTimesRefusal(experiment: string, plan: Plan, phone: SolveTimes, script: SolveTimes): string | undefined {
   if (!isRoomPlan(plan)) return undefined
-  return solveTimesRefusal(experiment, phone) ?? (plan.kind === 'drop' && plan.fleet ? solveTimesRefusal(experiment, script) : undefined)
+  return solveTimesRefusal(experiment, phone, 'phone') ?? (plan.fleet ? solveTimesRefusal(experiment, script, 'script') : undefined)
 }
 
 export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate' | 'defenses'>): boolean {
@@ -576,7 +577,7 @@ async function run(
       return probe ? { health: { samples: probe.samples, failure: probe.failure() ?? null } } : {}
     }
     await allSucceeded([
-      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup.defenses, setup.mutants, setup.lineOrder),
+      startApis(host, apiInstances, database, cpusets.system, databaseConnections, routes, setup),
       startWorkers(host, workers, database, cpusets.system, routes, setup.sweepTickMs),
     ])
     const drop = await createDrop(url, setup)
@@ -745,7 +746,7 @@ export function sharesCapacity(plan: Plan): plan is DropPlan & { admissionShare:
   return plan.kind === 'drop' && plan.admissionShare !== undefined
 }
 
-export function isRoomPlan(plan: Plan): boolean {
+export function isRoomPlan(plan: Plan): plan is DropPlan & ({ admissionShare: number } | { admissionRate: number }) {
   return sharesCapacity(plan) || (plan.kind === 'drop' && plan.admissionRate !== undefined)
 }
 
@@ -755,7 +756,7 @@ export function dropSetup(plan: DropPlan): DropSettings {
     stock: plan.stock,
     holdSeconds: 10,
     sellingSeconds: 120,
-    ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes }),
+    ...(plan.admissionRate !== undefined && { admissionRate: plan.admissionRate, solveTimes: phoneSolveTimes, ...(plan.fleet && { scriptSolveTimes }) }),
     ...(plan.sweepTickMs !== undefined && { sweepTickMs: plan.sweepTickMs }),
     ...(plan.defenses !== undefined && { defenses: plan.defenses }),
     ...(plan.fleet !== undefined && { fleet: plan.fleet }),
@@ -772,19 +773,16 @@ export function generatorOptions({ fleet, defenses, earlyShare }: Pick<DropSetti
   ]
 }
 
-export function earlyShareRefusal(plan: DropPlan): string | undefined {
-  if (isRoomPlan(plan) && plan.earlyShare === undefined) return 'a room plan states the share of its humans who arrive before the start (earlyShare)'
-  if (!isRoomPlan(plan) && plan.earlyShare !== undefined) return 'only a room plan has humans who arrive before the start (earlyShare)'
+export function roomFieldsRefusal(plan: DropPlan): string | undefined {
+  if (isRoomPlan(plan)) return plan.earlyShare === undefined ? 'a room plan states the share of its humans who arrive before the start (earlyShare)' : undefined
+  if (plan.earlyShare !== undefined) return 'only a room plan has humans who arrive before the start (earlyShare)'
+  if (plan.lineOrder !== undefined) return 'only a room plan has a line to put in arrival order (lineOrder)'
   return undefined
-}
-
-export function lineOrderRefusal(plan: DropPlan): string | undefined {
-  return !isRoomPlan(plan) && plan.lineOrder !== undefined ? 'only a room plan has a line to put in arrival order (lineOrder)' : undefined
 }
 
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
-  const misplaced = earlyShareRefusal(plan) ?? lineOrderRefusal(plan)
+  const misplaced = roomFieldsRefusal(plan)
   if (misplaced) throw new Error(misplaced)
   const refused = roomSolveTimesRefusal(experiment, plan, phoneSolveTimes, scriptSolveTimes)
   if (refused) throw new Error(refused)

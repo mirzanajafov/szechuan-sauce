@@ -15,7 +15,6 @@ import {
   type UnmutatedPlan,
   unsampledRedisDrop,
 } from '../runs.ts'
-import type { Defenses } from '../system.ts'
 
 interface Turns {
   blockTurn?: number
@@ -113,12 +112,7 @@ const e4Room = { admissionShare: 0.8, earlyShare }
 const everythingOff = { limits: false, proofOfWork: false } as const
 const roomAlone = { limits: false, proofOfWork: true } as const
 const allOn = { limits: true, proofOfWork: true } as const
-interface E4Setup {
-  defenses: Defenses
-  admissionShare?: number
-  earlyShare?: number
-  lineOrder?: 'arrival'
-}
+type E4Setup = Pick<UnmutatedDrop, 'defenses' | 'admissionShare' | 'earlyShare' | 'lineOrder'>
 const unlimitedSetups: E4Setup[] = [{ defenses: everythingOff }, { ...e4Room, defenses: roomAlone }]
 const limitedSetups: E4Setup[] = [{ defenses: allOn }, { ...e4Room, defenses: allOn }, { ...e4Room, defenses: allOn, lineOrder: 'arrival' }]
 const fleetSizes = [20, 1000] as const

@@ -16,6 +16,7 @@ import {
 import type { DockerInfo } from './environment.ts'
 import type { Host } from './host.ts'
 import { unread } from './output.ts'
+import type { DropSettings } from './runs.ts'
 import { allSucceeded } from './settle.ts'
 import { createPostgresProxy, toxiproxyVersion } from './toxiproxy.ts'
 
@@ -303,9 +304,7 @@ export function startApis(
   cpus?: string,
   databaseConnections = defaultDatabaseConnections,
   routes: Routes = direct,
-  defenses: Defenses = unlimited,
-  mutants: readonly BotMutant[] = [],
-  lineOrder?: 'arrival',
+  { defenses = unlimited, mutants = [], lineOrder }: Pick<DropSettings, 'defenses' | 'mutants' | 'lineOrder'> = {},
 ): Promise<void> {
   const environment = {
     DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),

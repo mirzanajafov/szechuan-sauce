@@ -58,9 +58,19 @@ export class RoomLine {
     if (refusal) return { outcome: 'refused', reason: refusal }
     await this.requireActive(session)
     const key = this.orderKeys.keyOf(drop, session.accountId, receivedAt)
-    const { line, cursor, stragglers } = roomKeys(drop.id)
+    const { line, cursor, stragglers, arrivals } = roomKeys(drop.id)
     const cap = joinCapKey(drop.id, this.capSubject({ address, accountId: session.accountId }))
-    const kept = await this.redis.joinLine(line, cursor, stragglers, cap, String(key), session.accountId, expireAtOf(drop), String(this.limits.joinCap))
+    const kept = await this.redis.joinLine(
+      line,
+      cursor,
+      stragglers,
+      cap,
+      arrivals,
+      String(key),
+      session.accountId,
+      expireAtOf(drop),
+      String(this.limits.joinCap),
+    )
     if (kept === null) return { outcome: 'capped' }
     const ticket = this.tokens.sign(purpose, {
       drop: drop.id,

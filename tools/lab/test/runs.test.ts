@@ -13,11 +13,9 @@ import {
   type DropPlan,
   dropPlan,
   dropSetup,
-  earlyShareRefusal,
   generatorOptions,
   generatorOutputs,
   judgedVerdict,
-  lineOrderRefusal,
   loggedSettling,
   needsRedis,
   type Outcome,
@@ -25,11 +23,11 @@ import {
   readInFull,
   reportedExplained,
   reportedLogs,
+  roomFieldsRefusal,
   roomSolveTimesRefusal,
   routesOf,
   type Run,
   samplesSlots,
-  solveTimesRefusal,
   sweptSince,
   uncheckedCapacityCell,
   type UncheckedCell,
@@ -127,10 +125,19 @@ describe('a drop plan', () => {
 
     expect(dropSetup({ ...room, admissionRate: 160 }).earlyShare).toBe(0.5)
     expect(generatorOptions({ fleet: { addresses: 20 }, earlyShare: 0.5 })).toEqual(['--fleet', '20', '--early-share', '0.5'])
-    expect(earlyShareRefusal(room)).toBeUndefined()
-    expect(earlyShareRefusal(dropPlan('update', 10_000, 1000))).toBeUndefined()
-    expect(earlyShareRefusal(unstated)).toMatch('a room plan states the share')
-    expect(earlyShareRefusal({ ...dropPlan('update', 10_000, 1000), earlyShare: 0.5 })).toMatch('only a room plan')
+    expect(roomFieldsRefusal(room)).toBeUndefined()
+    expect(roomFieldsRefusal(dropPlan('update', 10_000, 1000))).toBeUndefined()
+    expect(roomFieldsRefusal(unstated)).toMatch('a room plan states the share')
+    expect(roomFieldsRefusal({ ...dropPlan('update', 10_000, 1000), earlyShare: 0.5 })).toMatch('only a room plan has humans who arrive before the start')
+  })
+
+  it("records the phone's solve times for a room drop, and the script's beside them when the fleet joins its line", () => {
+    const room = { ...dropPlan('update', 10_000, 1000), admissionRate: 160, earlyShare: 0.5 }
+
+    expect(dropSetup(room)).toMatchObject({ solveTimes: phoneSolveTimes })
+    expect(dropSetup(room)).not.toHaveProperty('scriptSolveTimes')
+    expect(dropSetup({ ...room, fleet: { addresses: 20 } })).toMatchObject({ solveTimes: phoneSolveTimes, scriptSolveTimes })
+    expect(dropSetup({ ...dropPlan('update', 10_000, 1000), fleet: { addresses: 20 } })).not.toHaveProperty('solveTimes')
   })
 
   it('hands the APIs a room plan in arrival order, and refuses arrival order on a plan without a room, which has no line', () => {
@@ -138,9 +145,8 @@ describe('a drop plan', () => {
 
     expect(dropSetup({ ...room, admissionRate: 160 }).lineOrder).toBe('arrival')
     expect(dropSetup(dropPlan('update', 10_000, 1000))).not.toHaveProperty('lineOrder')
-    expect(lineOrderRefusal(room)).toBeUndefined()
-    expect(lineOrderRefusal(dropPlan('update', 10_000, 1000))).toBeUndefined()
-    expect(lineOrderRefusal({ ...dropPlan('update', 10_000, 1000), lineOrder: 'arrival' })).toMatch('only a room plan')
+    expect(roomFieldsRefusal(room)).toBeUndefined()
+    expect(roomFieldsRefusal({ ...dropPlan('update', 10_000, 1000), lineOrder: 'arrival' })).toMatch('only a room plan has a line to put in arrival order')
   })
 
   it('starts the lab Redis for a drop with the limits on, since the limits count there, room or no room', () => {
@@ -364,23 +370,28 @@ describe('what a run leaves behind', () => {
     expect(await removedAfter({ approach: 'update', ...settings })).toBe(false)
   })
 
-  it("refuses a room drop on the generator's placeholder solve times to every experiment but once", () => {
+  it("refuses a room drop on the generator's placeholder phone solve times to every experiment but once, naming them", () => {
     const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
+    const room = { ...dropPlan('update', 10_000, 1000), admissionRate: 160, earlyShare: 0.5 }
 
-    expect(solveTimesRefusal('e2', phoneSolveTimes)).toMatch(/placeholder/)
-    expect(solveTimesRefusal('campaign', phoneSolveTimes)).toMatch(/placeholder/)
-    expect(solveTimesRefusal('once', phoneSolveTimes)).toBeUndefined()
-    expect(solveTimesRefusal('e2', measured)).toBeUndefined()
+    expect(roomSolveTimesRefusal('e2', room, phoneSolveTimes, measured)).toBe(
+      "e2 can't run a room drop on the generator's placeholder phone solve times, only once can",
+    )
+    expect(roomSolveTimesRefusal('campaign', room, phoneSolveTimes, measured)).toMatch(/placeholder phone/)
+    expect(roomSolveTimesRefusal('once', room, phoneSolveTimes, scriptSolveTimes)).toBeUndefined()
+    expect(roomSolveTimesRefusal('e2', room, measured, scriptSolveTimes)).toBeUndefined()
   })
 
-  it("refuses a room plan with the fleet on the script's placeholder solve times as well, and never a plan without a room", () => {
+  it("refuses a room plan with the fleet on the script's placeholder solve times as well, naming them, and never a plan without a room", () => {
     const measured = { measured: true, device: 'a test phone', samplesMs: [900] } as const
     const room = { ...dropPlan('update', 10_000, 1000), admissionRate: 160, earlyShare: 0.5 }
     const fleet = { addresses: 1000 } as const
 
-    expect(roomSolveTimesRefusal('e4', room, phoneSolveTimes, measured)).toMatch(/placeholder/)
+    expect(roomSolveTimesRefusal('e4', room, phoneSolveTimes, measured)).toMatch(/placeholder phone/)
     expect(roomSolveTimesRefusal('e4', room, measured, scriptSolveTimes)).toBeUndefined()
-    expect(roomSolveTimesRefusal('e4', { ...room, fleet }, measured, scriptSolveTimes)).toMatch(/placeholder/)
+    expect(roomSolveTimesRefusal('e4', { ...room, fleet }, measured, scriptSolveTimes)).toBe(
+      "e4 can't run a room drop on the generator's placeholder script solve times, only once can",
+    )
     expect(roomSolveTimesRefusal('e4', { ...room, fleet }, measured, measured)).toBeUndefined()
     expect(roomSolveTimesRefusal('e4', { ...dropPlan('update', 10_000, 1000), fleet }, phoneSolveTimes, scriptSolveTimes)).toBeUndefined()
     expect(roomSolveTimesRefusal('once', { ...room, fleet }, phoneSolveTimes, scriptSolveTimes)).toBeUndefined()

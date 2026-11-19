@@ -63,6 +63,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const limits = readSwitch(env, 'LIMITS', true)
   const powDifficulty = readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 0, hardestPowDifficulty)
   if (powDifficulty === 0 && limits) throw new Error('POW_DIFFICULTY=0 turns the proof of work off, which the API allows only when LIMITS=off is said as well')
+  const lineOrder = readLineOrder(env)
   return {
     port: readPort(env, 'PORT', 3150),
     database: {
@@ -75,8 +76,8 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     powDifficulty,
     limits,
     trustedProxies: readTrustedProxies(env, limits),
-    lineOrder: readLineOrder(env),
-    demo: readDemo(env, limits),
+    lineOrder,
+    demo: readDemo(env, limits, lineOrder),
   }
 }
 
@@ -132,9 +133,10 @@ function readLineOrder(env: NodeJS.ProcessEnv): LineOrder {
   return raw
 }
 
-function readDemo(env: NodeJS.ProcessEnv, limits: boolean): DemoConfig | undefined {
+function readDemo(env: NodeJS.ProcessEnv, limits: boolean, lineOrder: LineOrder): DemoConfig | undefined {
   if (!readSwitch(env, 'DEMO', false)) return undefined
   if (!limits) throw new Error('DEMO=on needs LIMITS on, since the limit of one start per address is one of the bounds of the demo')
+  if (lineOrder !== 'lottery') throw new Error('DEMO=on needs the lottery, since LINE_ORDER=arrival exists only for the lab to measure the lottery against')
   return { admissionRate: parseInteger('DEMO_ADMISSION_RATE', readRequired(env, 'DEMO_ADMISSION_RATE'), 1, highestDemoAdmissionRate) }
 }
 

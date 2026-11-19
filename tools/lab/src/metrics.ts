@@ -73,6 +73,7 @@ export interface RoomMetrics {
   pollsPerHuman: number
   tooEarly: number
   lineFairness: Fairness
+  joinFairness: Fairness
 }
 
 export interface Phase {
@@ -190,6 +191,10 @@ function lineKeyOf(join: RequestRecord): number | undefined {
   return typeof key === 'number' ? key : undefined
 }
 
+function joinedLine(record: RequestRecord): boolean {
+  return record.type === 'join' && lineKeyOf(record) !== undefined
+}
+
 function refusedInTheRoom(record: RequestRecord): boolean {
   return rejected(record) || (record.delivery === 'answered' && record.status === 403 && !capped(record))
 }
@@ -200,6 +205,7 @@ function roomMetrics(records: readonly RequestRecord[], startsAt: number, winner
   const visitors = [...Map.groupBy(visits, (record) => record.buyer)].map(([buyer, own]) => {
     const statuses = own.filter((record) => record.type === 'status')
     const told = (outcome: string) => statuses.find((record) => statusAnswer(record.answer)?.outcome === outcome)
+    const joins = own.filter(joinedLine).map((record) => record.scheduledAt)
     return {
       won: winners.has(buyer),
       arrivedAt: arrivalOf(own, startsAt),
@@ -207,6 +213,7 @@ function roomMetrics(records: readonly RequestRecord[], startsAt: number, winner
         .filter((record) => record.type === 'join')
         .map(lineKeyOf)
         .find((key) => key !== undefined),
+      joinedAt: joins.length === 0 ? undefined : Math.min(...joins),
       admittedAt: told('admitted')?.endedAt,
       lapsed: told('lapsed') !== undefined,
       polls: statuses.length,
@@ -223,6 +230,7 @@ function roomMetrics(records: readonly RequestRecord[], startsAt: number, winner
     pollsPerHuman: visitors.reduce((sum, visitor) => sum + visitor.polls, 0) / visitors.length,
     tooEarly: visitors.reduce((sum, visitor) => sum + visitor.tooEarly, 0),
     lineFairness: fairness(visitors.flatMap((visitor) => (visitor.lineKey === undefined ? [] : [{ at: visitor.lineKey, won: visitor.won }]))),
+    joinFairness: fairness(visitors.flatMap((visitor) => (visitor.joinedAt === undefined ? [] : [{ at: visitor.joinedAt, won: visitor.won }]))),
   }
 }
 

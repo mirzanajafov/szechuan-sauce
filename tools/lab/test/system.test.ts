@@ -311,8 +311,8 @@ describe('the lab system', () => {
   it("turns the APIs' limits off and the proof of work on unless a plan says otherwise, since every series so far measured purchase paths without the limits", async () => {
     const host = recordingHost()
     await startApis(host, 2, defaultDatabase)
-    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { limits: true, proofOfWork: true })
-    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { limits: false, proofOfWork: false })
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { defenses: { limits: true, proofOfWork: true } })
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { defenses: { limits: false, proofOfWork: false } })
 
     expect(host.started.map((args) => args.filter((arg) => /^(LIMITS|TRUSTED_PROXIES|POW_DIFFICULTY)=/.test(arg)).toSorted())).toEqual([
       ['LIMITS=off', 'POW_DIFFICULTY=1'],
@@ -325,8 +325,8 @@ describe('the lab system', () => {
   it('starts the APIs from the mutants image, naming its mutants, only for a run that has any, so the production image never serves one', async () => {
     const host = recordingHost()
     const limits = { limits: true, proofOfWork: true } as const
-    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits, ['M12', 'M13'])
-    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits)
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { defenses: limits, mutants: ['M12', 'M13'] })
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { defenses: limits })
     const [mutated, defended] = host.started
 
     expect(mutated).toContain(images.apiMutants)
@@ -339,8 +339,8 @@ describe('the lab system', () => {
   it('puts the APIs in arrival order only for a run that asks for it, so every other run keeps the lottery', async () => {
     const host = recordingHost()
     const limits = { limits: true, proofOfWork: true } as const
-    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits, [], 'arrival')
-    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, limits)
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { defenses: limits, lineOrder: 'arrival' })
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { defenses: limits })
     const [arrival, lottery] = host.started
 
     expect(arrival).toContain('LINE_ORDER=arrival')

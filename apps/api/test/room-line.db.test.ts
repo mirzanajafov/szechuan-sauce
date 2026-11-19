@@ -138,34 +138,54 @@ describe('joining the line', () => {
     expect(key).toBeLessThan(1)
   })
 
-  it('keys joins before the start by when they arrived on an API run with LINE_ORDER=arrival, the order E4 measures the lottery against', async () => {
-    const arrival = await createApp(AppModule.register({ ...apiConfig(db.url), lineOrder: 'arrival' }))
-    await arrival.init()
-    try {
-      const dropId = await aRoomDrop(100, {
-        opensAt: new Date(Date.now() - 1000),
-        startsAt: new Date(Date.now() + 60_000),
-        endsAt: new Date(Date.now() + 300_000),
+  describe('on an API run with LINE_ORDER=arrival, the order E4 measures the lottery against', () => {
+    let arrival: NestFastifyApplication
+    beforeAll(async () => {
+      arrival = await createApp(AppModule.register({ ...apiConfig(db.url), lineOrder: 'arrival' }))
+      await arrival.init()
+      return () => arrival.close()
+    })
+    const openedDrop = () =>
+      aRoomDrop(100, { opensAt: new Date(Date.now() - 1000), startsAt: new Date(Date.now() + 60_000), endsAt: new Date(Date.now() + 300_000) })
+    const joinedKey = async (dropId: number, joiner?: SessionClaims) => {
+      const buyer = joiner ?? (await aBuyer())
+      const response = await arrival.inject({
+        method: 'POST',
+        url: `/drops/${String(dropId)}/room/join`,
+        headers: bearer(buyer),
+        payload: issuedDirectly(dropId, buyer),
       })
+      const answer = response.json<JoinAnswer>()
+      return answer.outcome === 'joined' ? keyOf(answer.ticket) : Number.NaN
+    }
+
+    it('ranks joins before the start in the order they reach the line, under every key after the start', async () => {
+      const dropId = await openedDrop()
       const keys: number[] = []
-      for (let joined = 0; joined < 8; joined += 1) {
-        const buyer = await aBuyer()
-        const response = await arrival.inject({
-          method: 'POST',
-          url: `/drops/${String(dropId)}/room/join`,
-          headers: bearer(buyer),
-          payload: issuedDirectly(dropId, buyer),
-        })
-        const answer = response.json<JoinAnswer>()
-        keys.push(answer.outcome === 'joined' ? keyOf(answer.ticket) : Number.NaN)
-      }
+      for (let joined = 0; joined < 8; joined += 1) keys.push(await joinedKey(dropId))
 
       expect(keys).toEqual(keys.toSorted((a, b) => a - b))
+      expect(new Set(keys).size).toBe(keys.length)
       expect(Math.min(...keys)).toBeGreaterThan(0)
       expect(Math.max(...keys)).toBeLessThan(1)
-    } finally {
-      await arrival.close()
-    }
+    })
+
+    it('ranks each new human by the order they first joined, and gives a rejoin its first rank back without taking one, so the next human gets the next rank', async () => {
+      const dropId = await openedDrop()
+      const first = await aBuyer()
+
+      expect(await joinedKey(dropId, first)).toBe(1 / 2 ** 32)
+      expect(await joinedKey(dropId, first)).toBe(1 / 2 ** 32)
+      expect(await joinedKey(dropId)).toBe(2 / 2 ** 32)
+    })
+
+    it('gives joins that reach it at the same moment places of their own, so no tie is left to the account ids', async () => {
+      const dropId = await openedDrop()
+      const keys = await Promise.all(Array.from({ length: 20 }, () => joinedKey(dropId)))
+
+      expect(new Set(keys).size).toBe(keys.length)
+      expect(keys.every((key) => key > 0 && key < 1)).toBe(true)
+    })
   })
 
   it('checks the solution before it reads the session, so a forged join costs no database read', async () => {

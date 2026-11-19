@@ -145,6 +145,12 @@ describe('the order of the line before the start', () => {
   it.each(['fifo', 'Arrival', 'random', ' lottery'])('refuses "%s"', (raw) => {
     expect(() => loadApiConfig({ ...env, LINE_ORDER: raw })).toThrow(`LINE_ORDER must be lottery or arrival, got "${raw}"`)
   })
+
+  it('is refused in arrival order next to the demo, so the public site always runs the lottery', () => {
+    const demo = { ...env, DEMO: 'on', DEMO_ADMISSION_RATE: '100' }
+    expect(() => loadApiConfig({ ...demo, LINE_ORDER: 'arrival' })).toThrow('DEMO=on needs the lottery')
+    expect(loadApiConfig({ ...demo, LINE_ORDER: 'lottery' }).lineOrder).toBe('lottery')
+  })
 })
 
 describe('what the API warns about when it starts', () => {

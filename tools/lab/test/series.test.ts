@@ -11,10 +11,9 @@ import {
   capacityPlan,
   databaseConnectionsOf,
   dropPlan,
-  earlyShareRefusal,
-  lineOrderRefusal,
   type Plan,
   postgresApproaches,
+  roomFieldsRefusal,
   type UnmutatedPlan,
   unsampledRedisDrop,
 } from '../src/runs.ts'
@@ -501,7 +500,7 @@ describe('e4', () => {
     for (const plan of orders.flat()) {
       if (plan.kind !== 'drop') continue
       if (plan.admissionShare !== undefined) expect(plan).toMatchObject({ admissionShare: 0.8, earlyShare: 0.5 })
-      expect(earlyShareRefusal(plan) ?? lineOrderRefusal(plan)).toBeUndefined()
+      expect(roomFieldsRefusal(plan)).toBeUndefined()
     }
   })
 
