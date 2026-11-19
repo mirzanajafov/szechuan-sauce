@@ -2,7 +2,8 @@
 
 import { subPuzzles } from '@szechuan/pow'
 import { useEffect, useRef, useState } from 'react'
-import type { SolveRequest, SolveResult } from './solver.ts'
+import type { SolveResult } from './solver.ts'
+import { aSolver, solvedIn } from './solving.ts'
 
 const realPercentileFrom = 100
 
@@ -13,21 +14,6 @@ function randomChallenge(): string {
 
 function percentile(sorted: readonly number[], share: number): number {
   return sorted[Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1)] ?? 0
-}
-
-function solvedIn(worker: Worker, request: SolveRequest): Promise<SolveResult> {
-  return new Promise((resolve, reject) => {
-    worker.onmessage = (event: MessageEvent<SolveResult>) => {
-      resolve(event.data)
-    }
-    worker.onerror = (event) => {
-      reject(new Error(event.message || 'the solver could not start'))
-    }
-    worker.onmessageerror = () => {
-      reject(new Error('the solver sent a message that could not be read'))
-    }
-    worker.postMessage(request)
-  })
 }
 
 interface HighEntropyNavigator {
@@ -62,7 +48,7 @@ export function Bench({ difficulty, count }: { difficulty: number; count: number
     setRunning(true)
     setResults([])
     setFailure(null)
-    const solver = new Worker(new URL('./solver.ts', import.meta.url), { type: 'module' })
+    const solver = aSolver()
     worker.current = solver
     try {
       for (let index = 0; index < count; index += 1) {

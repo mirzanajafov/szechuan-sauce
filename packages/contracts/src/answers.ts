@@ -1,5 +1,7 @@
 import type {
+  CancelAnswer,
   ChallengeRefusal,
+  CreatedSession,
   IssuedChallenge,
   JoinAnswer,
   PayAnswer,
@@ -8,6 +10,7 @@ import type {
   ReservationView,
   StatusAnswer,
   TicketRefusal,
+  Wait,
 } from './index.ts'
 import { fields, oneOf } from './json.ts'
 
@@ -129,6 +132,31 @@ export function statusAnswer(body: unknown): StatusAnswer | undefined {
     default:
       return undefined
   }
+}
+
+export function cancelAnswer(body: unknown): CancelAnswer | undefined {
+  const answer = fields(body)
+  switch (answer?.outcome) {
+    case 'cancelled':
+    case 'already_ended': {
+      const view = reservation(answer.reservation)
+      return view && { outcome: answer.outcome, reservation: view }
+    }
+    case 'busy':
+      return typeof answer.retryAfterMs === 'number' ? { outcome: 'busy', retryAfterMs: answer.retryAfterMs } : undefined
+    default:
+      return undefined
+  }
+}
+
+export function waitAnswer(body: unknown): Wait | undefined {
+  const { outcome, retryAfterMs } = fields(body) ?? {}
+  return (outcome === 'rate_limited' || outcome === 'busy') && typeof retryAfterMs === 'number' ? { outcome, retryAfterMs } : undefined
+}
+
+export function createdSession(body: unknown): CreatedSession | undefined {
+  const { accountId, token } = fields(body) ?? {}
+  return typeof accountId === 'string' && typeof token === 'string' ? { accountId, token } : undefined
 }
 
 type Hold = Extract<PurchaseAnswer, { reservation: ReservationView }>
