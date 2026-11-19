@@ -34,9 +34,7 @@ const hasUserAgentData = (value: Navigator): value is Navigator & HighEntropyNav
 async function deviceOf(): Promise<string> {
   const cores = `${String(navigator.hardwareConcurrency)} cores`
   if (!hasUserAgentData(navigator)) return `${navigator.userAgent}, ${cores}`
-  const { model, platformVersion } = await navigator.userAgentData
-    .getHighEntropyValues(['model', 'platformVersion'])
-    .catch((): HighEntropyValues => ({}))
+  const { model, platformVersion } = await navigator.userAgentData.getHighEntropyValues(['model', 'platformVersion']).catch((): HighEntropyValues => ({}))
   return [model, platformVersion && `platform ${platformVersion}`, cores, navigator.userAgent].filter(Boolean).join(', ')
 }
 
