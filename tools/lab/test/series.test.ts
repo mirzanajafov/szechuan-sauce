@@ -223,12 +223,11 @@ describe('a series', () => {
 
   it('refuses a room session while the solve times are the placeholder, which is e2, e3-room and e4 among the series', () => {
     const roomed = { anchor: dropPlan('update', 2500, 1000), blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800 }]], blockTurn: 0 }
+    const refused = [...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), placeholder, placeholder) !== undefined)
 
     expect(roomRefusal('a room series', plansOf(roomed), placeholder, placeholder)).toMatch(/placeholder/)
     expect(roomRefusal('a room series', plansOf(roomed), measured, placeholder)).toBeUndefined()
-    expect(
-      [...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), placeholder, placeholder) !== undefined).map(([name]) => name),
-    ).toEqual(['e2', 'e3-room', 'e4'])
+    expect(refused.map(([name]) => name)).toEqual(['e2', 'e3-room', 'e4'])
   })
 
   it("refuses a room session with the fleet while the script's solve times are the placeholder too, since its swarm solves at a script's speed", () => {
