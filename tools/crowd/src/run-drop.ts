@@ -7,6 +7,7 @@ import { challengeMinter, crowdBuyer } from './buyers.ts'
 import type { CrowdConfig } from './config.ts'
 import { humansOf, type Signers } from './crowd.ts'
 import { type DemoDrop, settledBy } from './drops.ts'
+import { crowdNumbers } from './live.ts'
 import { checkBudgetMs, freeSlotsOf, verdictWithin } from './verdict.ts'
 
 export interface Crowd {
@@ -27,6 +28,7 @@ export interface DropReport {
 }
 
 const settleWaitMs = 5 * 60 * 1000
+const liveEveryMs = 500
 
 export function openCrowd(config: CrowdConfig): Crowd {
   const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 2 })
@@ -73,8 +75,24 @@ export async function runDrop(crowd: Crowd, drop: DemoDrop, proxy: ProxyLayer): 
   const sent = demoKeys(drop.id).sent
   if (humans.length > 0) await crowd.redis.set(sent, String(humans.length), 'EX', demoKeptForSeconds)
   const recorder = new Recorder(proxy)
-  await Promise.all(humans.map((human) => actAsHuman(human, recorder)))
-  await proxy.close()
+  const arrivals = new Map(humans.map((human) => [human.buyer, human.arrivesAt]))
+  const publish = async () => {
+    const sentSoFar = humans.filter((human) => human.arrivesAt <= Date.now()).length
+    const numbers = crowdNumbers(recorder.records, (buyer) => arrivals.get(buyer) ?? 0, sentSoFar)
+    await crowd.redis.set(demoKeys(drop.id).crowd, JSON.stringify(numbers), 'EX', demoKeptForSeconds)
+  }
+  const ticker = setInterval(() => {
+    publish().catch((error: unknown) => {
+      console.error(`the crowd could not write drop ${String(drop.id)}'s live numbers:`, error)
+    })
+  }, liveEveryMs)
+  try {
+    await Promise.all(humans.map((human) => actAsHuman(human, recorder)))
+    await proxy.close()
+  } finally {
+    clearInterval(ticker)
+  }
+  if (humans.length > 0) await publish()
   const told = humans.length === 0 ? undefined : toldFrom(recorder.records, (buyer) => crowdBuyer(buyer).accountId)
   const coverage: DemoTold = told ? 'checked' : (await crowd.redis.exists(sent)) === 1 ? 'unknown' : 'none sent'
 

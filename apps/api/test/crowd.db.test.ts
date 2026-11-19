@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { demoKeys, verdictOf } from '@szechuan/contracts'
+import { crowdOf, demoKeys, verdictOf } from '@szechuan/contracts'
 import { closeCrowd, type Crowd, type DemoDrop, openCrowd, runDrop, seedBuyers, unsettledDemoDrop } from '@szechuan/crowd'
 import { connectionsPerInstance, ProxyLayer } from '@szechuan/loadgen'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
@@ -107,6 +107,12 @@ describe('the crowd on a demo drop, against the API and the worker', () => {
     expect(report.holds).toBeGreaterThanOrEqual(stock)
     expect(await storedVerdict(drop.id)).toEqual(report.verdict)
     expect(await crowd.redis.ttl(demoKeys(drop.id).verdict)).toBeGreaterThan(86_390)
+    const numbers = crowdOf(JSON.parse((await crowd.redis.get(demoKeys(drop.id).crowd)) ?? 'null'))
+    expect(numbers?.buyers).toBe(buyers)
+    expect(numbers?.winners).toBeGreaterThanOrEqual(stock)
+    expect(numbers?.winners).toBeLessThanOrEqual(report.holds)
+    expect(numbers?.holdP99Ms).toBeGreaterThan(0)
+    expect(await crowd.redis.ttl(demoKeys(drop.id).crowd)).toBeGreaterThan(86_390)
   })
 
   it("finds naive's broken counter, and its oversell when that outlives the holds, the planted bug once more", { timeout: dropTimeoutMs }, async () => {

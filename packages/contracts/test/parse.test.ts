@@ -19,6 +19,7 @@ function aCurrent(overrides: Partial<DemoCurrent> = {}): DemoCurrent {
     drop: aDrop(),
     live: { dropId: 1_000_001, status: 'selling', sellable: 640, held: 250, confirmed: 110, oversold: 0, line: { waiting: 30, admitted: 360 } },
     verdict: { state: 'pending' },
+    crowd: null,
     ...overrides,
   }
 }
@@ -36,6 +37,14 @@ describe('the demo wire format, read on both sides of it', () => {
     expect(currentOf(unchecked)).toEqual(unchecked)
   })
 
+  it("reads the crowd's live numbers, with no p99 or share until it has one", () => {
+    const early = aCurrent({ crowd: { buyers: 120, winners: 0, holdP99Ms: null, earlierLoserShare: null } })
+    const later = aCurrent({ crowd: { buyers: 10_000, winners: 1000, holdP99Ms: 412.5, earlierLoserShare: 0.31 } })
+
+    expect(currentOf(early)).toEqual(early)
+    expect(currentOf(later)).toEqual(later)
+  })
+
   it.each([
     ['an approach no drop has', { drop: { ...aDrop(), approach: 'fastest' } }],
     ['a negative count', { live: { ...aCurrent().live, held: -1 } }],
@@ -46,6 +55,9 @@ describe('the demo wire format, read on both sides of it', () => {
     ['a checked verdict with told as a yes or no', { verdict: { state: 'checked', told: true, violations: [] } }],
     ['an unchecked verdict without its reason', { verdict: { state: 'unchecked' } }],
     ['no live snapshot at all', { live: undefined }],
+    ['no crowd value at all', { crowd: undefined }],
+    ['a share of the crowd above one', { crowd: { buyers: 10, winners: 2, holdP99Ms: 80, earlierLoserShare: 1.5 } }],
+    ['a crowd p99 that is not a number', { crowd: { buyers: 10, winners: 2, holdP99Ms: 'fast', earlierLoserShare: 0.5 } }],
   ])('refuses a current drop with %s', (_, changes) => {
     expect(currentOf({ ...aCurrent(), ...changes })).toBeUndefined()
   })

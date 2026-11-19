@@ -3,6 +3,7 @@
 import {
   type Approach,
   approaches,
+  type DemoCrowd,
   type DemoCurrent,
   type DemoDrop,
   type DemoLive,
@@ -11,6 +12,7 @@ import {
   type DemoVerdict,
   type DropStatus,
 } from '@szechuan/contracts'
+import Link from 'next/link'
 import { useEffect, useState, useTransition } from 'react'
 import { type DemoView, shownStatus, viewOf } from '../demo-view.ts'
 import { startDrop } from './actions.ts'
@@ -92,7 +94,7 @@ export function Demo({ initial }: { initial: DemoView }) {
 }
 
 function DropReport({ current, now }: { current: DemoCurrent; now: number | undefined }) {
-  const { drop, live, verdict } = current
+  const { drop, live, verdict, crowd } = current
   const status = shownStatus(current)
   return (
     <section aria-labelledby="drop">
@@ -101,6 +103,7 @@ function DropReport({ current, now }: { current: DemoCurrent; now: number | unde
       </h2>
       <LineOf line={statusOf(drop, status, now)} />
       {live ? <Numbers live={live} drop={drop} /> : <p className="muted">The first numbers arrive within a second.</p>}
+      {crowd && crowd.buyers > 0 && <CrowdNumbers crowd={crowd} />}
       {status === 'settled' && <Verdict verdict={verdict} approach={drop.approach} />}
     </section>
   )
@@ -159,6 +162,33 @@ function Numbers({ live, drop }: { live: DemoLive; drop: DemoDrop }) {
         </>
       )}
     </dl>
+  )
+}
+
+function CrowdNumbers({ crowd }: { crowd: DemoCrowd }) {
+  return (
+    <>
+      <dl>
+        <div>
+          <dt>Crowd sent</dt>
+          <dd>{count(crowd.buyers)}</dd>
+        </div>
+        <div>
+          <dt>Hold p99, crowd</dt>
+          <dd>{crowd.holdP99Ms === null ? '—' : `${count(Math.round(crowd.holdP99Ms))} ms`}</dd>
+        </div>
+        <div>
+          <dt>Earlier arrival lost, crowd so far</dt>
+          <dd>{crowd.earlierLoserShare === null ? '—' : `${String(Math.round(crowd.earlierLoserShare * 100))}%`}</dd>
+        </div>
+      </dl>
+      <p className="muted">
+        These come from the simulated crowd, which runs on a CPU quota on a shared server, so they show how the drop behaves, not what it measures. Hold p99 is
+        over the crowd&apos;s requests answered with a hold, from when each was due. Earlier arrival lost is, of the crowd&apos;s buyers who have heard a hold
+        so far, the share who arrived after one of its buyers who has heard a final no. The measured numbers are on{' '}
+        <Link href="/results">the results page</Link>.
+      </p>
+    </>
   )
 }
 

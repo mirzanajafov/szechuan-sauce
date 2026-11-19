@@ -21,6 +21,7 @@ export function aCurrent(overrides: Partial<DemoCurrent> = {}): DemoCurrent {
     drop,
     live: { dropId: drop.id, status: drop.status, sellable: 640, held: 250, confirmed: 110, oversold: 0, line: null },
     verdict: { state: 'pending' },
+    crowd: null,
     ...overrides,
   }
 }

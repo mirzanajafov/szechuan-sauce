@@ -126,7 +126,7 @@ describe('the current demo drop', () => {
   it('answers the latest drop with its status from Postgres, and its verdict as pending until the crowd writes one', async () => {
     const drop = await aDemoDrop()
 
-    expect(await current()).toEqual({ status: 200, body: { drop, live: null, verdict: { state: 'pending' } } })
+    expect(await current()).toEqual({ status: 200, body: { drop, live: null, verdict: { state: 'pending' }, crowd: null } })
 
     await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', told: 'checked', violations: [] }))
     expect((await current()).body.verdict).toEqual({ state: 'checked', told: 'checked', violations: [] })
@@ -149,6 +149,17 @@ describe('the current demo drop', () => {
       expect((await current()).status).toBe(500)
     },
   )
+
+  it("answers the crowd's live numbers once it writes them, and fails loudly on a value it does not write", async () => {
+    const drop = await aDemoDrop()
+    const crowd = { buyers: 300, winners: 40, holdP99Ms: 212.5, earlierLoserShare: 0.25 }
+
+    await redis.set(demoKeys(drop.id).crowd, JSON.stringify(crowd))
+    expect((await current()).body.crowd).toEqual(crowd)
+
+    await redis.set(demoKeys(drop.id).crowd, JSON.stringify({ ...crowd, winners: -1 }))
+    expect((await current()).status).toBe(500)
+  })
 
   it.each([
     ['without its line', { line: undefined }],
