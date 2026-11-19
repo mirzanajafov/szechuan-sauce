@@ -47,7 +47,7 @@ git -c core.autocrlf=false archive --format=tar "$commit" | docker run -i --rm -
   }
   pnpm format:check
   pnpm typecheck
-  pnpm lint
+  NODE_OPTIONS=--max-old-space-size=2560 pnpm lint
   pnpm test
   pnpm test:db
   pnpm build
