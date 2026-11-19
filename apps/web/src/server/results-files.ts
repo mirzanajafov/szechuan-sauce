@@ -14,9 +14,24 @@ const faults = {
 
 const roles = { anchor: true, cell: true, 'closing anchor': true, probe: true, 'unsampled twin': true } as const
 
+const anchorMeasures = { timeToSellOutMs: true, winnersPurchaseP50Ms: true } as const
+
+const anchorDrift = /^the anchor's (\w+) moved (-?\d+(?:\.\d+)?)% from (.+)$/
+
 export type Fault = keyof typeof faults
 
 export type Role = keyof typeof roles
+
+export type AnchorMeasure = keyof typeof anchorMeasures
+
+export interface AnchorMove {
+  measure: AnchorMeasure
+  percent: number
+  from: string
+}
+
+export type Stop =
+  { by: 'anchor' | 'closing anchor'; moves: AnchorMove[] } | { by: 'anchor' | 'closing anchor'; unusable: string } | { by: 'something else'; reason: string }
 
 export interface Floors {
   fsyncPerSecond: number
@@ -36,6 +51,12 @@ export interface Conditions {
   images: string[]
 }
 
+export interface RunRecord {
+  role: Role
+  used: boolean
+  notCounted: string[]
+}
+
 export interface DropRun {
   approach: Approach
   burst: number
@@ -48,9 +69,9 @@ export interface DropRun {
   unsold: number
   stuck: number | null
   soldOutMs: number | null
-  winnersP50Ms: number | null
-  winnersP99Ms: number | null
-  toldNoP50Ms: number | null
+  holdP50Ms: number | null
+  holdP99Ms: number | null
+  soldOutAnswerP50Ms: number | null
   errorShare: number
   earlierLoserShare: number | null
 }
@@ -62,18 +83,26 @@ export interface Capacity {
   ceiling: number
 }
 
+export interface CapacityProbe {
+  approach: Approach
+  connections: number
+  offered: number
+  achieved: number
+  used: boolean
+}
+
 export interface Session {
   name: string
   date: string
   commit: string
-  stoppedBy: string | null
+  stop: Stop | null
   conditions: Conditions
   floors: Floors
-  runs: number
-  used: number
-  notCounted: string[]
+  runs: RunRecord[]
   drops: DropRun[]
+  ladder: number[]
   capacities: Capacity[]
+  capacityProbes: CapacityProbe[]
 }
 
 export interface E0Run {
@@ -99,6 +128,7 @@ export interface Campaign {
   date: string
   commit: string
   runs: CampaignRun[]
+  cases: Map<string, string[]>
 }
 
 export interface Results {
@@ -115,6 +145,8 @@ interface SummaryFile {
   date: string
   name: string
 }
+
+export const caseOf = ({ approach, fault }: { approach: Approach; fault: Fault }) => `${approach} ${fault}`
 
 class Reading {
   constructor(private readonly file: string) {}
@@ -133,9 +165,7 @@ class Reading {
   }
 
   numberOrNull(value: unknown, ...path: string[]): number | null {
-    const found = this.at(value, path)
-    if (found === null || found === undefined) return null
-    return typeof found === 'number' && Number.isFinite(found) ? found : this.fail(path, 'number or null')
+    return this.at(value, path) === null ? null : this.number(value, ...path)
   }
 
   string(value: unknown, ...path: string[]): string {
@@ -155,6 +185,11 @@ class Reading {
   list(value: unknown, ...path: string[]): unknown[] {
     const found = this.at(value, path)
     return Array.isArray(found) ? found : this.fail(path, 'list')
+  }
+
+  listOrNone(value: unknown, ...path: string[]): unknown[] {
+    const found = this.at(value, path)
+    return found === undefined || found === null ? [] : this.list(value, ...path)
   }
 
   strings(value: unknown, ...path: string[]): string[] {
@@ -183,6 +218,14 @@ class Reading {
   percentileOrNull(latencies: unknown, percentile: 'p50' | 'p99'): number | null {
     return this.number(latencies, 'count') === 0 ? null : this.number(latencies, percentile)
   }
+
+  move(anchor: unknown, index: number): AnchorMove {
+    const drift = this.string(anchor, 'drift', String(index))
+    const [, measure, percent = '', from = ''] = anchorDrift.exec(drift) ?? []
+    return oneOf(anchorMeasures, measure)
+      ? { measure, percent: Number(percent), from }
+      : this.fail(['drift', String(index)], 'anchor drift in a form the page knows')
+  }
 }
 
 function filesOf(root: string, series: string): SummaryFile[] {
@@ -200,6 +243,33 @@ function summaryOf(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf8'))
 }
 
+function judgedAnchorStop(read: Reading, anchor: unknown, by: 'anchor' | 'closing anchor'): Stop | undefined {
+  if (anchor === null) return undefined
+  const unusable = read.at(anchor, ['why'])
+  if (unusable !== undefined) return { by, unusable: read.string(anchor, 'why') }
+  const moves = read.list(anchor, 'drift').map((_, index) => read.move(anchor, index))
+  return moves.length === 0 ? undefined : { by, moves }
+}
+
+function stopOf(read: Reading, summary: unknown): Stop | null {
+  const stoppedBy = read.stringOrNull(summary, 'stoppedBy')
+  if (stoppedBy === null) return null
+  return (
+    judgedAnchorStop(read, read.at(summary, ['anchor']), 'anchor') ??
+    judgedAnchorStop(read, read.at(summary, ['closingAnchor']), 'closing anchor') ?? { by: 'something else', reason: stoppedBy }
+  )
+}
+
+function runRecord(read: Reading, run: unknown): RunRecord {
+  const attempts = read.list(run, 'attempts')
+  const used = read.boolean(run, 'used')
+  return {
+    role: read.role(run, 'role'),
+    used,
+    notCounted: (used ? attempts.slice(0, -1) : attempts).map((attempt) => read.strings(attempt, 'problems').join(', ')),
+  }
+}
+
 function dropRun(read: Reading, run: unknown): DropRun {
   const last = read.list(run, 'attempts').at(-1)
   const purchase = read.at(run, ['metrics', 'purchase'])
@@ -215,9 +285,9 @@ function dropRun(read: Reading, run: unknown): DropRun {
     unsold: read.number(last, 'verdict', 'unsold'),
     stuck: read.numberOrNull(last, 'verdict', 'stuck'),
     soldOutMs: read.numberOrNull(run, 'metrics', 'timeToSellOutMs'),
-    winnersP50Ms: read.percentileOrNull(read.at(purchase, ['held']), 'p50'),
-    winnersP99Ms: read.percentileOrNull(read.at(purchase, ['held']), 'p99'),
-    toldNoP50Ms: read.percentileOrNull(read.at(purchase, ['toldNo']), 'p50'),
+    holdP50Ms: read.percentileOrNull(read.at(purchase, ['held']), 'p50'),
+    holdP99Ms: read.percentileOrNull(read.at(purchase, ['held']), 'p99'),
+    soldOutAnswerP50Ms: read.percentileOrNull(read.at(purchase, ['toldNo']), 'p50'),
     errorShare: read.number(run, 'metrics', 'requests', 'errorShare'),
     earlierLoserShare: read.numberOrNull(run, 'metrics', 'fairness', 'arrival', 'earlierLoserShare'),
   }
@@ -227,11 +297,12 @@ function session({ file, date, name }: SummaryFile): Session {
   const read = new Reading(file)
   const summary = summaryOf(file)
   const runs = read.list(summary, 'runs')
+  const ofKind = (kind: string) => runs.filter((run) => read.string(run, 'plan', 'kind') === kind)
   return {
     name,
     date,
     commit: read.string(summary, 'commit'),
-    stoppedBy: read.stringOrNull(summary, 'stoppedBy'),
+    stop: stopOf(read, summary),
     conditions: {
       cpu: read.string(summary, 'environment', 'cpu'),
       logicalProcessors: read.number(summary, 'environment', 'logicalProcessors'),
@@ -248,22 +319,24 @@ function session({ file, date, name }: SummaryFile): Session {
       selectP50Ms: read.number(summary, 'floors', 'selectOne', 'p50Ms'),
       emptyEndpointP50Ms: read.number(summary, 'floors', 'emptyEndpoint', 'p50Ms'),
     },
-    runs: runs.length,
-    used: runs.filter((run) => read.boolean(run, 'used')).length,
-    notCounted: runs.flatMap((run) => {
-      const attempts = read.list(run, 'attempts')
-      return (read.boolean(run, 'used') ? attempts.slice(0, -1) : attempts).map((attempt) => read.strings(attempt, 'problems').join(', '))
-    }),
-    drops: runs.filter((run) => read.string(run, 'plan', 'kind') === 'drop').map((run) => dropRun(read, run)),
-    capacities:
-      read.at(summary, ['capacities']) === undefined
-        ? []
-        : read.list(summary, 'capacities').map((capacity) => ({
-            approach: read.approach(capacity, 'approach'),
-            connections: read.number(capacity, 'databaseConnections'),
-            sustained: read.numberOrNull(capacity, 'sustained'),
-            ceiling: read.number(capacity, 'ceiling'),
-          })),
+    runs: runs.map((run) => runRecord(read, run)),
+    drops: ofKind('drop').map((run) => dropRun(read, run)),
+    ladder: [...new Set(ofKind('capacity').flatMap((run) => (read.role(run, 'role') === 'cell' ? [read.number(run, 'plan', 'rate')] : [])))].sort(
+      (a, b) => a - b,
+    ),
+    capacities: read.listOrNone(summary, 'capacities').map((capacity) => ({
+      approach: read.approach(capacity, 'approach'),
+      connections: read.number(capacity, 'databaseConnections'),
+      sustained: read.numberOrNull(capacity, 'sustained'),
+      ceiling: read.number(capacity, 'ceiling'),
+    })),
+    capacityProbes: read.listOrNone(summary, 'probes').map((probe) => ({
+      approach: read.approach(probe, 'approach'),
+      connections: read.number(probe, 'databaseConnections'),
+      offered: read.number(probe, 'offered'),
+      achieved: read.number(probe, 'achieved'),
+      used: read.boolean(probe, 'used'),
+    })),
   }
 }
 
@@ -301,16 +374,18 @@ function e0Run({ file, date, name }: SummaryFile): E0Run {
 function campaign({ file, date }: SummaryFile): Campaign {
   const read = new Reading(file)
   const summary = summaryOf(file)
-  return {
-    date,
-    commit: read.string(summary, 'commit'),
-    runs: read.list(summary, 'lines').map((line) => ({
+  const cases = new Map(read.keys(summary, 'paths').map((key) => [key, read.keys(summary, 'paths', key)]))
+  const runs = read.list(summary, 'lines').map((line, index) => {
+    const run = {
       approach: read.approach(line, 'kind', 'approach'),
       fault: read.fault(line, 'kind', 'fault'),
       wrong: read.list(line, 'wrong').length,
       paths: read.strings(line, 'paths'),
-    })),
-  }
+    }
+    const known = cases.get(caseOf(run)) ?? []
+    return run.paths.every((path) => known.includes(path)) ? run : read.fail(['lines', String(index), 'paths'], `paths listed under paths.${caseOf(run)}`)
+  })
+  return { date, commit: read.string(summary, 'commit'), runs, cases }
 }
 
 export function readResults(root: string): Results {

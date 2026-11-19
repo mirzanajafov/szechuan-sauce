@@ -14,7 +14,7 @@ export default async function DemoPage() {
       </p>
       <Demo initial={await liveFeed().view()} />
       <p>
-        <Link href="/results">What the lab measured</Link>, for every approach on a laptop with nothing else running.
+        <Link href="/results">What the lab measured</Link>, for every approach, on my laptop.
       </p>
       <p className="muted">
         One drop runs at a time, a new one can start 10 minutes after the last one started, and each address can start one every 30 minutes. Every drop ends on

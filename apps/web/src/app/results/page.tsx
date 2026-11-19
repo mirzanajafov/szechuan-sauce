@@ -2,14 +2,14 @@ import { approaches } from '@szechuan/contracts'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { type Cell, capacitiesOf, cellsOf, faultKindsOf, floorsOf, type Spread, validityOf } from '../../results.ts'
-import { committedResults, type Conditions, type Fault, type Session } from '../../server/results-files.ts'
+import { type Cell, capacitiesOf, cellsOf, faultKindsOf, floorsOf, ladderOf, type Spread, validityOf } from '../../results.ts'
+import { type AnchorMeasure, committedResults, type Conditions, type Fault, type Session, type Stop } from '../../server/results-files.ts'
 
 export const dynamic = 'force-static'
 
 export const metadata: Metadata = {
   title: 'Szechuan results',
-  description: 'What the lab measured: four ways to sell 1,000 packets to a burst of buyers, with the checker run after every drop.',
+  description: 'What the lab measured: six ways of taking stock from a burst of buyers, naive among them, with the checker run after every drop.',
 }
 
 const faultNames: Record<Fault, string> = {
@@ -22,6 +22,13 @@ const faultNames: Record<Fault, string> = {
   'redis-wiped': 'Redis wiped',
 }
 
+const measureNames: Record<AnchorMeasure, string> = {
+  timeToSellOutMs: 'time to sell out',
+  winnersPurchaseP50Ms: 'hold p50',
+}
+
+const oldFloorBefore = '2026-11-06'
+
 const decimals = (value: number, digits: number) => value.toLocaleString('en-US', { maximumFractionDigits: digits })
 const ms = (value: number) => decimals(value, value < 10 ? 1 : 0)
 const share = (value: number) => decimals(value * 100, 1)
@@ -29,6 +36,18 @@ const plain = (value: number) => decimals(value, 0)
 const short = (commit: string) => commit.slice(0, 7)
 const commitsOf = (sessions: readonly Session[]) => [...new Set(sessions.map((session) => short(session.commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
+const sessionName = (name: string) => name.replace('-', ' ')
+
+function stopText(name: string, stop: Stop): string {
+  if ('moves' in stop) {
+    const moves = stop.moves.map(
+      ({ measure, percent, from }) => `${measureNames[measure]} ${percent < 0 ? 'fell' : 'rose'} ${decimals(Math.abs(percent), 1)}% from ${from}`,
+    )
+    return `${sessionName(name)} was sent back: its ${stop.by}'s ${moves.join(' and its ')}.`
+  }
+  if ('unusable' in stop) return `${sessionName(name)} was sent back: its ${stop.by} couldn't be used, since ${stop.unusable}.`
+  return `${sessionName(name)} stopped: ${stop.reason}.`
+}
 
 function rangeText({ min, max }: Spread, format: (value: number) => string): string | undefined {
   return format(min) === format(max) ? undefined : `${format(min)} to ${format(max)}`
@@ -51,32 +70,42 @@ function Measured({ spread, format }: { spread: Spread | undefined; format: (val
   )
 }
 
+function SoldOut({ cell }: { cell: Cell | undefined }) {
+  if (cell === undefined) return <>—</>
+  if (cell.neverSoldOut === cell.runs) return <>never</>
+  return (
+    <>
+      <Measured spread={cell.soldOutMs} format={ms} />
+      {cell.neverSoldOut > 0 && <small>never in {cell.neverSoldOut}</small>}
+    </>
+  )
+}
+
 function Scroll({ children }: { children: ReactNode }) {
   return <div className="scroll">{children}</div>
 }
 
 function Validity({ folder, sessions }: { folder: string; sessions: readonly Session[] }) {
-  const { sessions: count, stopped, runs, used, notCounted } = validityOf(sessions)
+  const validity = validityOf(sessions)
   return (
     <div className="muted">
       <p>
-        From <code>bench/results/{folder}</code> at {commitsOf(sessions)}: {count - stopped.length} of {count} sessions stood, and {used} of {runs} runs were
-        used.
+        From <code>bench/results/{folder}</code> at {commitsOf(sessions)}: {validity.sessions - validity.stopped.length} of {validity.sessions} sessions stood.
+        In those, {validity.used} of {validity.runs} runs were used
+        {validity.probes > 0 && <>, besides {validity.probes} probe runs shown on their own</>}.
       </p>
-      {stopped.length > 0 && (
+      {validity.stopped.length > 0 && (
         <ul>
-          {stopped.map(({ name, reason }) => (
-            <li key={name}>
-              {name} was sent back, since {reason}.
-            </li>
+          {validity.stopped.map(({ name, stop }) => (
+            <li key={name}>{stopText(name, stop)}</li>
           ))}
         </ul>
       )}
-      {notCounted.length > 0 && (
+      {validity.notCounted.length > 0 && (
         <details>
-          <summary>{notCounted.length} attempts weren&apos;t counted</summary>
+          <summary>{validity.notCounted.length} attempts weren&apos;t counted</summary>
           <ul>
-            {notCounted.map((reason, index) => (
+            {validity.notCounted.map((reason, index) => (
               <li key={index}>{reason}</li>
             ))}
           </ul>
@@ -101,7 +130,12 @@ function Approach({ cell }: { cell: Cell }) {
   return (
     <>
       <code>{cell.approach}</code>
-      {cell.role !== 'cell' && <small>{cell.role}</small>}
+      {cell.role === 'unsampled twin' && <small>unsampled twin</small>}
+      {cell.role === 'probe' && (
+        <small>
+          probe, {cell.used} of {cell.runs} usable
+        </small>
+      )}
     </>
   )
 }
@@ -117,9 +151,9 @@ function DropTable({ cells }: { cells: readonly Cell[] }) {
             <th>Buyers</th>
             <th>Runs</th>
             <th>Sold out, ms</th>
-            <th>Winners p50, ms</th>
-            <th>Winners p99, ms</th>
-            <th>Told no p50, ms</th>
+            <th>Hold p50, ms</th>
+            <th>Hold p99, ms</th>
+            <th>Sold-out answer p50, ms</th>
             <th>Errors, %</th>
             <th>Oversell</th>
             <th>Unsold</th>
@@ -137,17 +171,16 @@ function DropTable({ cells }: { cells: readonly Cell[] }) {
               <td>{plain(cell.burst)}</td>
               <td>{cell.runs}</td>
               <td>
-                {cell.neverSoldOut === cell.runs ? 'never' : <Measured spread={cell.soldOutMs} format={ms} />}
-                {cell.neverSoldOut > 0 && cell.neverSoldOut < cell.runs && <small>never in {cell.neverSoldOut}</small>}
+                <SoldOut cell={cell} />
               </td>
               <td>
-                <Measured spread={cell.winnersP50Ms} format={ms} />
+                <Measured spread={cell.holdP50Ms} format={ms} />
               </td>
               <td>
-                <Measured spread={cell.winnersP99Ms} format={ms} />
+                <Measured spread={cell.holdP99Ms} format={ms} />
               </td>
               <td>
-                <Measured spread={cell.toldNoP50Ms} format={ms} />
+                <Measured spread={cell.soldOutAnswerP50Ms} format={ms} />
               </td>
               <td>
                 <Measured spread={cell.errorShare} format={share} />
@@ -179,15 +212,18 @@ function DropLines() {
   return (
     <ul className="muted">
       <li>Sold out: from the first scheduled buyer to the last unit taken.</li>
-      <li>Winners p50 and p99: from when a buyer was scheduled to press, to the hold.</li>
-      <li>Told no p50: how long a buyer who got nothing waited for that answer.</li>
+      <li>Hold p50 and p99: per request, over the requests answered with a hold, each timed from when it was scheduled to be sent to its answer.</li>
+      <li>
+        Sold-out answer p50: per request, over the requests answered sold out or ended, retries included, timed the same way. It is how fast the system says no,
+        not how long a buyer waits for a final no, which is longer, since a buyer asks again after a sold-out answer that isn&apos;t final.
+      </li>
       <li>Errors: the share of requests that failed or timed out.</li>
       <li>Oversell: the most units held or sold beyond the stock at any moment, from the checker&apos;s replay of the WAL.</li>
       <li>
-        Unsold: units left when the drop ended. Stuck: units neither sold, held nor back in stock. It counts on the stock being whole, so it doesn't apply to a
-        run that oversold, and naive has none.
+        Unsold: units left when the drop ended. Stuck: units neither sold, held nor back in stock. Both count on the stock being whole, so neither applies to a
+        run that oversold, and naive has neither.
       </li>
-      <li>Earlier lost: of the buyers who arrived before a winner, the share who got nothing.</li>
+      <li>Earlier lost: of the winners, the share for whom some buyer who got nothing had arrived earlier.</li>
       <li>Verdict: runs where the checker said what the approach should get (clean, or an oversell for naive).</li>
     </ul>
   )
@@ -230,9 +266,18 @@ function ConditionsBlock({ sessions }: { sessions: readonly Session[] }) {
   )
 }
 
+function counts(cases: readonly [string, number][]): string {
+  return cases.map(([name, runs]) => `${name} ${String(runs)}`).join(', ')
+}
+
 export default function ResultsPage() {
   const results = committedResults()
   const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3]
+  const ladder = ladderOf(results.e1a)
+  const lowest = ladder[0] ?? 0
+  const top = ladder.at(-1) ?? 0
+  const capacities = capacitiesOf(results.e1a).sort((a, b) => approaches.indexOf(a.approach) - approaches.indexOf(b.approach) || a.connections - b.connections)
+  const probed = capacities.flatMap(({ probe }) => probe ?? [])
   const e1bCells = cellsOf(results.e1b)
   const e3Cells = cellsOf(results.e3)
   const faultFree = (cell: Cell) =>
@@ -256,15 +301,20 @@ export default function ResultsPage() {
         <h2>Where they were taken</h2>
         <ConditionsBlock sessions={sessions} />
         <p className="muted">
-          The commit floor, the <code>fsync</code>s a second this disk can do, fell from about 500 to about 300 between 2026-11-05 and 2026-11-07, after the WSL
-          VM restarted, and it never came back. Everything below ran after that. The older series (<code>e1a</code>, <code>e1b</code>, <code>e1b-20k</code>,{' '}
-          <code>e1b-naive</code>) stay in the repo, but they aren&apos;t put next to these.
+          The commit floor, the <code>fsync</code>s a second this disk can do, fell from about 500 to about 300 between 2026-11-05 and 2026-11-07. The one
+          change on record in between is a restart of the WSL VM. Windows itself flushes about 300 a second on that disk, so either the disk got slower or the
+          VM didn&apos;t pass every flush through before, and there is no reading from before to tell which. Every series below ran after the fall, and so did
+          all of E0 but its first run, which is marked in its table. The older series stay in the repo but aren&apos;t put next to these: <code>e1b</code>,{' '}
+          <code>e1b-20k</code> and <code>e1b-naive</code> ran at the old floor, and <code>e1a</code> ran at the new one but at an older commit and without{' '}
+          <code>redis</code> and <code>queue</code>.
         </p>
       </section>
 
       <section>
         <h2>Capacity without the room</h2>
-        <p>Each approach at a constant purchase rate, stepped from 100 to 3,200 a second.</p>
+        <p>
+          Each line at a constant purchase rate, stepped from {plain(lowest)} to {plain(top)} a second.
+        </p>
         <Validity folder="e1a-all" sessions={results.e1a} />
         <FloorsLine sessions={results.e1a} />
         <Scroll>
@@ -276,35 +326,58 @@ export default function ResultsPage() {
                 <th>Sessions</th>
                 <th>Sustained</th>
                 <th>Ceiling</th>
+                <th>Probe</th>
               </tr>
             </thead>
             <tbody>
-              {capacitiesOf(results.e1a)
-                .sort((a, b) => approaches.indexOf(a.approach) - approaches.indexOf(b.approach) || a.connections - b.connections)
-                .map((capacity) => (
-                  <tr key={`${capacity.approach} ${String(capacity.connections)}`}>
-                    <td>
-                      <code>{capacity.approach}</code>
-                    </td>
-                    <td>{capacity.connections}</td>
-                    <td>{capacity.sessions}</td>
-                    <td>
-                      {capacity.sustainedNothing === capacity.sessions ? 'under 100' : <Measured spread={capacity.sustained} format={plain} />}
-                      {capacity.sustainedNothing > 0 && capacity.sustainedNothing < capacity.sessions && (
-                        <small>under 100 in {capacity.sustainedNothing}</small>
-                      )}
-                    </td>
-                    <td>
-                      <Measured spread={capacity.ceiling} format={plain} />
-                    </td>
-                  </tr>
-                ))}
+              {capacities.map((capacity) => (
+                <tr key={`${capacity.approach} ${String(capacity.connections)}`}>
+                  <td>
+                    <code>{capacity.approach}</code>
+                  </td>
+                  <td>{capacity.connections}</td>
+                  <td>{capacity.sessions}</td>
+                  <td>
+                    {capacity.sustainedNothing === capacity.sessions ? `under ${plain(lowest)}` : <Measured spread={capacity.sustained} format={plain} />}
+                    {capacity.sustainedNothing > 0 && capacity.sustainedNothing < capacity.sessions && (
+                      <small>
+                        under {plain(lowest)} in {capacity.sustainedNothing}
+                      </small>
+                    )}
+                  </td>
+                  <td>
+                    <Measured spread={capacity.ceiling} format={plain} />
+                    {capacity.ceiling !== undefined && capacity.ceiling.median >= 0.95 * top && <small>capped by the ladder</small>}
+                  </td>
+                  <td>
+                    {capacity.probe === undefined ? (
+                      '—'
+                    ) : (
+                      <>
+                        <Measured spread={capacity.probe.achieved} format={plain} />
+                        <small>
+                          offered {plain(capacity.probe.offered)}, {capacity.probe.runs} single runs
+                        </small>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </Scroll>
         <ul className="muted">
           <li>Sustained: the highest rate it kept up with p99 under 100 ms, no errors and at least 95% of the offered rate achieved.</li>
-          <li>Ceiling: the most purchases a second it achieved at any step.</li>
+          <li>
+            Ceiling: the most purchases a second it achieved at any step. The ladder stops at {plain(top)}, so where a line reached the top, its ceiling is the
+            ladder&apos;s and not the line&apos;s.
+          </li>
+          {probed.length > 0 && (
+            <li>
+              Probe: purchases a second achieved when offered {plain(probed[0]?.offered ?? 0)}, one run per session after the closing anchor, outside the
+              ladder&apos;s rules, for the lines that reached the top.
+            </li>
+          )}
         </ul>
       </section>
 
@@ -316,8 +389,7 @@ export default function ResultsPage() {
         <DropTable cells={e1bCells} />
         <DropLines />
         <p className="muted">
-          The unsampled twin is a <code>redis</code> run without the slot sampler, so its numbers show what the sampling costs. A probe runs once, isn&apos;t
-          part of the series and is shown whether or not it was usable.
+          The unsampled twin is a <code>redis</code> run without the slot sampler, so its numbers show what the sampling costs.
         </p>
       </section>
 
@@ -330,6 +402,10 @@ export default function ResultsPage() {
         <Validity folder="e1b-all-20k" sessions={results.e1b20k} />
         <FloorsLine sessions={results.e1b20k} />
         <DropTable cells={cellsOf(results.e1b20k)} />
+        <p className="muted">
+          A probe row is single runs, one per session after the closing anchor, never retried, and outside the series&apos; median rule. Its figures come from
+          runs the series didn&apos;t count, and the row says how many of them were usable.
+        </p>
       </section>
 
       <section>
@@ -346,7 +422,7 @@ export default function ResultsPage() {
                 <th>Runs</th>
                 <th>Sold out, ms</th>
                 <th>Without it, ms</th>
-                <th>Winners p99, ms</th>
+                <th>Hold p99, ms</th>
                 <th>Without it, ms</th>
                 <th>Errors, %</th>
                 <th>Verdict</th>
@@ -363,16 +439,16 @@ export default function ResultsPage() {
                     <td className="text">{cell.fault === null ? '' : faultNames[cell.fault]}</td>
                     <td>{cell.runs}</td>
                     <td>
-                      <Measured spread={cell.soldOutMs} format={ms} />
+                      <SoldOut cell={cell} />
                     </td>
                     <td>
-                      <Measured spread={baseline?.soldOutMs} format={ms} />
+                      <SoldOut cell={baseline} />
                     </td>
                     <td>
-                      <Measured spread={cell.winnersP99Ms} format={ms} />
+                      <Measured spread={cell.holdP99Ms} format={ms} />
                     </td>
                     <td>
-                      <Measured spread={baseline?.winnersP99Ms} format={ms} />
+                      <Measured spread={baseline?.holdP99Ms} format={ms} />
                     </td>
                     <td>
                       <Measured spread={cell.errorShare} format={share} />
@@ -388,6 +464,7 @@ export default function ResultsPage() {
         </Scroll>
         <ul className="muted">
           <li>Without it: the same approach at 10,000 buyers with no fault, and for the slowed Postgres, through the same proxy with no delay.</li>
+          <li>Hold p99: per request, as in the drop tables.</li>
           <li>Verdict: runs where the checker found nothing wrong after the fault.</li>
         </ul>
       </section>
@@ -397,7 +474,8 @@ export default function ResultsPage() {
           <h2>Random faults, {campaign.runs.length} runs</h2>
           <p>
             Each run drew an approach, a fault and the moment to inject it at random, from <code>bench/results/campaign/{campaign.date}</code> at{' '}
-            {short(campaign.commit)}. {campaign.runs.filter((run) => run.wrong > 0).length} of them ended with a wrong verdict.
+            {short(campaign.commit)}. {campaign.runs.filter((run) => run.wrong > 0).length} of them ended with a wrong verdict. It judges verdicts, not speed,
+            so it ran on the laptop in everyday use rather than emptied.
           </p>
           <Scroll>
             <table>
@@ -407,7 +485,8 @@ export default function ResultsPage() {
                   <th className="text">Fault</th>
                   <th>Runs</th>
                   <th>Wrong</th>
-                  <th className="text">Where the fault landed</th>
+                  <th className="text">Where it landed</th>
+                  <th className="text">What came of it</th>
                 </tr>
               </thead>
               <tbody>
@@ -419,20 +498,18 @@ export default function ResultsPage() {
                     <td className="text">{faultNames[kind.fault]}</td>
                     <td>{kind.runs}</td>
                     <td>{kind.wrong}</td>
-                    <td className="text landed">
-                      {[...kind.landed]
-                        .sort(([, a], [, b]) => b - a)
-                        .map(([path, runs]) => `${path} ${String(runs)}`)
-                        .join(', ')}
-                    </td>
+                    <td className="text landed">{counts(kind.landed)}</td>
+                    <td className="text landed">{counts(kind.outcomes)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </Scroll>
-          <p className="muted">
-            Where the fault landed: how many of the runs saw each case, so a run can count in more than one, and the worker is killed twice in a run.
-          </p>
+          <ul className="muted">
+            <li>Where it landed: when the fault hit the drop.</li>
+            <li>What came of it: the cases the campaign checks for that fault.</li>
+            <li>Both count runs, once per case even when the worker, killed twice in a run, hit it both times. A case at 0 was never reached.</li>
+          </ul>
         </section>
       ))}
 
@@ -458,6 +535,7 @@ export default function ResultsPage() {
                 <tr key={run.name}>
                   <td>
                     {run.date} {run.name}
+                    {run.date < oldFloorBefore && <small>at the old floor</small>}
                   </td>
                   <td>{short(run.commit)}</td>
                   <td className="text">

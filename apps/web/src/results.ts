@@ -1,5 +1,5 @@
 import type { Approach } from '@szechuan/contracts'
-import type { Campaign, DropRun, Fault, Floors, Role, Session } from './server/results-files.ts'
+import { type Campaign, caseOf, type DropRun, type Fault, type Floors, type Role, type Session, type Stop } from './server/results-files.ts'
 
 export interface Spread {
   median: number
@@ -9,10 +9,11 @@ export interface Spread {
 
 export interface Validity {
   sessions: number
-  stopped: { name: string; reason: string }[]
+  stopped: { name: string; stop: Stop }[]
   runs: number
   used: number
   notCounted: string[]
+  probes: number
 }
 
 export interface Cell {
@@ -22,12 +23,13 @@ export interface Cell {
   proxied: boolean
   role: Role
   runs: number
+  used: number
   asExpected: number
   neverSoldOut: number
   soldOutMs: Spread | undefined
-  winnersP50Ms: Spread | undefined
-  winnersP99Ms: Spread | undefined
-  toldNoP50Ms: Spread | undefined
+  holdP50Ms: Spread | undefined
+  holdP99Ms: Spread | undefined
+  soldOutAnswerP50Ms: Spread | undefined
   errorShare: Spread | undefined
   maxOversell: Spread | undefined
   unsold: Spread | undefined
@@ -42,6 +44,7 @@ export interface CapacityCell {
   sustainedNothing: number
   sustained: Spread | undefined
   ceiling: Spread | undefined
+  probe: { runs: number; offered: number; achieved: Spread | undefined } | undefined
 }
 
 export interface FaultKind {
@@ -49,8 +52,11 @@ export interface FaultKind {
   fault: Fault
   runs: number
   wrong: number
-  landed: Map<string, number>
+  landed: [string, number][]
+  outcomes: [string, number][]
 }
+
+const landings = new Set(['in the sell-out', 'after the sell-out', 'while settling', 'after settling', 'never landed'])
 
 const present = <T>(value: T | null): value is T => value !== null
 
@@ -64,20 +70,24 @@ export function spreadOf(values: readonly number[]): Spread | undefined {
   return { median: (low + high) / 2, min, max }
 }
 
-const stood = (sessions: readonly Session[]) => sessions.filter((session) => session.stoppedBy === null)
+const stood = (sessions: readonly Session[]) => sessions.filter((session) => session.stop === null)
 
 export function validityOf(sessions: readonly Session[]): Validity {
+  const runs = stood(sessions).flatMap((session) => session.runs)
+  const series = runs.filter((run) => run.role !== 'probe')
   return {
     sessions: sessions.length,
-    stopped: sessions.flatMap(({ name, stoppedBy }) => (stoppedBy === null ? [] : [{ name, reason: stoppedBy }])),
-    runs: sessions.reduce((total, session) => total + session.runs, 0),
-    used: sessions.reduce((total, session) => total + session.used, 0),
-    notCounted: sessions.flatMap((session) => session.notCounted),
+    stopped: sessions.flatMap(({ name, stop }) => (stop === null ? [] : [{ name, stop }])),
+    runs: series.length,
+    used: series.filter((run) => run.used).length,
+    notCounted: series.flatMap((run) => run.notCounted),
+    probes: runs.length - series.length,
   }
 }
 
 function cellOf(runs: readonly DropRun[], { approach, burst, fault, proxied, role }: DropRun): Cell {
   const spread = (value: (run: DropRun) => number | null) => spreadOf(runs.map(value).filter(present))
+  const unlessOversold = (value: (run: DropRun) => number | null) => spread((run) => (run.maxOversell > 0 ? null : value(run)))
   return {
     approach,
     burst,
@@ -85,16 +95,17 @@ function cellOf(runs: readonly DropRun[], { approach, burst, fault, proxied, rol
     proxied,
     role,
     runs: runs.length,
+    used: runs.filter((run) => run.used).length,
     asExpected: runs.filter((run) => run.asExpected).length,
     neverSoldOut: runs.filter((run) => run.soldOutMs === null).length,
     soldOutMs: spread((run) => run.soldOutMs),
-    winnersP50Ms: spread((run) => run.winnersP50Ms),
-    winnersP99Ms: spread((run) => run.winnersP99Ms),
-    toldNoP50Ms: spread((run) => run.toldNoP50Ms),
+    holdP50Ms: spread((run) => run.holdP50Ms),
+    holdP99Ms: spread((run) => run.holdP99Ms),
+    soldOutAnswerP50Ms: spread((run) => run.soldOutAnswerP50Ms),
     errorShare: spread((run) => run.errorShare),
     maxOversell: spread((run) => run.maxOversell),
-    unsold: spread((run) => run.unsold),
-    stuck: spread((run) => (run.maxOversell > 0 ? null : run.stuck)),
+    unsold: unlessOversold((run) => run.unsold),
+    stuck: unlessOversold((run) => run.stuck),
     earlierLoserShare: spread((run) => run.earlierLoserShare),
   }
 }
@@ -102,32 +113,44 @@ function cellOf(runs: readonly DropRun[], { approach, burst, fault, proxied, rol
 const anchors = new Set<Role>(['anchor', 'closing anchor'])
 
 export function cellsOf(sessions: readonly Session[]): Cell[] {
-  const groups = new Map<string, DropRun[]>()
-  for (const run of stood(sessions).flatMap((session) => session.drops)) {
-    if (anchors.has(run.role) || !(run.used || run.role === 'probe')) continue
-    const key = [run.approach, run.burst, run.fault, run.proxied, run.role].join('|')
-    groups.set(key, [...(groups.get(key) ?? []), run])
-  }
+  const counted = stood(sessions)
+    .flatMap((session) => session.drops)
+    .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
+  const groups = Map.groupBy(counted, (run) => [run.approach, run.burst, run.fault, run.proxied, run.role].join('|'))
   return [...groups.values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
 }
 
+export function ladderOf(sessions: readonly Session[]): number[] {
+  return [...new Set(stood(sessions).flatMap((session) => session.ladder))].sort((a, b) => a - b)
+}
+
 export function capacitiesOf(sessions: readonly Session[]): CapacityCell[] {
-  const groups = new Map<string, { approach: Approach; connections: number; sustained: (number | null)[]; ceiling: number[] }>()
-  for (const { approach, connections, sustained, ceiling } of stood(sessions).flatMap((session) => session.capacities)) {
-    const key = `${approach} ${String(connections)}`
-    const group = groups.get(key) ?? { approach, connections, sustained: [], ceiling: [] }
-    group.sustained.push(sustained)
-    group.ceiling.push(ceiling)
-    groups.set(key, group)
-  }
-  return [...groups.values()].map(({ approach, connections, sustained, ceiling }) => ({
-    approach,
-    connections,
-    sessions: ceiling.length,
-    sustainedNothing: sustained.filter((value) => value === null).length,
-    sustained: spreadOf(sustained.filter(present)),
-    ceiling: spreadOf(ceiling),
-  }))
+  const line = ({ approach, connections }: { approach: Approach; connections: number }) => `${approach} ${String(connections)}`
+  const probes = Map.groupBy(
+    stood(sessions).flatMap((session) => session.capacityProbes),
+    line,
+  )
+  return [
+    ...Map.groupBy(
+      stood(sessions).flatMap((session) => session.capacities),
+      line,
+    ),
+  ].flatMap(([key, capacities]) => {
+    const [first] = capacities
+    if (first === undefined) return []
+    const probed = probes.get(key) ?? []
+    return [
+      {
+        approach: first.approach,
+        connections: first.connections,
+        sessions: capacities.length,
+        sustainedNothing: capacities.filter(({ sustained }) => sustained === null).length,
+        sustained: spreadOf(capacities.map(({ sustained }) => sustained).filter(present)),
+        ceiling: spreadOf(capacities.map(({ ceiling }) => ceiling)),
+        probe: probed[0] && { runs: probed.length, offered: probed[0].offered, achieved: spreadOf(probed.map(({ achieved }) => achieved)) },
+      },
+    ]
+  })
 }
 
 export function floorsOf(sessions: readonly Session[]): Record<keyof Floors, Spread | undefined> {
@@ -139,15 +162,20 @@ export function floorsOf(sessions: readonly Session[]): Record<keyof Floors, Spr
   }
 }
 
-export function faultKindsOf({ runs }: Campaign): FaultKind[] {
-  const groups = new Map<string, FaultKind>()
-  for (const run of runs) {
-    const key = `${run.approach} ${run.fault}`
-    const group = groups.get(key) ?? { approach: run.approach, fault: run.fault, runs: 0, wrong: 0, landed: new Map<string, number>() }
-    group.runs += 1
-    group.wrong += run.wrong
-    for (const path of new Set(run.paths)) group.landed.set(path, (group.landed.get(path) ?? 0) + 1)
-    groups.set(key, group)
-  }
-  return [...groups.values()]
+export function faultKindsOf({ runs, cases }: Campaign): FaultKind[] {
+  return [...Map.groupBy(runs, caseOf)].flatMap(([kind, kindRuns]) => {
+    const [first] = kindRuns
+    if (first === undefined) return []
+    const counted = (cases.get(kind) ?? []).map((path): [string, number] => [path, kindRuns.filter((run) => run.paths.includes(path)).length])
+    return [
+      {
+        approach: first.approach,
+        fault: first.fault,
+        runs: kindRuns.length,
+        wrong: kindRuns.reduce((total, run) => total + run.wrong, 0),
+        landed: counted.filter(([path]) => landings.has(path)),
+        outcomes: counted.filter(([path]) => !landings.has(path)),
+      },
+    ]
+  })
 }

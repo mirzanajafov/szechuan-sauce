@@ -1,20 +1,23 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { cellsOf, faultKindsOf, spreadOf, validityOf } from '../src/results.ts'
+import { capacitiesOf, cellsOf, faultKindsOf, spreadOf, validityOf } from '../src/results.ts'
 import { readResults } from '../src/server/results-files.ts'
 import { aDropRun, aSession } from './builders.ts'
 
 const committed = join(import.meta.dirname, '..', '..', '..', 'bench', 'results')
 
-function resultsFolderWith(series: string, summary: unknown): string {
+const committedText = (path: string) => readFileSync(join(committed, path), 'utf8')
+
+function resultsFolderWith(series: string, summary: string): string {
   const root = mkdtempSync(join(tmpdir(), 'szechuan-results-'))
   onTestFinished(() => {
     rmSync(root, { recursive: true })
   })
   for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'campaign']) mkdirSync(join(root, folder, '2026-11-17'), { recursive: true })
-  writeFileSync(join(root, series, '2026-11-17', 'session-1.json'), JSON.stringify(summary))
+  writeFileSync(join(root, series, '2026-11-17', 'session-1.json'), summary)
   return root
 }
 
@@ -28,7 +31,8 @@ describe('the results reader', () => {
   it("gives a known session's numbers as its summary has them", () => {
     const session = readResults(committed).e1b.find(({ date, name }) => date === '2026-11-17' && name === 'session-1')
 
-    expect(session).toMatchObject({ stoppedBy: null, runs: 23, used: 23, floors: { selectP50Ms: 0.043, emptyEndpointP50Ms: 0.195243 } })
+    expect(session).toMatchObject({ stop: null, floors: { selectP50Ms: 0.043, emptyEndpointP50Ms: 0.195243 } })
+    expect(session?.runs).toHaveLength(23)
     expect(session?.drops.find((run) => run.approach === 'update' && run.burst === 10_000 && run.role === 'cell')).toEqual({
       approach: 'update',
       burst: 10_000,
@@ -41,24 +45,59 @@ describe('the results reader', () => {
       unsold: 0,
       stuck: 0,
       soldOutMs: 4283,
-      winnersP50Ms: 2043.46337890625,
-      winnersP99Ms: 4164.428955078125,
-      toldNoP50Ms: 10.930419921875,
+      holdP50Ms: 2043.46337890625,
+      holdP99Ms: 4164.428955078125,
+      soldOutAnswerP50Ms: 10.930419921875,
       errorShare: 0,
       earlierLoserShare: 0.8528015194681862,
     })
   })
 
+  it("reads why a session was sent back from its anchor's drift", () => {
+    const session = readResults(committed).e1b.find(({ date, name }) => date === '2026-11-17' && name === 'session-3')
+
+    expect(session?.stop).toEqual({ by: 'anchor', moves: [{ measure: 'timeToSellOutMs', percent: -10.3, from: "e1b-all's first session" }] })
+  })
+
   it('refuses a summary without a field the page shows, naming the file and the field', () => {
-    const root = resultsFolderWith('e1b-all', { commit: '97de3a2', stoppedBy: null, environment: {}, runs: [] })
+    const root = resultsFolderWith('e1b-all', JSON.stringify({ commit: '97de3a2', stoppedBy: null, environment: {}, runs: [] }))
 
     expect(() => readResults(root)).toThrow(/session-1\.json has no string at environment\.cpu/)
   })
 
-  it('refuses a fault it has no name for', () => {
-    const root = resultsFolderWith('campaign', { commit: '9744372', lines: [{ kind: { approach: 'update', fault: 'disk-full' }, wrong: [], paths: [] }] })
+  it('refuses a missing field that may only be null, so a renamed one fails the build', () => {
+    const summary = committedText('e1b-all/2026-11-17/session-1.json').replaceAll('"timeToSellOutMs":', '"renamedTimeToSellOutMs":')
 
-    expect(() => readResults(root)).toThrow(/no fault at kind\.fault/)
+    expect(() => readResults(resultsFolderWith('e1b-all', summary))).toThrow(/has no number at metrics\.timeToSellOutMs/)
+  })
+
+  it('reads a session whose capacities are null as one that produced none', () => {
+    const summary: unknown = JSON.parse(committedText('e1a-all/2026-11-17/session-1.json'))
+    const root = resultsFolderWith('e1a-all', JSON.stringify({ ...fields(summary), capacities: null, probes: null }))
+
+    expect(readResults(root).e1a[0]).toMatchObject({ capacities: [], capacityProbes: [] })
+  })
+
+  it("refuses an anchor's drift in a form it can't put into words", () => {
+    const summary = committedText('e1b-all/2026-11-17/session-3.json').replace("timeToSellOutMs moved -10.3% from e1b-all's", 'timeToSellOutMs drifted')
+
+    expect(() => readResults(resultsFolderWith('e1b-all', summary))).toThrow(/no anchor drift in a form the page knows at drift\.0/)
+  })
+
+  it('refuses a fault it has no name for', () => {
+    const summary = { commit: '9744372', paths: {}, lines: [{ kind: { approach: 'update', fault: 'disk-full' }, wrong: [], paths: [] }] }
+
+    expect(() => readResults(resultsFolderWith('campaign', JSON.stringify(summary)))).toThrow(/no fault at kind\.fault/)
+  })
+
+  it("refuses a campaign run whose case isn't among the summary's cases", () => {
+    const summary = {
+      commit: '9744372',
+      paths: { 'update api-killed': { 'in the sell-out': 1 } },
+      lines: [{ kind: { approach: 'update', fault: 'api-killed' }, wrong: [], paths: ['in the sell-out', 'while the moon was full'] }],
+    }
+
+    expect(() => readResults(resultsFolderWith('campaign', JSON.stringify(summary)))).toThrow(/paths listed under paths\.update api-killed at lines\.0\.paths/)
   })
 })
 
@@ -82,7 +121,7 @@ describe('the cells', () => {
       aSession({
         drops: [aDropRun({ soldOutMs: 3000 }), aDropRun({ used: false, soldOutMs: 9000 }), aDropRun({ role: 'anchor', soldOutMs: 5000 })],
       }),
-      aSession({ name: 'session-2', stoppedBy: 'the anchor moved 11%', drops: [aDropRun({ soldOutMs: 7000 })] }),
+      aSession({ name: 'session-2', stop: { by: 'something else', reason: 'the API stopped' }, drops: [aDropRun({ soldOutMs: 7000 })] }),
     ]
 
     expect(cellsOf(sessions)).toMatchObject([{ approach: 'update', role: 'cell', runs: 1, soldOutMs: { median: 3000, min: 3000, max: 3000 } }])
@@ -105,49 +144,81 @@ describe('the cells', () => {
     expect(cells).toHaveLength(6)
   })
 
-  it('show a probe on its own whether or not it was usable', () => {
-    const cells = cellsOf([aSession({ drops: [aDropRun({ approach: 'queue', burst: 20_000, role: 'probe', used: false, winnersP99Ms: 8000 })] })])
+  it('show a probe on its own whether or not it was usable, with how many were', () => {
+    const cells = cellsOf([
+      aSession({ drops: [aDropRun({ approach: 'queue', burst: 20_000, role: 'probe', used: false, holdP99Ms: 8000 })] }),
+      aSession({ name: 'session-2', drops: [aDropRun({ approach: 'queue', burst: 20_000, role: 'probe', holdP99Ms: 6000 })] }),
+    ])
 
-    expect(cells).toMatchObject([{ approach: 'queue', role: 'probe', runs: 1, winnersP99Ms: { median: 8000 } }])
-  })
-
-  it('give no stuck count for a run that oversold, since the count assumes the stock is whole', () => {
-    const cells = cellsOf([aSession({ drops: [aDropRun({ approach: 'naive', maxOversell: 1132, stuck: -1877 })] })])
-
-    expect(cells).toMatchObject([{ approach: 'naive', maxOversell: { median: 1132 }, stuck: undefined }])
+    expect(cells).toMatchObject([{ approach: 'queue', role: 'probe', runs: 2, used: 1, holdP99Ms: { median: 7000 } }])
   })
 
   it('leave out a percentile a run has no value for', () => {
-    const cells = cellsOf([aSession({ drops: [aDropRun({ toldNoP50Ms: null }), aDropRun({ toldNoP50Ms: 12 })] })])
+    const cells = cellsOf([aSession({ drops: [aDropRun({ soldOutAnswerP50Ms: null }), aDropRun({ soldOutAnswerP50Ms: 12 })] })])
 
-    expect(cells).toMatchObject([{ runs: 2, toldNoP50Ms: { median: 12, min: 12, max: 12 } }])
+    expect(cells).toMatchObject([{ runs: 2, soldOutAnswerP50Ms: { median: 12, min: 12, max: 12 } }])
+  })
+
+  it('give no unsold or stuck count for a run that oversold, since both assume the stock is whole', () => {
+    const cells = cellsOf([aSession({ drops: [aDropRun({ approach: 'naive', maxOversell: 1132, unsold: 929, stuck: -1877 })] })])
+
+    expect(cells).toMatchObject([{ approach: 'naive', maxOversell: { median: 1132 }, unsold: undefined, stuck: undefined }])
   })
 })
 
 describe('the validity line', () => {
-  it('names each session sent back and every attempt that was not counted', () => {
+  it('counts runs only in the sessions that stood, keeps probes apart, and names each session sent back', () => {
+    const stop = { by: 'anchor' as const, moves: [{ measure: 'timeToSellOutMs' as const, percent: -10.3, from: "e1b-all's first session" }] }
     const validity = validityOf([
-      aSession({ runs: 23, used: 23, notCounted: ["the generator's schedule lag was 36.6 ms at p99, at or over the 20 ms limit"] }),
-      aSession({ name: 'session-2', stoppedBy: 'the anchor moved 10.3%', runs: 1, used: 1 }),
+      aSession({
+        runs: [
+          { role: 'anchor', used: true, notCounted: [] },
+          { role: 'cell', used: true, notCounted: ["the generator's schedule lag was 36.6 ms at p99, at or over the 20 ms limit"] },
+          { role: 'probe', used: false, notCounted: ["the generator's schedule lag was 24.9 ms at p99, at or over the 20 ms limit"] },
+        ],
+      }),
+      aSession({ name: 'session-2', stop, runs: [{ role: 'anchor', used: true, notCounted: [] }] }),
     ])
 
     expect(validity).toEqual({
       sessions: 2,
-      stopped: [{ name: 'session-2', reason: 'the anchor moved 10.3%' }],
-      runs: 24,
-      used: 24,
+      stopped: [{ name: 'session-2', stop }],
+      runs: 2,
+      used: 2,
       notCounted: ["the generator's schedule lag was 36.6 ms at p99, at or over the 20 ms limit"],
+      probes: 1,
     })
   })
 })
 
+describe('the capacity lines', () => {
+  it("join each line's probes and leave a line without probes without", () => {
+    const sessions = [1, 2].map((session) =>
+      aSession({
+        name: `session-${String(session)}`,
+        capacities: [
+          { approach: 'redis', connections: 20, sustained: 1600, ceiling: 3200 + session },
+          { approach: 'update', connections: 20, sustained: 200, ceiling: 247 },
+        ],
+        capacityProbes: [{ approach: 'redis', connections: 20, offered: 6400, achieved: 3400 + session * 100, used: true }],
+      }),
+    )
+
+    expect(capacitiesOf(sessions)).toMatchObject([
+      { approach: 'redis', sessions: 2, ceiling: { median: 3201.5 }, probe: { runs: 2, offered: 6400, achieved: { median: 3550, min: 3500, max: 3600 } } },
+      { approach: 'update', sessions: 2, probe: undefined },
+    ])
+  })
+})
+
 describe('the fault campaign', () => {
-  it('counts where a fault landed once per run, even when both kills landed there', () => {
+  it("counts each case once per run in the summary's order, zeros included, with the landings apart from what came of them", () => {
     const kinds = faultKindsOf({
       date: '2026-11-18',
       commit: '9744372',
+      cases: new Map([['queue worker-killed', ['in the sell-out', 'after the sell-out', 'while settling', 'taken over before the restart']]]),
       runs: [
-        { approach: 'queue', fault: 'worker-killed', wrong: 0, paths: ['in the sell-out', 'in the sell-out'] },
+        { approach: 'queue', fault: 'worker-killed', wrong: 0, paths: ['in the sell-out', 'in the sell-out', 'taken over before the restart'] },
         { approach: 'queue', fault: 'worker-killed', wrong: 1, paths: ['in the sell-out', 'after the sell-out'] },
       ],
     })
@@ -158,10 +229,12 @@ describe('the fault campaign', () => {
         fault: 'worker-killed',
         runs: 2,
         wrong: 1,
-        landed: new Map([
+        landed: [
           ['in the sell-out', 2],
           ['after the sell-out', 1],
-        ]),
+          ['while settling', 0],
+        ],
+        outcomes: [['taken over before the restart', 1]],
       },
     ])
   })
