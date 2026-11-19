@@ -1,5 +1,4 @@
 import { fields } from '@szechuan/contracts'
-import { phoneSolveTimes, scriptSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { faultTimesMs } from '../src/injection.ts'
 import { killsOf } from '../src/kills.ts'
@@ -18,9 +17,10 @@ import {
   unsampledRedisDrop,
 } from '../src/runs.ts'
 import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from '../src/session/series.ts'
-import { measuredSolveTimes } from './builders.ts'
+import { measuredSolveTimes, placeholderSolveTimes } from './builders.ts'
 
 const measured = measuredSolveTimes()
+const placeholder = placeholderSolveTimes()
 
 function blocksOf(series: Series): Plan[][] {
   if ('blocks' in series) return series.blocks
@@ -224,10 +224,10 @@ describe('a series', () => {
   it('refuses a room session while the solve times are the placeholder, which is e2, e3-room and e4 among the series', () => {
     const roomed = { anchor: dropPlan('update', 2500, 1000), blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800 }]], blockTurn: 0 }
 
-    expect(roomRefusal('a room series', plansOf(roomed), phoneSolveTimes, scriptSolveTimes)).toMatch(/placeholder/)
-    expect(roomRefusal('a room series', plansOf(roomed), measured, scriptSolveTimes)).toBeUndefined()
+    expect(roomRefusal('a room series', plansOf(roomed), placeholder, placeholder)).toMatch(/placeholder/)
+    expect(roomRefusal('a room series', plansOf(roomed), measured, placeholder)).toBeUndefined()
     expect(
-      [...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), phoneSolveTimes, scriptSolveTimes) !== undefined).map(([name]) => name),
+      [...series].filter(([name, planned]) => roomRefusal(name, plansOf(planned), placeholder, placeholder) !== undefined).map(([name]) => name),
     ).toEqual(['e2', 'e3-room', 'e4'])
   })
 
@@ -237,7 +237,7 @@ describe('a series', () => {
       blocks: [[{ ...dropPlan('update', 10_000, 1000), admissionRate: 800, fleet: { addresses: 20 } }]],
     }
 
-    expect(roomRefusal('a fleet series', plansOf(fleeted), measured, scriptSolveTimes)).toMatch(/placeholder/)
+    expect(roomRefusal('a fleet series', plansOf(fleeted), measured, placeholder)).toMatch(/placeholder/)
     expect(roomRefusal('a fleet series', plansOf(fleeted), measured, measured)).toBeUndefined()
   })
 })
@@ -512,9 +512,9 @@ describe('e4', () => {
   })
 
   it("waits for E5: refused until both the phone's and the script's solve times are measured", () => {
-    expect(roomRefusal('e4', plansOf(e4), phoneSolveTimes, scriptSolveTimes)).toMatch(/placeholder/)
-    expect(roomRefusal('e4', plansOf(e4), measured, scriptSolveTimes)).toMatch(/placeholder/)
-    expect(roomRefusal('e4', plansOf(e4), phoneSolveTimes, measured)).toMatch(/placeholder/)
+    expect(roomRefusal('e4', plansOf(e4), placeholder, placeholder)).toMatch(/placeholder/)
+    expect(roomRefusal('e4', plansOf(e4), measured, placeholder)).toMatch(/placeholder/)
+    expect(roomRefusal('e4', plansOf(e4), placeholder, measured)).toMatch(/placeholder/)
     expect(roomRefusal('e4', plansOf(e4), measured, measured)).toBeUndefined()
   })
 })
