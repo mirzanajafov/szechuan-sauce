@@ -133,7 +133,10 @@ const passes = await withLab(seriesSplit, async (lab) => {
       'API check',
       await heldOpen(async () => checksOf(await client(laptop, String(vCpu), images.api, ['node', '--input-type=module', '-e', apiCheckScript], checkInput))),
     )
-    const nodeOne = await judged('node hash, one vCPU', await heldOpen(async () => hashRateOf(await bench(String(vCpu), ['hash', String(settings.hashSeconds), '1']))))
+    const nodeOne = await judged(
+      'node hash, one vCPU',
+      await heldOpen(async () => hashRateOf(await bench(String(vCpu), ['hash', String(settings.hashSeconds), '1']))),
+    )
     const nodeEvery = await judged(
       'node hash, every vCPU at once',
       await heldOpen(async () => hashRateOf(await bench(lab.split.cpusets.unpinned, ['hash', String(settings.hashSeconds), String(docker.cpus)]))),

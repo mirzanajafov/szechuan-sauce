@@ -109,15 +109,7 @@ describe('the counters read beside openssl', () => {
 
 describe("a script's solve times", () => {
   it("are each challenge's own hash count at the script's rate, so the work comes from real solves and the speed from openssl", () => {
-    expect(
-      scriptSolveTimesMs(
-        [
-          { hashes: 2_000_000, ms: 1500 },
-          { hashes: 3_000_000, ms: 2100 },
-        ],
-        10_000_000,
-      ),
-    ).toEqual([200, 300])
+    expect(scriptSolveTimesMs([{ hashes: 2_000_000 }, { hashes: 3_000_000 }], 10_000_000)).toEqual([200, 300])
   })
 
   it('cost a thousand joins the mean solve time a thousand times over, in core-seconds', () => {
