@@ -158,7 +158,7 @@ settled "$run-api"
 settled "$run-api-mutants"
 settled "$run-worker"
 running "$run-crowd" || failed "$run-crowd stopped while it waited for a demo drop" "$run-crowd"
-start "$run-web" 192m -e API_URL="http://$run-api:3150" -e PORT=3160 -e HOSTNAME=0.0.0.0 szechuan-web:"$run"
+start "$run-web" 192m -e API_URL="http://$run-api:3150" -e PORT=3160 -e EDGE_PROXY_HOST=edge-caddy szechuan-web:"$run"
 deadline=$(($(date +%s) + 60))
 until answers "$run-web" 3160 /results 200; do
   if [ "$(date +%s)" -ge "$deadline" ] || ! running "$run-web"; then
@@ -167,6 +167,26 @@ until answers "$run-web" 3160 /results 200; do
   sleep 1
 done
 answers "$run-web" 3160 / 200 || failed "$run-web did not serve the demo page from the API" "$run-web"
+answers "$run-web" 3160 /api/health 200 || failed "$run-web did not reach the API for its health" "$run-web"
+timeout 5 docker exec "$run-api" node -e "fetch('http://$run-web:3160/results').then((r) => process.exit(r.status === 403 ? 0 : 1), () => process.exit(1))" > /dev/null 2>&1 ||
+  failed "$run-web served a container that is not the edge proxy" "$run-web"
+timeout 10 docker exec "$run-web" node --input-type=module -e "
+const sent = Date.now()
+const answer = await fetch('http://127.0.0.1:3160/api/live', { signal: AbortSignal.timeout(5000) })
+const { value } = await answer.body.getReader().read()
+const first = new TextDecoder().decode(value)
+process.exit(first.startsWith('data:') && Date.now() - sent < 1500 ? 0 : 1)" > /dev/null 2>&1 ||
+  failed "$run-web did not stream the live page's first event through its gate within 1.5 s" "$run-web"
+timeout 15 docker exec "$run-web" node --input-type=module -e "
+const manifest = (await import('/app/apps/web/.next/server/server-reference-manifest.json', { with: { type: 'json' } })).default
+const action = Object.keys(manifest.node).find((key) => manifest.node[key].exportedName === 'joinAsBuyer')
+const answer = await fetch('http://127.0.0.1:3160/', {
+  method: 'POST',
+  headers: { 'next-action': action, 'content-type': 'text/plain;charset=UTF-8', origin: 'http://127.0.0.1:3160', accept: 'text/x-component' },
+  body: '[]',
+})
+process.exit((await answer.text()).includes('\"outcome\":\"joined\"') ? 0 : 1)" > /dev/null 2>&1 ||
+  failed "$run-web did not carry a server action through its gate" "$run-web"
 answers "$run-api" 3150 /drops/1 404 || failed "$run-api did not answer 404 for a drop the empty database doesn't have" "$run-api"
 for script in drop capacity rate; do
   said=$(timeout --foreground -k 10 60 docker run --rm --init --label szechuan-ci --name "$run-loadgen-$script" szechuan-loadgen:"$run" \
@@ -185,4 +205,4 @@ echo "the images start"
 POSTGRES_PASSWORD=ci SESSION_KEYS="$ci_only_session_key" docker compose -f docker-compose.yml -f docker-compose.prod.yml config --quiet ||
   { echo "the production compose file does not resolve"; exit 1; }
 bash deploy/test.sh
-sh deploy/backup/test.sh
+MIGRATE_IMAGE=szechuan-migrate:"$run" CROWD_IMAGE=szechuan-crowd:"$run" sh deploy/backup/test.sh

@@ -46,8 +46,8 @@ case "$*" in
   *" run --rm backup once") [ "$BREAK" != backup ] ;;
   *" run --rm migrate") ! broken migrate ;;
   *" up -d "*) ! broken up ;;
+  *szechuan-crowd) if broken health || broken crowd; then echo starting; else echo healthy; fi ;;
   inspect*) if broken health; then echo starting; else echo healthy; fi ;;
-  logs*) broken crowd || echo "the crowd is ready: 2000 buyers over 30000 ms against http://api:3150" ;;
 esac
 EOF
 chmod +x "$work/bin/sleep" "$work/bin/docker"
@@ -75,6 +75,7 @@ rolled_back() {
 
 deploy nothing
 [ "$status" = 0 ] || fail "a clean deploy exited $status"
+[ -d backups ] || fail "a deploy did not make the backups folder"
 [ "$(git rev-parse HEAD)" = "$new" ] || fail "a clean deploy is not on the new commit"
 expect "a clean deploy" "Live:"
 head -1 "$work/calls" | grep -q " run --rm backup once" || fail "a deploy did not back up first"

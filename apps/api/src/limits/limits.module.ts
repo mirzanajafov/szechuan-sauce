@@ -3,7 +3,7 @@ import type { Redis } from 'ioredis'
 import { closeRedis, redisClient } from '../redis/redis.module.ts'
 import { LIMITS_ON, LIMITS_REDIS, RateLimits } from './rate-limits.ts'
 
-const limitsCommandTimeoutMs = 50
+const limitsCommandTimeoutMs = 250
 
 @Global()
 @Module({})

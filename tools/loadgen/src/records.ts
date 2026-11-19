@@ -119,6 +119,10 @@ export function heardBody(record: RequestRecord): unknown {
   return record.delivery === 'answered' ? record.answer : record.late?.answer
 }
 
+export function scheduleLag(record: Pick<RequestRecord, 'scheduledAt' | 'sentAt'>): number {
+  return record.sentAt - record.scheduledAt
+}
+
 export function latencyFromSchedule(record: RequestRecord): number {
   return record.endedAt - record.scheduledAt
 }

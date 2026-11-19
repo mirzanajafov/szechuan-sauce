@@ -18,10 +18,11 @@ services:
     restart: unless-stopped
 
   redis:
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "40mb", "--maxmemory-policy", "noeviction"]
     ports: !reset []
-    cpus: 0.1
-    mem_limit: 64m
+    cpu_period: 20000
+    cpu_quota: 2000
+    mem_limit: 96m
     logging: *logs
     restart: unless-stopped
 
@@ -39,8 +40,9 @@ services:
       LIMITS: "on"
       DEMO: "on"
       DEMO_ADMISSION_RATE: "100"
-      TRUSTED_PROXIES: 10.88.17.0/24
-    cpus: 0.4
+      TRUSTED_PROXIES: 10.88.17.10/32,10.88.17.11/32
+    cpu_period: 20000
+    cpu_quota: 8000
     mem_limit: 112m
     logging: *logs
     restart: unless-stopped
@@ -66,15 +68,16 @@ services:
     environment:
       API_URL: http://api:3150
       PORT: "3160"
-      HOSTNAME: 0.0.0.0
+      EDGE_PROXY_HOST: edge-caddy
     networks:
-      - default
-      - edge
+      default:
+        ipv4_address: 10.88.17.10
+      edge: {}
     depends_on:
       api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3160/results').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3160/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 5s
       retries: 10
     cpus: 0.2
@@ -90,6 +93,13 @@ services:
       SESSION_KEYS: ${SESSION_KEYS:?set SESSION_KEYS}
       CROWD_BUYERS: "2000"
       CROWD_WINDOW_MS: "30000"
+    networks:
+      default:
+        ipv4_address: 10.88.17.11
+    healthcheck:
+      test: ["CMD", "node", "-e", "process.exit(Date.now() - require('node:fs').statSync('/tmp/crowd-alive').mtimeMs < 20000 ? 0 : 1)"]
+      interval: 5s
+      retries: 24
     cpus: 0.3
     mem_limit: 128m
     logging: *logs

@@ -17,5 +17,6 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /app/apps/web/.next/standalone ./
 COPY --from=build /app/apps/web/.next/static apps/web/.next/static
+COPY --from=build /app/apps/web/gate apps/web/gate
 USER node
-CMD ["node", "apps/web/server.js"]
+CMD ["node", "apps/web/gate/main.ts"]

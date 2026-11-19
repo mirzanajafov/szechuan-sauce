@@ -17,7 +17,7 @@ healthy() {
   say "Waiting for the API, the worker, the web app and the crowd"
   for _ in $(seq 1 60); do
     if [ "$(health szechuan-api)" = healthy ] && [ "$(health szechuan-worker)" = healthy ] && [ "$(health szechuan-web)" = healthy ] &&
-      docker logs --since "$released_at" szechuan-crowd 2>&1 | grep -q 'the crowd is ready'; then
+      [ "$(health szechuan-crowd)" = healthy ]; then
       return 0
     fi
     sleep 3
@@ -26,7 +26,6 @@ healthy() {
 }
 
 release() {
-  released_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   "${compose[@]}" build && "${compose[@]}" run --rm migrate && "${compose[@]}" up -d --remove-orphans
 }
 
@@ -40,6 +39,7 @@ if [ "$previous" = "$target" ] && [ "$force" = false ]; then
 fi
 
 say "Backing up before the deploy"
+mkdir -p backups && chmod 700 backups
 "${compose[@]}" run --rm backup once
 
 say "Deploying $(git log --oneline -1 "$target")"
