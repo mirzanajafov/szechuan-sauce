@@ -10,7 +10,7 @@ commit=$(git rev-parse HEAD)
 cleanup() {
   trap '' INT TERM HUP
   docker rm -f "$run-checks" "$run-migrate" "$run-api" "$run-api-mutants" "$run-worker" "$run-crowd" "$run-web" "$run-loadgen-drop" "$run-loadgen-capacity" \
-    "$run-loadgen-rate" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
+    "$run-loadgen-rate" "$run-loadgen-pow-bench" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
   docker network rm "$run" > /dev/null 2>&1 || true
   docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-api-mutants:"$run" szechuan-loadgen:"$run" szechuan-crowd:"$run" \
     szechuan-web:"$run" > /dev/null 2>&1 || true
