@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { seedOf, solve, startsWithZeroBits, subPuzzles, verify } from '../src/pow.ts'
+import { preimageBytes, seedOf, solve, startsWithZeroBits, subPuzzles, verify } from '../src/pow.ts'
 
 const challenge = 'k1.eyJwdXJwb3NlIjoiY2hhbGxlbmdlIn0.signature'
 
+const nodePreimageBytes = 37
+
 function nodeHash(puzzle: number, counter: number): Buffer {
-  const input = Buffer.alloc(37)
+  const input = Buffer.alloc(nodePreimageBytes)
   createHash('sha256').update(challenge).digest().copy(input)
   input.writeUInt8(puzzle, 32)
   input.writeUInt32BE(counter, 33)
@@ -13,6 +15,10 @@ function nodeHash(puzzle: number, counter: number): Buffer {
 }
 
 describe('a proof-of-work solution', () => {
+  it('hashes the preimage Node builds independently, the seed, the sub-puzzle and a 32-bit counter, which is the length E5 times openssl on', () => {
+    expect(preimageBytes).toBe(nodePreimageBytes)
+  })
+
   it('solves every sub-puzzle with a counter whose hash, as Node computes it, starts with the zero bits asked for', () => {
     const { solution, hashes } = solve(challenge, 10)
     expect(solution).toHaveLength(subPuzzles)

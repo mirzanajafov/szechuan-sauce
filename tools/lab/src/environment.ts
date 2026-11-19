@@ -84,6 +84,13 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
   }
 }
 
+export async function wslVmStartedAt(): Promise<number | null> {
+  const script =
+    "$vm = Get-CimInstance Win32_Process | Where-Object Name -eq 'vmmemWSL' | Sort-Object CreationDate | Select-Object -First 1; if ($vm) { $vm.CreationDate.ToUniversalTime().ToString('o') }"
+  const output = (await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script])).trim()
+  return output === '' ? null : Date.parse(output)
+}
+
 export async function runningWslDistros(): Promise<string[]> {
   const output = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$env:WSL_UTF8 = '1'; wsl.exe --list --running --quiet"])
   return output

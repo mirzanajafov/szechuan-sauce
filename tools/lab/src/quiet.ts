@@ -44,6 +44,14 @@ export function quietDuring(windows: readonly WindowsSample[], vm: readonly VmSa
   }
 }
 
+export function withoutOwnLoad(stats: QuietStats, ownPercent: number): QuietStats {
+  return {
+    ...stats,
+    outsideVmMeanPercent: Math.max(0, stats.outsideVmMeanPercent - ownPercent),
+    outsideVmMaxPercent: Math.max(0, stats.outsideVmMaxPercent - ownPercent),
+  }
+}
+
 export type QuietRule = 'windowsMean' | 'windowsMax' | 'othersMean' | 'othersMax' | 'othersIo'
 
 export interface ClockReference {

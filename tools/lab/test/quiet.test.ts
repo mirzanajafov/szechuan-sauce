@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { brokenRules, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise } from '../src/quiet.ts'
+import { brokenRules, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, turboNoise, withoutOwnLoad } from '../src/quiet.ts'
 import { sampleSeconds, shortestJudgedMs } from '../src/watch.ts'
 import { aQuietRun } from './builders.ts'
 
 describe('the quiet rules during a run', () => {
+  it("take a step's own known load off Windows outside the VM before judging it, never below zero, so a pinned host process isn't its own noise", () => {
+    const withOpenssl = aQuietRun({ outsideVmMeanPercent: 15, outsideVmMaxPercent: 20 })
+
+    expect(brokenRules(withOpenssl)).toEqual(['windowsMean'])
+    expect(withoutOwnLoad(withOpenssl, 6.25)).toMatchObject({ outsideVmMeanPercent: 8.75, outsideVmMaxPercent: 13.75 })
+    expect(brokenRules(withoutOwnLoad(withOpenssl, 6.25))).toEqual([])
+    expect(withoutOwnLoad(aQuietRun({ outsideVmMeanPercent: 3 }), 6.25).outsideVmMeanPercent).toBe(0)
+  })
+
   it("refuse a window in which a cgroup outside the lab went away, since its sum can't be read across that", () => {
     const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
     const vm = [{ at: 10, othersCores: -40, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]

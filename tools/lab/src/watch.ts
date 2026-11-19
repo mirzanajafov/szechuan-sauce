@@ -1,7 +1,18 @@
 import { runningWslDistros, windowsEnvironment, windowsProcesses } from './environment.ts'
 import { laptop } from './host.ts'
 import { writeRaw } from './output.ts'
-import { type ClockReference, distroNoise, noiseDuring, powerNoise, pressureNoise, processNoise, quietDuring, quietLimits, turboNoise } from './quiet.ts'
+import {
+  type ClockReference,
+  distroNoise,
+  noiseDuring,
+  powerNoise,
+  pressureNoise,
+  processNoise,
+  quietDuring,
+  quietLimits,
+  turboNoise,
+  withoutOwnLoad,
+} from './quiet.ts'
 import { startVmSampler, startWindowsSampler, vmSamples } from './samplers.ts'
 import { allSucceeded } from './settle.ts'
 import { foreignContainers, labVmSampler } from './system.ts'
@@ -44,8 +55,8 @@ export function watchQuiet() {
   }
   return {
     quietIn,
-    judge: async (window: Timed, reference: ClockReference | null) => {
-      const stats = quietIn(window)
+    judge: async (window: Timed, reference: ClockReference | null, ownWindowsPercent = 0) => {
+      const stats = withoutOwnLoad(quietIn(window), ownWindowsPercent)
       const setup = await setupNoise()
       return { stats, setup, noise: [...noiseDuring(stats, reference), ...setup] }
     },

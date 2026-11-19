@@ -24,8 +24,8 @@ function exited(child: ChildProcess, command: readonly string[], stderr = () => 
   })
 }
 
-export async function run(program: string, args: readonly string[], input?: string): Promise<string> {
-  const child = spawn(program, args)
+export async function run(program: string, args: readonly string[], input?: string, environment?: NodeJS.ProcessEnv): Promise<string> {
+  const child = spawn(program, args, environment ? { env: { ...process.env, ...environment } } : {})
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
