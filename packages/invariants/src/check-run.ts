@@ -8,9 +8,7 @@ import { checkSlotReturns, type Recovery } from './slot-returns.ts'
 import type { Outage, SlotSampling } from './slot-samples.ts'
 import { checkTold, type Told } from './told.ts'
 
-type Client = pg.Client
-
-async function withClient<T>(url: string, work: (client: Client) => Promise<T>): Promise<T> {
+async function withClient<T>(url: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client(url)
   client.on('error', () => undefined)
   await client.connect()
@@ -60,7 +58,7 @@ export async function dropChangeSlot(databaseUrl: string, name: string): Promise
   await withClient(databaseUrl, (client) => client.query('SELECT pg_drop_replication_slot($1)', [name]))
 }
 
-async function beginFinalRead(client: Client): Promise<{ snapshot: string; readAt: Date }> {
+async function beginFinalRead(client: pg.Client): Promise<{ snapshot: string; readAt: Date }> {
   await client.query("SET TIME ZONE 'UTC'")
   await client.query("SET DateStyle = 'ISO, MDY'")
   await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
@@ -126,7 +124,7 @@ export async function checkRun(run: RunToCheck): Promise<Verdict> {
   }
 }
 
-async function readFinalState(client: Client, dropId: number, readAt: Date): Promise<FinalState> {
+async function readFinalState(client: pg.Client, dropId: number, readAt: Date): Promise<FinalState> {
   const drops = await client.query<{ stock: number; approach: Approach; starts_at: Date; ends_at: Date; ended_at: Date | null }>(
     'SELECT stock, approach, starts_at, ends_at, ended_at FROM drops WHERE id = $1',
     [dropId],
