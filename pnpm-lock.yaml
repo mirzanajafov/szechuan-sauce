@@ -182,9 +182,9 @@ importers:
 
   packages/invariants:
     dependencies:
-      '@szechuan/db':
-        specifier: workspace:*
-        version: link:../db
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
     devDependencies:
       '@szechuan/contracts':
         specifier: workspace:*
@@ -192,6 +192,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
