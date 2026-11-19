@@ -4,7 +4,9 @@ export const subPuzzles = 8
 export const defaultDifficulty = 18
 export const hardestDifficulty = 28
 const seedBytes = 32
-const counterLimit = 2 ** 32
+const counterBytes = 4
+const counterLimit = 2 ** (8 * counterBytes)
+export const preimageBytes = seedBytes + 1 + counterBytes
 
 export interface Solved {
   solution: number[]
@@ -14,7 +16,7 @@ export interface Solved {
 export const seedOf = (challenge: string): Uint8Array => sha256(new TextEncoder().encode(challenge))
 
 function hashOfCounter(seed: Uint8Array, puzzle: number): (counter: number) => Uint8Array {
-  const input = new Uint8Array(seedBytes + 1 + 4)
+  const input = new Uint8Array(preimageBytes)
   input.set(seed)
   input[seedBytes] = puzzle
   const view = new DataView(input.buffer)

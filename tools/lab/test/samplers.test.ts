@@ -7,13 +7,14 @@ import {
   healthProbeCommand,
   parseAofRecord,
   parseClockReading,
+  parseCounters,
   parseHealthSample,
   parseServerSnapshot,
   parseSlotSampleLine,
-  parseTypeperf,
   parseVmReading,
   vmSamples,
   wallClockOnce,
+  windowsSampleOf,
 } from '../src/samplers.ts'
 import { aClockReading } from './builders.ts'
 
@@ -62,19 +63,25 @@ describe('a sampler', () => {
 
 describe('the Windows sampler', () => {
   it('takes the clock and the share of the machine used outside the VM from a typeperf line', () => {
-    const line = '"10/29/2026 18:05:04.667","92.5","25.0","200.0"'
+    const sample = parseCounters('"10/29/2026 18:05:04.667","92.5","25.0","200.0"', 1000, 3)
 
-    expect(parseTypeperf(line, 1000, 16)).toEqual({ at: 1000, processorPerformance: 92.5, outsideVmPercent: 12.5 })
+    expect(sample && windowsSampleOf(sample, 16)).toEqual({ at: 1000, processorPerformance: 92.5, outsideVmPercent: 12.5 })
   })
 
   it('skips the header and lines with a value missing or one typeperf could not read', () => {
-    expect(parseTypeperf('"(PDH-CSV 4.0)","\\\\HOST\\Processor Information(_Total)\\% Processor Performance","a","b"', 0, 16)).toBeUndefined()
-    expect(parseTypeperf('"10/29/2026 18:05:04.667"," ","25.0","200.0"', 0, 16)).toBeUndefined()
-    expect(parseTypeperf('"10/29/2026 18:05:04.667","-1","25.0","200.0"', 0, 16)).toBeUndefined()
+    expect(parseCounters('"(PDH-CSV 4.0)","\\\\HOST\\Processor Information(_Total)\\% Processor Performance","a","b"', 0, 3)).toBeUndefined()
+    expect(parseCounters('"10/29/2026 18:05:04.667"," ","25.0","200.0"', 0, 3)).toBeUndefined()
+    expect(parseCounters('"10/29/2026 18:05:04.667","-1","25.0","200.0"', 0, 3)).toBeUndefined()
+  })
+
+  it('reads any number of chosen counters from a typeperf line, and skips a line whose count or values are off', () => {
+    expect(parseCounters('"11/19/2026 12:00:01.000","98.4","3.1","0.2","1.5"', 1000, 4)).toEqual({ at: 1000, values: [98.4, 3.1, 0.2, 1.5] })
+    expect(parseCounters('"11/19/2026 12:00:01.000","98.4","3.1","0.2"', 1000, 4)).toBeUndefined()
+    expect(parseCounters('"11/19/2026 12:00:01.000","98.4"," ","0.2","1.5"', 1000, 4)).toBeUndefined()
   })
 
   it('refuses a value written with a decimal comma instead of reading only its whole part', () => {
-    expect(parseTypeperf('"29.10.2026 18:05:04.667","92,5","25,0","200,0"', 0, 16)).toBeUndefined()
+    expect(parseCounters('"29.10.2026 18:05:04.667","92,5","25,0","200,0"', 0, 3)).toBeUndefined()
   })
 })
 

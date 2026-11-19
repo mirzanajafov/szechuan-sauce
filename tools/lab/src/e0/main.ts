@@ -25,7 +25,7 @@ import {
 } from '../system.ts'
 import { labTemplate } from '../template.ts'
 import { type Timed, timed } from '../timed.ts'
-import { refuseNoise, refuseUnlessSetUp, sampleSeconds, shortestJudgedMs, watchQuiet } from '../watch.ts'
+import { heldOpen, refuseNoise, refuseUnlessSetUp, sampleSeconds, shortestJudgedMs, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
 import { abba, levelMeans, poolPasses, walBytesPerPurchase } from './rules.ts'
@@ -119,12 +119,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       try {
         const sha = await seededClaimRedis(laptop, cpusets, appendfsync)
         await sleep(settleMs)
-        const measured = await timed(async () => {
-          const heldUntil = Date.now() + shortestJudgedMs
-          const claims = await claimScriptCell(laptop, cpusets, sha)
-          await sleep(Math.max(0, heldUntil - Date.now()))
-          return { appendfsync, ...claims }
-        })
+        const measured = await heldOpen(async () => ({ appendfsync, ...(await claimScriptCell(laptop, cpusets, sha)) }))
         return await judged(`claims ${appendfsync}`, measured)
       } finally {
         await removeRunRedis(laptop)

@@ -7,6 +7,7 @@
     "typecheck": "tsc",
     "campaign": "pnpm --filter @szechuan/contracts build && node src/campaign/main.ts",
     "e0": "pnpm --filter @szechuan/contracts build && node src/e0/main.ts",
+    "e5": "pnpm --filter @szechuan/contracts build && node src/e5/main.ts",
     "once": "pnpm --filter @szechuan/contracts build && node src/once.ts",
     "session": "pnpm --filter @szechuan/contracts build && node src/session/main.ts",
     "spike": "pnpm --filter @szechuan/contracts build && node src/spike/main.ts"
