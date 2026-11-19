@@ -121,8 +121,8 @@ const passes = await withLab(seriesSplit, async (lab) => {
 
   return cleaningUp(async () => {
     await sleep(settleMs)
-    const before = await watch.noiseBefore()
-    refuseNoise("the laptop isn't quiet", before, rehearsal)
+    const before = await watch.quietBefore(rehearsal)
+    refuseNoise("the laptop isn't quiet", before.noise, rehearsal)
     const [firstVmReading] = watch.readings().vm
     if (!firstVmReading) throw new Error('the VM sampler had no reading by the time the lab settled')
 

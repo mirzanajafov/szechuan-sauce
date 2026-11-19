@@ -22,6 +22,36 @@ import { type Timed, timed } from './timed.ts'
 export const sampleSeconds = 5
 export const shortestJudgedMs = (quietLimits.leastWindowsSamples + 1) * sampleSeconds * 1000
 
+export const quietWaitMs = 3 * 60_000
+const quietPollMs = 5000
+
+export interface BusyReading {
+  at: number
+  noise: string[]
+}
+
+export interface QuietBefore {
+  noise: string[]
+  waitedMs: number
+  busyWhileWaiting: BusyReading[]
+}
+
+export async function untilQuiet(
+  read: () => Promise<string[]>,
+  rehearsal: boolean,
+  { waitMs = quietWaitMs, pollMs = quietPollMs, now = Date.now, pause = (ms: number) => sleep(ms) } = {},
+): Promise<QuietBefore> {
+  const startedAt = now()
+  const busyWhileWaiting: BusyReading[] = []
+  for (;;) {
+    const noise = await read()
+    const waitedMs = now() - startedAt
+    if (noise.length === 0 || rehearsal || waitedMs >= waitMs) return { noise, waitedMs, busyWhileWaiting }
+    busyWhileWaiting.push({ at: now(), noise })
+    await pause(pollMs)
+  }
+}
+
 export function heldOpen<T>(measure: () => Promise<T>): Promise<T & Timed> {
   return timed(async () => {
     const heldUntil = Date.now() + shortestJudgedMs
@@ -71,11 +101,12 @@ export function watchQuiet() {
       const setup = await setupNoise()
       return { stats, setup, noise: [...noiseDuring(stats, reference), ...setup] }
     },
-    noiseBefore: async () => {
-      const pressure = vmSamples(vm.samples).at(-1)
-      if (!pressure) throw new Error('the VM sampler had no reading by the time the lab settled')
-      return [...(await setupNoise()), ...processNoise(await windowsProcesses()), ...pressureNoise(pressure)]
-    },
+    quietBefore: (rehearsal: boolean) =>
+      untilQuiet(async () => {
+        const pressure = vmSamples(vm.samples).at(-1)
+        if (!pressure) throw new Error('the VM sampler had no reading by the time the lab settled')
+        return [...(await setupNoise()), ...processNoise(await windowsProcesses()), ...pressureNoise(pressure)]
+      }, rehearsal),
     readings: () => ({ windows: windows.samples, vm: vm.samples }),
     stop: () => allSucceeded([windows.stop(), vm.stop()]),
   }
