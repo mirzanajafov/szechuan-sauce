@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { scriptSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import {
   apiCheckInput,
@@ -14,6 +16,7 @@ import {
   shaExtensionsOff,
   solvesOf,
 } from '../src/e5/bench.ts'
+import { listIn, numberIn } from '../src/json.ts'
 
 const work = { difficulty: 18, subPuzzles: 8, preimageBytes: 37 }
 const benchLine = (mode: string, rest: object) => JSON.stringify({ mode, ...work, ...rest })
@@ -110,6 +113,15 @@ describe('the counters read beside openssl', () => {
 describe("a script's solve times", () => {
   it("are each challenge's own hash count at the script's rate, so the work comes from real solves and the speed from openssl", () => {
     expect(scriptSolveTimesMs([{ hashes: 2_000_000 }, { hashes: 3_000_000 }], 10_000_000)).toEqual([200, 300])
+  })
+
+  it("that the generator draws from are the committed E5 run's, each challenge's hashes at its P-core rate to 0.1 ms", () => {
+    const e5: unknown = JSON.parse(readFileSync(new URL('../../../bench/results/e5/2026-11-19/e5-1.json', import.meta.url), 'utf8'))
+    const rate = numberIn(e5, 'opensslHashesPerSecond', 'pCore', 'hashesPerSecond')
+    const solves = listIn(e5, 'solves', 'challenges').map((solve) => ({ hashes: numberIn(solve, 'hashes') }))
+    const samplesMs = scriptSolveTimesMs(solves, rate).map((ms) => Math.round(ms * 10) / 10)
+
+    expect(scriptSolveTimes).toMatchObject({ measured: true, samplesMs })
   })
 
   it('cost a thousand joins the mean solve time a thousand times over, in core-seconds', () => {

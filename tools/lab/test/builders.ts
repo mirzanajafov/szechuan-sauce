@@ -17,6 +17,10 @@ export function measuredSolveTimes(): SolveTimes {
   return { measured: true, device: 'a test phone', samplesMs: [900] }
 }
 
+export function placeholderSolveTimes(): SolveTimes {
+  return { measured: false, medianMs: 1000, sigma: 0.32 }
+}
+
 export function aHold(buyer: number) {
   return {
     outcome: 'held',

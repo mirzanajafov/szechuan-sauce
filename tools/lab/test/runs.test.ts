@@ -54,6 +54,7 @@ import {
   committedBeforeTheStart,
   labStart,
   measuredSolveTimes,
+  placeholderSolveTimes,
   runStartMicros,
 } from './builders.ts'
 
@@ -373,29 +374,31 @@ describe('what a run leaves behind', () => {
 
   it("refuses a room drop on the generator's placeholder phone solve times to every experiment but once, naming them", () => {
     const measured = measuredSolveTimes()
+    const placeholder = placeholderSolveTimes()
     const room = { ...dropPlan('update', 10_000, 1000), admissionRate: 160, earlyShare: 0.5 }
 
-    expect(roomSolveTimesRefusal('e2', room, phoneSolveTimes, measured)).toBe(
+    expect(roomSolveTimesRefusal('e2', room, placeholder, measured)).toBe(
       "e2 can't run a room drop on the generator's placeholder phone solve times, only once can",
     )
-    expect(roomSolveTimesRefusal('campaign', room, phoneSolveTimes, measured)).toMatch(/placeholder phone/)
-    expect(roomSolveTimesRefusal('once', room, phoneSolveTimes, scriptSolveTimes)).toBeUndefined()
-    expect(roomSolveTimesRefusal('e2', room, measured, scriptSolveTimes)).toBeUndefined()
+    expect(roomSolveTimesRefusal('campaign', room, placeholder, measured)).toMatch(/placeholder phone/)
+    expect(roomSolveTimesRefusal('once', room, placeholder, placeholder)).toBeUndefined()
+    expect(roomSolveTimesRefusal('e2', room, measured, placeholder)).toBeUndefined()
   })
 
   it("refuses a room plan with the fleet on the script's placeholder solve times as well, naming them, and never a plan without a room", () => {
     const measured = measuredSolveTimes()
+    const placeholder = placeholderSolveTimes()
     const room = { ...dropPlan('update', 10_000, 1000), admissionRate: 160, earlyShare: 0.5 }
     const fleet = { addresses: 1000 } as const
 
-    expect(roomSolveTimesRefusal('e4', room, phoneSolveTimes, measured)).toMatch(/placeholder phone/)
-    expect(roomSolveTimesRefusal('e4', room, measured, scriptSolveTimes)).toBeUndefined()
-    expect(roomSolveTimesRefusal('e4', { ...room, fleet }, measured, scriptSolveTimes)).toBe(
+    expect(roomSolveTimesRefusal('e4', room, placeholder, measured)).toMatch(/placeholder phone/)
+    expect(roomSolveTimesRefusal('e4', room, measured, placeholder)).toBeUndefined()
+    expect(roomSolveTimesRefusal('e4', { ...room, fleet }, measured, placeholder)).toBe(
       "e4 can't run a room drop on the generator's placeholder script solve times, only once can",
     )
     expect(roomSolveTimesRefusal('e4', { ...room, fleet }, measured, measured)).toBeUndefined()
-    expect(roomSolveTimesRefusal('e4', { ...dropPlan('update', 10_000, 1000), fleet }, phoneSolveTimes, scriptSolveTimes)).toBeUndefined()
-    expect(roomSolveTimesRefusal('once', { ...room, fleet }, phoneSolveTimes, scriptSolveTimes)).toBeUndefined()
+    expect(roomSolveTimesRefusal('e4', { ...dropPlan('update', 10_000, 1000), fleet }, placeholder, placeholder)).toBeUndefined()
+    expect(roomSolveTimesRefusal('once', { ...room, fleet }, placeholder, placeholder)).toBeUndefined()
   })
 })
 

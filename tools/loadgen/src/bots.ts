@@ -7,7 +7,7 @@ import type { Actor, Client, Recorder, RequestType, SignedUp } from './records.t
 import { transient, untilAnswered } from './retries.ts'
 import { solved } from './room.ts'
 import { constantArrival } from './schedule.ts'
-import { scriptSolveTimes } from './solve-times.ts'
+import type { SolveTimes } from './solve-times.ts'
 
 export interface Fleet {
   addresses: number
@@ -19,7 +19,7 @@ export interface FleetContext {
   opensAt: number
   startsAt: number
   endsAt: number
-  room: boolean
+  room?: SolveTimes
   owns: (slot: number) => boolean
   sign: (buyer: LabBuyer) => string
 }
@@ -124,7 +124,7 @@ function actAsSwarm(bot: Bot, context: FleetContext, recorder: Recorder, arrives
       dropId: context.dropId,
       arrivesAt,
       endsAt: context.endsAt,
-      ...(context.room && { room: scriptSolveTimes }),
+      ...(context.room && { room: context.room }),
     },
     recorder,
     scriptHabits,
@@ -155,7 +155,15 @@ function withKey(ticket: string, key: number): string {
   return `${id ?? ''}.${Buffer.from(JSON.stringify({ ...claims, key })).toString('base64url')}.${signature ?? ''}`
 }
 
-async function actAsBypass(trick: number, bot: Bot, twin: Bot, context: FleetContext, recorder: Recorder, firstAt: number): Promise<void> {
+async function actAsBypass(
+  trick: number,
+  bot: Bot,
+  twin: Bot,
+  solveTimes: SolveTimes,
+  context: FleetContext,
+  recorder: Recorder,
+  firstAt: number,
+): Promise<void> {
   const room = `/drops/${String(context.dropId)}/room`
   const sendAt = async (at: number, who: Bot, type: RequestType, path: string, headers: Record<string, string> = {}, body?: object) => {
     await sleepUntil(at)
@@ -179,7 +187,7 @@ async function actAsBypass(trick: number, bot: Bot, twin: Bot, context: FleetCon
 
   const issued = await untilAnswered(bot.random, firstAt, (at) => sendAt(at, bot, 'challenge', `${room}/challenge`), issuedChallenge)
   if (!issued) return
-  const { solution, solvedAt } = solved(issued.value, issued.record.endedAt, scriptSolveTimes, bot.random)
+  const { solution, solvedAt } = solved(issued.value, issued.record.endedAt, solveTimes, bot.random)
   const answer = { challenge: issued.value.challenge, solution }
   if (trick === 0) {
     await join(twin, solvedAt, answer)
@@ -206,8 +214,9 @@ async function actAsBypass(trick: number, bot: Bot, twin: Bot, context: FleetCon
 
 export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
   const signedUp: SignedUp[] = []
+  const { room } = context
   const leadAt = context.opensAt - fleetLeadMs
-  const firstAskAt = context.room ? context.opensAt + openingMarginMs : context.startsAt
+  const firstAskAt = room ? context.opensAt + openingMarginMs : context.startsAt
   const seeded = (someone: Recruit): Bot => ({ ...someone, token: context.sign(labBuyer(someone.buyer)) })
   const enlist = (someone: Recruit, at: number, recorder: Recorder): Promise<Bot | undefined> =>
     fleet.signsUp ? signUp(someone, at, recorder, signedUp) : Promise.resolve(seeded(someone))
@@ -222,19 +231,21 @@ export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
         if (bot) await actAsHammer(bot, context, recorder)
       },
     }))
-  const bypassing = indices(context.room ? bypasses : 0)
-    .filter((index) => context.owns(firstBypass + index))
-    .map((index): Planned => {
-      const slot = fleet.addresses + hammers + index
-      return {
-        firstSendAt: fleet.signsUp ? leadAt : firstAskAt,
-        act: async (recorder) => {
-          const bot = await enlist(recruit(firstBypass + index, 'bypass', slot), leadAt, recorder)
-          const twin = bot && (await enlist(recruit(firstTwin + index, 'bypass', slot), now(), recorder))
-          if (bot && twin) await actAsBypass(index % 4, bot, twin, context, recorder, Math.max(firstAskAt, now()))
-        },
-      }
-    })
+  const bypassing = room
+    ? indices(bypasses)
+        .filter((index) => context.owns(firstBypass + index))
+        .map((index): Planned => {
+          const slot = fleet.addresses + hammers + index
+          return {
+            firstSendAt: fleet.signsUp ? leadAt : firstAskAt,
+            act: async (recorder) => {
+              const bot = await enlist(recruit(firstBypass + index, 'bypass', slot), leadAt, recorder)
+              const twin = bot && (await enlist(recruit(firstTwin + index, 'bypass', slot), now(), recorder))
+              if (bot && twin) await actAsBypass(index % 4, bot, twin, room, context, recorder, Math.max(firstAskAt, now()))
+            },
+          }
+        })
+    : []
   const swarming = fleet.signsUp
     ? indices(fleet.addresses)
         .filter((slot) => context.owns(slot))
