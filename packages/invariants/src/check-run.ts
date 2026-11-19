@@ -1,4 +1,4 @@
-import { type Client, withClient } from '@szechuan/db'
+import pg from 'pg'
 import { decodeTransactions, parseMicros } from './decoding.ts'
 import { checkEndState, type FinalState, type Payment } from './end-state.ts'
 import type { Approach, DropFacts, PaymentStatus, QueuedRequest, QueuedRequestStatus, Reservation, ReservationStatus, Violation } from './model.ts'
@@ -7,6 +7,19 @@ import { visibleIn } from './snapshot.ts'
 import { checkSlotReturns, type Recovery } from './slot-returns.ts'
 import type { Outage, SlotSampling } from './slot-samples.ts'
 import { checkTold, type Told } from './told.ts'
+
+type Client = pg.Client
+
+async function withClient<T>(url: string, work: (client: Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client(url)
+  client.on('error', () => undefined)
+  await client.connect()
+  try {
+    return await work(client)
+  } finally {
+    await client.end()
+  }
+}
 
 export interface RunToCheck {
   databaseUrl: string
