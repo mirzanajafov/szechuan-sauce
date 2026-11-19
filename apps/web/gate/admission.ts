@@ -15,13 +15,7 @@ export function admissionOf(peer: string | undefined, proxies: ReadonlySet<strin
 
 const resolved = async (host: string) => (await lookup(host, { all: true })).map((entry) => entry.address)
 
-export function edgeProxies(host: string, everyMs = 5000, resolve: (host: string) => Promise<string[]> = resolved): () => Promise<ReadonlySet<string>> {
-  let known: { at: number; addresses: ReadonlySet<string> } | undefined
-  return async () => {
-    const now = Date.now()
-    if (known && now - known.at < everyMs) return known.addresses
-    const addresses = await resolve(host).catch(() => [])
-    known = { at: now, addresses: new Set(addresses.map(plain)) }
-    return known.addresses
-  }
+export async function proxiesOf(host: string, resolve: (host: string) => Promise<string[]> = resolved): Promise<ReadonlySet<string>> {
+  const addresses = await resolve(host).catch(() => [])
+  return new Set(addresses.map(plain))
 }
