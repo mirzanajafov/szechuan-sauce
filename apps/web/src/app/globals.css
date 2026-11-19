@@ -200,6 +200,11 @@ a {
   white-space: nowrap;
 }
 
+.scroll th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
 td small {
   display: block;
   color: var(--muted);

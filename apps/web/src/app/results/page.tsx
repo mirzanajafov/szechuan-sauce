@@ -103,7 +103,7 @@ function Validity({ folder, sessions }: { folder: string; sessions: readonly Ses
       )}
       {validity.notCounted.length > 0 && (
         <details>
-          <summary>{validity.notCounted.length} attempts weren&apos;t counted</summary>
+          <summary>{validity.notCounted.length === 1 ? "1 attempt wasn't counted" : `${String(validity.notCounted.length)} attempts weren't counted`}</summary>
           <ul>
             {validity.notCounted.map((reason, index) => (
               <li key={index}>{reason}</li>
@@ -267,7 +267,7 @@ function ConditionsBlock({ sessions }: { sessions: readonly Session[] }) {
 }
 
 function counts(cases: readonly [string, number][]): string {
-  return cases.map(([name, runs]) => `${name} ${String(runs)}`).join(', ')
+  return cases.length === 0 ? '—' : cases.map(([name, runs]) => `${name} ${String(runs)}`).join(', ')
 }
 
 export default function ResultsPage() {
