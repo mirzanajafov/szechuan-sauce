@@ -6,11 +6,11 @@ import type {
   JoinAnswer,
   PayAnswer,
   PurchaseAnswer,
-  RateLimited,
   ReservationStatus,
   ReservationView,
   StatusAnswer,
   TicketRefusal,
+  Wait,
 } from './index.ts'
 import { fields, oneOf } from './json.ts'
 
@@ -149,7 +149,7 @@ export function cancelAnswer(body: unknown): CancelAnswer | undefined {
   }
 }
 
-export function waitAnswer(body: unknown): RateLimited | { outcome: 'busy'; retryAfterMs: number } | undefined {
+export function waitAnswer(body: unknown): Wait | undefined {
   const { outcome, retryAfterMs } = fields(body) ?? {}
   return (outcome === 'rate_limited' || outcome === 'busy') && typeof retryAfterMs === 'number' ? { outcome, retryAfterMs } : undefined
 }

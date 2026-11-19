@@ -17,6 +17,8 @@ export interface RateLimited {
   retryAfterMs: number
 }
 
+export type Wait = RateLimited | { outcome: 'busy'; retryAfterMs: number }
+
 export type PurchaseAnswer =
   | { outcome: 'held'; reservation: ReservationView }
   | { outcome: 'replay'; reservation: ReservationView }

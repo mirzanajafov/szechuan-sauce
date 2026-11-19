@@ -1,6 +1,6 @@
 'use server'
 
-import type { CancelAnswer, JoinAnswer, PayAnswer, PurchaseAnswer, StatusAnswer } from '@szechuan/contracts'
+import type { CancelAnswer, JoinAnswer, PayAnswer, PurchaseAnswer, StatusAnswer, Wait } from '@szechuan/contracts'
 import { cookies, headers } from 'next/headers'
 import { apiClient } from '../server/api-client.ts'
 import * as api from '../server/buyer-api.ts'
@@ -8,7 +8,7 @@ import { idempotencyKeyOf, idOf, requestIdOf, reservationIdOf, solutionOf, token
 import { sessionCookie, sessionCookieName } from '../server/session-cookie.ts'
 import { visitorAddress } from '../server/visitor-address.ts'
 
-export type JoinedAsBuyer = { outcome: 'joined' } | api.Wait
+export type JoinedAsBuyer = { outcome: 'joined' } | Wait
 
 async function asBuyer<T extends { outcome: string }>(act: (buyer: api.Buyer) => Promise<T | api.SignedOut>): Promise<T | api.SignedOut> {
   const store = await cookies()

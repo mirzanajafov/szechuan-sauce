@@ -1,6 +1,6 @@
 import { subPuzzles } from '@szechuan/pow'
 
-const longestToken = 2048
+const token = /^[\x21-\x7e]{1,2048}$/
 const largestCounter = 2 ** 32 - 1
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const idempotencyKey = /^[\x21-\x7e]{8,64}$/
@@ -15,7 +15,7 @@ export function idOf(value: unknown, what: string): number {
 }
 
 export function tokenOf(value: unknown, what: string): string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > longestToken) throw refused(what)
+  if (typeof value !== 'string' || !token.test(value)) throw refused(what)
   return value
 }
 

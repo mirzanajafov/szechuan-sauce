@@ -10,14 +10,12 @@ import {
   payAnswer,
   type PurchaseAnswer,
   purchaseAnswer,
-  type RateLimited,
   type StatusAnswer,
   statusAnswer,
+  type Wait,
   waitAnswer,
 } from '@szechuan/contracts'
 import type { ApiAnswer, ApiClient } from './api-client.ts'
-
-export type Wait = RateLimited | { outcome: 'busy'; retryAfterMs: number }
 
 export interface SignedOut {
   outcome: 'signed_out'
