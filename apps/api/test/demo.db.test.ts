@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import type { DemoCurrent, DemoDrop, DemoLive, DemoStartAnswer } from '@szechuan/contracts'
+import { type DemoCurrent, type DemoDrop, type DemoLive, type DemoStartAnswer, demoKeys } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
@@ -9,7 +9,7 @@ import { createApp } from '../src/bootstrap.ts'
 import type { ApiConfig } from '../src/config.ts'
 import { DemoDropsRepository } from '../src/demo/demo-drops.repository.ts'
 import { DemoLiveJob } from '../src/demo/demo-live-job.ts'
-import { demoKeys, LiveSnapshots } from '../src/demo/live-snapshots.ts'
+import { LiveSnapshots } from '../src/demo/live-snapshots.ts'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { RateLimits } from '../src/limits/rate-limits.ts'
@@ -128,21 +128,27 @@ describe('the current demo drop', () => {
 
     expect(await current()).toEqual({ status: 200, body: { drop, live: null, verdict: { state: 'pending' } } })
 
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', violations: [] }))
-    expect((await current()).body.verdict).toEqual({ state: 'checked', violations: [] })
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', told: true, violations: [] }))
+    expect((await current()).body.verdict).toEqual({ state: 'checked', told: true, violations: [] })
 
     const violations = [{ invariant: 'I1', message: 'drop 1 held 1,001 units of 1,000' }]
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', violations }))
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', told: false, violations }))
     await moveTo(drop.id, 'settled')
-    expect((await current()).body).toMatchObject({ drop: { id: drop.id, status: 'settled' }, verdict: { state: 'checked', violations } })
+    expect((await current()).body).toMatchObject({ drop: { id: drop.id, status: 'settled' }, verdict: { state: 'checked', told: false, violations } })
+
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'unchecked', reason: 'the check ran past its 10 s budget' }))
+    expect((await current()).body.verdict).toEqual({ state: 'unchecked', reason: 'the check ran past its 10 s budget' })
   })
 
-  it.each(['{"clean":true}', '{"violations":[{"invariant":"I1"}]}', 'checked'])('fails loudly on a verdict the crowd does not write: %s', async (stored) => {
-    const drop = await aDemoDrop()
-    await redis.set(demoKeys(drop.id).verdict, stored)
+  it.each(['{"clean":true}', '{"violations":[{"invariant":"I1"}]}', '{"state":"checked","violations":[]}', 'checked'])(
+    'fails loudly on a verdict the crowd does not write: %s',
+    async (stored) => {
+      const drop = await aDemoDrop()
+      await redis.set(demoKeys(drop.id).verdict, stored)
 
-    expect((await current()).status).toBe(500)
-  })
+      expect((await current()).status).toBe(500)
+    },
+  )
 
   it.each([
     ['without its line', { line: undefined }],

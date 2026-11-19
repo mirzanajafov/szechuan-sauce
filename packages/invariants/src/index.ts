@@ -1,4 +1,4 @@
-export { checkRun, createChangeSlot, dropChangeSlot, type RunToCheck, type Verdict } from './check-run.ts'
+export { checkRun, checkSettled, createChangeSlot, dropChangeSlot, type RunToCheck, type SettledDrop, type Verdict } from './check-run.ts'
 export { type Contender, earlierLoserShare, pairInversionRate } from './fairness.ts'
 export { longestGap } from './gaps.ts'
 export type { Approach, ClockCause, ClockInversion, ClockOverrun, Violation } from './model.ts'

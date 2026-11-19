@@ -163,12 +163,16 @@ function Numbers({ live, drop }: { live: DemoLive; drop: DemoDrop }) {
 
 function Verdict({ verdict }: { verdict: DemoVerdict }) {
   if (verdict.state === 'pending') return <p>The check has not reported on this drop yet.</p>
+  if (verdict.state === 'unchecked') return <p>The check could not run on this drop: {verdict.reason}.</p>
   const broken = verdict.violations.length
-  if (broken === 0) return <p>Checked: nothing oversold, no stock lost, and every purchase the crowd was told about exists.</p>
+  const covers = verdict.told
+    ? 'It covers the end state and every purchase the crowd was told about.'
+    : 'The crowd sent no buyers to this drop, so it covers the end state only.'
+  if (broken === 0) return <p>Checked: nothing oversold and no stock lost. {covers}</p>
   return (
     <>
       <p>
-        Checked: {count(broken)} broken {broken === 1 ? 'rule' : 'rules'}.
+        Checked: {count(broken)} broken {broken === 1 ? 'rule' : 'rules'}. {covers}
       </p>
       <ul>
         {verdict.violations.map(({ invariant, message }, index) => (

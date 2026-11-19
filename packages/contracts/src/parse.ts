@@ -26,11 +26,12 @@ export function liveOf(value: unknown): DemoLive | undefined {
 }
 
 export function verdictOf(value: unknown): DemoVerdict | undefined {
-  const { state, violations } = fields(value) ?? {}
+  const { state, told, violations, reason } = fields(value) ?? {}
   if (state === 'pending') return { state }
-  if (state !== 'checked' || !Array.isArray(violations)) return undefined
+  if (state === 'unchecked') return typeof reason === 'string' ? { state, reason } : undefined
+  if (state !== 'checked' || typeof told !== 'boolean' || !Array.isArray(violations)) return undefined
   const read = violations.map(violationOf)
-  return read.every((violation) => violation !== undefined) ? { state, violations: read } : undefined
+  return read.every((violation) => violation !== undefined) ? { state, told, violations: read } : undefined
 }
 
 export function currentOf(value: unknown): DemoCurrent | undefined {

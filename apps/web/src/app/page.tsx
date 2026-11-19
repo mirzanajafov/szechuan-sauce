@@ -20,6 +20,10 @@ export default async function DemoPage() {
         One drop runs at a time, a new one can start 10 minutes after the last one started, and each address can start one every 30 minutes. Every drop ends on
         its own 2 minutes after selling starts.
       </p>
+      <p className="muted">
+        Simulated buyers join every drop next to you. With the waiting room on, their proof of work is simulated as a delay drawn the way a phone takes to solve
+        it, while their line, tickets, admission rate and purchase checks are the real ones.
+      </p>
     </main>
   )
 }

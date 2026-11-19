@@ -82,6 +82,21 @@ services:
       interval: 5s
       retries: 10
 
+  crowd:
+    build:
+      context: .
+      dockerfile: tools/crowd/Dockerfile
+    image: szechuan-crowd
+    init: true
+    profiles: ["demo"]
+    environment:
+      API_URLS: http://api:3150
+      DATABASE_URL: *database-url
+      REDIS_URL: *redis-url
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   pgdata:
   redisdata:

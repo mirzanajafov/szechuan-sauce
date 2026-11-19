@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { checkRun, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
+import { checkRun, checkSettled, createChangeSlot, dropChangeSlot } from '@szechuan/invariants'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { Database } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
@@ -85,5 +85,42 @@ describe('checking a run from the change stream', () => {
 
     expect(verdict.violations.map((violation) => violation.invariant)).toEqual(['I4', 'I4'])
     expect(verdict.unknownOutcomes).toBe(0)
+  })
+})
+
+describe('checking a settled drop without the change stream, as the demo crowd does', () => {
+  it('passes a clean drop', async () => {
+    const dropId = await drops.create(aDrop({ stock: 2 }))
+    await take(dropId, 1)
+    await take(dropId, 0)
+
+    expect(await checkSettled({ databaseUrl: db.url, dropId, statementTimeoutMs: 10_000 })).toEqual([])
+  })
+
+  it("finds an oversold end state, and a hold the crowd was told about that Postgres doesn't have", async () => {
+    const dropId = await drops.create(aDrop({ stock: 1 }))
+    await take(dropId, 0)
+    await take(dropId, 0)
+    const told = {
+      holds: [{ accountId: randomUUID(), idempotencyKey: 'key-0001', reservationId: randomUUID(), expiresAt: new Date(0), heardLate: false }],
+      orders: [],
+    }
+
+    const violations = await checkSettled({ databaseUrl: db.url, dropId, told, statementTimeoutMs: 10_000 })
+
+    expect(violations.map((violation) => violation.invariant)).toEqual(expect.arrayContaining(['I1', 'I4']))
+  })
+
+  it('gives up at its statement timeout instead of waiting on a lock', async () => {
+    const dropId = await drops.create(aDrop({ stock: 1 }))
+    const locker = await db.pool.connect()
+    onTestFinished(async () => {
+      await locker.query('ROLLBACK')
+      locker.release()
+    })
+    await locker.query('BEGIN')
+    await locker.query('LOCK TABLE reservations IN ACCESS EXCLUSIVE MODE')
+
+    await expect(checkSettled({ databaseUrl: db.url, dropId, statementTimeoutMs: 200 })).rejects.toThrow(/statement timeout/)
   })
 })

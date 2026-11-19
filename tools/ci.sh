@@ -9,10 +9,10 @@ run="szechuan-ci-$(date +%s)-$$"
 commit=$(git rev-parse HEAD)
 cleanup() {
   trap '' INT TERM HUP
-  docker rm -f "$run-checks" "$run-migrate" "$run-api" "$run-api-mutants" "$run-worker" "$run-loadgen-drop" "$run-loadgen-capacity" "$run-loadgen-rate" \
-    "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
+  docker rm -f "$run-checks" "$run-migrate" "$run-api" "$run-api-mutants" "$run-worker" "$run-crowd" "$run-loadgen-drop" "$run-loadgen-capacity" \
+    "$run-loadgen-rate" "$run-postgres" "$run-redis" > /dev/null 2>&1 || true
   docker network rm "$run" > /dev/null 2>&1 || true
-  docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-api-mutants:"$run" szechuan-loadgen:"$run" > /dev/null 2>&1 || true
+  docker image rm szechuan-api:"$run" szechuan-migrate:"$run" szechuan-api-mutants:"$run" szechuan-loadgen:"$run" szechuan-crowd:"$run" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -63,10 +63,11 @@ build apps/api/Dockerfile --tag szechuan-api:"$run"
 build apps/api/Dockerfile --target migrate --tag szechuan-migrate:"$run"
 build apps/api/Dockerfile --target mutants --tag szechuan-api-mutants:"$run"
 build tools/loadgen/Dockerfile --tag szechuan-loadgen:"$run"
+build tools/crowd/Dockerfile --tag szechuan-crowd:"$run"
 megabytes() {
   echo $(($(docker image inspect -f '{{.Size}}' "$1") / 1000000))
 }
-echo "the images build, the API at $(megabytes szechuan-api:"$run") MB and its mutants at $(megabytes szechuan-api-mutants:"$run") MB"
+echo "the images build, the API at $(megabytes szechuan-api:"$run") MB, its mutants at $(megabytes szechuan-api-mutants:"$run") MB and the crowd at $(megabytes szechuan-crowd:"$run") MB"
 production=$(docker image inspect -f '{{json .Config.Cmd}}' szechuan-api:"$run")
 if [ "$production" != '["node","dist/main.js"]' ] || ! docker run --rm --label szechuan-ci szechuan-api:"$run" sh -c 'test -f dist/main.js && test ! -e dist-mutants'; then
   echo "the production image runs $production, or carries the mutants, or has no dist/main.js"
@@ -142,10 +143,19 @@ start "$run-worker" 192m szechuan-api:"$run" node dist/worker.js
 healthy "$run-api" 3150
 healthy "$run-api-mutants" 3150
 healthy "$run-worker" 3151
+start "$run-crowd" 160m -e API_URLS="http://$run-api:3150" -e SESSION_KEYS="$ci_only_session_key" szechuan-crowd:"$run"
+deadline=$(($(date +%s) + 60))
+until docker logs "$run-crowd" 2>&1 | grep -qF 'the crowd is ready'; do
+  if [ "$(date +%s)" -ge "$deadline" ] || ! running "$run-crowd"; then
+    failed "$run-crowd did not seed its buyers and get ready within 60 s" "$run-crowd"
+  fi
+  sleep 1
+done
 sleep 5
 settled "$run-api"
 settled "$run-api-mutants"
 settled "$run-worker"
+running "$run-crowd" || failed "$run-crowd stopped while it waited for a demo drop" "$run-crowd"
 answers "$run-api" 3150 /drops/1 404 || failed "$run-api did not answer 404 for a drop the empty database doesn't have" "$run-api"
 for script in drop capacity rate; do
   said=$(timeout --foreground -k 10 60 docker run --rm --init --label szechuan-ci --name "$run-loadgen-$script" szechuan-loadgen:"$run" \
