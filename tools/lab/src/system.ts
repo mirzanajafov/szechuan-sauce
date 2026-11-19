@@ -1,7 +1,7 @@
 import type { BotMutant } from '@szechuan/contracts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { databaseUrl } from '@szechuan/db'
-import { redisKeysOf } from '@szechuan/invariants'
+import { freeSlotsFrom, redisKeysOf } from '@szechuan/invariants'
 import { labPowDifficulty } from '@szechuan/loadgen'
 import {
   type LogsRead,
@@ -242,9 +242,7 @@ export function redisCli(host: Host, ...command: string[]): Promise<string> {
 }
 
 export async function freeSlotsOf(host: Host, dropId: number): Promise<number[]> {
-  const members = (await redisCli(host, 'SMEMBERS', redisKeysOf(dropId).free)).split('\n').filter(Boolean)
-  if (!members.every((member) => /^\d+$/.test(member))) throw new Error(`the free set of drop ${String(dropId)} read back as ${members.join(' ')}`)
-  return members.map(Number)
+  return freeSlotsFrom(dropId, (await redisCli(host, 'SMEMBERS', redisKeysOf(dropId).free)).split('\n').filter(Boolean))
 }
 
 export async function untilRedisHas(host: Host, key: string): Promise<void> {

@@ -61,11 +61,16 @@ export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, aut
     )
   }
 
-  const issued = visitor.mintChallenge
-    ? { value: visitor.mintChallenge(), issuedAt: arrivesAt }
-    : await untilAnswered(random, arrivesAt, (at) => sendAt(at, 'challenge'), issuedChallenge).then(
-        (answered) => answered && { value: answered.value, issuedAt: answered.record.endedAt },
-      )
+  const minted = async (mint: () => IssuedChallenge) => {
+    await sleepUntil(arrivesAt)
+    return { value: mint(), issuedAt: arrivesAt }
+  }
+  const requested = async () => {
+    const answered = await untilAnswered(random, arrivesAt, (at) => sendAt(at, 'challenge'), issuedChallenge)
+    return answered && { value: answered.value, issuedAt: answered.record.endedAt }
+  }
+
+  const issued = visitor.mintChallenge ? await minted(visitor.mintChallenge) : await requested()
   if (!issued) return undefined
   const { challenge } = issued.value
   const { solution, solvedAt } = solved(issued.value, issued.issuedAt, visitor.solveTimes, random)

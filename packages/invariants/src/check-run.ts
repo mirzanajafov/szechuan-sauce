@@ -21,7 +21,7 @@ export interface SettledDrop {
   dropId: number
   told?: Told
   freeSlots?: readonly number[]
-  statementTimeoutMs: number
+  timeoutMs: number
 }
 
 export interface Verdict {
@@ -60,8 +60,8 @@ async function beginFinalRead(client: Client): Promise<{ snapshot: string; readA
 
 export async function checkSettled(drop: SettledDrop): Promise<Violation[]> {
   const state = await withClient(drop.databaseUrl, async (client) => {
+    await client.query("SELECT set_config('transaction_timeout', $1, false)", [String(drop.timeoutMs)])
     const { readAt } = await beginFinalRead(client)
-    await client.query("SELECT set_config('statement_timeout', $1, true)", [String(drop.statementTimeoutMs)])
     const state = await readFinalState(client, drop.dropId, readAt)
     await client.query('COMMIT')
     return state

@@ -246,15 +246,22 @@ describe('a simulated human in a room drop', () => {
     expect(headersOf('purchase').map(({ admission }) => admission)).toEqual(['an admission'])
   })
 
-  it('asks the API for no challenge when it brings its own, and joins once the drawn solve time after its arrival has passed', async () => {
+  it('mints its own challenge at its arrival instead of asking the API, and joins once the drawn solve time after it has passed', async () => {
     const arrivesAt = now() + 50
+    const mintedAt: number[] = []
+    const mintChallenge = () => {
+      mintedAt.push(now())
+      return issued
+    }
     const records = await humanAgainst(
       scripted({ join: [[201, joined]], status: [[200, admitted]], purchase: [[409, { outcome: 'sold_out', final: true }]] }),
-      { room, arrivesAt, mintChallenge: () => issued },
+      { room, arrivesAt, mintChallenge },
       scriptHabits,
     )
 
     expect(records.map((record) => record.type)).toEqual(['join', 'status', 'purchase'])
+    expect(mintedAt).toHaveLength(1)
+    expect(mintedAt[0]).toBeGreaterThanOrEqual(arrivesAt)
     expect(records[0]?.scheduledAt).toBe(arrivesAt + 50)
   })
 

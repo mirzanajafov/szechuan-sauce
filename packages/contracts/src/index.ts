@@ -128,7 +128,9 @@ export interface DemoViolation {
   message: string
 }
 
-export type DemoVerdict = { state: 'pending' } | { state: 'checked'; told: boolean; violations: DemoViolation[] } | { state: 'unchecked'; reason: string }
+export type DemoTold = 'checked' | 'none sent' | 'unknown'
+
+export type DemoVerdict = { state: 'pending' } | { state: 'checked'; told: DemoTold; violations: DemoViolation[] } | { state: 'unchecked'; reason: string }
 
 export interface DemoCurrent {
   drop: DemoDrop

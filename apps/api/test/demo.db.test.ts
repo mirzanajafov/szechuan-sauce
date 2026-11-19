@@ -128,13 +128,13 @@ describe('the current demo drop', () => {
 
     expect(await current()).toEqual({ status: 200, body: { drop, live: null, verdict: { state: 'pending' } } })
 
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', told: true, violations: [] }))
-    expect((await current()).body.verdict).toEqual({ state: 'checked', told: true, violations: [] })
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', told: 'checked', violations: [] }))
+    expect((await current()).body.verdict).toEqual({ state: 'checked', told: 'checked', violations: [] })
 
     const violations = [{ invariant: 'I1', message: 'drop 1 held 1,001 units of 1,000' }]
-    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', told: false, violations }))
+    await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'checked', told: 'none sent', violations }))
     await moveTo(drop.id, 'settled')
-    expect((await current()).body).toMatchObject({ drop: { id: drop.id, status: 'settled' }, verdict: { state: 'checked', told: false, violations } })
+    expect((await current()).body).toMatchObject({ drop: { id: drop.id, status: 'settled' }, verdict: { state: 'checked', told: 'none sent', violations } })
 
     await redis.set(demoKeys(drop.id).verdict, JSON.stringify({ state: 'unchecked', reason: 'the check ran past its 10 s budget' }))
     expect((await current()).body.verdict).toEqual({ state: 'unchecked', reason: 'the check ran past its 10 s budget' })

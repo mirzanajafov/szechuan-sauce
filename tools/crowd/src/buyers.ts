@@ -27,11 +27,6 @@ export async function seedBuyers(pool: pg.Pool, count: number): Promise<void> {
   }
 }
 
-export function sessionSigner(sessionKey: string): (buyer: CrowdBuyer) => string {
-  const sign = purposeSigner(sessionKey, 'session')
-  return ({ sessionId, accountId }) => sign({ sessionId, accountId })
-}
-
 export function challengeMinter(
   sessionKey: string,
   now: () => number = Date.now,

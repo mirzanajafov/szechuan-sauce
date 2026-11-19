@@ -1,5 +1,5 @@
 import type { IssuedChallenge } from '@szechuan/contracts'
-import { type Human, humanAddress, phoneSolveTimes, seededRandom, withEarlyArrivals } from '@szechuan/loadgen'
+import { type Human, humanClient, phoneSolveTimes, seededRandom, withEarlyArrivals } from '@szechuan/loadgen'
 import { type CrowdBuyer, crowdBuyer } from './buyers.ts'
 import type { CrowdConfig } from './config.ts'
 import type { DemoDrop } from './drops.ts'
@@ -24,7 +24,7 @@ export function humansOf(drop: DemoDrop, size: Size, signers: Signers): Human[] 
     return [
       {
         buyer: index,
-        client: { actor: 'human', address: humanAddress(index, size.buyers) },
+        client: humanClient(index, size.buyers),
         token: signers.session(buyer),
         dropId: drop.id,
         arrivesAt,

@@ -7,6 +7,7 @@ import {
   type DemoDrop,
   type DemoLive,
   type DemoStartAnswer,
+  type DemoTold,
   type DemoVerdict,
   type DropStatus,
 } from '@szechuan/contracts'
@@ -100,7 +101,7 @@ function DropReport({ current, now }: { current: DemoCurrent; now: number | unde
       </h2>
       <LineOf line={statusOf(drop, status, now)} />
       {live ? <Numbers live={live} drop={drop} /> : <p className="muted">The first numbers arrive within a second.</p>}
-      {status === 'settled' && <Verdict verdict={verdict} />}
+      {status === 'settled' && <Verdict verdict={verdict} approach={drop.approach} />}
     </section>
   )
 }
@@ -161,18 +162,19 @@ function Numbers({ live, drop }: { live: DemoLive; drop: DemoDrop }) {
   )
 }
 
-function Verdict({ verdict }: { verdict: DemoVerdict }) {
-  if (verdict.state === 'pending') return <p>The check has not reported on this drop yet.</p>
-  if (verdict.state === 'unchecked') return <p>The check could not run on this drop: {verdict.reason}.</p>
+const coverage: Record<DemoTold, string> = {
+  checked: 'It covers the end state and every purchase the crowd was told about.',
+  'none sent': 'The crowd sent no buyers to this drop, so it covers the end state only.',
+  unknown: 'The crowd restarted during this drop and lost what its buyers were told, so it covers the end state only.',
+}
+
+function CheckedVerdict({ verdict }: { verdict: Extract<DemoVerdict, { state: 'checked' }> }) {
   const broken = verdict.violations.length
-  const covers = verdict.told
-    ? 'It covers the end state and every purchase the crowd was told about.'
-    : 'The crowd sent no buyers to this drop, so it covers the end state only.'
-  if (broken === 0) return <p>Checked: nothing oversold and no stock lost. {covers}</p>
+  if (broken === 0) return <p>Checked: nothing oversold and no stock lost. {coverage[verdict.told]}</p>
   return (
     <>
       <p>
-        Checked: {count(broken)} broken {broken === 1 ? 'rule' : 'rules'}. {covers}
+        Checked: {count(broken)} broken {broken === 1 ? 'rule' : 'rules'}. {coverage[verdict.told]}
       </p>
       <ul>
         {verdict.violations.map(({ invariant, message }, index) => (
@@ -181,6 +183,22 @@ function Verdict({ verdict }: { verdict: DemoVerdict }) {
           </li>
         ))}
       </ul>
+    </>
+  )
+}
+
+function Verdict({ verdict, approach }: { verdict: DemoVerdict; approach: Approach }) {
+  if (verdict.state === 'pending') return <p>The check has not reported on this drop yet.</p>
+  if (verdict.state === 'unchecked') return <p>The check could not run on this drop: {verdict.reason}.</p>
+  return (
+    <>
+      <CheckedVerdict verdict={verdict} />
+      {approach === 'naive' && (
+        <p className="muted">
+          Under naive the check always finds the broken counter (I2). The oversell itself shows in the live numbers while it lasts, and can be gone by the
+          settle once the extra holds expire.
+        </p>
+      )}
     </>
   )
 }

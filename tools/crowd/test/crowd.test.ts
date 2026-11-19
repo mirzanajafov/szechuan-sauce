@@ -1,6 +1,6 @@
-import { claimsOf, labBuyer } from '@szechuan/loadgen'
+import { claimsOf, labBuyer, labTokens } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
-import { challengeMinter, crowdBuyer, sessionSigner } from '../src/buyers.ts'
+import { challengeMinter, crowdBuyer } from '../src/buyers.ts'
 import { arrivalsOf, humansOf, type Signers } from '../src/crowd.ts'
 import type { DemoDrop } from '../src/drops.ts'
 
@@ -11,7 +11,7 @@ function aDemoDrop(overrides: Partial<DemoDrop> = {}): DemoDrop {
   return { id: 42, approach: 'update', room: false, opensAt: startsAt - 15_000, startsAt, endsAt: startsAt + 120_000, ...overrides }
 }
 
-const signers: Signers = { session: sessionSigner(sessionKey), challenge: challengeMinter(sessionKey, () => startsAt) }
+const signers: Signers = { session: labTokens(sessionKey), challenge: challengeMinter(sessionKey, () => startsAt) }
 
 const size = { buyers: 4, windowMs: 2000, earlyShare: 0.5 }
 

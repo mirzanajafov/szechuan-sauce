@@ -94,7 +94,7 @@ describe('checking a settled drop without the change stream, as the demo crowd d
     await take(dropId, 1)
     await take(dropId, 0)
 
-    expect(await checkSettled({ databaseUrl: db.url, dropId, statementTimeoutMs: 10_000 })).toEqual([])
+    expect(await checkSettled({ databaseUrl: db.url, dropId, timeoutMs: 10_000 })).toEqual([])
   })
 
   it("finds an oversold end state, and a hold the crowd was told about that Postgres doesn't have", async () => {
@@ -106,12 +106,12 @@ describe('checking a settled drop without the change stream, as the demo crowd d
       orders: [],
     }
 
-    const violations = await checkSettled({ databaseUrl: db.url, dropId, told, statementTimeoutMs: 10_000 })
+    const violations = await checkSettled({ databaseUrl: db.url, dropId, told, timeoutMs: 10_000 })
 
     expect(violations.map((violation) => violation.invariant)).toEqual(expect.arrayContaining(['I1', 'I4']))
   })
 
-  it('gives up at its statement timeout instead of waiting on a lock', async () => {
+  it('ends its whole transaction at its timeout instead of waiting on a lock, so an abandoned check holds no backend', async () => {
     const dropId = await drops.create(aDrop({ stock: 1 }))
     const locker = await db.pool.connect()
     onTestFinished(async () => {
@@ -121,6 +121,6 @@ describe('checking a settled drop without the change stream, as the demo crowd d
     await locker.query('BEGIN')
     await locker.query('LOCK TABLE reservations IN ACCESS EXCLUSIVE MODE')
 
-    await expect(checkSettled({ databaseUrl: db.url, dropId, statementTimeoutMs: 200 })).rejects.toThrow(/statement timeout/)
+    await expect(checkSettled({ databaseUrl: db.url, dropId, timeoutMs: 200 })).rejects.toThrow(/transaction timeout/)
   })
 })
