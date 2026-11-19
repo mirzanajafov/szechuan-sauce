@@ -8,3 +8,4 @@ packages/db/generated/
 bench/raw/
 .next/
 next-env.d.ts
+backups/

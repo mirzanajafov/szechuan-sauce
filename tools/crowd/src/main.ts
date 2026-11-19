@@ -26,6 +26,7 @@ function reportLine(drop: DemoDrop, report: DropReport): string {
   return [
     `drop ${String(drop.id)} (${drop.approach}${drop.room ? ', room' : ''}): ${String(report.buyers)} buyers sent,`,
     `${String(report.holds)} holds and ${String(report.orders)} orders told, ${String(report.limited)} requests rate limited,`,
+    `sent ${String(report.sendLagP99Ms)} ms behind schedule at p99,`,
     `checked in ${String(report.checkMs)} ms, ${verdict}`,
   ].join(' ')
 }

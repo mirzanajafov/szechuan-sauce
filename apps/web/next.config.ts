@@ -1,6 +1,9 @@
+import { join } from 'node:path'
 import type { NextConfig } from 'next'
 
 const config: NextConfig = {
+  output: 'standalone',
+  outputFileTracingRoot: join(import.meta.dirname, '..', '..'),
   transpilePackages: ['@szechuan/pow'],
   poweredByHeader: false,
   headers() {
