@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+unset MSYS_NO_PATHCONV
 
 work=$(mktemp -d)
 trap 'rm -rf -- "${work:?}"' EXIT
