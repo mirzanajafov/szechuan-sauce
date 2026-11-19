@@ -13,12 +13,10 @@ FROM base
 COPY tools/crowd/package.json tools/crowd/
 COPY tools/loadgen/package.json tools/loadgen/
 COPY packages/invariants/package.json packages/invariants/
-COPY packages/db/package.json packages/db/
 COPY packages/pow/package.json packages/pow/
 COPY packages/contracts/package.json packages/contracts/
 RUN pnpm install --frozen-lockfile --prod --filter "@szechuan/crowd..."
 COPY packages/pow packages/pow
-COPY packages/db packages/db
 COPY packages/invariants packages/invariants
 COPY --from=contracts /app/packages/contracts/dist packages/contracts/dist
 COPY tools/loadgen tools/loadgen
