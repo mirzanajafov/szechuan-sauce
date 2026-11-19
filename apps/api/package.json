@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@nestjs/testing": "^12.2.0",
+    "@szechuan/crowd": "workspace:*",
     "@szechuan/db": "workspace:*",
     "@szechuan/invariants": "workspace:*",
     "@szechuan/loadgen": "workspace:*",

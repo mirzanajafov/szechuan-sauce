@@ -1,9 +1,23 @@
-import type { Approach, DemoChoice, DemoCurrent, DemoDrop, DemoLine, DemoLive, DemoStartAnswer, DemoVerdict, DemoViolation, DropStatus } from './index.ts'
-import { fields } from './json.ts'
+import type {
+  Approach,
+  DemoChoice,
+  DemoCurrent,
+  DemoDrop,
+  DemoLine,
+  DemoLive,
+  DemoStartAnswer,
+  DemoTold,
+  DemoVerdict,
+  DemoViolation,
+  DropStatus,
+} from './index.ts'
+import { fields, oneOf } from './json.ts'
 
 const approachSet: Record<Approach, true> = { naive: true, update: true, for_update: true, optimistic: true, redis: true, queue: true }
 
 const dropStatusSet: Record<DropStatus, true> = { scheduled: true, open: true, selling: true, sold_out: true, ended: true, settled: true }
+
+const toldSet: Record<DemoTold, true> = { checked: true, 'none sent': true, unknown: true }
 
 export const isApproach = (value: unknown): value is Approach => typeof value === 'string' && Object.hasOwn(approachSet, value)
 
@@ -26,11 +40,12 @@ export function liveOf(value: unknown): DemoLive | undefined {
 }
 
 export function verdictOf(value: unknown): DemoVerdict | undefined {
-  const { state, violations } = fields(value) ?? {}
+  const { state, told, violations, reason } = fields(value) ?? {}
   if (state === 'pending') return { state }
-  if (state !== 'checked' || !Array.isArray(violations)) return undefined
+  if (state === 'unchecked') return typeof reason === 'string' ? { state, reason } : undefined
+  if (state !== 'checked' || !oneOf(toldSet, told) || !Array.isArray(violations)) return undefined
   const read = violations.map(violationOf)
-  return read.every((violation) => violation !== undefined) ? { state, violations: read } : undefined
+  return read.every((violation) => violation !== undefined) ? { state, told, violations: read } : undefined
 }
 
 export function currentOf(value: unknown): DemoCurrent | undefined {

@@ -1,4 +1,5 @@
 export { cancelAnswer, createdSession, isHold, issuedChallenge, isTime, joinAnswer, payAnswer, purchaseAnswer, statusAnswer, waitAnswer } from './answers.ts'
+export { demoKeptForSeconds, demoKeys } from './demo-keys.ts'
 export { fields, oneOf } from './json.ts'
 export { approaches, choiceOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf, verdictOf } from './parse.ts'
 
@@ -127,7 +128,9 @@ export interface DemoViolation {
   message: string
 }
 
-export type DemoVerdict = { state: 'pending' } | { state: 'checked'; violations: DemoViolation[] }
+export type DemoTold = 'checked' | 'none sent' | 'unknown'
+
+export type DemoVerdict = { state: 'pending' } | { state: 'checked'; told: DemoTold; violations: DemoViolation[] } | { state: 'unchecked'; reason: string }
 
 export interface DemoCurrent {
   drop: DemoDrop

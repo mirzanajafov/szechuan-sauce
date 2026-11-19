@@ -1,4 +1,4 @@
-import { payAnswer, purchaseAnswer, type ReservationView } from '@szechuan/contracts'
+import { type IssuedChallenge, payAnswer, purchaseAnswer, type ReservationView } from '@szechuan/contracts'
 import { now, sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
 import type { Client, Recorder } from './records.ts'
@@ -15,6 +15,7 @@ export interface Human {
   endsAt: number
   random: Random
   room?: SolveTimes
+  mintChallenge?: () => IssuedChallenge
 }
 
 export interface Habits {

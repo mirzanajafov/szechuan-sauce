@@ -1,9 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { demoKeys } from '@szechuan/contracts'
 import { parseSlotSample, type SlotSample, type SlotSampling, slotSampleEveryMs, slotSampleScript } from '@szechuan/invariants'
 import { Redis } from 'ioredis'
 import type pg from 'pg'
 import { onTestFinished } from 'vitest'
-import { demoKeys } from '../../src/demo/live-snapshots.ts'
 import { readyStamp, type SlotDrop, slotKeys } from '../../src/slots/drop-slots.ts'
 import { testRedisUrl } from './builders.ts'
 

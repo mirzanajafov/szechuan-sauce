@@ -57,6 +57,11 @@ function isWholeNumbers(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string' && /^\d+$/.test(item))
 }
 
+export function freeSlotsFrom(dropId: number, members: readonly string[]): number[] {
+  if (!isWholeNumbers(members)) throw new Error(`the free set of drop ${String(dropId)} read back as ${members.join(' ')}`)
+  return members.map(Number)
+}
+
 export function parseSlotSample(reply: unknown): SlotSample {
   if (!Array.isArray(reply) || reply.length !== 4) throw new Error(`a slot sample is four values, got ${JSON.stringify(reply)}`)
   const values: unknown[] = reply

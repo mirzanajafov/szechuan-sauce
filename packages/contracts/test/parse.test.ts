@@ -24,11 +24,16 @@ function aCurrent(overrides: Partial<DemoCurrent> = {}): DemoCurrent {
 }
 
 describe('the demo wire format, read on both sides of it', () => {
-  it('reads a current drop, with its live snapshot or none, and a verdict pending or checked', () => {
-    const checked = aCurrent({ live: null, verdict: { state: 'checked', violations: [{ invariant: 'I1', message: 'drop 1 held 1,001 units of 1,000' }] } })
+  it('reads a current drop, with its live snapshot or none, and a verdict pending, checked or unchecked', () => {
+    const checked = aCurrent({
+      live: null,
+      verdict: { state: 'checked', told: 'checked', violations: [{ invariant: 'I1', message: 'drop 1 held 1,001 units of 1,000' }] },
+    })
+    const unchecked = aCurrent({ verdict: { state: 'unchecked', reason: 'the check ran past its 10 s budget' } })
 
     expect(currentOf(aCurrent())).toEqual(aCurrent())
     expect(currentOf(checked)).toEqual(checked)
+    expect(currentOf(unchecked)).toEqual(unchecked)
   })
 
   it.each([
@@ -36,7 +41,10 @@ describe('the demo wire format, read on both sides of it', () => {
     ['a negative count', { live: { ...aCurrent().live, held: -1 } }],
     ['a line without its admitted count', { live: { ...aCurrent().live, line: { waiting: 3 } } }],
     ['a verdict without its state', { verdict: { violations: [] } }],
-    ['a violation without its message', { verdict: { state: 'checked', violations: [{ invariant: 'I1' }] } }],
+    ['a violation without its message', { verdict: { state: 'checked', told: 'checked', violations: [{ invariant: 'I1' }] } }],
+    ['a checked verdict that does not say whether it covered the told answers', { verdict: { state: 'checked', violations: [] } }],
+    ['a checked verdict with told as a yes or no', { verdict: { state: 'checked', told: true, violations: [] } }],
+    ['an unchecked verdict without its reason', { verdict: { state: 'unchecked' } }],
     ['no live snapshot at all', { live: undefined }],
   ])('refuses a current drop with %s', (_, changes) => {
     expect(currentOf({ ...aCurrent(), ...changes })).toBeUndefined()
@@ -45,7 +53,8 @@ describe('the demo wire format, read on both sides of it', () => {
   it('reads a snapshot and a verdict on their own, as the API reads them back from Redis', () => {
     expect(liveOf(aCurrent().live)).toEqual(aCurrent().live)
     expect(liveOf({ ...aCurrent().live, status: 'open for business' })).toBeUndefined()
-    expect(verdictOf({ state: 'checked', violations: [] })).toEqual({ state: 'checked', violations: [] })
+    expect(verdictOf({ state: 'checked', told: 'none sent', violations: [] })).toEqual({ state: 'checked', told: 'none sent', violations: [] })
+    expect(verdictOf({ state: 'checked', told: 'unknown', violations: [] })).toEqual({ state: 'checked', told: 'unknown', violations: [] })
     expect(verdictOf({ violations: [] })).toBeUndefined()
   })
 

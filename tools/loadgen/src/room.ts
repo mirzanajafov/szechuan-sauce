@@ -2,7 +2,7 @@ import { type IssuedChallenge, issuedChallenge, joinAnswer, statusAnswer } from 
 import { solve } from '@szechuan/pow'
 import { sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
-import type { Client, Recorder, RequestRecord, RequestType } from './records.ts'
+import type { Client, Recorder, RequestType } from './records.ts'
 import { maxRetries, retryAfterOf, retryAt, transient, untilAnswered } from './retries.ts'
 import { drawSolveMs, type SolveTimes } from './solve-times.ts'
 
@@ -16,6 +16,7 @@ export interface RoomVisitor {
   endsAt: number
   random: Random
   solveTimes: SolveTimes
+  mintChallenge?: () => IssuedChallenge
 }
 
 export interface Admitted {
@@ -29,7 +30,8 @@ const ticketOf = (body: unknown): string | undefined => {
 }
 
 export function solved(
-  { value: { challenge, difficulty }, record }: { value: IssuedChallenge; record: RequestRecord },
+  { challenge, difficulty }: IssuedChallenge,
+  issuedAt: number,
   solveTimes: SolveTimes,
   random: Random,
 ): { solution: number[]; solvedAt: number } {
@@ -37,7 +39,7 @@ export function solved(
     throw new Error(`the API asked for ${String(difficulty)} bits of proof of work, and the lab solves at most ${String(labPowDifficulty)}`)
   }
   const { solution } = solve(challenge, difficulty)
-  return { solution, solvedAt: record.endedAt + (difficulty === 0 ? 0 : drawSolveMs(solveTimes, random)) }
+  return { solution, solvedAt: issuedAt + (difficulty === 0 ? 0 : drawSolveMs(solveTimes, random)) }
 }
 
 export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, authorization: string): Promise<Admitted | undefined> {
@@ -59,10 +61,19 @@ export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, aut
     )
   }
 
-  const issued = await untilAnswered(random, arrivesAt, (at) => sendAt(at, 'challenge'), issuedChallenge)
+  const minted = async (mint: () => IssuedChallenge) => {
+    await sleepUntil(arrivesAt)
+    return { value: mint(), issuedAt: arrivesAt }
+  }
+  const requested = async () => {
+    const answered = await untilAnswered(random, arrivesAt, (at) => sendAt(at, 'challenge'), issuedChallenge)
+    return answered && { value: answered.value, issuedAt: answered.record.endedAt }
+  }
+
+  const issued = visitor.mintChallenge ? await minted(visitor.mintChallenge) : await requested()
   if (!issued) return undefined
   const { challenge } = issued.value
-  const { solution, solvedAt } = solved(issued, visitor.solveTimes, random)
+  const { solution, solvedAt } = solved(issued.value, issued.issuedAt, visitor.solveTimes, random)
   const joined = await untilAnswered(random, solvedAt, (at) => sendAt(at, 'join', {}, { challenge, solution }), ticketOf)
   if (!joined) return undefined
 

@@ -1,13 +1,6 @@
 import { Injectable } from '@nestjs/common'
-import { type DemoLive, type DemoVerdict, liveOf, verdictOf } from '@szechuan/contracts'
+import { type DemoLive, type DemoVerdict, demoKeptForSeconds, demoKeys, liveOf, verdictOf } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
-
-const keptForSeconds = 24 * 60 * 60
-
-export function demoKeys(dropId: number) {
-  const drop = `demo:${String(dropId)}`
-  return { live: `${drop}:live`, verdict: `${drop}:verdict` }
-}
 
 export interface DemoReadings {
   live: DemoLive | null
@@ -19,7 +12,7 @@ export class LiveSnapshots {
   constructor(private readonly redis: Redis) {}
 
   async save(live: DemoLive): Promise<void> {
-    await this.redis.set(demoKeys(live.dropId).live, JSON.stringify(live), 'EX', keptForSeconds)
+    await this.redis.set(demoKeys(live.dropId).live, JSON.stringify(live), 'EX', demoKeptForSeconds)
   }
 
   async live(dropId: number): Promise<DemoLive | null> {

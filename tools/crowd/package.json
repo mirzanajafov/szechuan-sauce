@@ -1,0 +1,26 @@
+{
+  "name": "@szechuan/crowd",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "start": "pnpm --filter @szechuan/contracts build && node src/main.ts"
+  },
+  "dependencies": {
+    "@szechuan/contracts": "workspace:*",
+    "@szechuan/invariants": "workspace:*",
+    "@szechuan/loadgen": "workspace:*",
+    "ioredis": "^6.0.0",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

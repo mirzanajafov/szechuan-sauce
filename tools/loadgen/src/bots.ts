@@ -179,7 +179,7 @@ async function actAsBypass(trick: number, bot: Bot, twin: Bot, context: FleetCon
 
   const issued = await untilAnswered(bot.random, firstAt, (at) => sendAt(at, bot, 'challenge', `${room}/challenge`), issuedChallenge)
   if (!issued) return
-  const { solution, solvedAt } = solved(issued, scriptSolveTimes, bot.random)
+  const { solution, solvedAt } = solved(issued.value, issued.record.endedAt, scriptSolveTimes, bot.random)
   const answer = { challenge: issued.value.challenge, solution }
   if (trick === 0) {
     await join(twin, solvedAt, answer)
