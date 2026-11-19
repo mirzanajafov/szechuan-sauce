@@ -1,6 +1,7 @@
 import type {
   Approach,
   DemoChoice,
+  DemoCrowd,
   DemoCurrent,
   DemoDrop,
   DemoLine,
@@ -48,12 +49,25 @@ export function verdictOf(value: unknown): DemoVerdict | undefined {
   return read.every((violation) => violation !== undefined) ? { state, told, violations: read } : undefined
 }
 
+const isShare = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value <= 1
+
+const isMilliseconds = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
+
+export function crowdOf(value: unknown): DemoCrowd | undefined {
+  const { buyers, winners, holdP99Ms, earlierLoserShare } = fields(value) ?? {}
+  if (!isCount(buyers) || !isCount(winners)) return undefined
+  if (!(holdP99Ms === null || isMilliseconds(holdP99Ms)) || !(earlierLoserShare === null || isShare(earlierLoserShare))) return undefined
+  return { buyers, winners, holdP99Ms, earlierLoserShare }
+}
+
 export function currentOf(value: unknown): DemoCurrent | undefined {
-  const { drop, live, verdict } = fields(value) ?? {}
+  const { drop, live, verdict, crowd } = fields(value) ?? {}
   const parsedDrop = dropOf(drop)
   const parsedLive = live === null ? null : liveOf(live)
   const parsedVerdict = verdictOf(verdict)
-  return parsedDrop && parsedLive !== undefined && parsedVerdict ? { drop: parsedDrop, live: parsedLive, verdict: parsedVerdict } : undefined
+  const parsedCrowd = crowd === null ? null : crowdOf(crowd)
+  if (!parsedDrop || parsedLive === undefined || !parsedVerdict || parsedCrowd === undefined) return undefined
+  return { drop: parsedDrop, live: parsedLive, verdict: parsedVerdict, crowd: parsedCrowd }
 }
 
 export function startAnswerOf(value: unknown): DemoStartAnswer | undefined {

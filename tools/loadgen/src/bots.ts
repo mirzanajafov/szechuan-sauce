@@ -1,4 +1,4 @@
-import { fields, isHold, issuedChallenge, joinAnswer, purchaseAnswer, type ReservationView, statusAnswer } from '@szechuan/contracts'
+import { fields, isFinalNo, isHold, issuedChallenge, joinAnswer, purchaseAnswer, type ReservationView, statusAnswer } from '@szechuan/contracts'
 import { now, sleepUntil } from './clock.ts'
 import { actAsHuman, scriptHabits } from './human.ts'
 import { humans, type LabBuyer, labBuyer } from './lab-buyers.ts'
@@ -110,7 +110,7 @@ async function actAsHammer(bot: Bot, context: FleetContext, recorder: Recorder):
       recorder.send(bot, 'purchase', key, purchase, at).then((record) => {
         const answer = purchaseAnswer(record.answer)
         if (isHold(answer)) told.paying ??= pay(answer.reservation)
-        told.over ||= isHold(answer) || (answer?.outcome === 'sold_out' && answer.final) || answer?.outcome === 'ended'
+        told.over ||= isHold(answer) || isFinalNo(answer)
       }),
     )
   }

@@ -164,3 +164,7 @@ type Hold = Extract<PurchaseAnswer, { reservation: ReservationView }>
 export function isHold(answer: PurchaseAnswer | undefined): answer is Hold {
   return answer?.outcome === 'held' || answer?.outcome === 'replay' || answer?.outcome === 'already_reserved'
 }
+
+export function isFinalNo(answer: PurchaseAnswer | undefined): boolean {
+  return answer?.outcome === 'ended' || (answer?.outcome === 'sold_out' && answer.final)
+}

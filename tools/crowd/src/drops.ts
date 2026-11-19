@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type Approach, isApproach } from '@szechuan/contracts'
+import { now } from '@szechuan/loadgen'
 import type pg from 'pg'
 
 export interface DemoDrop {
@@ -35,7 +36,7 @@ export async function settledBy(pool: pg.Pool, dropId: number, deadline: number)
   for (;;) {
     const { rows } = await pool.query<{ status: string }>('SELECT status FROM drops WHERE id = $1', [dropId])
     if (rows[0]?.status === 'settled') return true
-    if (Date.now() >= deadline) return false
+    if (now() >= deadline) return false
     await sleep(settledPollMs)
   }
 }

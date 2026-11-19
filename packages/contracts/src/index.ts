@@ -1,7 +1,19 @@
-export { cancelAnswer, createdSession, isHold, issuedChallenge, isTime, joinAnswer, payAnswer, purchaseAnswer, statusAnswer, waitAnswer } from './answers.ts'
+export {
+  cancelAnswer,
+  createdSession,
+  isFinalNo,
+  isHold,
+  issuedChallenge,
+  isTime,
+  joinAnswer,
+  payAnswer,
+  purchaseAnswer,
+  statusAnswer,
+  waitAnswer,
+} from './answers.ts'
 export { demoKeptForSeconds, demoKeys } from './demo-keys.ts'
 export { fields, oneOf } from './json.ts'
-export { approaches, choiceOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf, verdictOf } from './parse.ts'
+export { approaches, choiceOf, crowdOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf, verdictOf } from './parse.ts'
 
 export type ReservationStatus = 'held' | 'confirmed' | 'expired' | 'cancelled'
 
@@ -132,8 +144,16 @@ export type DemoTold = 'checked' | 'none sent' | 'unknown'
 
 export type DemoVerdict = { state: 'pending' } | { state: 'checked'; told: DemoTold; violations: DemoViolation[] } | { state: 'unchecked'; reason: string }
 
+export interface DemoCrowd {
+  buyers: number
+  winners: number
+  holdP99Ms: number | null
+  earlierLoserShare: number | null
+}
+
 export interface DemoCurrent {
   drop: DemoDrop
   live: DemoLive | null
   verdict: DemoVerdict
+  crowd: DemoCrowd | null
 }
