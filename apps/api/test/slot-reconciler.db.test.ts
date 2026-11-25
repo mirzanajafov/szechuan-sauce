@@ -594,6 +594,7 @@ describe('settling a redis drop', () => {
 
 describe('the slot keys of an ended drop', () => {
   const clockSkewMs = 2000
+  const nearAnHourFrom = (at: number) => (expiry: number) => Math.abs(expiry - (at + slotsKeptAfterTheEndMs)) < clockSkewMs
 
   async function expiriesOf(dropId: number): Promise<number[]> {
     const keys = Object.values(slotKeys(dropId))
@@ -613,7 +614,7 @@ describe('the slot keys of an ended drop', () => {
     expect(await freeSlots(redis, dropId)).toEqual([1])
     const expiries = await expiriesOf(dropId)
     expect(expiries).toHaveLength(3)
-    for (const expiry of expiries) expect(Math.abs(expiry - (endsAt + slotsKeptAfterTheEndMs))).toBeLessThan(clockSkewMs)
+    expect(expiries.every(nearAnHourFrom(endsAt))).toBe(true)
   })
 
   it('expire an hour from now for a drop still unsettled an hour past its end, never in the past, so it loads once and settles', async () => {
@@ -629,10 +630,19 @@ describe('the slot keys of an ended drop', () => {
 
     await reconciler.tick()
     const loadedAt = Date.now()
+    const afterTheLoad = await expiriesOf(dropId)
+
+    expect(await statusOf(dropId)).toBe('ended')
+    expect(afterTheLoad).toHaveLength(3)
+    expect(afterTheLoad.every(nearAnHourFrom(loadedAt))).toBe(true)
+
     await reconciler.tick()
+    const settledAt = Date.now()
+    const afterTheSettle = await expiriesOf(dropId)
 
     expect(await statusOf(dropId)).toBe('settled')
-    for (const expiry of await expiriesOf(dropId)) expect(Math.abs(expiry - (loadedAt + slotsKeptAfterTheEndMs))).toBeLessThan(clockSkewMs)
+    expect(afterTheSettle).toHaveLength(3)
+    expect(afterTheSettle.every(nearAnHourFrom(settledAt))).toBe(true)
   })
 })
 
