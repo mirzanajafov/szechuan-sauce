@@ -2,6 +2,7 @@ import { type DynamicModule, Module } from '@nestjs/common'
 import type { WorkerConfig } from './config.ts'
 import { DatabaseModule } from './database/database.module.ts'
 import { DemoLiveJobModule } from './demo/demo-live-job.module.ts'
+import { DemoRetentionModule } from './demo/demo-retention.module.ts'
 import { DropJobModule } from './drops/drop-job.module.ts'
 import { HealthModule } from './health/health.module.ts'
 import { QueueConsumerModule } from './queue/queue-consumer.module.ts'
@@ -24,7 +25,7 @@ export class WorkerModule {
         SlotReconcilerModule.register(config.reconcileTickMs),
         QueueConsumerModule.register(config.queueTickMs, config.queueIdleMs),
         RoomAdmissionsModule.register(config.roomTickMs),
-        ...(config.demo ? [DemoLiveJobModule.register(config.demo.tickMs)] : []),
+        ...(config.demo ? [DemoLiveJobModule.register(config.demo.tickMs), DemoRetentionModule] : []),
       ],
     }
   }
