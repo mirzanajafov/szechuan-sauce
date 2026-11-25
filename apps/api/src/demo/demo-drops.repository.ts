@@ -50,23 +50,29 @@ export class DemoDropsRepository {
     return row && { ...toRecord(row), createdAt: row.created_at, coolingDownMs: Math.max(0, row.created_at.getTime() + startsEveryMs - row.now.getTime()) }
   }
 
-  forgetSettled(keptForDays: number, atMost: number): Promise<number> {
+  async forgetSettled(keptForDays: number, atMost: number): Promise<number> {
+    let forgotten = 0
+    while (forgotten < atMost && (await this.forgetOldestSettled(keptForDays))) forgotten += 1
+    return forgotten
+  }
+
+  private forgetOldestSettled(keptForDays: number): Promise<boolean> {
     return this.db.transaction(async (client) => {
       const { rows } = await client.query<{ id: string }>(
         `SELECT id FROM drops
          WHERE demo AND status = 'settled' AND settled_at < clock_timestamp() - make_interval(days => $1)
-         ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`,
-        [keptForDays, atMost],
+         ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+        [keptForDays],
       )
-      const ids = rows.map(({ id }) => id)
-      if (ids.length === 0) return 0
-      await client.query('DELETE FROM payments p USING reservations r WHERE p.reservation_id = r.id AND r.drop_id = ANY($1::bigint[])', [ids])
-      await client.query('DELETE FROM reservations WHERE drop_id = ANY($1::bigint[])', [ids])
-      await client.query('DELETE FROM purchase_requests WHERE drop_id = ANY($1::bigint[])', [ids])
-      await client.query('DELETE FROM drop_slots WHERE drop_id = ANY($1::bigint[])', [ids])
-      await client.query('DELETE FROM drop_stock WHERE drop_id = ANY($1::bigint[])', [ids])
-      await client.query('DELETE FROM drops WHERE id = ANY($1::bigint[])', [ids])
-      return ids.length
+      const [drop] = rows
+      if (!drop) return false
+      await client.query('DELETE FROM payments p USING reservations r WHERE p.reservation_id = r.id AND r.drop_id = $1', [drop.id])
+      await client.query('DELETE FROM reservations WHERE drop_id = $1', [drop.id])
+      await client.query('DELETE FROM purchase_requests WHERE drop_id = $1', [drop.id])
+      await client.query('DELETE FROM drop_slots WHERE drop_id = $1', [drop.id])
+      await client.query('DELETE FROM drop_stock WHERE drop_id = $1', [drop.id])
+      await client.query('DELETE FROM drops WHERE id = $1', [drop.id])
+      return true
     })
   }
 
