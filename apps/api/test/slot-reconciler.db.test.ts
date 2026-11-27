@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { openingMarginMs, orphanGraceMs } from '../src/config.ts'
 import { Database, databaseNow } from '../src/database/database.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
-import { DropSlots, slotKeys } from '../src/slots/drop-slots.ts'
+import { DropSlots, slotKeys, slotsKeptAfterTheEndMs } from '../src/slots/drop-slots.ts'
 import { SlotReconciler } from '../src/slots/slot-reconciler.ts'
 import { notifyConflict, slotChunk } from '../src/slots/slots.repository.ts'
 import { parseSettledDrops } from '../../../tools/lab/src/container-logs.ts'
@@ -589,6 +589,60 @@ describe('settling a redis drop', () => {
 
     expect(missingBetween.mock.calls.filter(([id]) => id === dropId)).toEqual([])
     expect(await statusOf(dropId)).toBe('ended')
+  })
+})
+
+describe('the slot keys of an ended drop', () => {
+  const clockSkewMs = 2000
+  const nearAnHourFrom = (at: number) => (expiry: number) => Math.abs(expiry - (at + slotsKeptAfterTheEndMs)) < clockSkewMs
+
+  async function expiriesOf(dropId: number): Promise<number[]> {
+    const keys = Object.values(slotKeys(dropId))
+    const expiries = await Promise.all(keys.map((key) => redis.pexpiretime(key)))
+    return expiries.filter((expiry) => expiry !== -2)
+  }
+
+  it('all expire an hour after the end, set after a give-back in the very pass that settles the drop, so a settled drop never holds Redis for good', async () => {
+    const dropId = await aLoadedDrop(1)
+    await popped(dropId, 1, orphanGraceMs + 1000)
+    await endDrop(dropId, 8000)
+    const endsAt = (await worker.get(DropsRepository).find(dropId))?.endsAt.getTime() ?? 0
+
+    await reconciler.tick()
+
+    expect(await statusOf(dropId)).toBe('settled')
+    expect(await freeSlots(redis, dropId)).toEqual([1])
+    const expiries = await expiriesOf(dropId)
+    expect(expiries).toHaveLength(3)
+    expect(expiries.every(nearAnHourFrom(endsAt))).toBe(true)
+  })
+
+  it('expire an hour from now for a drop still unsettled an hour past its end, never in the past, so it loads once and settles', async () => {
+    const hourAgo = Date.now() - slotsKeptAfterTheEndMs
+    const dropId = keptForThisTest(
+      await worker
+        .get(DropsRepository)
+        .create(
+          aDrop({ approach: 'redis', stock: 1, opensAt: new Date(hourAgo - 3000), startsAt: new Date(hourAgo - 2000), endsAt: new Date(hourAgo - 1000) }),
+        ),
+    )
+    await endDrop(dropId, slotsKeptAfterTheEndMs)
+
+    await reconciler.tick()
+    const loadedAt = Date.now()
+    const afterTheLoad = await expiriesOf(dropId)
+
+    expect(await statusOf(dropId)).toBe('ended')
+    expect(afterTheLoad).toHaveLength(3)
+    expect(afterTheLoad.every(nearAnHourFrom(loadedAt))).toBe(true)
+
+    await reconciler.tick()
+    const settledAt = Date.now()
+    const afterTheSettle = await expiriesOf(dropId)
+
+    expect(await statusOf(dropId)).toBe('settled')
+    expect(afterTheSettle).toHaveLength(3)
+    expect(afterTheSettle.every(nearAnHourFrom(settledAt))).toBe(true)
   })
 })
 

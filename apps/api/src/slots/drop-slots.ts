@@ -33,6 +33,8 @@ export interface SettledOrphans {
   foundHeld: number
 }
 
+export const slotsKeptAfterTheEndMs = 60 * 60_000
+
 export function slotKeys(dropId: number) {
   const drop = `drop:${String(dropId)}`
   return { ready: `${drop}:ready`, free: `${drop}:free`, claims: `${drop}:claims`, pending: `${drop}:pending`, ended: `${drop}:ended` }
@@ -109,7 +111,12 @@ export class DropSlots {
   }
 
   async markEnded(dropId: number): Promise<void> {
-    await this.redis.set(slotKeys(dropId).ended, '1')
+    await this.redis.set(slotKeys(dropId).ended, '1', 'KEEPTTL')
+  }
+
+  async expireAfterTheEnd(dropId: number, endsAt: Date): Promise<void> {
+    const keys = slotKeys(dropId)
+    await this.redis.expireSlots(keys.ready, keys.free, keys.claims, keys.pending, keys.ended, String(endsAt.getTime()), String(slotsKeptAfterTheEndMs))
   }
 
   async isLoaded(drop: SlotDrop): Promise<boolean> {

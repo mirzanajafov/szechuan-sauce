@@ -26,6 +26,7 @@ declare module 'ioredis' {
     missingBetween(free: string, pending: string, first: string, last: string): Result<string[], Context>
     returnLost(free: string, pending: string, ...slots: string[]): Result<number, Context>
     takeOutFree(free: string, ...slots: string[]): Result<string[], Context>
+    expireSlots(ready: string, free: string, claims: string, pending: string, ended: string, endsAtMs: string, keptMs: string): Result<number, Context>
   }
 }
 
@@ -186,6 +187,14 @@ end
 return taken
 `
 
+const expireSlots = `${luaNowMs}
+local at = math.max(tonumber(ARGV[1]), nowMs()) + tonumber(ARGV[2])
+for i = 1, #KEYS do
+  redis.call('PEXPIREAT', KEYS[i], at)
+end
+return at
+`
+
 export function defineSlotScripts(redis: Redis): void {
   redis.defineCommand('claimSlot', { numberOfKeys: 5, lua: claimSlot })
   redis.defineCommand('giveBackClaim', { numberOfKeys: 3, lua: giveBackClaim })
@@ -197,4 +206,5 @@ export function defineSlotScripts(redis: Redis): void {
   redis.defineCommand('missingBetween', { numberOfKeys: 2, lua: missingBetween })
   redis.defineCommand('returnLost', { numberOfKeys: 2, lua: returnLost })
   redis.defineCommand('takeOutFree', { numberOfKeys: 1, lua: takeOutFree })
+  redis.defineCommand('expireSlots', { numberOfKeys: 5, lua: expireSlots })
 }
