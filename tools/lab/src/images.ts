@@ -8,7 +8,9 @@ const dockerfiles = {
   loadgen: { file: 'tools/loadgen/Dockerfile', target: [] },
 }
 
-export async function buildFromCommit(built: keyof typeof dockerfiles, commit: string): Promise<void> {
+export type BuiltImage = keyof typeof dockerfiles
+
+export async function buildFromCommit(built: BuiltImage, commit: string): Promise<void> {
   const { file, target } = dockerfiles[built]
   await pipe(
     ['git', '-C', repo, '-c', 'core.autocrlf=false', 'archive', '--format=tar', commit],

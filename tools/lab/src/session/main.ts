@@ -10,7 +10,7 @@ import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
 import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
-import { containers, defaultDatabase, images, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
+import { containers, defaultDatabase, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
 import {
   afterClosing,
@@ -158,7 +158,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       series: name,
       session: number,
       commit: lab.commit,
-      environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
+      environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, lab.images) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
       ...e0,
       anchor: { ...opening, first: first.numbers, firstOf: first.from },
