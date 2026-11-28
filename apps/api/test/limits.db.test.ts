@@ -50,6 +50,14 @@ const anAddress = () => `198.18.${String(randomInt(256))}.${String(randomInt(1, 
 const missingDrop = 2_000_000_000
 const loading = () => Object.assign(new Error('LOADING Redis is loading the dataset in memory'), { name: 'ReplyError' })
 const rlKeysOf = async (subject: string) => redis.keys(`rl:*:${subject}:*`)
+const timingOut = (app: NestFastifyApplication) => vi.spyOn(app.get<Redis>(LIMITS_REDIS), 'countInWindows').mockRejectedValue(new Error('Command timed out'))
+
+async function aLimitedApp(): Promise<NestFastifyApplication> {
+  const app = await createApp(AppModule.register({ ...apiConfig(db.url), limits: true }))
+  await app.init()
+  onTestFinished(() => app.close())
+  return app
+}
 
 async function aBuyer(): Promise<SessionClaims> {
   const buyer = { sessionId: randomUUID(), accountId: randomUUID() }
@@ -256,7 +264,48 @@ describe('the limits when Redis is down', () => {
     expect([joined.status, joined.retryAfter]).toEqual([503, '1'])
   })
 
-  it('let purchases through on a failing limiter, saying so once a failure and counting what went through until it works again', async () => {
+  it('count purchases in the instance while Redis times out, still at 5 a second per account and 20 per address', async () => {
+    const app = await aLimitedApp()
+    timingOut(app)
+    const buyer = await aBuyer()
+    const address = anAddress()
+    const buyers = await Promise.all(Array.from({ length: 21 }, aBuyer))
+
+    const fromOneAccount = await Promise.all(Array.from({ length: 6 }, () => purchase(anAddress(), buyer, app)))
+    const fromOneAddress = await Promise.all(buyers.map((each) => purchase(address, each, app)))
+    const refused = fromOneAccount.find(({ statusCode }) => statusCode === 429)
+
+    expect(statusesOf(fromOneAccount)).toEqual([404, 404, 404, 404, 404, 429])
+    expect(refused?.json<RateLimited>().retryAfterMs).toBeLessThanOrEqual(1000)
+    expect(statusesOf(fromOneAddress).filter((status) => status === 429)).toHaveLength(1)
+    expect([...(await rlKeysOf(buyer.accountId)), ...(await rlKeysOf(address))]).toEqual([])
+  })
+
+  it('count in Redis again as soon as it answers, which never saw what the instance counted, so the second of the switch can let an account through twice', async () => {
+    const app = await aLimitedApp()
+    const counting = timingOut(app)
+    const buyer = await aBuyer()
+
+    const alone = await Promise.all(Array.from({ length: 5 }, () => purchase(anAddress(), buyer, app)))
+    counting.mockRestore()
+    const inRedis = await Promise.all(Array.from({ length: 6 }, () => purchase(anAddress(), buyer, app)))
+
+    expect(statusesOf(alone)).toEqual([404, 404, 404, 404, 404])
+    expect(statusesOf(inRedis)).toEqual([404, 404, 404, 404, 404, 429])
+    expect(await rlKeysOf(buyer.accountId)).toHaveLength(1)
+  })
+
+  it('count on each instance apart while Redis times out, so two instances let an account through twice its 5 a second', async () => {
+    const instances = [await aLimitedApp(), await aLimitedApp()]
+    for (const app of instances) timingOut(app)
+    const buyer = await aBuyer()
+
+    const fromBoth = await Promise.all(instances.flatMap((app) => Array.from({ length: 6 }, () => purchase(anAddress(), buyer, app))))
+
+    expect(statusesOf(fromBoth)).toEqual([...Array.from({ length: 10 }, () => 404), 429, 429])
+  })
+
+  it('say once a failure that the instance counts purchases alone, and how many it counted, until Redis answers again', async () => {
     const warned = vi.spyOn(Logger.prototype, 'warn')
     const logged = vi.spyOn(Logger.prototype, 'log')
     const counting = vi.spyOn(limited.get<Redis>(LIMITS_REDIS), 'countInWindows')
@@ -264,7 +313,7 @@ describe('the limits when Redis is down', () => {
       vi.restoreAllMocks()
     })
     const buyer = await aBuyer()
-    const linesOf = (spy: typeof warned) => spy.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('unchecked'))
+    const linesOf = (spy: typeof warned) => spy.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('this instance'))
 
     counting.mockRejectedValue(loading())
     for (let attempt = 0; attempt < 3; attempt += 1) expect((await purchase(anAddress(), buyer)).statusCode).toBe(404)
@@ -274,11 +323,13 @@ describe('the limits when Redis is down', () => {
     expect((await purchase(anAddress(), buyer)).statusCode).toBe(404)
 
     expect(linesOf(warned)).toEqual([
-      'the purchase limits failed open, so purchases go through unchecked: LOADING Redis is loading the dataset in memory',
-      'unchecked purchases: 3 (LOADING Redis is loading the dataset in memory)',
-      'the purchase limits failed open, so purchases go through unchecked: OOM command not allowed when used memory > maxmemory',
+      "the purchase limits fell back to this instance's own counts: LOADING Redis is loading the dataset in memory",
+      'purchases counted by this instance alone: 3 (LOADING Redis is loading the dataset in memory)',
+      "the purchase limits fell back to this instance's own counts: OOM command not allowed when used memory > maxmemory",
     ])
-    expect(linesOf(logged)).toEqual(['the purchase limits work again, unchecked purchases: 1 (OOM command not allowed when used memory > maxmemory)'])
+    expect(linesOf(logged)).toEqual([
+      'the purchase limits count in Redis again, purchases counted by this instance alone: 1 (OOM command not allowed when used memory > maxmemory)',
+    ])
   })
 })
 
