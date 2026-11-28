@@ -18,6 +18,7 @@ const firstBypass = humans + 20
 const firstTwin = humans + 30
 const firstSwarm = humans + 40
 const soldOut = { outcome: 'sold_out', final: true }
+const solveTimes = { measured: true, device: 'a test script', samplesMs: [5] } as const
 
 interface Heard {
   path: string
@@ -53,7 +54,7 @@ async function fleetAgainst(
   const proxy = new ProxyLayer([server.origin], 16)
   onTestFinished(() => proxy.close())
   const recorder = new Recorder(proxy)
-  const load = fleetLoad({ addresses, signsUp }, { dropId: 7, opensAt, startsAt, endsAt: startsAt + 60_000, room, owns, sign })
+  const load = fleetLoad({ addresses, signsUp }, { dropId: 7, opensAt, startsAt, endsAt: startsAt + 60_000, ...(room && { room: solveTimes }), owns, sign })
   await load.send(recorder)
   return { records: recorder.records, heard, signedUp: load.signedUp, opensAt, startsAt }
 }
@@ -91,7 +92,15 @@ describe('a fleet', () => {
     const firstArrival = (owned: number, { room = false, signsUp = false } = {}) =>
       fleetLoad(
         { addresses, signsUp },
-        { dropId: 7, opensAt: room ? startsAt - 60_000 : startsAt, startsAt, endsAt: startsAt + 60_000, room, owns: (slot) => slot === owned, sign },
+        {
+          dropId: 7,
+          opensAt: room ? startsAt - 60_000 : startsAt,
+          startsAt,
+          endsAt: startsAt + 60_000,
+          ...(room && { room: solveTimes }),
+          owns: (slot) => slot === owned,
+          sign,
+        },
       ).firstArrival
 
     expect(firstArrival(firstHammer)).toBe(startsAt - 2000)

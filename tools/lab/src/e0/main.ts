@@ -25,7 +25,7 @@ import {
 } from '../system.ts'
 import { labTemplate } from '../template.ts'
 import { type Timed, timed } from '../timed.ts'
-import { refuseNoise, refuseUnlessSetUp, sampleSeconds, shortestJudgedMs, watchQuiet } from '../watch.ts'
+import { heldOpen, refuseNoise, refuseUnlessSetUp, sampleSeconds, shortestJudgedMs, watchQuiet } from '../watch.ts'
 import { g3 } from './g3.ts'
 import { plantedInterference } from './planted.ts'
 import { abba, levelMeans, poolPasses, walBytesPerPurchase } from './rules.ts'
@@ -59,8 +59,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     await createReferenceTable(laptop)
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
-    const before = await watch.noiseBefore()
-    refuseNoise("the laptop isn't quiet", before, rehearsal)
+    const { before, settle } = await watch.quietBefore('e0', rehearsal)
     const planted = await plantedInterference(watch)
     steps.push({ step: 'planted', ...planted })
     await removeApps(laptop)
@@ -119,12 +118,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       try {
         const sha = await seededClaimRedis(laptop, cpusets, appendfsync)
         await sleep(settleMs)
-        const measured = await timed(async () => {
-          const heldUntil = Date.now() + shortestJudgedMs
-          const claims = await claimScriptCell(laptop, cpusets, sha)
-          await sleep(Math.max(0, heldUntil - Date.now()))
-          return { appendfsync, ...claims }
-        })
+        const measured = await heldOpen(async () => ({ appendfsync, ...(await claimScriptCell(laptop, cpusets, sha)) }))
         return await judged(`claims ${appendfsync}`, measured)
       } finally {
         await removeRunRedis(laptop)
@@ -152,6 +146,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits, pool },
       before,
+      settle,
       planted,
       g3: generator,
       pool: { ...pools, passes: poolPassed },

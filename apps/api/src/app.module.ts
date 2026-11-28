@@ -30,7 +30,7 @@ export class AppModule {
         DropsApiModule,
         PurchasesModule,
         ReservationsApiModule,
-        RoomModule.register(config.powDifficulty, derivedKey(config.sessionKeys[0].secret, 'order')),
+        RoomModule.register(config.powDifficulty, derivedKey(config.sessionKeys[0].secret, 'order'), config.lineOrder),
         ...(config.demo ? [DemoApiModule.register(config.demo)] : []),
       ],
       providers: [{ provide: APP_FILTER, useClass: BusyFilter }],

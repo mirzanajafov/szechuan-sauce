@@ -8,6 +8,8 @@ export interface SessionKey {
 
 export type SessionKeys = readonly [SessionKey, ...SessionKey[]]
 
+export type LineOrder = 'lottery' | 'arrival'
+
 export const connectionWaitMs = 5000
 export const apiStatementTimeoutMs = 2000
 export const longestPurchaseMs = connectionWaitMs + apiStatementTimeoutMs
@@ -40,6 +42,7 @@ export interface ApiConfig {
   powDifficulty: number
   limits: boolean
   trustedProxies: string[]
+  lineOrder: LineOrder
   demo: DemoConfig | undefined
 }
 
@@ -60,6 +63,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const limits = readSwitch(env, 'LIMITS', true)
   const powDifficulty = readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 0, hardestPowDifficulty)
   if (powDifficulty === 0 && limits) throw new Error('POW_DIFFICULTY=0 turns the proof of work off, which the API allows only when LIMITS=off is said as well')
+  const lineOrder = readLineOrder(env)
   return {
     port: readPort(env, 'PORT', 3150),
     database: {
@@ -72,12 +76,17 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     powDifficulty,
     limits,
     trustedProxies: readTrustedProxies(env, limits),
-    demo: readDemo(env, limits),
+    lineOrder,
+    demo: readDemo(env, limits, lineOrder),
   }
 }
 
-export function configWarnings({ limits, powDifficulty }: Pick<ApiConfig, 'limits' | 'powDifficulty'>): string[] {
-  return [...(limits ? [] : ['the bot limits are off (LIMITS=off)']), ...(powDifficulty === 0 ? ['the proof of work is off (POW_DIFFICULTY=0)'] : [])]
+export function configWarnings({ limits, powDifficulty, lineOrder }: Pick<ApiConfig, 'limits' | 'powDifficulty' | 'lineOrder'>): string[] {
+  return [
+    ...(limits ? [] : ['the bot limits are off (LIMITS=off)']),
+    ...(powDifficulty === 0 ? ['the proof of work is off (POW_DIFFICULTY=0)'] : []),
+    ...(lineOrder === 'arrival' ? ['the line before the start is in arrival order, not a lottery (LINE_ORDER=arrival)'] : []),
+  ]
 }
 
 export function loadWorkerConfig(env: NodeJS.ProcessEnv): WorkerConfig {
@@ -117,9 +126,17 @@ function readSwitch(env: NodeJS.ProcessEnv, name: string, fallback: boolean): bo
   return raw === 'on'
 }
 
-function readDemo(env: NodeJS.ProcessEnv, limits: boolean): DemoConfig | undefined {
+function readLineOrder(env: NodeJS.ProcessEnv): LineOrder {
+  const raw = env.LINE_ORDER
+  if (raw === undefined || raw === '') return 'lottery'
+  if (raw !== 'lottery' && raw !== 'arrival') throw new Error(`LINE_ORDER must be lottery or arrival, got "${raw}"`)
+  return raw
+}
+
+function readDemo(env: NodeJS.ProcessEnv, limits: boolean, lineOrder: LineOrder): DemoConfig | undefined {
   if (!readSwitch(env, 'DEMO', false)) return undefined
   if (!limits) throw new Error('DEMO=on needs LIMITS on, since the limit of one start per address is one of the bounds of the demo')
+  if (lineOrder !== 'lottery') throw new Error('DEMO=on needs the lottery, since LINE_ORDER=arrival exists only for the lab to measure the lottery against')
   return { admissionRate: parseInteger('DEMO_ADMISSION_RATE', readRequired(env, 'DEMO_ADMISSION_RATE'), 1, highestDemoAdmissionRate) }
 }
 

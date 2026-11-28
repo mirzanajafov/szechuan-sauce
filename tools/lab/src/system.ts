@@ -290,6 +290,12 @@ export type Defenses = { limits: false; proofOfWork: boolean } | { limits: true;
 
 const unlimited: Defenses = { limits: false, proofOfWork: true }
 
+export interface ApiSettings {
+  defenses?: Defenses
+  mutants?: readonly BotMutant[]
+  lineOrder?: 'arrival'
+}
+
 const botMutants: Record<BotMutant, true> = { M12: true, M13: true, M14: true, M15: true }
 
 export function isBotMutant(name: string): name is BotMutant {
@@ -303,8 +309,7 @@ export function startApis(
   cpus?: string,
   databaseConnections = defaultDatabaseConnections,
   routes: Routes = direct,
-  defenses: Defenses = unlimited,
-  mutants: readonly BotMutant[] = [],
+  { defenses = unlimited, mutants = [], lineOrder }: ApiSettings = {},
 ): Promise<void> {
   const environment = {
     DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
@@ -315,6 +320,7 @@ export function startApis(
     LIMITS: defenses.limits ? 'on' : 'off',
     ...(defenses.limits && { TRUSTED_PROXIES: dynamicAddresses }),
     ...(mutants.length > 0 && { MUTANTS: mutants.join(',') }),
+    ...(lineOrder && { LINE_ORDER: lineOrder }),
   }
   return startApps(host, 'api', count, environment, cpus, routes.redisAddress, mutants.length > 0 ? images.apiMutants : images.api)
 }

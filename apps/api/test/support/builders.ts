@@ -24,6 +24,7 @@ export function apiConfig(databaseUrl = 'postgresql://unused@127.0.0.1:1/unused'
     powDifficulty: 4,
     limits: false,
     trustedProxies: [],
+    lineOrder: 'lottery',
     demo: undefined,
   }
 }

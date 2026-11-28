@@ -9,6 +9,7 @@ import { createApp } from '../src/bootstrap.ts'
 import type { ApiConfig } from '../src/config.ts'
 import { DemoDropsRepository } from '../src/demo/demo-drops.repository.ts'
 import { DemoLiveJob } from '../src/demo/demo-live-job.ts'
+import { DemoRetention } from '../src/demo/demo-retention.ts'
 import { LiveSnapshots } from '../src/demo/live-snapshots.ts'
 import { DropJob } from '../src/drops/drop-job.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
@@ -343,7 +344,7 @@ describe('a demo start', () => {
     expect(await unsettledDemoDrops()).toEqual([])
   })
 
-  it('is not there at all with DEMO off: /demo answers 404 and the worker has no demo job', async () => {
+  it('is not there at all with DEMO off: /demo answers 404 and the worker has no demo job and no retention', async () => {
     const off = await anApi({ ...apiConfig(db.url), limits: true })
     const worker = await startWorker(db)
     onTestFinished(async () => {
@@ -353,6 +354,7 @@ describe('a demo start', () => {
     expect((await start(update, { app: off })).status).toBe(404)
     expect((await current(off)).status).toBe(404)
     expect(() => worker.get(DemoLiveJob)).toThrow()
+    expect(() => worker.get(DemoRetention)).toThrow()
     expect(await unsettledDemoDrops()).toEqual([])
   })
 })

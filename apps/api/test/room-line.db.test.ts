@@ -7,9 +7,11 @@ import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
+import { DropConfigs } from '../src/drops/drop-configs.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { roomKeys, roomKeysOutliveTheDropMs } from '../src/room/line-scripts.ts'
 import { ProofOfWork } from '../src/room/proof-of-work.ts'
+import { hasRoom, RoomLine } from '../src/room/room-line.ts'
 import type { SessionClaims } from '../src/sessions/session-tokens.ts'
 import { SignedTokens } from '../src/tokens/signed-tokens.ts'
 import { aDrop, apiConfig, sessionKeys } from './support/builders.ts'
@@ -136,6 +138,64 @@ describe('joining the line', () => {
 
     expect(key).toBeGreaterThanOrEqual(0)
     expect(key).toBeLessThan(1)
+  })
+
+  describe('on an API run with LINE_ORDER=arrival, the order E4 measures the lottery against', () => {
+    let arrival: NestFastifyApplication
+    beforeAll(async () => {
+      arrival = await createApp(AppModule.register({ ...apiConfig(db.url), lineOrder: 'arrival' }))
+      await arrival.init()
+      return () => arrival.close()
+    })
+    const openedDrop = () =>
+      aRoomDrop(100, { opensAt: new Date(Date.now() - 1000), startsAt: new Date(Date.now() + 60_000), endsAt: new Date(Date.now() + 300_000) })
+    const joinedKey = async (dropId: number, joiner?: SessionClaims) => {
+      const buyer = joiner ?? (await aBuyer())
+      const response = await arrival.inject({
+        method: 'POST',
+        url: `/drops/${String(dropId)}/room/join`,
+        headers: bearer(buyer),
+        payload: issuedDirectly(dropId, buyer),
+      })
+      const answer = response.json<JoinAnswer>()
+      return answer.outcome === 'joined' ? keyOf(answer.ticket) : Number.NaN
+    }
+
+    it("ranks joins before the start in the order they reach the line, ahead of a join in the start's own millisecond", async () => {
+      const dropId = await openedDrop()
+      const early = await Promise.all(Array.from({ length: 8 }, () => aBuyer()))
+      const keys: number[] = []
+      for (const buyer of early) keys.push(await joinedKey(dropId, buyer))
+      const drop = await arrival.get(DropConfigs).find(dropId)
+      if (!drop || !hasRoom(drop)) throw new Error(`drop ${String(dropId)} has no room`)
+      const late = await aBuyer()
+      const { challenge, solution } = issuedDirectly(dropId, late)
+      const atTheStart = await arrival.get(RoomLine).join(drop, late, '127.0.0.1', challenge, solution, drop.startsAt.getTime())
+
+      expect(keys).toEqual(keys.toSorted((a, b) => a - b))
+      expect(new Set(keys).size).toBe(keys.length)
+      expect(Math.min(...keys)).toBeGreaterThan(0)
+      expect(Math.max(...keys)).toBeLessThan(1)
+      expect(atTheStart.outcome === 'joined' ? keyOf(atTheStart.ticket) : Number.NaN).toBeGreaterThanOrEqual(1)
+      expect(await redis.zrange(roomKeys(dropId).line, '0', '-1')).toEqual([...early.map((buyer) => buyer.accountId), late.accountId])
+    })
+
+    it('ranks each new human by the order they first joined, and gives a rejoin its first rank back without taking one, so the next human gets the next rank', async () => {
+      const dropId = await openedDrop()
+      const first = await aBuyer()
+
+      expect(await joinedKey(dropId, first)).toBe(1 / 2 ** 32)
+      expect(await joinedKey(dropId, first)).toBe(1 / 2 ** 32)
+      expect(await joinedKey(dropId)).toBe(2 / 2 ** 32)
+    })
+
+    it('gives joins that reach it at the same moment places of their own, so no tie is left to the account ids', async () => {
+      const dropId = await openedDrop()
+      const keys = await Promise.all(Array.from({ length: 20 }, () => joinedKey(dropId)))
+
+      expect(new Set(keys).size).toBe(keys.length)
+      expect(keys.every((key) => key > 0 && key < 1)).toBe(true)
+    })
   })
 
   it('checks the solution before it reads the session, so a forged join costs no database read', async () => {

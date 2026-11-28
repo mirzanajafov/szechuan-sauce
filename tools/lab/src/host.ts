@@ -24,8 +24,14 @@ function exited(child: ChildProcess, command: readonly string[], stderr = () => 
   })
 }
 
-export async function run(program: string, args: readonly string[], input?: string): Promise<string> {
-  const child = spawn(program, args)
+export interface RunOptions {
+  input?: string
+  environment?: NodeJS.ProcessEnv
+  verbatim?: boolean
+}
+
+export async function run(program: string, args: readonly string[], { input, environment, verbatim = false }: RunOptions = {}): Promise<string> {
+  const child = spawn(program, args, { windowsVerbatimArguments: verbatim, ...(environment && { env: { ...process.env, ...environment } }) })
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
@@ -107,7 +113,7 @@ const logsCommand = (container: string, since?: string) => ['logs', '--timestamp
 
 export const laptop: Host = {
   local: true,
-  docker: (args, input) => run('docker', args, input),
+  docker: (args, input) => run('docker', args, input === undefined ? {} : { input }),
   logs: (container, onLine, since) => logLines('docker', logsCommand(container, since), onLine),
 }
 
@@ -115,7 +121,7 @@ export function overSsh(server: string): Host {
   const remote = (args: readonly string[]) => [server, ['docker', ...args].map(quote).join(' ')]
   return {
     local: false,
-    docker: (args, input) => run('ssh', remote(args), input),
+    docker: (args, input) => run('ssh', remote(args), input === undefined ? {} : { input }),
     logs: (container, onLine, since) => logLines('ssh', remote(logsCommand(container, since)), onLine),
   }
 }

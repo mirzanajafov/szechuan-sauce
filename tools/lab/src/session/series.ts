@@ -6,13 +6,13 @@ import {
   capacityPlan,
   type Disturbance,
   dropPlan,
-  isRoomPlan,
+  type FleetPlan,
   type LabApproach,
   type Plan,
   postgresApproaches,
+  roomSolveTimesRefusal,
   type UnmutatedDrop,
   type UnmutatedPlan,
-  solveTimesRefusal,
   unsampledRedisDrop,
 } from '../runs.ts'
 
@@ -107,6 +107,25 @@ const e6: Series = {
   blocks: [50, 200, 1000].map((sweepTickMs) => [{ ...dropPlan('update', 10_000, stock), sweepTickMs }]),
 }
 
+const e4Burst = 10_000
+const e4Room = { admissionShare: 0.8, earlyShare }
+const everythingOff = { limits: false, proofOfWork: false } as const
+const roomAlone = { limits: false, proofOfWork: true } as const
+const allOn = { limits: true, proofOfWork: true } as const
+type E4Setup = Pick<UnmutatedDrop, 'defenses' | 'admissionShare' | 'earlyShare' | 'lineOrder'>
+const unlimitedSetups: E4Setup[] = [{ defenses: everythingOff }, { ...e4Room, defenses: roomAlone }]
+const limitedSetups: E4Setup[] = [{ defenses: allOn }, { ...e4Room, defenses: allOn }, { ...e4Room, defenses: allOn, lineOrder: 'arrival' }]
+const fleetSizes = [20, 1000] as const
+const e4Drop = (addresses: FleetPlan['addresses'], setup: E4Setup): UnmutatedDrop => ({ ...dropPlan('update', e4Burst, stock), fleet: { addresses }, ...setup })
+const e4: Series = {
+  anchor: e1b.anchor,
+  anchorFrom: 'e1b-all',
+  blocks: [
+    ...unlimitedSetups.map((setup) => [e4Drop(1000, setup)]),
+    ...limitedSetups.flatMap((setup) => fleetSizes.map((addresses) => [e4Drop(addresses, setup)])),
+  ],
+}
+
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
 const e1aAnchor = capacityPlan('update', 1600)
 const e1aLines = (rate: number): UnmutatedPlan[] => [
@@ -138,6 +157,7 @@ export const series = new Map<string, Series>([
   ['e2', e2],
   ['e3-room', e3Room],
   ['e6', e6],
+  ['e4', e4],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {
@@ -164,6 +184,6 @@ export function plansOf(planned: Series): Plan[] {
   return [planned.anchor, ...('orders' in planned ? planned.orders : planned.blocks).flat(), ...(planned.probes ?? []).flat()]
 }
 
-export function roomRefusal(series: string, plans: readonly Plan[], solveTimes: SolveTimes): string | undefined {
-  return plans.some(isRoomPlan) ? solveTimesRefusal(series, solveTimes) : undefined
+export function roomRefusal(series: string, plans: readonly Plan[], phone: SolveTimes, script: SolveTimes): string | undefined {
+  return plans.map((plan) => roomSolveTimesRefusal(series, plan, phone, script)).find((refusal) => refusal !== undefined)
 }

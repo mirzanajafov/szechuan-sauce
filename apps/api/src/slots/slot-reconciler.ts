@@ -151,11 +151,13 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
       if (keeper.lastPassAt) await this.returnLost(drop, keeper, keeper.lastPassAt, startedAt)
       const settling = drop.status === 'ended' && !drop.hasLiveHolds && !holdsMayStillCommit(drop) && (await this.slots.pendingCount(drop.id)) === 0
       const compareDue = keeper.compareDueAt !== undefined && startedAt >= keeper.compareDueAt
+      let changes = 0
       if (keeper.compareWanted || compareDue || settling) {
         if (compareDue) keeper.compareDueAt = undefined
-        const changes = await timed(keeper.compares, () => this.compare(drop, keeper))
-        settled = settling && changes === 0 && !keeper.compareWanted && (await this.drops.advance(drop.id, 'ended', 'settled', keeper.client))
+        changes = await timed(keeper.compares, () => this.compare(drop, keeper))
       }
+      if (drop.status === 'ended') await whileHeld(keeper, () => this.slots.expireAfterTheEnd(drop.id, drop.endsAt))
+      settled = settling && changes === 0 && !keeper.compareWanted && (await this.drops.advance(drop.id, 'ended', 'settled', keeper.client))
     }
     keeper.lastPassAt = startedAt
     return settled
@@ -172,6 +174,7 @@ export class SlotReconciler implements OnApplicationBootstrap, OnApplicationShut
     )
     if (ended) await whileHeld(keeper, () => this.slots.markEnded(drop.id))
     await whileHeld(keeper, () => this.slots.markLoaded(drop))
+    if (ended) await whileHeld(keeper, () => this.slots.expireAfterTheEnd(drop.id, drop.endsAt))
     keeper.compareDueAt = compareDueAfter(drop, startedAt)
   }
 

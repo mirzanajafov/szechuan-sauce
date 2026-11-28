@@ -347,6 +347,25 @@ describe('a drop run with the room', () => {
     })
   })
 
+  it('measures fairness against when each human joined, before the start too, where the arrival reading ties everyone at the start', () => {
+    const records = [
+      aVisit(1, 'challenge', 201, issued, at(-31_000)),
+      joinedAt(1, 0.7, at(-30_000)),
+      aVisit(1, 'status', 200, { outcome: 'sold_out', final: true }, at(1200)),
+      aVisit(2, 'challenge', 201, issued, at(-21_000)),
+      joinedAt(2, 0.2, at(-20_000)),
+      aVisit(2, 'status', 200, admitted, at(1300)),
+      aRecord({ buyer: 2, ...at(1500) }),
+    ]
+    const metrics = dropMetrics(records, 0, 2000, 60_000)
+
+    expect(metrics.fairness.arrival).toEqual({ earlierLoserShare: null, pairInversionRate: null })
+    expect(metrics.room).toMatchObject({
+      joinFairness: { earlierLoserShare: 1, pairInversionRate: 1 },
+      lineFairness: { earlierLoserShare: 0, pairInversionRate: 0 },
+    })
+  })
+
   it("counts the room's requests and its 429s apart from the purchases, holds them to the schedule lag, and makes a run whose room refused one invalid", () => {
     const records = [
       aVisit(1, 'challenge', 201, issued, at(100)),

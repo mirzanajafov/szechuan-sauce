@@ -10,11 +10,12 @@
     "typecheck": "tsc"
   },
   "dependencies": {
-    "@szechuan/db": "workspace:*"
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@szechuan/contracts": "workspace:*",
     "@types/node": "catalog:",
+    "@types/pg": "^8.23.1",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
