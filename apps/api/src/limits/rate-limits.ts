@@ -7,12 +7,16 @@ export const LIMITS_ON = Symbol('LIMITS_ON')
 export const LIMITS_REDIS = Symbol('LIMITS_REDIS')
 
 const joinsPerAddressPerDrop = 3
+const forgetEndedWindowsEveryMs = 1000
 
 interface Limit {
   scope: string
   most: number
   windowMs: number
 }
+
+type Subject = readonly [Limit, string]
+type Counts = readonly (readonly [count: number, msLeft: number])[]
 
 const newAccountsPerAddress: Limit = { scope: 'accounts', most: 3, windowMs: 3_600_000 }
 const joinsPerAccount: Limit = { scope: 'joins', most: 5, windowMs: 60_000 }
@@ -43,15 +47,22 @@ export function joinCapKey(dropId: number, subject: string): string {
   return `rl:join-cap:${subject}:${String(dropId)}`
 }
 
-interface UncheckedPurchases {
+interface InstanceWindow {
+  count: number
+  endsAt: number
+}
+
+interface CountedAlone {
   failure: string
-  passed: number
+  purchases: number
 }
 
 @Injectable()
 export class RateLimits implements OnApplicationShutdown {
   private readonly logger = new Logger(RateLimits.name)
-  private unchecked: UncheckedPurchases | undefined
+  private readonly windowsOfThisInstance = new Map<string, InstanceWindow>()
+  private windowsForgottenAt = 0
+  private countedAlone: CountedAlone | undefined
 
   constructor(
     @Inject(LIMITS_REDIS) private readonly redis: Redis,
@@ -88,51 +99,78 @@ export class RateLimits implements OnApplicationShutdown {
   }
 
   async purchase(accountId: string, address: string): Promise<RateLimited | undefined> {
+    const subjects: readonly Subject[] = [
+      [purchasesPerAccount, `account:${accountId}`],
+      [purchasesPerAddress, `address:${address}`],
+    ]
     try {
-      const limited = await this.counted([
-        [purchasesPerAccount, `account:${accountId}`],
-        [purchasesPerAddress, `address:${address}`],
-      ])
-      this.checkedAgain()
+      const limited = await this.counted(subjects)
+      this.countedInRedisAgain()
       return limited
     } catch (error) {
-      this.passedUnchecked(messageOf(error))
-      return undefined
+      this.countingAlone(messageOf(error))
+      return limitedBy(subjects, this.countedByThisInstance(subjects))
     }
   }
 
   onApplicationShutdown(): void {
-    if (this.unchecked) this.logger.warn(`${this.uncheckedSoFar(this.unchecked)}, and still unchecked at shutdown`)
+    if (this.countedAlone) this.logger.warn(`${aloneSoFar(this.countedAlone)}, and still counting alone at shutdown`)
   }
 
-  private passedUnchecked(failure: string): void {
-    if (this.unchecked?.failure !== failure) {
-      if (this.unchecked) this.logger.warn(this.uncheckedSoFar(this.unchecked))
-      this.logger.warn(`the purchase limits failed open, so purchases go through unchecked: ${failure}`)
-      this.unchecked = { failure, passed: 0 }
+  private countingAlone(failure: string): void {
+    if (this.countedAlone?.failure !== failure) {
+      if (this.countedAlone) this.logger.warn(aloneSoFar(this.countedAlone))
+      this.logger.warn(`the purchase limits fell back to this instance's own counts: ${failure}`)
+      this.countedAlone = { failure, purchases: 0 }
     }
-    this.unchecked.passed += 1
+    this.countedAlone.purchases += 1
   }
 
-  private checkedAgain(): void {
-    if (!this.unchecked) return
-    this.logger.log(`the purchase limits work again, ${this.uncheckedSoFar(this.unchecked)}`)
-    this.unchecked = undefined
+  private countedInRedisAgain(): void {
+    if (!this.countedAlone) return
+    this.logger.log(`the purchase limits count in Redis again, ${aloneSoFar(this.countedAlone)}`)
+    this.countedAlone = undefined
+    this.windowsOfThisInstance.clear()
   }
 
-  private uncheckedSoFar({ failure, passed }: UncheckedPurchases): string {
-    return `unchecked purchases: ${String(passed)} (${failure})`
-  }
-
-  private async counted(subjects: readonly [Limit, string][]): Promise<RateLimited | undefined> {
-    if (!this.on) return undefined
-    const keys = subjects.map(([{ scope, windowMs }, subject]) => `rl:${scope}:${subject}:${String(windowMs)}`)
-    const windows = subjects.map(([{ windowMs }]) => String(windowMs))
-    const counts = await this.redis.countInWindows(String(keys.length), ...keys, ...windows)
-    const leftMs = subjects.flatMap(([{ most }], index) => {
-      const [count = 0, msLeft = 0] = counts[index] ?? []
-      return count > most ? [msLeft] : []
+  private countedByThisInstance(subjects: readonly Subject[]): Counts {
+    const now = Date.now()
+    this.forgetEndedWindows(now)
+    return subjects.map((subject) => {
+      const key = keyOf(subject)
+      const open = this.windowsOfThisInstance.get(key)
+      const current = open && open.endsAt > now ? open : { count: 0, endsAt: now + subject[0].windowMs }
+      current.count += 1
+      this.windowsOfThisInstance.set(key, current)
+      return [current.count, current.endsAt - now] as const
     })
-    return leftMs.length > 0 ? { outcome: 'rate_limited', retryAfterMs: Math.max(...leftMs) } : undefined
   }
+
+  private forgetEndedWindows(now: number): void {
+    if (now - this.windowsForgottenAt < forgetEndedWindowsEveryMs) return
+    for (const [key, { endsAt }] of this.windowsOfThisInstance) if (endsAt <= now) this.windowsOfThisInstance.delete(key)
+    this.windowsForgottenAt = now
+  }
+
+  private async counted(subjects: readonly Subject[]): Promise<RateLimited | undefined> {
+    if (!this.on) return undefined
+    const windows = subjects.map(([{ windowMs }]) => String(windowMs))
+    return limitedBy(subjects, await this.redis.countInWindows(String(subjects.length), ...subjects.map(keyOf), ...windows))
+  }
+}
+
+function keyOf([{ scope, windowMs }, subject]: Subject): string {
+  return `rl:${scope}:${subject}:${String(windowMs)}`
+}
+
+function limitedBy(subjects: readonly Subject[], counts: Counts): RateLimited | undefined {
+  const leftMs = subjects.flatMap(([{ most }], index) => {
+    const [count = 0, msLeft = 0] = counts[index] ?? []
+    return count > most ? [msLeft] : []
+  })
+  return leftMs.length > 0 ? { outcome: 'rate_limited', retryAfterMs: Math.max(...leftMs) } : undefined
+}
+
+function aloneSoFar({ failure, purchases }: CountedAlone): string {
+  return `purchases counted by this instance alone: ${String(purchases)} (${failure})`
 }
