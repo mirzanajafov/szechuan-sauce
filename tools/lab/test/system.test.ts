@@ -74,6 +74,11 @@ describe('the lab system', () => {
     expect(logDriver(clockSamplerCommand(labClockSampler, '0-11'))).toBe('none')
   })
 
+  it('gives a client no swap past its memory, so one that reaches its cap is killed and fails its run instead of paging', () => {
+    const command = clientCommand(laptop, '12', images.loadgen, ['node'])
+    expect([runOption(command, '--memory'), runOption(command, '--memory-swap')]).toEqual(['1g', '1g'])
+  })
+
   it("samples the VM's clocks from a lab container on the system's vCPUs", () => {
     const command = clockSamplerCommand(labClockSampler, '0-11')
 
