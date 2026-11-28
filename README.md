@@ -38,7 +38,7 @@ Every purchase comes down to one question: is there a unit left for this buyer, 
 
 `queue` gives up the instant answer. The API inserts the request and waits up to 2 s for the consumer to decide it, and otherwise answers 202 and the buyer polls. The consumer holds an advisory lock for its drop, so there is exactly one, and in the lab a second worker takes over when it dies. I used a Postgres table and not Redis Streams for two reasons: an accepted request survives a crash, and it changes one variable against `update`, with the same database and the same disk, so if it wins, the structure won.
 
-Some things are the same for all six. One item per account is a unique index, which is also the idempotency store: a retry with the same key gets its hold back, and a different key gets told it already has one. A hold lasts 10 seconds while a simulated payment runs, and a payment fails one time in ten. A sweeper in the worker gives expired holds back every 200 ms. Confirm and expiry are both UPDATEs of the same row out of `held`, so exactly one of them wins, and a test fires both at the same moment 10,000 times under `update` and again under `redis`, the two ways a unit goes back to stock. Every measured run and every end-to-end test runs two API instances, so nothing can pass by keeping state in one process.
+Some things are the same for all six. One item per account is a unique index, which is also the idempotency store: a retry with the same key gets its hold back, and a different key gets told it already has one. A hold lasts 10 seconds in the lab and 30 in the demo while a simulated payment runs, and a payment fails one time in ten. A sweeper in the worker gives expired holds back every 200 ms. Confirm and expiry are both UPDATEs of the same row out of `held`, so exactly one of them wins, and a test fires both at the same moment 10,000 times under `update` and again under `redis`, the two ways a unit goes back to stock. Every measured run and every end-to-end test runs two API instances, so nothing can pass by keeping state in one process.
 
 ## How I know nothing was oversold
 
@@ -165,7 +165,7 @@ The script's side of the proof of work is measured (E5). `openssl` on one P-core
 
 The demo shares a 4-core server with my other projects, so every container has a CPU and memory cap, and I measured a drop under the caps instead of guessing them. The whole thing gets 1.55 CPUs and about 830 MB: the API 0.4, Postgres 0.35, the crowd 0.3, web 0.2, the worker 0.15, Redis 0.1 and the daily backup 0.05.
 
-The crowd is the demo's simulated buyers. I planned 10,000 of them over 30 seconds and measured it under the caps first. At 10,000 the crowd's own container ran out of CPU, sent its requests 441 ms late at p99 and got 64 orders through. At 5,000 it got 481. At 2,000 it sells out in about a minute, so the demo runs 2,000.
+The crowd is the demo's simulated buyers. I planned 10,000 of them over 30 seconds and measured it first on my laptop, under the production caps but with Postgres and Redis in memory. At 10,000 the crowd's own container ran out of CPU, sent its requests 441 ms late at p99 and got 64 orders through. At 5,000 it got 481. At 2,000 it sold out in about a minute, so the demo runs 2,000. The server was harder. Its first drop, with the lab's 10-second hold, sold 15 of 1,000. The server is busier than my laptop and its Postgres commits to a real disk, so most payments arrived after their holds had run out, and every unit that went back was taken by another buyer and ran out again. So the demo's holds last 30 seconds. With them, a drop on the server [the server's drop: units sold of 1,000, and when it sold out].
 
 That run also found the most interesting bug of the deployment. The rate limits use their own Redis client with a short timeout, and if Redis doesn't answer in time, the limits fail open rather than blocking every purchase. With a 50 ms timeout, the opening burst failed them open again and again, with Redis answering fine:
 
@@ -190,7 +190,7 @@ Simulated:
 - **The buyers and the bots.** A load generator that follows a schedule and a model of how a person behaves: they pay, sometimes walk away, and ask again after a "not yet".
 - **Payment.** A random delay and a 10% failure inside the API. No money exists anywhere.
 - **Addresses in the lab.** The generator plays the edge proxy and sets `X-Forwarded-For`.
-- **Time.** A hold lasts 10 seconds, in the lab and in the demo, where a real shop would give several minutes.
+- **Time.** A hold lasts 10 seconds in the lab and 30 in the demo, where a real shop would give several minutes.
 - **The crowd's proof of work.** The demo's 2,000 buyers don't solve it. Each one waits a delay drawn around a second, a placeholder for a phone until E5's phone half measures a real one. Their line, tickets, admissions and purchase checks are the real ones.
 
 ## What I'd change

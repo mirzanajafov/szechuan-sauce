@@ -8,7 +8,7 @@ import { suppliesOfCreated } from '../drops/drops.repository.ts'
 const stock = 1000
 const leadSeconds = 15
 const sellingSeconds = 120
-const holdSeconds = 10
+const holdSeconds = 30
 const startsEveryMs = 10 * 60_000
 
 export interface DemoDropRecord extends DemoChoice {
