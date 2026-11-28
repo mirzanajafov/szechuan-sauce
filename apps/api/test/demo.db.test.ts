@@ -187,7 +187,7 @@ describe('a demo start', () => {
     if (!made) throw new Error('no demo drop was made')
 
     expect(others).toEqual([])
-    expect(made).toMatchObject({ stock: 1000, approach: 'update', room: false, demo: true, hold_seconds: 10, admission_rate: null, available: 1000 })
+    expect(made).toMatchObject({ stock: 1000, approach: 'update', room: false, demo: true, hold_seconds: 30, admission_rate: null, available: 1000 })
     expect(made.starts_at.getTime() - made.created_at.getTime()).toBe(15_000)
     expect(made.ends_at.getTime() - made.starts_at.getTime()).toBe(120_000)
     expect(made.opens_at).toEqual(made.starts_at)

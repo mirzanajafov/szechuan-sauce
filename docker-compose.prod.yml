@@ -12,7 +12,7 @@ services:
     ports: !reset []
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-    cpus: 0.35
+    cpus: 1.0
     mem_limit: 256m
     logging: *logs
     restart: unless-stopped
@@ -42,7 +42,7 @@ services:
       DEMO_ADMISSION_RATE: "100"
       TRUSTED_PROXIES: 10.88.17.10/32,10.88.17.11/32
     cpu_period: 20000
-    cpu_quota: 8000
+    cpu_quota: 12000
     mem_limit: 112m
     logging: *logs
     restart: unless-stopped
