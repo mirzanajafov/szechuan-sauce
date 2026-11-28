@@ -1,8 +1,11 @@
+import type { ReservationView } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { holdIsOver } from '../src/app/hold.ts'
 import { ApiClient } from '../src/server/api-client.ts'
 import { idempotencyKeyOf, idOf, requestIdOf, reservationIdOf, solutionOf, tokenOf } from '../src/server/buyer-arguments.ts'
 import { buy, cancel, checkLine, checkPurchase, joinLine, pay, signUp, takeChallenge } from '../src/server/buyer-api.ts'
 import { sessionCookie } from '../src/server/session-cookie.ts'
+import { aDrop } from './builders.ts'
 import { answerJson, fakeApi } from './fake-api.ts'
 
 const reservation = {
@@ -141,5 +144,29 @@ describe("the buyer's arguments, checked before anything reaches the API", () =>
     ['a request id with a path in it', () => requestIdOf('17/../1')],
   ])('refuses %s', (_, read) => {
     expect(read).toThrow(/the page sent a .* the server does not take/)
+  })
+})
+
+describe('a hold on the buyer panel', () => {
+  const held: ReservationView = { ...reservation, status: 'held' }
+  const expiresAt = Date.parse(held.expiresAt)
+
+  it('shows the hold as run out once its timer reaches zero', () => {
+    expect(holdIsOver(held, aDrop(), expiresAt - 1)).toBe(false)
+    expect(holdIsOver(held, aDrop(), expiresAt)).toBe(true)
+  })
+
+  it('shows the hold as run out once the drop has settled, whatever the clock says', () => {
+    expect(holdIsOver(held, aDrop({ status: 'settled' }), expiresAt - 60_000)).toBe(true)
+    expect(holdIsOver(held, aDrop({ status: 'settled' }), undefined)).toBe(true)
+  })
+
+  it('keeps a hold payable after the drop ends, until its own time runs out', () => {
+    expect(holdIsOver(held, aDrop({ status: 'ended' }), expiresAt - 1000)).toBe(false)
+    expect(holdIsOver(held, aDrop({ status: 'ended' }), expiresAt)).toBe(true)
+  })
+
+  it("keeps showing the hold before the page's clock has started", () => {
+    expect(holdIsOver(held, aDrop(), undefined)).toBe(false)
   })
 })

@@ -4,6 +4,7 @@ import type { CancelAnswer, DemoDrop, JoinAnswer, PayAnswer, PurchaseAnswer, Res
 import { useEffect, useRef, useState } from 'react'
 import type { Challenge, SignedOut } from '../server/buyer-api.ts'
 import { buy, cancel, checkLine, checkPurchase, joinAsBuyer, joinLine, pay, takeChallenge } from './buyer-actions.ts'
+import { holdIsOver } from './hold.ts'
 import { aSolver, solvedIn } from './pow/solving.ts'
 import { count, LineOf, secondsLeft, timerOf } from './status-line.tsx'
 
@@ -62,6 +63,7 @@ const idle: Step = { name: 'idle' }
 const signedOut: Step = { name: 'idle', note: 'Your session ended. Join again to buy.' }
 const ended: Step = { name: 'stopped', why: 'The drop has ended.' }
 const soldOutForNow = 'Sold out for now. A hold that runs out goes back on sale, so you can try again.'
+const ranOut = 'Your hold ran out before it was paid.'
 const over = new Set(['ended', 'settled'])
 
 const working = (doing: string): Step => ({ name: 'working', doing })
@@ -82,7 +84,7 @@ function waiting({ outcome, retryAfterMs }: Wait, then: Step, limited = 'Too man
 function fromReservation(reservation: ReservationView): Step {
   if (reservation.status === 'held') return { name: 'holding', reservation }
   if (reservation.status === 'confirmed') return { name: 'paid', reservation }
-  return stopped(reservation.status === 'expired' ? 'Your hold ran out before it was paid.' : 'You let your hold go.')
+  return stopped(reservation.status === 'expired' ? ranOut : 'You let your hold go.')
 }
 
 function afterChallenge(answer: Exclude<Challenge, { outcome: 'issued' }>, drop: DemoDrop): Step {
@@ -395,6 +397,7 @@ function BuyerStep({ step, drop, now, actions }: { step: Step; drop: DemoDrop; n
     case 'queued':
       return <p role="status">Your request is in the queue.</p>
     case 'holding':
+      if (holdIsOver(step.reservation, drop, now)) return <p role="status">{ranOut}</p>
       return (
         <>
           <LineOf
