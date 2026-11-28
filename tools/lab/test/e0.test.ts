@@ -30,23 +30,37 @@ describe('the proxy pool', () => {
 })
 
 describe('G3', () => {
-  it("passes only when the generator's balancer kept the API in turn through the constant-rate run and the planted stall", () => {
-    const k6: K6Run = { medianMs: 0.6, p99Ms: 1.2, failed: 0, dropped: 0 }
-    const run = (overrides: Partial<RateRun> = {}): RateRun => ({
-      medianMs: 0.6,
-      failures: 0,
-      scheduleLagP99Ms: 2,
-      queueWaitP99Ms: 0.02,
-      markedOut: 0,
-      healthChecks: 0,
-      records: [],
-      ...overrides,
-    })
-    const stall = run({ records: Array.from({ length: 280 }, (_, index): [number, number] => [index, 1000 + (index % 50)]) })
+  const k6 = (medianMs: number): K6Run => ({ medianMs, p99Ms: 1.2, failed: 0, dropped: 0 })
+  const run = (overrides: Partial<RateRun> = {}): RateRun => ({
+    medianMs: 0.6,
+    failures: 0,
+    scheduleLagP99Ms: 2,
+    queueWaitP99Ms: 0.02,
+    markedOut: 0,
+    healthChecks: 0,
+    records: [],
+    ...overrides,
+  })
+  const stall = run({ records: Array.from({ length: 280 }, (_, index): [number, number] => [index, 1000 + (index % 50)]) })
+  const constantRate = (k6MedianMs: number, oursMedianMs: number) => g3Report('/drops/1', k6(k6MedianMs), run({ medianMs: oursMedianMs }), stall).constantRate
 
-    expect(g3Report('/drops/1', k6, run(), stall).passes).toBe(true)
-    expect(g3Report('/drops/1', k6, run({ markedOut: 1, healthChecks: 2 }), stall).passes).toBe(false)
-    expect(g3Report('/drops/1', k6, run(), { ...stall, markedOut: 1, healthChecks: 1 }).passes).toBe(false)
+  it("passes only when the generator's balancer kept the API in turn through the constant-rate run and the planted stall", () => {
+    expect(g3Report('/drops/1', k6(0.6), run(), stall).passes).toBe(true)
+    expect(g3Report('/drops/1', k6(0.6), run({ markedOut: 1, healthChecks: 2 }), stall).passes).toBe(false)
+    expect(g3Report('/drops/1', k6(0.6), run(), { ...stall, markedOut: 1, healthChecks: 1 }).passes).toBe(false)
+  })
+
+  it("lets a sub-millisecond median sit up to 0.15 ms from k6's on either side, what 10% allowed when the rule was set, and no further", () => {
+    expect(constantRate(0.524, 0.664)).toMatchObject({ allowedGapMs: 0.15, passes: true })
+    expect(constantRate(0.524, 0.384).passes).toBe(true)
+    expect(constantRate(0.524, 0.684).passes).toBe(false)
+    expect(constantRate(0.524, 0.364).passes).toBe(false)
+  })
+
+  it("holds a median over 1.5 ms to 10% of k6's, so the floor never loosens the rule for a slower endpoint", () => {
+    expect(constantRate(2, 2.19).allowedGapMs).toBeCloseTo(0.2)
+    expect(constantRate(2, 2.19).passes).toBe(true)
+    expect(constantRate(2, 2.21).passes).toBe(false)
   })
 })
 
