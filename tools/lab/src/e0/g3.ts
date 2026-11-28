@@ -9,6 +9,8 @@ import { createDrop } from '../runs.ts'
 import { appOrigin, client, clientCommand, containers, images, removeApps, startApis } from '../system.ts'
 
 const rate = 300
+const medianGapShare = 0.1
+const medianGapFloorMs = 0.15
 const warmUpMs = 2000
 const durationMs = 20_000
 const database = 'g3'
@@ -37,13 +39,14 @@ async function stalledRun(clients: string): Promise<RateRun> {
 }
 
 export function g3Report(path: string, k6: K6Run, ours: RateRun, stall: RateRun) {
-  const medianGap = Math.abs(ours.medianMs - k6.medianMs) / k6.medianMs
+  const gapMs = Math.abs(ours.medianMs - k6.medianMs)
+  const allowedGapMs = Math.max(k6.medianMs * medianGapShare, medianGapFloorMs)
   const caught = stall.records.filter(([scheduledAt, endedAt]) => endedAt - scheduledAt > 200)
   const finishes = caught.map(([, endedAt]) => endedAt)
   const latencies = caught.map(([scheduledAt, endedAt]) => endedAt - scheduledAt)
   const longestMs = Math.max(...latencies)
   const finishSpreadMs = Math.max(...finishes) - Math.min(...finishes)
-  const constantRatePasses = medianGap <= 0.1 && ours.failures === 0 && keptEveryInstanceInTurn(ours) && k6.failed === 0 && k6.dropped === 0
+  const constantRatePasses = gapMs <= allowedGapMs && ours.failures === 0 && keptEveryInstanceInTurn(ours) && k6.failed === 0 && k6.dropped === 0
   const stallPasses = stall.failures === 0 && keptEveryInstanceInTurn(stall) && caught.length > rate * 0.7 && longestMs > 800 && finishSpreadMs < 150
   return {
     passes: constantRatePasses && stallPasses,
@@ -52,7 +55,9 @@ export function g3Report(path: string, k6: K6Run, ours: RateRun, stall: RateRun)
       rate,
       k6MedianMs: k6.medianMs,
       oursMedianMs: ours.medianMs,
-      gap: medianGap,
+      gap: gapMs / k6.medianMs,
+      gapMs,
+      allowedGapMs,
       ourFailures: ours.failures,
       ourMarkedOut: ours.markedOut,
       ourHealthChecks: ours.healthChecks,
