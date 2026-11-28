@@ -25,10 +25,7 @@ export function withLab<T>(split: CpuSplit, work: (lab: Lab) => Promise<T>, plan
     requireLayout(await dockerInfo(laptop))
     await removeSystem(laptop)
     return cleaningUp(async () => {
-      await allSucceeded([
-        missingImages(laptop, labImages).then((missing) => pull(laptop, missing)),
-        ...built.map((image) => buildFromCommit(image, commit)),
-      ])
+      await allSucceeded([missingImages(laptop, labImages).then((missing) => pull(laptop, missing)), ...built.map((image) => buildFromCommit(image, commit))])
       await createNetwork(laptop)
       await startPostgres(laptop, split.cpusets.system)
       return work({ commit, admin: await adminUrl(laptop), split, images: [...labImages, ...built.map((image) => images[image])] })
