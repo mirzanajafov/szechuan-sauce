@@ -1,0 +1,269 @@
+# Szechuan Sauce
+
+In 2017 a Rick and Morty joke brought a sauce back for one day, far more people turned up than there were packets, and it ended in angry crowds. The software version of that day is a flash sale: 1,000 items go on sale at a set time, and tens of thousands of people press "buy" in the same second.
+
+Most of my work has been e-commerce for high-volume Shopify and Wix stores, and the first minute of a big sale is where things break. "Design a flash sale" is also the classic system design question, and it usually gets answered on a whiteboard. I wanted to answer it with numbers.
+
+The store owes its buyers four things that day, in this order:
+
+1. Never sell item 1,001.
+2. Never lose a sale the buyer was told went through.
+3. Stay up, and give everyone an answer, including the people who get nothing.
+4. Be fair about who gets one, and don't let bots take the drop.
+
+Underneath are four problems: thousands of transactions fighting over one row of stock, a waiting room that turns a stampede into a line, reservations that go back into stock when checkout times out, and bots, with no third-party service to lean on. I built six ways to run the purchase, one of them broken on purpose, and measured all of them under the same load on my laptop. After every run, a checker I wrote separately from the purchase code proves that nothing was oversold or lost.
+
+It runs at **[szechuan.najafov.dev](https://szechuan.najafov.dev)**. You pick an approach, turn the waiting room on or off and start a drop of 1,000 packets with 2,000 simulated buyers. The page shows the stock, the line, the sold count and an oversell counter while it runs, and the checker's verdict once it settles. Pick `naive` to watch it oversell. One drop runs at a time, at most one every 10 minutes, and each ends on its own after two minutes. You can also join a drop yourself: wait in the line, see your position and pay before your hold runs out. The demo runs under CPU caps on a server it shares with my other projects, so it shows how each approach behaves, not how fast it is. The measured numbers are below and on the [results page](https://szechuan.najafov.dev/results).
+
+## Six ways to take the last packet
+
+Every purchase comes down to one question: is there a unit left for this buyer, and can I take it before anyone else does? These are the six answers. They sit behind one interface and each drop picks one.
+
+| approach | how it takes a unit |
+|---|---|
+| `naive` | reads the stock, then writes back what it read minus one, with no lock. The planted bug |
+| `update` | one statement: `UPDATE ... SET available = available - 1 WHERE available > 0`, with the reservation inserted by the same statement |
+| `for_update` | `SELECT ... FOR UPDATE` on the stock row, then the insert and the decrement, in one transaction |
+| `optimistic` | a version column, and up to 8 attempts with jittered backoff when someone else got there first |
+| `redis` | a Lua script pops a free slot from a set in Redis, and Postgres stores the order with that slot |
+| `queue` | purchases go into a Postgres table, and one consumer per drop decides them in batches, in arrival order |
+
+`update` is what I'd reach for first, and it turned out to be the one to beat. Under READ COMMITTED, an UPDATE that waited for a locked row checks its WHERE again against the newest version, so two buyers can never both take the last unit. The decrement and the insert are one autocommitted statement, so no round trip to the client happens while the lock is held. What's left is the commit: the lock is held until the WAL is flushed, so the hot row can't go faster than the disk can fsync. I measure with `synchronous_commit` on, because turning it off is how you lose a sale you already confirmed.
+
+`for_update` is where most ORMs lead you. It's correct for the same reason, but it holds the lock across three round trips, and every buyer who arrives after the sell-out still queues on the lock just to read a zero.
+
+`optimistic` sounds like it should avoid the lock. In Postgres it doesn't. The conditional UPDATE still waits for whoever is committing and only then finds out the version moved, so every failed attempt pays a lock wait and a round trip, and its retry lands at the busiest moment.
+
+`redis` is the part I spent the most time on. Redis is fast, but I don't let it be the source of truth. A reservation in Postgres carries its slot number, a partial unique index lets a slot be held only once, and a foreign key keeps slots between 1 and N. Whatever Redis gets wrong (a lost write, a restart that went back in time, a slot given back twice), the cost is a failed insert and a retry, never an oversell. A reconciler in the worker compares the set with Postgres and repairs it after Redis loses data. The safety has a price in two places. Only the request that popped a slot may insert it, so two requests from one account at the same moment pop two slots, the unique index on the account picks one, and the other slot goes back. And a request that dies after its pop keeps that slot out of sale for the 10-second grace, until the reconciler gives it back, unless the buyer retries with the same idempotency key and takes its own claim over.
+
+`queue` gives up the instant answer. The API inserts the request and waits up to 2 s for the consumer to decide it, and otherwise answers 202 and the buyer polls. The consumer holds an advisory lock for its drop, so there is exactly one, and in the lab a second worker takes over when it dies. I used a Postgres table and not Redis Streams for two reasons: an accepted request survives a crash, and it changes one variable against `update`, with the same database and the same disk, so if it wins, the structure won.
+
+Some things are the same for all six. One item per account is a unique index, which is also the idempotency store: a retry with the same key gets its hold back, and a different key gets told it already has one. A hold lasts 10 seconds while a simulated payment runs, and a payment fails one time in ten. A sweeper in the worker gives expired holds back every 200 ms. Confirm and expiry are both UPDATEs of the same row out of `held`, so exactly one of them wins, and a test fires both at the same moment 10,000 times under `update` and again under `redis`, the two ways a unit goes back to stock. Every measured run and every end-to-end test runs two API instances, so nothing can pass by keeping state in one process.
+
+## How I know nothing was oversold
+
+I don't believe a run's numbers until the checker has replayed every commit from the WAL. It lives in its own package and shares nothing with the API but the database and the list of approach names. It checks four things:
+
+- **No oversell, at any moment.** Held plus sold never exceeds the stock, read commit by commit through a logical replication slot, not just at the end.
+- **No lost stock.** When the drop ends, stock left plus live holds plus orders equals the starting stock, and every expired or cancelled hold went back exactly once.
+- **One per account.** A retry with the same idempotency key never buys twice.
+- **Every "yes" is real.** Every purchase a buyer was told succeeded is in Postgres.
+
+A checker that never fails proves nothing, so `naive` is there to fail it. It has to oversell in every run or the run counts as wrong, and it does: by 1,178 units at a burst of 2,500 and by 2,734 at 10,000 (medians of three runs). I also planted nine bugs, each in a test-only variant of one piece of the real code, like an `update` that inserts even when the decrement matched no row, or a `redis` release that forgets to give the slot back. Each one has a test where the checker or a database constraint has to catch it.
+
+The widest check was a campaign of 200 runs, each with a random approach, a random fault and a random moment to inject it. 0 of them ended with a wrong verdict.
+
+## What the numbers say
+
+All of it ran on my laptop, because the server was too busy to measure on. Before deciding, I ran the same reference cell ten times on the laptop and three times on the server. The laptop's throughput spread 2.1%. On the server the p50 spread 107% to 247% within 45 minutes, since my other demos keep 1.5 to 2.6 of its four cores busy all the time. So the series run on an i7-1270P under WSL2, plugged in, with everything else closed, and the system under test and the load generator pinned to separate cores. Every result in `bench/results` records those conditions.
+
+The load is open-loop. Buyers arrive on a schedule (a burst in one second, then a tail) whether or not the system keeps up, and latency counts from the moment a request was scheduled to go, not from when the generator got around to sending it. Otherwise a slow server slows the generator down and its own queueing disappears from the numbers. I wrote the generator myself, because it has to play the edge proxy (a pool of 256 connections per API instance, with `X-Forwarded-For` set so one laptop looks like 1,000 addresses), and I checked it against k6 on the same schedule, with a planted stall it has to show.
+
+The experiments have names, E0 to E6, which the results page and `bench/results` use too. E0 is the lab checking the laptop and itself, E1 is the runs without the waiting room, and E3 is faults. E5, what the proof of work costs, is half done: the script's side is measured (under Bots) and the phone's isn't. The rest are still to come and are named where they come up.
+
+Capacity first. Each approach at a constant purchase rate, stepped from 100 to 3,200 a second, three sessions, medians:
+
+| approach | sustained, a second | most it reached, a second |
+|---|---|---|
+| `update`, 8 connections per instance | 200 | 275 |
+| `update`, 20 | 200 | 247 |
+| `update`, 64 | 200 | 204 |
+| `for_update` | 100 | 216 |
+| `optimistic` | 100 (under 100 in one session of three) | 100 |
+| `redis` | 1,600 | 3,221, the top of the ladder |
+| `queue` | 1,600 | 3,200, the top of the ladder |
+
+Sustained means p99 under 100 ms, no errors and at least 95% of the offered rate. The disk under these sessions did about 291 fsyncs a second, and `update` topped out at 247 purchases a second on it. That is the hot row's ceiling, and it's set by the disk, not by Postgres or Node. More connections made it worse, not better: 275 at 8 per instance, 204 at 64. `redis` and `queue` reached the top of the ladder. In probe runs offered 6,400 a second, `redis` did about 3,400 and `queue` about 4,000.
+
+Then the drop itself, 1,000 units and 10,000 buyers in one second, without the waiting room:
+
+| approach | sold out | hold p50 | hold p99 | errors | oversell | left unsold |
+|---|---|---|---|---|---|---|
+| `naive` | 4.9 s | 7.0 s | 9.9 s | 51% | 2,734 | n/a |
+| `update` | 4.1 s | 2.0 s | 4.0 s | 0 | 0 | 0 |
+| `for_update` | 4.7 s | 2.7 s | 4.6 s | 0 | 0 | 0 |
+| `optimistic` | never | 3.3 s | 9.8 s | 90% | 0 | 876 |
+| `redis` | 0.56 s | 230 ms | 525 ms | 0 | 0 | 0 |
+| `queue` | 0.32 s | 203 ms | 311 ms | 0 | 0 | 0 |
+
+What I take from it:
+
+- **The simple approach holds up better than I expected.** `update` sells 1,000 units in about 4 seconds with no errors, and at 20,000 buyers it still sold out in 4.2 s with no errors. At 20,000, 32% of `for_update`'s requests failed or timed out.
+- **`optimistic` is the worst at every load.** It never sold out: about 876 of 1,000 units were still there when the drop ended, because 90% of requests gave up. I expected it to lose, but not by that much.
+- **`redis` and `queue` sell out 7 to 13 times faster than `update`**, at the price of a second system to keep honest (`redis`) or an answer that can come later (`queue`).
+- **Saying no is a different race.** Under `redis` a buyer hears "sold out for now" in 1.4 ms at the median, and under `update` in 11 ms, but that answer isn't final while holds can still lapse, so the buyer keeps asking. `queue` keeps about one waiting request per live hold and tells it a final answer once the hold is paid or lapses, so its median "no" took 4.8 s, but it was final.
+
+The target was 50,000 buyers. The generator gets about 10,000 arrivals a second out of its four vCPUs before it falls behind its own schedule, and a run where it lags more than 20 ms at p99 doesn't count. So the series stop at 10,000, and at 20,000 for the Postgres approaches, which kept the generator inside that rule. `redis` and `queue` at 20,000 are probe runs only.
+
+One thing changed under me. The commit floor, the fsyncs a second this disk can do, fell from about 500 to about 300 between 2026-11-05 and 2026-11-07, after a restart of the WSL VM. I kept the older series in the repo, but nothing on this page compares across that line. Everything above ran after it.
+
+The full tables, with ranges, the other bursts and every session that was sent back, are on the results page and in `bench/results`.
+
+## Faults in the middle of a drop
+
+I killed an API instance, the worker and Redis (in four different ways) and slowed Postgres while buyers were buying. Every one of the 81 runs got the verdict it should: clean for the five correct approaches, and an oversell for `naive`, which ran as the control. What the faults cost, at 10,000 buyers, against the same approach without them:
+
+| fault | what it cost |
+|---|---|
+| an API instance killed | `update` sold out in 4.4 s instead of 4.1. `redis` took 2.7 s instead of 0.56, with p99 at 2.0 s. `queue` left 29 to 48 units unsold |
+| the worker killed | the other worker took over. `update` sold out in 4.6 s instead of 4.1, and `redis` and `queue` didn't notice |
+| Postgres slowed by 5 ms each way | `update` didn't slow down (3.9 s, against 4.3 s through the same proxy with no delay). `for_update` went from 5.3 s to 14.6 s |
+| Redis restarted, killed, killed with its last writes cut, or wiped | `redis` still sold out in 0.56 to 0.59 s. Its p99 went from about 0.5 s to 1.7 to 1.8 s, except when wiped |
+
+The slow Postgres row is why I measured both pessimistic forms. A lock held across three round trips pays the network delay three times while every other buyer waits, and a lock held inside one statement doesn't pay it at all.
+
+The `queue` row with the API kill is the one I'd fix first, and it gets worse with more load (see the end).
+
+## The waiting room
+
+Without a room, who gets a packet is a lottery nobody agreed to. At 10,000 buyers, 85 to 88% of the winners got a unit while somebody who arrived before them got nothing, and that's about the same for every approach. So it isn't the database deciding who wins, it's reaction time and the queue in front of the API.
+
+The room turns the stampede into a line:
+
+- **Joining** costs a small proof of work, then the buyer gets a ticket signed with HMAC that carries their place, so a position can't be forged or handed to someone else.
+- **Before the start, the line is a lottery.** A buyer's place is an HMAC of their account, fixed per drop, so leaving and joining again can't draw a better number. With strict first-come order, the line would be a race to the second the room opens, and a script wins that race every time. After the start it's first come, first served.
+- **Admission** runs in the worker, a few buyers every 100 ms, at 0.8 of what the approach sustained in the capacity runs, and never more than there are units nobody else has been offered. So everyone admitted can get one, and nobody waits in line just to be told no at checkout. An admission is signed, bound to the buyer's session and lasts 10 seconds, and the purchase API refuses anyone without a valid one.
+- **Polling, not streaming.** The server tells each buyer when to ask again, every second at the front and every 30 seconds at the back. Holding 50,000 open streams across two Node processes for a number that changes once a second wasn't worth it.
+
+The line lives in Redis, because 50,000 joins in a second as Postgres commits would fight the purchases for the same WAL flushes. If Redis loses the tail, every poll puts its ticket back, so the line repairs itself within one poll interval. If Redis is wiped, admission pauses for 30 seconds while the polls rebuild the line, then carries on from the cursor saved in Postgres.
+
+**Still to be measured:** the drop with the room in front, with the line's fairness and what the room costs the sell-out (E2), and the faults again with the room in front (E3 with the room). Both wait on a real phone's solve times (E5), since the lab won't run a drop with the room on a placeholder.
+
+## Bots
+
+With no third-party service, the most I can promise is that a bot gets about its share of the line, and that takes all the defenses working together. They are:
+
+- 3 new accounts an hour per address, and one item per account.
+- 3 places in the line per address per drop.
+- An admission that only works for the session it was given to.
+- A proof of work before joining, small enough for a phone.
+
+I ran a simulated fleet against them: 1,000 addresses, each signing up ten accounts and joining the line, plus bots that hammer the purchase API before the start and bots that try to get around the room (replaying another session's ticket or admission, or forging a ticket with a better place). These are smoke runs, one each, with `update`, 10,000 buyers of whom half arrive before the start, and the room on:
+
+| what I switched off | the fleet's share of the units |
+|---|---|
+| nothing, every defense on | 36.9% |
+| the cap on places counted per account instead of per address | 37.3% |
+| no limit on accounts per address | 37.9% |
+| both of those | 67.0% |
+| trusting every proxy hop, so a bot picks its own address | 67.1% |
+
+The first two back each other up. Either one alone still holds the fleet to three places per address, so switching one off changes nothing, and switching both off hands the fleet two thirds. In every run the fleet's share of the units followed its share of the lottery's entries. The bots that hammered the purchase API before the start got nothing, since a drop with a room refuses any purchase without an admission. When I made the purchase accept any admission, bots that passed theirs to twin accounts got the twins a unit, which is why an admission is bound to its session.
+
+What it costs honest people:
+
+- **A shared address.** A carrier NAT can put thousands of phones behind one address, and the fourth of them to join is refused. The lab's buyers share addresses only a few at a time, so my numbers don't show that cost.
+- **The server's own overload.** The account limit counts attempts, not successes, so a sign-up the server answered with a 503 still uses up that address's hour. In one smoke run, 1,089 of the fleet's sign-ups got a 503 in the burst before the start. Refunding them would give bots free retries exactly when the server is overloaded, so I kept it, and a household behind one address can lose its hour to my overload.
+
+None of this stops a determined, distributed bot. With enough addresses it gets its share, and the share grows with the addresses. What would stop it is everything I left out on purpose: a verified phone or payment method per account, device attestation, fingerprinting, a CAPTCHA, address reputation, purchase history.
+
+The script's side of the proof of work is measured (E5). `openssl` on one P-core of my laptop does 7.18 million hashes a second, so a script solves a join's challenge in 296 ms at the median and 557 ms at p99, and a thousand joins cost it about 290 core-seconds. The API checks a solution in 11 µs, about 27,000 times faster than the script solved it. That asymmetry is what a proof of work is for, but it still only slows a bot down: a script with a core for every join is held up by about a third of a second. A GPU, or a solver tuned past `openssl`, is outside that model.
+
+**Still to be measured:** the same challenge on a real phone, the other half of E5, and the fleet in a proper series with the lottery against strict first-come order (E4). The series is built, and it waits on the phone's times.
+
+## Running it next to my other apps
+
+The demo shares a 4-core server with my other projects, so every container has a CPU and memory cap, and I measured a drop under the caps instead of guessing them. The whole thing gets 1.55 CPUs and about 830 MB: the API 0.4, Postgres 0.35, the crowd 0.3, web 0.2, the worker 0.15, Redis 0.1 and the daily backup 0.05.
+
+The crowd is the demo's simulated buyers. I planned 10,000 of them over 30 seconds and measured it under the caps first. At 10,000 the crowd's own container ran out of CPU, sent its requests 441 ms late at p99 and got 64 orders through. At 5,000 it got 481. At 2,000 it sells out in about a minute, so the demo runs 2,000.
+
+That run also found the most interesting bug of the deployment. The rate limits use their own Redis client with a short timeout, and if Redis doesn't answer in time, the limits fail open rather than blocking every purchase. With a 50 ms timeout, the opening burst failed them open again and again, with Redis answering fine:
+
+| API CPU | Redis CPU | CPU period | timeout | times the limits failed open |
+|---|---|---|---|---|
+| 0.4 | 0.1 | 100 ms, Docker's default | 50 ms | 36 |
+| 0.6 | 0.1 | 100 ms | 50 ms | 10 |
+| 0.4 | 0.1 | 20 ms | 50 ms | 3 |
+| 0.4 | 0.2 | 20 ms | 50 ms | 3 |
+| 0.4 | 0.1 | 20 ms | 250 ms | 0 |
+
+Two things were going on. A container capped at 0.1 CPU gets 10 ms of every 100, and if it spends them early it is frozen for up to 90 ms, longer than the timeout. With a 20 ms period the longest freeze is 18 ms, so the API and Redis run with that. What was left was the API's own event loop: in the opening burst it is one thread verifying tokens and parsing thousands of requests, and it handled Redis's reply late even when the reply came back in time. Doubling Redis's CPU changed nothing, which is how I knew. So the timeout is 250 ms now. The price is that a Redis that is slow but up can add up to 250 ms to a purchase before the limits give up. A Redis that is down still fails at once.
+
+The rest follows the pattern of my other projects. The production compose file publishes no ports and takes every secret from a `.env` generated on the server. A backup runs every day, `pg_dump` checked with `pg_restore --list`, and its test restores a settled drop and has the checker read both copies the same. The worker forgets demo drops settled over 30 days ago with their rows, and the 14 daily dumps keep them two weeks longer. `deploy/deploy.sh` takes a backup, fast-forwards, rebuilds, migrates, health-checks and rolls back if any of that fails. Web sits behind my shared Caddy, and the API believes `X-Forwarded-For` only from web's and the crowd's fixed addresses, so a visitor can't choose the address the limits count.
+
+## What's real and what's simulated
+
+Real: Postgres and Redis with their locking, durability and recovery, two API instances and two workers as separate processes, the kills (SIGKILL), the Redis restarts including a lost AOF tail and a wiped data directory, the 5 ms of latency added to Postgres through Toxiproxy, concurrent duplicate requests and retries, and the proof of work you solve in your own browser on the demo.
+
+Simulated:
+
+- **The buyers and the bots.** A load generator that follows a schedule and a model of how a person behaves: they pay, sometimes walk away, and ask again after a "not yet".
+- **Payment.** A random delay and a 10% failure inside the API. No money exists anywhere.
+- **Addresses in the lab.** The generator plays the edge proxy and sets `X-Forwarded-For`.
+- **Time.** A hold lasts 10 seconds, in the lab and in the demo, where a real shop would give several minutes.
+- **The crowd's proof of work.** The demo's 2,000 buyers don't solve it. Each one waits a delay drawn around a second, a placeholder for a phone until E5's phone half measures a real one. Their line, tickets, admissions and purchase checks are the real ones.
+
+## What I'd change
+
+The first thing is `queue` at 50,000 buyers. In 8 probe runs, with the generator and the system on 8 vCPUs each, it sold 0 of 1,000 units every time. It isn't a lock problem or a bug in the code, it's the design doing what it says. A winner's payment waits in the same client connection pool as the burst's purchases (the payments' p50 was 8.9 s), so the 10-second hold lapses before the payment gets through, about 1,900 payments a run came back too late, and the closed line never offers a returned unit again, so every unit that comes back stays unsold. The same chain in small is the 29 to 48 units left over when an API instance dies at 10,000. Two fixes, each with a cost:
+
+- **Payments on a lane of their own**, a share of each client's connections kept for payments and polls. Purchases then get fewer connections in the burst and queue longer.
+- **A line that reopens for returned units**, offering a lapsed hold's unit to the next request. That breaks the promise that "sold out" is final, and it's exactly the out-of-order win the line exists to prevent. The promise would have to become "final unless a hold lapses".
+
+Smaller ones:
+
+- **How late expiry is (E6).** How long after its deadline a hold really goes back, with the sweeper every 50, 200 and 1,000 ms. Not measured yet.
+- **The lab's check of itself.** Before a series, E0 measures the laptop's floors and checks that nothing else is running. It failed twice on 2026-11-17, both times on one benchmark whose short window included starting and stopping a Redis container. The fix, which judges only the benchmark, is in. So is a wait of up to 3 minutes for background noise to pass before the first step, which got E5's run through when Defender was busy at its start. E0 hasn't run since, so both still need a quiet night to prove themselves.
+
+## Running it
+
+You need Docker, Node 24 and pnpm.
+
+```bash
+pnpm install
+docker compose up --build --wait
+pnpm test
+pnpm test:db
+```
+
+That starts Postgres on 5451, Redis on 6391, the API on 3150 and the worker on 3151, with the migrations applied by a one-off container. The database tests run against that Postgres and Redis.
+
+`sh tools/ci.sh` is the CI: every check in a clean `node:24` container on the committed tree, then all the images built and started, the web image checked through its gate, the production compose file resolved, and the deploy and backup tests.
+
+The lab needs the laptop quiet, and its setup check refuses to start while any container that isn't its own is running:
+
+```bash
+pnpm --filter @szechuan/lab once drop update 10000 1000
+pnpm --filter @szechuan/lab once capacity redis 1600
+pnpm --filter @szechuan/lab session e1b-all
+pnpm --filter @szechuan/lab e0
+```
+
+`once` is a single run with the checker at the end, and `session` runs a whole series with its anchors and writes its summary to `bench/results`. Raw request records and change streams go to `bench/raw`, which git ignores.
+
+On the server it runs with the production override, and `sh deploy/env.sh` writes the `.env` once:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+## API at a glance
+
+| | |
+|---|---|
+| `POST /sessions` | an anonymous account and its session, limited per address |
+| `GET /drops/:id` | the drop and its state |
+| `POST /drops/:id/room/challenge` | a proof-of-work challenge bound to the session |
+| `POST /drops/:id/room/join` | solution in, signed ticket out |
+| `GET /drops/:id/room/status` | position and when to ask again, or an admission, or sold out |
+| `POST /drops/:id/purchase` | `Idempotency-Key`, and the admission when the room is on |
+| `GET /purchase-requests/:id` | `queue` only: waits up to 5 s for the decision |
+| `POST /reservations/:id/pay` | `Idempotency-Key`, the simulated payment, then confirm |
+| `POST /reservations/:id/cancel` | gives the unit back |
+| `POST /demo/drops`, `GET /demo/drops/current` | starts a demo drop, and reads the one that's running |
+
+## What's where
+
+```
+apps/api              NestJS on Fastify: the API, and the worker through a second entry point
+apps/web              the Next.js demo, the results page and the /pow page
+packages/invariants   the checker
+packages/contracts    the API's answers as types and parsers, shared by every client
+packages/db           the Prisma schema and migrations
+packages/pow          the proof of work: challenge, solver and check
+tools/loadgen         the open-loop generator, the buyers and the bots
+tools/crowd           the demo's simulated buyers, run as a service
+tools/lab             the measured runs: containers, faults, quiet checks and series
+bench/results         every committed session summary
+deploy                deploy.sh, the backup and their tests
+```
