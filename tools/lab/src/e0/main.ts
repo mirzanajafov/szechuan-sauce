@@ -14,7 +14,6 @@ import {
   apiOrigins,
   containers,
   defaultDatabase,
-  images,
   postgresSettings,
   removeApps,
   removeRunRedis,
@@ -143,7 +142,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     const summary = {
       number,
       commit: lab.commit,
-      environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, Object.values(images)) },
+      environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, lab.images) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits, pool },
       before,
       settle,
