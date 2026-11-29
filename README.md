@@ -206,7 +206,7 @@ The first thing is `queue` at 50,000 buyers. In 8 probe runs, with the generator
 
 Smaller ones:
 
-- **How late expiry is (E6).** How long after its deadline a hold really goes back, with the sweeper every 50, 200 and 1,000 ms. Not measured yet.
+- **How late expiry is (E6).** I measured how long after its deadline a hold really goes back, in three sessions of 10,000 buyers with the sweeper every 50, 200 and 1,000 ms. The median follows the interval: about 20 ms at 50, 52 to 95 ms at 200 and 400 to 510 ms at 1,000, with the sweeper busy 8 to 12%, 3 to 6% and about 1% of the time. The worst hold doesn't: 160 to 240 ms at 50 and 140 to 320 ms at 200 (each the latest of about 50 holds), because every tick over 50 ms came in a second when holds were given back, and those ticks took 140 ms at the median and up to 390. They run while the returned units are being bought again, which fits a wait for the stock row's lock, but my records can't tell that apart from the commit or the notify. Sampling Postgres's wait events in those seconds is what I'd do next.
 - **The lab's check of itself.** Before a series, E0 measures the laptop's floors and checks that nothing else is running. It failed twice on 2026-11-17, both times on one benchmark whose short window included starting and stopping a Redis container. The fix, which judges only the benchmark, is in. So is a wait of up to 3 minutes for background noise to pass before the first step, which got E5's run through when Defender was busy at its start. E0 hasn't run since, so both still need a quiet night to prove themselves.
 
 ## Running it
