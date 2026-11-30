@@ -59,7 +59,7 @@ All of it ran on my laptop, because the server was too busy to measure on. Befor
 
 The load is open-loop. Buyers arrive on a schedule (a burst in one second, then a tail) whether or not the system keeps up, and latency counts from the moment a request was scheduled to go, not from when the generator got around to sending it. Otherwise a slow server slows the generator down and its own queueing disappears from the numbers. I wrote the generator myself, because it has to play the edge proxy (a pool of 256 connections per API instance, with `X-Forwarded-For` set so one laptop looks like 1,000 addresses), and I checked it against k6 on the same schedule, with a planted stall it has to show.
 
-The experiments have names, E0 to E6, which the results page and `bench/results` use too. E0 is the lab checking the laptop and itself, E1 is the runs without the waiting room, and E3 is faults. E5, what the proof of work costs a script and a phone, is measured too (under Bots). The rest are still to come and are named where they come up.
+The experiments have names, E0 to E6, which the results page and `bench/results` use too. E0 is the lab checking the laptop and itself, E1 is the runs without the waiting room, and E3 is faults. E5, what the proof of work costs a script and a phone, is measured too (under Bots), and so is E6, how late an expired hold goes back (under What I'd change). The rest are still to come and are named where they come up.
 
 Capacity first. Each approach at a constant purchase rate, stepped from 100 to 3,200 a second, three sessions, medians:
 
