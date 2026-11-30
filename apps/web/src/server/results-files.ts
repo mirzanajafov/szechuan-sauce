@@ -57,6 +57,14 @@ export interface RunRecord {
   notCounted: string[]
 }
 
+export interface Expiry {
+  sweepTickMs: number
+  holds: number
+  latenessP50Ms: number
+  latenessP99Ms: number
+  busyShares: number[]
+}
+
 export interface DropRun {
   approach: Approach
   burst: number
@@ -74,15 +82,7 @@ export interface DropRun {
   soldOutAnswerP50Ms: number | null
   errorShare: number
   earlierLoserShare: number | null
-}
-
-export interface ExpiryRun {
-  sweepTickMs: number
-  used: boolean
-  holds: number
-  latenessP50Ms: number
-  latenessP99Ms: number
-  busyShares: number[]
+  expiry?: Expiry
 }
 
 export interface Capacity {
@@ -109,7 +109,6 @@ export interface Session {
   floors: Floors
   runs: RunRecord[]
   drops: DropRun[]
-  expiries: ExpiryRun[]
   ladder: number[]
   capacities: Capacity[]
   capacityProbes: CapacityProbe[]
@@ -281,16 +280,30 @@ function runRecord(read: Reading, run: unknown): RunRecord {
   }
 }
 
+function expiryOf(read: Reading, attempt: unknown, sweepTickMs: number): Expiry {
+  return {
+    sweepTickMs,
+    holds: read.number(attempt, 'expiry', 'lateness', 'count'),
+    latenessP50Ms: read.number(attempt, 'expiry', 'lateness', 'p50Ms'),
+    latenessP99Ms: read.number(attempt, 'expiry', 'lateness', 'p99Ms'),
+    busyShares: read
+      .keys(attempt, 'expiry', 'workers')
+      .flatMap((worker) => (read.at(attempt, ['expiry', 'workers', worker]) === null ? [] : [read.number(attempt, 'expiry', 'workers', worker, 'busyShare')])),
+  }
+}
+
 function dropRun(read: Reading, run: unknown): DropRun {
   const last = read.list(run, 'attempts').at(-1)
   const purchase = read.at(run, ['metrics', 'purchase'])
+  const used = read.boolean(run, 'used')
+  const swept = read.at(run, ['plan', 'sweepTickMs']) !== undefined
   return {
     approach: read.approach(run, 'plan', 'approach'),
     burst: read.number(run, 'plan', 'burst'),
     fault: read.at(run, ['plan', 'fault']) === undefined ? null : read.fault(run, 'plan', 'fault'),
     proxied: read.at(run, ['plan', 'proxied']) === true,
     role: read.role(run, 'role'),
-    used: read.boolean(run, 'used'),
+    used,
     asExpected: read.boolean(last, 'verdictAsExpected'),
     maxOversell: read.number(last, 'verdict', 'maxOversell'),
     unsold: read.number(last, 'verdict', 'unsold'),
@@ -301,20 +314,7 @@ function dropRun(read: Reading, run: unknown): DropRun {
     soldOutAnswerP50Ms: read.percentileOrNull(read.at(purchase, ['toldNo']), 'p50'),
     errorShare: read.number(run, 'metrics', 'requests', 'errorShare'),
     earlierLoserShare: read.numberOrNull(run, 'metrics', 'fairness', 'arrival', 'earlierLoserShare'),
-  }
-}
-
-function expiryRun(read: Reading, run: unknown): ExpiryRun {
-  const expiry = read.at(read.list(run, 'attempts').at(-1), ['expiry'])
-  return {
-    sweepTickMs: read.number(run, 'plan', 'sweepTickMs'),
-    used: read.boolean(run, 'used'),
-    holds: read.number(expiry, 'lateness', 'count'),
-    latenessP50Ms: read.number(expiry, 'lateness', 'p50Ms'),
-    latenessP99Ms: read.number(expiry, 'lateness', 'p99Ms'),
-    busyShares: read
-      .keys(expiry, 'workers')
-      .flatMap((worker) => (read.at(expiry, ['workers', worker]) === null ? [] : [read.number(expiry, 'workers', worker, 'busyShare')])),
+    ...(used && swept && { expiry: expiryOf(read, last, read.number(run, 'plan', 'sweepTickMs')) }),
   }
 }
 
@@ -346,7 +346,6 @@ function session({ file, date, name }: SummaryFile): Session {
     },
     runs: runs.map((run) => runRecord(read, run)),
     drops: ofKind('drop').map((run) => dropRun(read, run)),
-    expiries: runs.filter((run) => read.at(run, ['plan', 'sweepTickMs']) !== undefined).map((run) => expiryRun(read, run)),
     ladder: [...new Set(ofKind('capacity').flatMap((run) => (read.role(run, 'role') === 'cell' ? [read.number(run, 'plan', 'rate')] : [])))].sort(
       (a, b) => a - b,
     ),

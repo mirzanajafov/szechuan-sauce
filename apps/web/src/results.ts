@@ -130,10 +130,8 @@ export function cellsOf(sessions: readonly Session[]): Cell[] {
 }
 
 export function expiryCellsOf(sessions: readonly Session[]): ExpiryCell[] {
-  const counted = stood(sessions)
-    .flatMap((session) => session.expiries)
-    .filter((run) => run.used)
-  return [...Map.groupBy(counted, (run) => run.sweepTickMs)]
+  const expiries = stood(sessions).flatMap((session) => session.drops.flatMap(({ expiry }) => (expiry ? [expiry] : [])))
+  return [...Map.groupBy(expiries, (expiry) => expiry.sweepTickMs)]
     .sort(([a], [b]) => a - b)
     .map(([sweepTickMs, runs]) => ({
       sweepTickMs,
