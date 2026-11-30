@@ -59,7 +59,7 @@ All of it ran on my laptop, because the server was too busy to measure on. Befor
 
 The load is open-loop. Buyers arrive on a schedule (a burst in one second, then a tail) whether or not the system keeps up, and latency counts from the moment a request was scheduled to go, not from when the generator got around to sending it. Otherwise a slow server slows the generator down and its own queueing disappears from the numbers. I wrote the generator myself, because it has to play the edge proxy (a pool of 256 connections per API instance, with `X-Forwarded-For` set so one laptop looks like 1,000 addresses), and I checked it against k6 on the same schedule, with a planted stall it has to show.
 
-The experiments have names, E0 to E6, which the results page and `bench/results` use too. E0 is the lab checking the laptop and itself, E1 is the runs without the waiting room, and E3 is faults. E5, what the proof of work costs, is half done: the script's side is measured (under Bots) and the phone's isn't. The rest are still to come and are named where they come up.
+The experiments have names, E0 to E6, which the results page and `bench/results` use too. E0 is the lab checking the laptop and itself, E1 is the runs without the waiting room, and E3 is faults. E5, what the proof of work costs a script and a phone, is measured too (under Bots). The rest are still to come and are named where they come up.
 
 Capacity first. Each approach at a constant purchase rate, stepped from 100 to 3,200 a second, three sessions, medians:
 
@@ -127,7 +127,7 @@ The room turns the stampede into a line:
 
 The line lives in Redis, because 50,000 joins in a second as Postgres commits would fight the purchases for the same WAL flushes. If Redis loses the tail, every poll puts its ticket back, so the line repairs itself within one poll interval. If Redis is wiped, admission pauses for 30 seconds while the polls rebuild the line, then carries on from the cursor saved in Postgres.
 
-**Still to be measured:** the drop with the room in front, with the line's fairness and what the room costs the sell-out (E2), and the faults again with the room in front (E3 with the room). Both wait on a real phone's solve times (E5), since the lab won't run a drop with the room on a placeholder.
+**Still to be measured:** the drop with the room in front, with the line's fairness and what the room costs the sell-out (E2), and the faults again with the room in front (E3 with the room). Both run on the phone's measured solve times (E5) and wait only for quiet nights on the laptop.
 
 ## Bots
 
@@ -157,9 +157,11 @@ What it costs honest people:
 
 None of this stops a determined, distributed bot. With enough addresses it gets its share, and the share grows with the addresses. What would stop it is everything I left out on purpose: a verified phone or payment method per account, device attestation, fingerprinting, a CAPTCHA, address reputation, purchase history.
 
-The script's side of the proof of work is measured (E5). `openssl` on one P-core of my laptop does 7.18 million hashes a second, so a script solves a join's challenge in 296 ms at the median and 557 ms at p99, and a thousand joins cost it about 290 core-seconds. The API checks a solution in 11 µs, about 27,000 times faster than the script solved it. That asymmetry is what a proof of work is for, but it still only slows a bot down: a script with a core for every join is held up by about a third of a second. A GPU, or a solver tuned past `openssl`, is outside that model.
+I measured both sides of the proof of work (E5). `openssl` on one P-core of my laptop does 7.18 million hashes a second, so a script solves a join's challenge in 296 ms at the median and 557 ms at p99, and a thousand joins cost it about 290 core-seconds. My iPhone 16 Pro, in Chrome on the live `/pow` page, does about 2 million a second. Scaled up from 100 solves at 14 bits, a join's challenge takes it 980 ms at the median and 1.8 s at p95, and 20 real solves at 18 bits came in a little faster, 893 ms at the median. So a person waits about three times as long as the script. The API checks a solution in 11 µs, about 27,000 times faster than the script solved it. That asymmetry is what a proof of work is for, but it still only slows a bot down: a script with a core for every join is held up by about a third of a second. A GPU, or a solver tuned past `openssl`, is outside that model.
 
-**Still to be measured:** the same challenge on a real phone, the other half of E5, and the fleet in a proper series with the lottery against strict first-come order (E4). The series is built, and it waits on the phone's times.
+I wanted about a second on a mid-range phone, and mine is a high-end one. A mid-range Android is likely slower, and I haven't measured one, so read that second as a best case. The difficulty stays at 18 bits.
+
+**Still to be measured:** the fleet in a proper series with the lottery against strict first-come order (E4). The series is built, and with the phone's times in, it waits only for quiet nights on the laptop.
 
 ## Running it next to my other apps
 
@@ -195,7 +197,7 @@ Simulated:
 - **Payment.** A random delay and a 10% failure inside the API. No money exists anywhere.
 - **Addresses in the lab.** The generator plays the edge proxy and sets `X-Forwarded-For`.
 - **Time.** A hold lasts 10 seconds in the lab and 30 in the demo, where a real shop would give several minutes.
-- **The crowd's proof of work.** The demo's 2,000 buyers don't solve it. Each one waits a delay drawn around a second, a placeholder for a phone until E5's phone half measures a real one. Their line, tickets, admissions and purchase checks are the real ones.
+- **The crowd's proof of work.** The demo's 2,000 buyers don't solve it. Each one waits a delay drawn from my phone's solve times (E5), about a second at the median. Their line, tickets, admissions and purchase checks are the real ones.
 
 ## What I'd change
 
