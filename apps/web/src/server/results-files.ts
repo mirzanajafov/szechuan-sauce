@@ -57,9 +57,18 @@ export interface RunRecord {
   notCounted: string[]
 }
 
+export interface Expiry {
+  sweepTickMs: number
+  holds: number
+  latenessP50Ms: number
+  latenessP99Ms: number
+  busyShares: number[]
+}
+
 export interface DropRun {
   approach: Approach
   burst: number
+  stock: number
   fault: Fault | null
   proxied: boolean
   role: Role
@@ -74,6 +83,7 @@ export interface DropRun {
   soldOutAnswerP50Ms: number | null
   errorShare: number
   earlierLoserShare: number | null
+  expiry?: Expiry
 }
 
 export interface Capacity {
@@ -137,6 +147,7 @@ export interface Results {
   e1b: Session[]
   e1b20k: Session[]
   e3: Session[]
+  e6: Session[]
   campaigns: Campaign[]
 }
 
@@ -270,16 +281,29 @@ function runRecord(read: Reading, run: unknown): RunRecord {
   }
 }
 
+function expiryOf(read: Reading, attempt: unknown, sweepTickMs: number): Expiry {
+  return {
+    sweepTickMs,
+    holds: read.number(attempt, 'expiry', 'lateness', 'count'),
+    latenessP50Ms: read.number(attempt, 'expiry', 'lateness', 'p50Ms'),
+    latenessP99Ms: read.number(attempt, 'expiry', 'lateness', 'p99Ms'),
+    busyShares: read.keys(attempt, 'expiry', 'workers').map((worker) => read.number(attempt, 'expiry', 'workers', worker, 'busyShare')),
+  }
+}
+
 function dropRun(read: Reading, run: unknown): DropRun {
   const last = read.list(run, 'attempts').at(-1)
   const purchase = read.at(run, ['metrics', 'purchase'])
+  const used = read.boolean(run, 'used')
+  const swept = read.at(run, ['plan', 'sweepTickMs']) !== undefined
   return {
     approach: read.approach(run, 'plan', 'approach'),
     burst: read.number(run, 'plan', 'burst'),
+    stock: read.number(run, 'plan', 'stock'),
     fault: read.at(run, ['plan', 'fault']) === undefined ? null : read.fault(run, 'plan', 'fault'),
     proxied: read.at(run, ['plan', 'proxied']) === true,
     role: read.role(run, 'role'),
-    used: read.boolean(run, 'used'),
+    used,
     asExpected: read.boolean(last, 'verdictAsExpected'),
     maxOversell: read.number(last, 'verdict', 'maxOversell'),
     unsold: read.number(last, 'verdict', 'unsold'),
@@ -290,6 +314,7 @@ function dropRun(read: Reading, run: unknown): DropRun {
     soldOutAnswerP50Ms: read.percentileOrNull(read.at(purchase, ['toldNo']), 'p50'),
     errorShare: read.number(run, 'metrics', 'requests', 'errorShare'),
     earlierLoserShare: read.numberOrNull(run, 'metrics', 'fairness', 'arrival', 'earlierLoserShare'),
+    ...(used && swept && { expiry: expiryOf(read, last, read.number(run, 'plan', 'sweepTickMs')) }),
   }
 }
 
@@ -395,6 +420,7 @@ export function readResults(root: string): Results {
     e1b: filesOf(root, 'e1b-all').map(session),
     e1b20k: filesOf(root, 'e1b-all-20k').map(session),
     e3: filesOf(root, 'e3').map(session),
+    e6: filesOf(root, 'e6').map(session),
     campaigns: filesOf(root, 'campaign').map(campaign),
   }
 }

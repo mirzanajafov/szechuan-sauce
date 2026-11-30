@@ -37,6 +37,21 @@ export interface Cell {
   earlierLoserShare: Spread | undefined
 }
 
+export interface ExpiryCell {
+  sweepTickMs: number
+  runs: number
+  holds: Spread | undefined
+  latenessP50Ms: Spread | undefined
+  latenessP99Ms: Spread | undefined
+  busyShare: Spread | undefined
+}
+
+export interface SweepSetup {
+  approach: Approach
+  burst: number
+  stock: number
+}
+
 export interface CapacityCell {
   approach: Approach
   connections: number
@@ -118,6 +133,33 @@ export function cellsOf(sessions: readonly Session[]): Cell[] {
     .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
   const groups = Map.groupBy(counted, (run) => [run.approach, run.burst, run.fault, run.proxied, run.role].join('|'))
   return [...groups.values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
+}
+
+export function expiryCellsOf(sessions: readonly Session[]): ExpiryCell[] {
+  const expiries = stood(sessions).flatMap((session) => session.drops.flatMap(({ expiry }) => (expiry ? [expiry] : [])))
+  return [...Map.groupBy(expiries, (expiry) => expiry.sweepTickMs)]
+    .sort(([a], [b]) => a - b)
+    .map(([sweepTickMs, runs]) => ({
+      sweepTickMs,
+      runs: runs.length,
+      holds: spreadOf(runs.map((run) => run.holds)),
+      latenessP50Ms: spreadOf(runs.map((run) => run.latenessP50Ms)),
+      latenessP99Ms: spreadOf(runs.map((run) => run.latenessP99Ms)),
+      busyShare: spreadOf(runs.flatMap((run) => run.busyShares)),
+    }))
+}
+
+export function sweepSetupOf(sessions: readonly Session[]): SweepSetup {
+  const setups = new Map(
+    stood(sessions)
+      .flatMap((session) => session.drops)
+      .filter((run) => run.expiry !== undefined)
+      .map(({ approach, burst, stock }) => [`${approach} with ${String(burst)} buyers for ${String(stock)} units`, { approach, burst, stock }]),
+  )
+  const [setup, ...others] = setups.values()
+  if (setup === undefined || others.length > 0)
+    throw new Error(`the results page needs E6's swept runs to share one setup, and they have ${String(setups.size)}: ${[...setups.keys()].join(' and ')}`)
+  return setup
 }
 
 export function ladderOf(sessions: readonly Session[]): number[] {

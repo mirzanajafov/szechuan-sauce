@@ -2,7 +2,19 @@ import { approaches } from '@szechuan/contracts'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { type Cell, capacitiesOf, cellsOf, faultKindsOf, floorsOf, ladderOf, type Spread, validityOf } from '../../results.ts'
+import {
+  type Cell,
+  capacitiesOf,
+  cellsOf,
+  expiryCellsOf,
+  faultKindsOf,
+  floorsOf,
+  ladderOf,
+  type Spread,
+  spreadOf,
+  sweepSetupOf,
+  validityOf,
+} from '../../results.ts'
 import { type AnchorMeasure, committedResults, type Conditions, type Fault, type Session, type Stop } from '../../server/results-files.ts'
 
 export const dynamic = 'force-static'
@@ -37,6 +49,7 @@ const short = (commit: string) => commit.slice(0, 7)
 const commitsOf = (sessions: readonly Session[]) => [...new Set(sessions.map((session) => short(session.commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
 const sessionName = (name: string) => name.replace('-', ' ')
+const orList = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`)
 
 function stopText(name: string, stop: Stop): string {
   if ('moves' in stop) {
@@ -272,7 +285,7 @@ function counts(cases: readonly [string, number][]): string {
 
 export default function ResultsPage() {
   const results = committedResults()
-  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3]
+  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...results.e6]
   const ladder = ladderOf(results.e1a)
   const lowest = ladder[0] ?? 0
   const top = ladder.at(-1) ?? 0
@@ -285,6 +298,9 @@ export default function ResultsPage() {
       ? e3Cells.find((other) => other.approach === cell.approach && other.fault === null && other.proxied)
       : e1bCells.find((other) => other.approach === cell.approach && other.burst === cell.burst && other.role === 'cell')
   const faulted = e3Cells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
+  const sweepSetup = sweepSetupOf(results.e6)
+  const expiryCells = expiryCellsOf(results.e6)
+  const expiryHolds = spreadOf(expiryCells.flatMap(({ holds }) => (holds ? [holds.min, holds.max] : [])))
   return (
     <main className="wide">
       <p>
@@ -514,6 +530,66 @@ export default function ResultsPage() {
       ))}
 
       <section>
+        <h2>How late expiry is</h2>
+        <p>
+          {plain(sweepSetup.burst)} buyers for {plain(sweepSetup.stock)} units with <code>{sweepSetup.approach}</code> and holds of 10 seconds, with the sweeper
+          that gives unpaid holds back running every {orList(expiryCells.map((cell) => plain(cell.sweepTickMs)))} ms. Lateness is how long after its deadline a
+          hold went back to stock.
+        </p>
+        <Validity folder="e6" sessions={results.e6} />
+        <FloorsLine sessions={results.e6} />
+        <Scroll>
+          <table>
+            <thead>
+              <tr>
+                <th>Sweep every, ms</th>
+                <th>Runs</th>
+                <th>Expired holds</th>
+                <th>Lateness p50, ms</th>
+                <th>Lateness p99, ms</th>
+                <th>Sweeper busy, %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {expiryCells.map((cell) => (
+                <tr key={cell.sweepTickMs}>
+                  <td>{plain(cell.sweepTickMs)}</td>
+                  <td>{cell.runs}</td>
+                  <td>
+                    <Measured spread={cell.holds} format={plain} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.latenessP50Ms} format={ms} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.latenessP99Ms} format={ms} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.busyShare} format={share} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Scroll>
+        <ul className="muted">
+          <li>Expired holds: the holds in a run that ran out unpaid and went back to stock.</li>
+          <li>
+            Lateness p50 and p99: over those holds, from the deadline to the moment the hold went back.
+            {expiryHolds !== undefined && expiryHolds.max < 100 && (
+              <> With {rangeText(expiryHolds, plain) ?? plain(expiryHolds.max)} holds a run, p99 is the latest single hold, so it jumps from run to run.</>
+            )}
+          </li>
+          <li>Sweeper busy: the share of the time each worker spent sweeping, one value per worker in each run.</li>
+        </ul>
+        <p className="muted">
+          At the 50 and 200 ms intervals the median follows the interval and the tail doesn&apos;t. In the workers&apos; raw logs, which these summaries
+          don&apos;t keep, the slow sweeps came in the seconds when holds were given back and the returned units were bought again. Those logs can&apos;t tell
+          what the sweeps waited on in the database.
+        </p>
+      </section>
+
+      <section>
         <h2>The lab checking itself</h2>
         <p>Before a series, the lab checks the laptop and its own tools, with nothing else running.</p>
         <Scroll>
@@ -579,7 +655,6 @@ export default function ResultsPage() {
             Bots in a series: the share of the stock a bot fleet gets with the defenses and without them. The defenses were smoke-tested, and those numbers are
             in the design notes.
           </li>
-          <li>How late expiry is: how long after its deadline a hold goes back to stock, with the sweeper every 50, 200 and 1,000 ms.</li>
         </ul>
       </section>
     </main>

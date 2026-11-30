@@ -1,6 +1,6 @@
 import type { DemoCurrent, DemoDrop } from '@szechuan/contracts'
 import type { DemoView } from '../src/demo-view.ts'
-import type { DropRun, Session } from '../src/server/results-files.ts'
+import type { DropRun, Expiry, Session } from '../src/server/results-files.ts'
 
 export function aDrop(overrides: Partial<DemoDrop> = {}): DemoDrop {
   return {
@@ -34,6 +34,7 @@ export function aDropRun(overrides: Partial<DropRun> = {}): DropRun {
   return {
     approach: 'update',
     burst: 10_000,
+    stock: 1000,
     fault: null,
     proxied: false,
     role: 'cell',
@@ -50,6 +51,10 @@ export function aDropRun(overrides: Partial<DropRun> = {}): DropRun {
     earlierLoserShare: 0.5,
     ...overrides,
   }
+}
+
+export function anExpiry(overrides: Partial<Expiry> = {}): Expiry {
+  return { sweepTickMs: 200, holds: 50, latenessP50Ms: 60, latenessP99Ms: 200, busyShares: [0.05, 0.05], ...overrides }
 }
 
 export function aSession(overrides: Partial<Session> = {}): Session {
