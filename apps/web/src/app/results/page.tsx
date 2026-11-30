@@ -2,7 +2,19 @@ import { approaches } from '@szechuan/contracts'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { type Cell, capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, floorsOf, ladderOf, type Spread, sweepSetupOf, validityOf } from '../../results.ts'
+import {
+  type Cell,
+  capacitiesOf,
+  cellsOf,
+  expiryCellsOf,
+  faultKindsOf,
+  floorsOf,
+  ladderOf,
+  type Spread,
+  spreadOf,
+  sweepSetupOf,
+  validityOf,
+} from '../../results.ts'
 import { type AnchorMeasure, committedResults, type Conditions, type Fault, type Session, type Stop } from '../../server/results-files.ts'
 
 export const dynamic = 'force-static'
@@ -288,6 +300,7 @@ export default function ResultsPage() {
   const faulted = e3Cells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
   const sweepSetup = sweepSetupOf(results.e6)
   const expiryCells = expiryCellsOf(results.e6)
+  const expiryHolds = spreadOf(expiryCells.flatMap(({ holds }) => (holds ? [holds.min, holds.max] : [])))
   return (
     <main className="wide">
       <p>
@@ -562,10 +575,12 @@ export default function ResultsPage() {
         <ul className="muted">
           <li>Expired holds: the holds in a run that ran out unpaid and went back to stock.</li>
           <li>
-            Lateness p50 and p99: over those holds, from the deadline to the moment the hold went back. With about 50 holds a run, p99 is the latest single
-            hold, so it jumps from run to run, and the 50 and 200 ms rows overlap.
+            Lateness p50 and p99: over those holds, from the deadline to the moment the hold went back.
+            {expiryHolds !== undefined && expiryHolds.max < 100 && (
+              <> With {rangeText(expiryHolds, plain) ?? plain(expiryHolds.max)} holds a run, p99 is the latest single hold, so it jumps from run to run.</>
+            )}
           </li>
-          <li>Sweeper busy: the share of the time each of the two workers spent sweeping, one value per worker in each run.</li>
+          <li>Sweeper busy: the share of the time each worker spent sweeping, one value per worker in each run.</li>
         </ul>
         <p className="muted">
           At the 50 and 200 ms intervals the median follows the interval and the tail doesn&apos;t. In the workers&apos; raw logs, which these summaries
