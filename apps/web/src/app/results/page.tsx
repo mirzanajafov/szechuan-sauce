@@ -2,7 +2,7 @@ import { approaches } from '@szechuan/contracts'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { type Cell, capacitiesOf, cellsOf, faultKindsOf, floorsOf, ladderOf, type Spread, validityOf } from '../../results.ts'
+import { type Cell, capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, floorsOf, ladderOf, type Spread, validityOf } from '../../results.ts'
 import { type AnchorMeasure, committedResults, type Conditions, type Fault, type Session, type Stop } from '../../server/results-files.ts'
 
 export const dynamic = 'force-static'
@@ -272,7 +272,7 @@ function counts(cases: readonly [string, number][]): string {
 
 export default function ResultsPage() {
   const results = committedResults()
-  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3]
+  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...results.e6]
   const ladder = ladderOf(results.e1a)
   const lowest = ladder[0] ?? 0
   const top = ladder.at(-1) ?? 0
@@ -514,6 +514,62 @@ export default function ResultsPage() {
       ))}
 
       <section>
+        <h2>How late expiry is</h2>
+        <p>
+          10,000 buyers for 1,000 units with <code>update</code> and holds of 10 seconds, with the sweeper that gives unpaid holds back running every 50, 200 or
+          1,000 ms. Lateness is how long after its deadline a hold went back to stock.
+        </p>
+        <Validity folder="e6" sessions={results.e6} />
+        <FloorsLine sessions={results.e6} />
+        <Scroll>
+          <table>
+            <thead>
+              <tr>
+                <th>Sweep every, ms</th>
+                <th>Runs</th>
+                <th>Expired holds</th>
+                <th>Lateness p50, ms</th>
+                <th>Lateness p99, ms</th>
+                <th>Sweeper busy, %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {expiryCellsOf(results.e6).map((cell) => (
+                <tr key={cell.sweepTickMs}>
+                  <td>{plain(cell.sweepTickMs)}</td>
+                  <td>{cell.runs}</td>
+                  <td>
+                    <Measured spread={cell.holds} format={plain} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.latenessP50Ms} format={ms} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.latenessP99Ms} format={ms} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.busyShare} format={share} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Scroll>
+        <ul className="muted">
+          <li>Expired holds: the holds in a run that ran out unpaid and went back to stock.</li>
+          <li>
+            Lateness p50 and p99: over those holds, from the deadline to the moment the hold went back. With about 50 holds a run, p99 is the latest single
+            hold, so it jumps from run to run, and the 50 and 200 ms rows overlap.
+          </li>
+          <li>Sweeper busy: the share of the time each of the two workers spent sweeping, one value per worker in each run.</li>
+        </ul>
+        <p className="muted">
+          The median follows the interval and the tail doesn&apos;t. Every sweep that took 50 ms or more was one giving holds back while buyers bought the
+          returned units again, and the lab&apos;s records can&apos;t yet tell what it waited on in the database.
+        </p>
+      </section>
+
+      <section>
         <h2>The lab checking itself</h2>
         <p>Before a series, the lab checks the laptop and its own tools, with nothing else running.</p>
         <Scroll>
@@ -579,7 +635,6 @@ export default function ResultsPage() {
             Bots in a series: the share of the stock a bot fleet gets with the defenses and without them. The defenses were smoke-tested, and those numbers are
             in the design notes.
           </li>
-          <li>How late expiry is: how long after its deadline a hold goes back to stock, with the sweeper every 50, 200 and 1,000 ms.</li>
         </ul>
       </section>
     </main>

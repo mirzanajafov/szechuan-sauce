@@ -76,6 +76,15 @@ export interface DropRun {
   earlierLoserShare: number | null
 }
 
+export interface ExpiryRun {
+  sweepTickMs: number
+  used: boolean
+  holds: number
+  latenessP50Ms: number
+  latenessP99Ms: number
+  busyShares: number[]
+}
+
 export interface Capacity {
   approach: Approach
   connections: number
@@ -100,6 +109,7 @@ export interface Session {
   floors: Floors
   runs: RunRecord[]
   drops: DropRun[]
+  expiries: ExpiryRun[]
   ladder: number[]
   capacities: Capacity[]
   capacityProbes: CapacityProbe[]
@@ -137,6 +147,7 @@ export interface Results {
   e1b: Session[]
   e1b20k: Session[]
   e3: Session[]
+  e6: Session[]
   campaigns: Campaign[]
 }
 
@@ -293,6 +304,20 @@ function dropRun(read: Reading, run: unknown): DropRun {
   }
 }
 
+function expiryRun(read: Reading, run: unknown): ExpiryRun {
+  const expiry = read.at(read.list(run, 'attempts').at(-1), ['expiry'])
+  return {
+    sweepTickMs: read.number(run, 'plan', 'sweepTickMs'),
+    used: read.boolean(run, 'used'),
+    holds: read.number(expiry, 'lateness', 'count'),
+    latenessP50Ms: read.number(expiry, 'lateness', 'p50Ms'),
+    latenessP99Ms: read.number(expiry, 'lateness', 'p99Ms'),
+    busyShares: read
+      .keys(expiry, 'workers')
+      .flatMap((worker) => (read.at(expiry, ['workers', worker]) === null ? [] : [read.number(expiry, 'workers', worker, 'busyShare')])),
+  }
+}
+
 function session({ file, date, name }: SummaryFile): Session {
   const read = new Reading(file)
   const summary = summaryOf(file)
@@ -321,6 +346,7 @@ function session({ file, date, name }: SummaryFile): Session {
     },
     runs: runs.map((run) => runRecord(read, run)),
     drops: ofKind('drop').map((run) => dropRun(read, run)),
+    expiries: runs.filter((run) => read.at(run, ['plan', 'sweepTickMs']) !== undefined).map((run) => expiryRun(read, run)),
     ladder: [...new Set(ofKind('capacity').flatMap((run) => (read.role(run, 'role') === 'cell' ? [read.number(run, 'plan', 'rate')] : [])))].sort(
       (a, b) => a - b,
     ),
@@ -395,6 +421,7 @@ export function readResults(root: string): Results {
     e1b: filesOf(root, 'e1b-all').map(session),
     e1b20k: filesOf(root, 'e1b-all-20k').map(session),
     e3: filesOf(root, 'e3').map(session),
+    e6: filesOf(root, 'e6').map(session),
     campaigns: filesOf(root, 'campaign').map(campaign),
   }
 }

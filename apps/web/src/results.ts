@@ -37,6 +37,15 @@ export interface Cell {
   earlierLoserShare: Spread | undefined
 }
 
+export interface ExpiryCell {
+  sweepTickMs: number
+  runs: number
+  holds: Spread | undefined
+  latenessP50Ms: Spread | undefined
+  latenessP99Ms: Spread | undefined
+  busyShare: Spread | undefined
+}
+
 export interface CapacityCell {
   approach: Approach
   connections: number
@@ -118,6 +127,22 @@ export function cellsOf(sessions: readonly Session[]): Cell[] {
     .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
   const groups = Map.groupBy(counted, (run) => [run.approach, run.burst, run.fault, run.proxied, run.role].join('|'))
   return [...groups.values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
+}
+
+export function expiryCellsOf(sessions: readonly Session[]): ExpiryCell[] {
+  const counted = stood(sessions)
+    .flatMap((session) => session.expiries)
+    .filter((run) => run.used)
+  return [...Map.groupBy(counted, (run) => run.sweepTickMs)]
+    .sort(([a], [b]) => a - b)
+    .map(([sweepTickMs, runs]) => ({
+      sweepTickMs,
+      runs: runs.length,
+      holds: spreadOf(runs.map((run) => run.holds)),
+      latenessP50Ms: spreadOf(runs.map((run) => run.latenessP50Ms)),
+      latenessP99Ms: spreadOf(runs.map((run) => run.latenessP99Ms)),
+      busyShare: spreadOf(runs.flatMap((run) => run.busyShares)),
+    }))
 }
 
 export function ladderOf(sessions: readonly Session[]): number[] {

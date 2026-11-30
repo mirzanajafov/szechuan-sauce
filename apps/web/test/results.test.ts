@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { capacitiesOf, cellsOf, faultKindsOf, spreadOf, validityOf } from '../src/results.ts'
+import { capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, spreadOf, validityOf } from '../src/results.ts'
 import { readResults } from '../src/server/results-files.ts'
-import { aDropRun, aSession } from './builders.ts'
+import { aDropRun, anExpiryRun, aSession } from './builders.ts'
 
 const committed = join(import.meta.dirname, '..', '..', '..', 'bench', 'results')
 
@@ -16,16 +16,16 @@ function resultsFolderWith(series: string, summary: string): string {
   onTestFinished(() => {
     rmSync(root, { recursive: true })
   })
-  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'campaign']) mkdirSync(join(root, folder, '2026-11-17'), { recursive: true })
+  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'e6', 'campaign']) mkdirSync(join(root, folder, '2026-11-17'), { recursive: true })
   writeFileSync(join(root, series, '2026-11-17', 'session-1.json'), summary)
   return root
 }
 
 describe('the results reader', () => {
   it('reads every summary committed in bench/results', () => {
-    const { e0, e1a, e1b, e1b20k, e3, campaigns } = readResults(committed)
+    const { e0, e1a, e1b, e1b20k, e3, e6, campaigns } = readResults(committed)
 
-    expect([e0, e1a, e1b, e1b20k, e3, campaigns].map((series) => series.length)).not.toContain(0)
+    expect([e0, e1a, e1b, e1b20k, e3, e6, campaigns].map((series) => series.length)).not.toContain(0)
   })
 
   it("gives a known session's numbers as its summary has them", () => {
@@ -51,6 +51,32 @@ describe('the results reader', () => {
       errorShare: 0,
       earlierLoserShare: 0.8528015194681862,
     })
+  })
+
+  it("gives a known E6 run's expiry as its summary has it, and none for its anchors", () => {
+    const session = readResults(committed).e6.find(({ date, name }) => date === '2026-11-29' && name === 'session-1')
+
+    expect(session?.expiries.map((run) => run.sweepTickMs)).toEqual([50, 200, 1000])
+    expect(session?.expiries[0]).toEqual({
+      sweepTickMs: 50,
+      used: true,
+      holds: 55,
+      latenessP50Ms: 19.189,
+      latenessP99Ms: 167.919,
+      busyShares: [0.09329742588478211, 0.083313340970865],
+    })
+  })
+
+  it('refuses an E6 run whose expiry has no lateness, so a renamed field fails the build', () => {
+    const summary = committedText('e6/2026-11-29/session-1.json').replace('"lateness":', '"renamedLateness":')
+
+    expect(() => readResults(resultsFolderWith('e6', summary))).toThrow(/has no number at lateness\.count/)
+  })
+
+  it('leaves out the busy share of a worker that logged no sweeps', () => {
+    const summary = committedText('e6/2026-11-29/session-1.json').replace(/"szechuan-lab-worker-2": \{[^}]*\}/, '"szechuan-lab-worker-2": null')
+
+    expect(readResults(resultsFolderWith('e6', summary)).e6[0]?.expiries[0]?.busyShares).toEqual([0.09329742588478211])
   })
 
   it("reads why a session was sent back from its anchor's drift", () => {
@@ -163,6 +189,27 @@ describe('the cells', () => {
     const cells = cellsOf([aSession({ drops: [aDropRun({ approach: 'naive', maxOversell: 1132, unsold: 929, stuck: -1877 })] })])
 
     expect(cells).toMatchObject([{ approach: 'naive', maxOversell: { median: 1132 }, unsold: undefined, stuck: undefined }])
+  })
+})
+
+describe('the expiry cells', () => {
+  it('group the runs that sessions which stood used by sweep tick, in tick order, with the busy share over every worker of every run', () => {
+    const sessions = [
+      aSession({
+        expiries: [
+          anExpiryRun({ sweepTickMs: 1000, latenessP50Ms: 500 }),
+          anExpiryRun({ latenessP50Ms: 60, busyShares: [0.5, 0.25] }),
+          anExpiryRun({ used: false, latenessP50Ms: 900 }),
+        ],
+      }),
+      aSession({ name: 'session-2', expiries: [anExpiryRun({ latenessP50Ms: 90, busyShares: [0.75, 1] })] }),
+      aSession({ name: 'session-3', stop: { by: 'something else', reason: 'the API stopped' }, expiries: [anExpiryRun({ latenessP50Ms: 400 })] }),
+    ]
+
+    expect(expiryCellsOf(sessions)).toMatchObject([
+      { sweepTickMs: 200, runs: 2, latenessP50Ms: { median: 75, min: 60, max: 90 }, busyShare: { median: 0.625, min: 0.25, max: 1 } },
+      { sweepTickMs: 1000, runs: 1, latenessP50Ms: { median: 500, min: 500, max: 500 } },
+    ])
   })
 })
 
