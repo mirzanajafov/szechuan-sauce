@@ -18,7 +18,7 @@ const firstBypass = humans + 20
 const firstTwin = humans + 30
 const firstSwarm = humans + 40
 const soldOut = { outcome: 'sold_out', final: true }
-const solveTimes = { measured: true, device: 'a test script', samplesMs: [5] } as const
+const solveTimes = { device: 'a test script', samplesMs: [5] } as const
 
 interface Heard {
   path: string

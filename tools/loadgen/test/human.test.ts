@@ -173,7 +173,7 @@ describe('a simulated human', () => {
 })
 
 describe('a simulated human in a room drop', () => {
-  const room: SolveTimes = { measured: true, device: 'a test phone', samplesMs: [50] }
+  const room: SolveTimes = { device: 'a test phone', samplesMs: [50] }
   const issued = { challenge: 'a challenge', difficulty: 1, expiresAt: '2026-11-17T12:05:00.000Z' }
   const joined = { outcome: 'joined', ticket: 'a ticket' }
   const admitted = { outcome: 'admitted', admission: 'an admission', expiresAt: '2026-11-17T12:01:00.000Z' }
