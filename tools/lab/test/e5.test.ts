@@ -11,10 +11,10 @@ import {
   opensslNoise,
   opensslSpeedLine,
   opensslSpeedOf,
-  scriptSolveTimesMs,
   shaExtensionsOf,
   shaExtensionsOff,
   solvesOf,
+  solveTimesMs,
 } from '../src/e5/bench.ts'
 import { listIn, numberIn, stringsIn } from '../src/json.ts'
 import { mean } from '../src/statistics.ts'
@@ -111,16 +111,19 @@ describe('the counters read beside openssl', () => {
   })
 })
 
+const samplesAt = (solves: readonly { hashes: number }[], hashesPerSecond: number) =>
+  solveTimesMs(solves, hashesPerSecond).map((ms) => Math.round(ms * 10) / 10)
+
 describe("a script's solve times", () => {
   it("are each challenge's own hash count at the script's rate, so the work comes from real solves and the speed from openssl", () => {
-    expect(scriptSolveTimesMs([{ hashes: 2_000_000 }, { hashes: 3_000_000 }], 10_000_000)).toEqual([200, 300])
+    expect(solveTimesMs([{ hashes: 2_000_000 }, { hashes: 3_000_000 }], 10_000_000)).toEqual([200, 300])
   })
 
   it("that the generator draws from are the committed E5 run's, each challenge's hashes at its P-core rate to 0.1 ms", () => {
     const e5: unknown = JSON.parse(readFileSync(new URL('../../../bench/results/e5/2026-11-19/e5-1.json', import.meta.url), 'utf8'))
     const rate = numberIn(e5, 'opensslHashesPerSecond', 'pCore', 'hashesPerSecond')
     const solves = listIn(e5, 'solves', 'challenges').map((solve) => ({ hashes: numberIn(solve, 'hashes') }))
-    const samplesMs = scriptSolveTimesMs(solves, rate).map((ms) => Math.round(ms * 10) / 10)
+    const samplesMs = samplesAt(solves, rate)
 
     expect(scriptSolveTimes).toMatchObject({ samplesMs })
   })
@@ -140,7 +143,10 @@ describe("a phone's solve times", () => {
       return { ms, hashes }
     })
     const hashesPerSecond = (mean(solves.map(({ hashes }) => hashes)) * 1000) / mean(solves.map(({ ms }) => ms))
-    const samplesMs = solves.map(({ hashes }) => ((hashes * 16) / hashesPerSecond) * 1000).map((ms) => Math.round(ms * 10) / 10)
+    const samplesMs = samplesAt(
+      solves.map(({ hashes }) => ({ hashes: hashes * 16 })),
+      hashesPerSecond,
+    )
 
     expect([run, header]).toEqual(['run: 14 bits, 8 sub-puzzles a challenge, 100 of 100 solved, complete', 'ms,hashes'])
     expect(phoneSolveTimes).toMatchObject({ samplesMs })

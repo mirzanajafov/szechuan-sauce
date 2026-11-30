@@ -128,7 +128,7 @@ export function opensslNoise(cpuShare: number, siblingsBusyPercent: readonly num
   ]
 }
 
-export function scriptSolveTimesMs(solves: readonly Pick<Solve, 'hashes'>[], hashesPerSecond: number): number[] {
+export function solveTimesMs(solves: readonly Pick<Solve, 'hashes'>[], hashesPerSecond: number): number[] {
   return solves.map(({ hashes }) => (hashes / hashesPerSecond) * 1000)
 }
 
@@ -136,6 +136,6 @@ export function distributionOf(valuesMs: readonly number[]) {
   return { ...summarize(valuesMs), mean: mean(valuesMs) }
 }
 
-export function coreSecondsPer(joins: number, solveTimesMs: readonly number[]): number {
-  return (joins * mean(solveTimesMs)) / 1000
+export function coreSecondsPer(joins: number, timesMs: readonly number[]): number {
+  return (joins * mean(timesMs)) / 1000
 }

@@ -21,10 +21,10 @@ import {
   opensslNoise,
   opensslSpeedLine,
   opensslSpeedOf,
-  scriptSolveTimesMs,
   shaExtensionsOf,
   shaExtensionsOff,
   solvesOf,
+  solveTimesMs,
 } from './bench.ts'
 
 const usage = 'usage: e5/main.ts [--rehearsal]'
@@ -147,7 +147,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     const eCorePass = await opensslPass('openssl, E-core', eCore, solved.preimageBytes)
     progress('openssl done')
 
-    const scriptMs = scriptSolveTimesMs(solved.solves, pCorePass.hashesPerSecond)
+    const scriptMs = solveTimesMs(solved.solves, pCorePass.hashesPerSecond)
     const judgedSteps = [solved, checked, nodeOne, nodeEvery, pCorePass, pCoreWithoutSha, eCorePass]
     const summary = {
       number,
