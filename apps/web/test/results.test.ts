@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, spreadOf, validityOf } from '../src/results.ts'
+import { capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, spreadOf, sweepSetupOf, validityOf } from '../src/results.ts'
 import { readResults } from '../src/server/results-files.ts'
 import { aDropRun, anExpiry, aSession } from './builders.ts'
 
@@ -36,6 +36,7 @@ describe('the results reader', () => {
     expect(session?.drops.find((run) => run.approach === 'update' && run.burst === 10_000 && run.role === 'cell')).toEqual({
       approach: 'update',
       burst: 10_000,
+      stock: 1000,
       fault: null,
       proxied: false,
       role: 'cell',
@@ -231,6 +232,32 @@ describe('the expiry cells', () => {
       { sweepTickMs: 200, runs: 2, latenessP50Ms: { median: 75, min: 60, max: 90 }, busyShare: { median: 0.625, min: 0.25, max: 1 } },
       { sweepTickMs: 1000, runs: 1, latenessP50Ms: { median: 500, min: 500, max: 500 } },
     ])
+  })
+})
+
+describe('the sweep setup', () => {
+  it('is the approach, buyers and units every swept run shares, whatever the anchors ran', () => {
+    const sessions = [
+      aSession({
+        drops: [
+          aDropRun({ approach: 'redis', burst: 2500, role: 'anchor' }),
+          aDropRun({ expiry: anExpiry({ sweepTickMs: 50 }) }),
+          aDropRun({ expiry: anExpiry() }),
+        ],
+      }),
+    ]
+
+    expect(sweepSetupOf(sessions)).toEqual({ approach: 'update', burst: 10_000, stock: 1000 })
+  })
+
+  it('fails the build when the swept runs differ, naming each setup', () => {
+    const sessions = [aSession({ drops: [aDropRun({ expiry: anExpiry() }), aDropRun({ stock: 500, expiry: anExpiry({ sweepTickMs: 50 }) })] })]
+
+    expect(() => sweepSetupOf(sessions)).toThrow('they have 2: update with 10000 buyers for 1000 units and update with 10000 buyers for 500 units')
+  })
+
+  it('fails the build when there is no swept run to read it from', () => {
+    expect(() => sweepSetupOf([aSession()])).toThrow('they have 0')
   })
 })
 

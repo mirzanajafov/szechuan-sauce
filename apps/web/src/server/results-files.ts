@@ -68,6 +68,7 @@ export interface Expiry {
 export interface DropRun {
   approach: Approach
   burst: number
+  stock: number
   fault: Fault | null
   proxied: boolean
   role: Role
@@ -298,6 +299,7 @@ function dropRun(read: Reading, run: unknown): DropRun {
   return {
     approach: read.approach(run, 'plan', 'approach'),
     burst: read.number(run, 'plan', 'burst'),
+    stock: read.number(run, 'plan', 'stock'),
     fault: read.at(run, ['plan', 'fault']) === undefined ? null : read.fault(run, 'plan', 'fault'),
     proxied: read.at(run, ['plan', 'proxied']) === true,
     role: read.role(run, 'role'),

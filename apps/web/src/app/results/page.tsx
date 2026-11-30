@@ -2,7 +2,7 @@ import { approaches } from '@szechuan/contracts'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { type Cell, capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, floorsOf, ladderOf, type Spread, validityOf } from '../../results.ts'
+import { type Cell, capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, floorsOf, ladderOf, type Spread, sweepSetupOf, validityOf } from '../../results.ts'
 import { type AnchorMeasure, committedResults, type Conditions, type Fault, type Session, type Stop } from '../../server/results-files.ts'
 
 export const dynamic = 'force-static'
@@ -37,6 +37,7 @@ const short = (commit: string) => commit.slice(0, 7)
 const commitsOf = (sessions: readonly Session[]) => [...new Set(sessions.map((session) => short(session.commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
 const sessionName = (name: string) => name.replace('-', ' ')
+const orList = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`)
 
 function stopText(name: string, stop: Stop): string {
   if ('moves' in stop) {
@@ -285,6 +286,8 @@ export default function ResultsPage() {
       ? e3Cells.find((other) => other.approach === cell.approach && other.fault === null && other.proxied)
       : e1bCells.find((other) => other.approach === cell.approach && other.burst === cell.burst && other.role === 'cell')
   const faulted = e3Cells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
+  const sweepSetup = sweepSetupOf(results.e6)
+  const expiryCells = expiryCellsOf(results.e6)
   return (
     <main className="wide">
       <p>
@@ -516,8 +519,9 @@ export default function ResultsPage() {
       <section>
         <h2>How late expiry is</h2>
         <p>
-          10,000 buyers for 1,000 units with <code>update</code> and holds of 10 seconds, with the sweeper that gives unpaid holds back running every 50, 200 or
-          1,000 ms. Lateness is how long after its deadline a hold went back to stock.
+          {plain(sweepSetup.burst)} buyers for {plain(sweepSetup.stock)} units with <code>{sweepSetup.approach}</code> and holds of 10 seconds, with the sweeper
+          that gives unpaid holds back running every {orList(expiryCells.map((cell) => plain(cell.sweepTickMs)))} ms. Lateness is how long after its deadline a
+          hold went back to stock.
         </p>
         <Validity folder="e6" sessions={results.e6} />
         <FloorsLine sessions={results.e6} />
@@ -534,7 +538,7 @@ export default function ResultsPage() {
               </tr>
             </thead>
             <tbody>
-              {expiryCellsOf(results.e6).map((cell) => (
+              {expiryCells.map((cell) => (
                 <tr key={cell.sweepTickMs}>
                   <td>{plain(cell.sweepTickMs)}</td>
                   <td>{cell.runs}</td>

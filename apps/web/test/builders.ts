@@ -34,6 +34,7 @@ export function aDropRun(overrides: Partial<DropRun> = {}): DropRun {
   return {
     approach: 'update',
     burst: 10_000,
+    stock: 1000,
     fault: null,
     proxied: false,
     role: 'cell',

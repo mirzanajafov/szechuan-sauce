@@ -46,6 +46,12 @@ export interface ExpiryCell {
   busyShare: Spread | undefined
 }
 
+export interface SweepSetup {
+  approach: Approach
+  burst: number
+  stock: number
+}
+
 export interface CapacityCell {
   approach: Approach
   connections: number
@@ -141,6 +147,19 @@ export function expiryCellsOf(sessions: readonly Session[]): ExpiryCell[] {
       latenessP99Ms: spreadOf(runs.map((run) => run.latenessP99Ms)),
       busyShare: spreadOf(runs.flatMap((run) => run.busyShares)),
     }))
+}
+
+export function sweepSetupOf(sessions: readonly Session[]): SweepSetup {
+  const setups = new Map(
+    stood(sessions)
+      .flatMap((session) => session.drops)
+      .filter((run) => run.expiry !== undefined)
+      .map(({ approach, burst, stock }) => [`${approach} with ${String(burst)} buyers for ${String(stock)} units`, { approach, burst, stock }]),
+  )
+  const [setup, ...others] = setups.values()
+  if (setup === undefined || others.length > 0)
+    throw new Error(`the results page needs E6's swept runs to share one setup, and they have ${String(setups.size)}: ${[...setups.keys()].join(' and ')}`)
+  return setup
 }
 
 export function ladderOf(sessions: readonly Session[]): number[] {
