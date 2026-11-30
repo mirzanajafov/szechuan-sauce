@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { scriptSolveTimes } from '@szechuan/loadgen'
+import { phoneSolveTimes, scriptSolveTimes } from '@szechuan/loadgen'
 import { describe, expect, it } from 'vitest'
 import {
   apiCheckInput,
@@ -16,7 +16,8 @@ import {
   shaExtensionsOff,
   solvesOf,
 } from '../src/e5/bench.ts'
-import { listIn, numberIn } from '../src/json.ts'
+import { listIn, numberIn, stringsIn } from '../src/json.ts'
+import { mean } from '../src/statistics.ts'
 
 const work = { difficulty: 18, subPuzzles: 8, preimageBytes: 37 }
 const benchLine = (mode: string, rest: object) => JSON.stringify({ mode, ...work, ...rest })
@@ -127,5 +128,21 @@ describe("a script's solve times", () => {
   it('cost a thousand joins the mean solve time a thousand times over, in core-seconds', () => {
     expect(coreSecondsPer(1000, [200, 300])).toBe(250)
     expect(distributionOf([200, 300])).toMatchObject({ count: 2, p50: 200, max: 300, mean: 250 })
+  })
+})
+
+describe("a phone's solve times", () => {
+  it("that the generator draws for humans are the phone's 14-bit pass at 18 bits, each solve's hashes times 16 at the pass's own rate, to 0.1 ms", () => {
+    const phone: unknown = JSON.parse(readFileSync(new URL('../../../bench/results/e5/2026-11-30/phone-1.json', import.meta.url), 'utf8'))
+    const [, run, header, ...rows] = stringsIn(phone, 'passes', '?bits=14&n=100')
+    const solves = rows.map((row) => {
+      const [ms = Number.NaN, hashes = Number.NaN] = row.split(',').map(Number)
+      return { ms, hashes }
+    })
+    const hashesPerSecond = (mean(solves.map(({ hashes }) => hashes)) * 1000) / mean(solves.map(({ ms }) => ms))
+    const samplesMs = solves.map(({ hashes }) => ((hashes * 16) / hashesPerSecond) * 1000).map((ms) => Math.round(ms * 10) / 10)
+
+    expect([run, header]).toEqual(['run: 14 bits, 8 sub-puzzles a challenge, 100 of 100 solved, complete', 'ms,hashes'])
+    expect(phoneSolveTimes).toMatchObject({ measured: true, samplesMs })
   })
 })
