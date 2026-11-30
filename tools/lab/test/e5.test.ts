@@ -111,6 +111,7 @@ describe('the counters read beside openssl', () => {
   })
 })
 
+const e5: unknown = JSON.parse(readFileSync(new URL('../../../bench/results/e5/2026-11-19/e5-1.json', import.meta.url), 'utf8'))
 const samplesAt = (solves: readonly { hashes: number }[], hashesPerSecond: number) =>
   solveTimesMs(solves, hashesPerSecond).map((ms) => Math.round(ms * 10) / 10)
 
@@ -120,7 +121,6 @@ describe("a script's solve times", () => {
   })
 
   it("that the generator draws from are the committed E5 run's, each challenge's hashes at its P-core rate to 0.1 ms", () => {
-    const e5: unknown = JSON.parse(readFileSync(new URL('../../../bench/results/e5/2026-11-19/e5-1.json', import.meta.url), 'utf8'))
     const rate = numberIn(e5, 'opensslHashesPerSecond', 'pCore', 'hashesPerSecond')
     const solves = listIn(e5, 'solves', 'challenges').map((solve) => ({ hashes: numberIn(solve, 'hashes') }))
     const samplesMs = samplesAt(solves, rate)
@@ -135,20 +135,22 @@ describe("a script's solve times", () => {
 })
 
 describe("a phone's solve times", () => {
-  it("that the generator draws for humans are the phone's 14-bit pass at 18 bits, each solve's hashes times 16 at the pass's own rate, to 0.1 ms", () => {
+  it("that the generator draws for humans are the phone's pass scaled to the E5 run's difficulty, each solve's hashes at the pass's own rate, to 0.1 ms", () => {
     const phone: unknown = JSON.parse(readFileSync(new URL('../../../bench/results/e5/2026-11-30/phone-1.json', import.meta.url), 'utf8'))
-    const [, run, header, ...rows] = stringsIn(phone, 'passes', '?bits=14&n=100')
+    const [, run = '', header, ...rows] = stringsIn(phone, 'passes', '?bits=14&n=100')
+    const [, bits, subPuzzles] = /^run: (\d+) bits, (\d+) sub-puzzles a challenge, 100 of 100 solved, complete$/.exec(run) ?? []
     const solves = rows.map((row) => {
       const [ms = Number.NaN, hashes = Number.NaN] = row.split(',').map(Number)
       return { ms, hashes }
     })
     const hashesPerSecond = (mean(solves.map(({ hashes }) => hashes)) * 1000) / mean(solves.map(({ ms }) => ms))
+    const scale = 2 ** (numberIn(e5, 'work', 'difficulty') - Number(bits))
     const samplesMs = samplesAt(
-      solves.map(({ hashes }) => ({ hashes: hashes * 16 })),
+      solves.map(({ hashes }) => ({ hashes: hashes * scale })),
       hashesPerSecond,
     )
 
-    expect([run, header]).toEqual(['run: 14 bits, 8 sub-puzzles a challenge, 100 of 100 solved, complete', 'ms,hashes'])
+    expect([Number(subPuzzles), header]).toEqual([numberIn(e5, 'work', 'subPuzzles'), 'ms,hashes'])
     expect(phoneSolveTimes).toMatchObject({ samplesMs })
   })
 })
