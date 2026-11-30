@@ -579,7 +579,6 @@ export default function ResultsPage() {
             Bots in a series: the share of the stock a bot fleet gets with the defenses and without them. The defenses were smoke-tested, and those numbers are
             in the design notes.
           </li>
-          <li>The proof of work on a phone, which the three above wait for, since the simulated buyers solve it at a phone&apos;s speed.</li>
           <li>How late expiry is: how long after its deadline a hold goes back to stock, with the sweeper every 50, 200 and 1,000 ms.</li>
         </ul>
       </section>
