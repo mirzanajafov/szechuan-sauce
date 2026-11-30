@@ -564,8 +564,8 @@ export default function ResultsPage() {
           <li>Sweeper busy: the share of the time each of the two workers spent sweeping, one value per worker in each run.</li>
         </ul>
         <p className="muted">
-          The median follows the interval and the tail doesn&apos;t. Every sweep that took 50 ms or more was one giving holds back while buyers bought the
-          returned units again, and the lab&apos;s records can&apos;t yet tell what it waited on in the database.
+          At the 50 and 200 ms intervals the median follows the interval and the tail doesn&apos;t. Every sweep that took 50 ms or more was one giving holds
+          back while buyers bought the returned units again, and the lab&apos;s records can&apos;t yet tell what it waited on in the database.
         </p>
       </section>
 
