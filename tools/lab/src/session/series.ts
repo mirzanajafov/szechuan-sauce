@@ -1,4 +1,3 @@
-import type { SolveTimes } from '@szechuan/loadgen'
 import type { Fault } from '../faults.ts'
 import { redisRestarts } from '../redis-restarts.ts'
 import {
@@ -10,7 +9,6 @@ import {
   type LabApproach,
   type Plan,
   postgresApproaches,
-  roomSolveTimesRefusal,
   type UnmutatedDrop,
   type UnmutatedPlan,
   unsampledRedisDrop,
@@ -182,8 +180,4 @@ export function probeOrder(planned: Series, sessionsStood: number): Plan[] {
 
 export function plansOf(planned: Series): Plan[] {
   return [planned.anchor, ...('orders' in planned ? planned.orders : planned.blocks).flat(), ...(planned.probes ?? []).flat()]
-}
-
-export function roomRefusal(series: string, plans: readonly Plan[], phone: SolveTimes, script: SolveTimes): string | undefined {
-  return plans.map((plan) => roomSolveTimesRefusal(series, plan, phone, script)).find((refusal) => refusal !== undefined)
 }

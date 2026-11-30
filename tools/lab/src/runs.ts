@@ -460,17 +460,6 @@ export function generatorOutputs(outputs: readonly PromiseSettledResult<string>[
   return { records, balancer: [...balancer.values()], signedUp, failures }
 }
 
-function solveTimesRefusal(experiment: string, solveTimes: SolveTimes, whose: 'phone' | 'script'): string | undefined {
-  return experiment === 'once' || solveTimes.measured
-    ? undefined
-    : `${experiment} can't run a room drop on the generator's placeholder ${whose} solve times, only once can`
-}
-
-export function roomSolveTimesRefusal(experiment: string, plan: Plan, phone: SolveTimes, script: SolveTimes): string | undefined {
-  if (!isRoomPlan(plan)) return undefined
-  return solveTimesRefusal(experiment, phone, 'phone') ?? (plan.fleet ? solveTimesRefusal(experiment, script, 'script') : undefined)
-}
-
 export function needsRedis(setup: Pick<DropSettings, 'approach' | 'admissionRate' | 'defenses'>): boolean {
   return setup.approach === 'redis' || setup.admissionRate !== undefined || setup.defenses?.limits === true
 }
@@ -782,8 +771,6 @@ async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan)
   if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
   const misplaced = roomFieldsRefusal(plan)
   if (misplaced) throw new Error(misplaced)
-  const refused = roomSolveTimesRefusal(experiment, plan, phoneSolveTimes, scriptSolveTimes)
-  if (refused) throw new Error(refused)
   const setup = dropSetup(plan)
   const done = await run(
     host,

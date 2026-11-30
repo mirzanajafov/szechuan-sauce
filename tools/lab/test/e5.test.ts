@@ -122,7 +122,7 @@ describe("a script's solve times", () => {
     const solves = listIn(e5, 'solves', 'challenges').map((solve) => ({ hashes: numberIn(solve, 'hashes') }))
     const samplesMs = scriptSolveTimesMs(solves, rate).map((ms) => Math.round(ms * 10) / 10)
 
-    expect(scriptSolveTimes).toMatchObject({ measured: true, samplesMs })
+    expect(scriptSolveTimes).toMatchObject({ samplesMs })
   })
 
   it('cost a thousand joins the mean solve time a thousand times over, in core-seconds', () => {
@@ -143,6 +143,6 @@ describe("a phone's solve times", () => {
     const samplesMs = solves.map(({ hashes }) => ((hashes * 16) / hashesPerSecond) * 1000).map((ms) => Math.round(ms * 10) / 10)
 
     expect([run, header]).toEqual(['run: 14 bits, 8 sub-puzzles a challenge, 100 of 100 solved, complete', 'ms,hashes'])
-    expect(phoneSolveTimes).toMatchObject({ measured: true, samplesMs })
+    expect(phoneSolveTimes).toMatchObject({ samplesMs })
   })
 })

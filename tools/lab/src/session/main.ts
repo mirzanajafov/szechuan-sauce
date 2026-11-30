@@ -1,5 +1,4 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { phoneSolveTimes, scriptSolveTimes } from '@szechuan/loadgen'
 import { explainedBySteps } from '../clock-steps.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { faultPhases } from '../faults.ts'
@@ -36,7 +35,7 @@ import {
   tryAgain,
 } from './rules.ts'
 import { capacityLender, heldCapacities, roomApproaches, roomCells, withAdmissionRate } from './room-rates.ts'
-import { cellOrder, plansOf, probeOrder, roomRefusal, type Series, series } from './series.ts'
+import { cellOrder, plansOf, probeOrder, type Series, series } from './series.ts'
 
 const usage = 'usage: session/main.ts <series> [--rehearsal]'
 const [name = '', flag] = process.argv.slice(2)
@@ -193,8 +192,6 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
   ])
 }
 
-const roomRefused = roomRefusal(name, plansOf(chosen), phoneSolveTimes, scriptSolveTimes)
-if (roomRefused) throw new Error(roomRefused)
 const summaries = readSummaries(name, 'session-')
 const approachesInRoom = roomApproaches(plansOf(chosen))
 const roomCapacities = approachesInRoom.length > 0 ? heldCapacities(name, approachesInRoom, summaries, readSummaries(capacityLender, 'session-')) : undefined

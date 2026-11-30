@@ -1,9 +1,11 @@
 import type { Random } from './random.ts'
 
-export type SolveTimes = { measured: false; medianMs: number; sigma: number } | { measured: true; device: string; samplesMs: readonly [number, ...number[]] }
+export interface SolveTimes {
+  device: string
+  samplesMs: readonly [number, ...number[]]
+}
 
 export const phoneSolveTimes: SolveTimes = {
-  measured: true,
   device: 'Chrome 158 (WebKit) on an iPhone 16 Pro with iOS 27.2.1, 100 solves at 14 bits scaled to 18 at 2.03 million hashes a second',
   samplesMs: [
     865.4, 1344.8, 1412.3, 887.8, 616.6, 1118.7, 622.7, 1064.3, 632.3, 733.1, 974.2, 2397.8, 1092.3, 666.3, 1103.3, 1821.2, 2023.1, 805.2, 470, 1390.2, 1010,
@@ -15,7 +17,6 @@ export const phoneSolveTimes: SolveTimes = {
 }
 
 export const scriptSolveTimes: SolveTimes = {
-  measured: true,
   device: 'openssl 3.5.7 speed on one P-core of the 12th Gen Intel(R) Core(TM) i7-1270P, SHA extensions on',
   samplesMs: [
     207.2, 338.7, 358.4, 305.9, 127.8, 400.3, 217.1, 308.2, 187.6, 219.6, 358.9, 238, 293.1, 305, 328.3, 241.5, 293.1, 355.5, 335.3, 190.6, 306.6, 338.1, 113.4,
@@ -27,6 +28,5 @@ export const scriptSolveTimes: SolveTimes = {
 }
 
 export function drawSolveMs(times: SolveTimes, random: Random): number {
-  if (!times.measured) return random.lognormal(times.medianMs, times.sigma)
   return times.samplesMs[Math.floor(random.next() * times.samplesMs.length)] ?? times.samplesMs[0]
 }
