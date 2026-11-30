@@ -286,9 +286,7 @@ function expiryOf(read: Reading, attempt: unknown, sweepTickMs: number): Expiry 
     holds: read.number(attempt, 'expiry', 'lateness', 'count'),
     latenessP50Ms: read.number(attempt, 'expiry', 'lateness', 'p50Ms'),
     latenessP99Ms: read.number(attempt, 'expiry', 'lateness', 'p99Ms'),
-    busyShares: read
-      .keys(attempt, 'expiry', 'workers')
-      .flatMap((worker) => (read.at(attempt, ['expiry', 'workers', worker]) === null ? [] : [read.number(attempt, 'expiry', 'workers', worker, 'busyShare')])),
+    busyShares: read.keys(attempt, 'expiry', 'workers').map((worker) => read.number(attempt, 'expiry', 'workers', worker, 'busyShare')),
   }
 }
 

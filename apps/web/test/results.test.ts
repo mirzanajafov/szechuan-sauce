@@ -95,12 +95,6 @@ describe('the results reader', () => {
     ])
   })
 
-  it('leaves out the busy share of a worker that logged no sweeps', () => {
-    const summary = committedText('e6/2026-11-29/session-1.json').replace(/"szechuan-lab-worker-2": \{[^}]*\}/, '"szechuan-lab-worker-2": null')
-
-    expect(readResults(resultsFolderWith('e6', summary)).e6[0]?.drops[1]?.expiry?.busyShares).toEqual([0.09329742588478211])
-  })
-
   it("reads why a session was sent back from its anchor's drift", () => {
     const session = readResults(committed).e1b.find(({ date, name }) => date === '2026-11-17' && name === 'session-3')
 
