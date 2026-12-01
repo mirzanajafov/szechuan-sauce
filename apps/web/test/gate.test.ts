@@ -11,6 +11,14 @@ const aLookup = () => vi.fn<Resolve>()
 
 const failed = (code: string) => Object.assign(new Error(`getaddrinfo ${code} edge-caddy`), { code })
 
+function forwardingTo(port: number): Promise<URL> {
+  return listening(
+    createServer((incoming, outgoing) => {
+      forward(incoming, outgoing, incoming.headers, port)
+    }),
+  )
+}
+
 function answerTo(url: URL, raw: string): Promise<string> {
   return new Promise((resolve, reject) => {
     let answer = ''
@@ -136,11 +144,7 @@ describe('the gate forwarding to Next', () => {
         response.destroy()
       })
     })
-    const forwarding = await listening(
-      createServer((incoming, outgoing) => {
-        forward(incoming, outgoing, incoming.headers, Number(next.url.port))
-      }),
-    )
+    const forwarding = await forwardingTo(Number(next.url.port))
     const answer = await fetch(forwarding)
     expect(answer.status).toBe(200)
     await expect(answer.text()).rejects.toThrow('terminated')
@@ -154,11 +158,7 @@ describe('the gate forwarding to Next', () => {
         resolve()
       })
     })
-    const forwarding = await listening(
-      createServer((incoming, outgoing) => {
-        forward(incoming, outgoing, incoming.headers, closedPort)
-      }),
-    )
+    const forwarding = await forwardingTo(closedPort)
     const visitor = request(forwarding, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) } })
     const answered = new Promise<IncomingMessage>((resolve, reject) => {
       visitor.on('response', resolve)
