@@ -81,7 +81,7 @@ describe("the gate's trust in the edge proxy", () => {
     expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
   })
 
-  it('looks the name up again before it refuses a peer, so a proxy recreated with a new address gets through at once', async () => {
+  it("looks the name up again before it refuses a peer it doesn't know, unless a lookup is out or started less than a second ago", async () => {
     const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValueOnce(['172.21.0.4']).mockResolvedValue(['172.21.0.7']))
     await edge.lookUp()
     vi.setSystemTime(1000)
