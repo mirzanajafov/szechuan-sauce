@@ -6,6 +6,12 @@ x-logs: &logs
 
 x-database-url: &database-url postgresql://szechuan:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/szechuan
 
+x-node-healthcheck: &node-healthcheck
+  interval: 30s
+  start_interval: 5s
+  start_period: 60s
+  retries: 2
+
 services:
   postgres:
     command: ["postgres", "-c", "wal_level=replica", "-c", "max_connections=100", "-c", "shared_buffers=64MB"]
@@ -41,6 +47,7 @@ services:
       DEMO: "on"
       DEMO_ADMISSION_RATE: "100"
       TRUSTED_PROXIES: 10.88.17.10/32,10.88.17.11/32
+    healthcheck: *node-healthcheck
     cpu_period: 20000
     cpu_quota: 12000
     mem_limit: 112m
@@ -53,6 +60,7 @@ services:
     environment:
       DATABASE_URL: *database-url
       DEMO: "on"
+    healthcheck: *node-healthcheck
     cpus: 0.15
     mem_limit: 96m
     logging: *logs
@@ -77,9 +85,8 @@ services:
       api:
         condition: service_healthy
     healthcheck:
+      <<: *node-healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3160/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
-      interval: 5s
-      retries: 10
     cpus: 0.2
     mem_limit: 112m
     logging: *logs
@@ -97,9 +104,9 @@ services:
       default:
         ipv4_address: 10.88.17.11
     healthcheck:
+      <<: *node-healthcheck
       test: ["CMD", "node", "-e", "process.exit(Date.now() - require('node:fs').statSync('/tmp/crowd-alive').mtimeMs < 20000 ? 0 : 1)"]
-      interval: 5s
-      retries: 24
+      retries: 4
     cpus: 0.3
     mem_limit: 128m
     logging: *logs
