@@ -14,6 +14,8 @@ const faults = {
 
 const roles = { anchor: true, cell: true, 'closing anchor': true, probe: true, 'unsampled twin': true } as const
 
+const lineOrders = { lottery: true, arrival: true } as const
+
 const anchorMeasures = { timeToSellOutMs: true, winnersPurchaseP50Ms: true } as const
 
 const anchorDrift = /^the anchor's (\w+) moved (-?\d+(?:\.\d+)?)% from (.+)$/
@@ -21,6 +23,8 @@ const anchorDrift = /^the anchor's (\w+) moved (-?\d+(?:\.\d+)?)% from (.+)$/
 export type Fault = keyof typeof faults
 
 export type Role = keyof typeof roles
+
+export type LineOrder = keyof typeof lineOrders
 
 export type AnchorMeasure = keyof typeof anchorMeasures
 
@@ -65,11 +69,34 @@ export interface Expiry {
   busyShares: number[]
 }
 
+export interface RoomRun {
+  share: number
+  rate: number
+  earlyShare: number
+  lineOrder: LineOrder
+  humans: number
+  joined: number
+  admitted: number
+  admissionP50Ms: number | null
+  admissionP99Ms: number | null
+  lineInversions: number | null
+}
+
+export interface FleetRun {
+  addresses: number
+  limits: boolean
+  proofOfWork: boolean
+  units: number
+  holds: number
+  hammerUnits: number
+}
+
 export interface DropRun {
   approach: Approach
   burst: number
   stock: number
   fault: Fault | null
+  faultAtMs: number | null
   proxied: boolean
   role: Role
   used: boolean
@@ -84,6 +111,8 @@ export interface DropRun {
   errorShare: number
   earlierLoserShare: number | null
   expiry?: Expiry
+  room?: RoomRun
+  fleet?: FleetRun
 }
 
 export interface Capacity {
@@ -147,6 +176,9 @@ export interface Results {
   e1b: Session[]
   e1b20k: Session[]
   e3: Session[]
+  e2: Session[]
+  e3Room: Session[]
+  e4: Session[]
   e6: Session[]
   campaigns: Campaign[]
 }
@@ -226,6 +258,11 @@ class Reading {
     return oneOf(roles, found) ? found : this.fail(path, 'role')
   }
 
+  lineOrder(value: unknown, ...path: string[]): LineOrder {
+    const found = this.at(value, path)
+    return oneOf(lineOrders, found) ? found : this.fail(path, 'line order')
+  }
+
   percentileOrNull(latencies: unknown, percentile: 'p50' | 'p99'): number | null {
     return this.number(latencies, 'count') === 0 ? null : this.number(latencies, percentile)
   }
@@ -291,16 +328,46 @@ function expiryOf(read: Reading, attempt: unknown, sweepTickMs: number): Expiry 
   }
 }
 
+function roomRun(read: Reading, run: unknown, attempt: unknown): RoomRun {
+  const admission = read.at(run, ['metrics', 'room', 'arrivalToAdmission'])
+  return {
+    share: read.number(run, 'plan', 'admissionShare'),
+    rate: read.number(attempt, 'admissionRate'),
+    earlyShare: read.number(run, 'plan', 'earlyShare'),
+    lineOrder: read.at(run, ['plan', 'lineOrder']) === undefined ? 'lottery' : read.lineOrder(run, 'plan', 'lineOrder'),
+    humans: read.number(run, 'metrics', 'room', 'humans'),
+    joined: read.number(run, 'metrics', 'room', 'joined'),
+    admitted: read.number(run, 'metrics', 'room', 'admitted'),
+    admissionP50Ms: read.percentileOrNull(admission, 'p50'),
+    admissionP99Ms: read.percentileOrNull(admission, 'p99'),
+    lineInversions: read.numberOrNull(run, 'metrics', 'room', 'lineFairness', 'pairInversionRate'),
+  }
+}
+
+function fleetRun(read: Reading, run: unknown): FleetRun {
+  return {
+    addresses: read.number(run, 'plan', 'fleet', 'addresses'),
+    limits: read.boolean(run, 'plan', 'defenses', 'limits'),
+    proofOfWork: read.boolean(run, 'plan', 'defenses', 'proofOfWork'),
+    units: read.number(run, 'metrics', 'bots', 'orders'),
+    holds: read.number(run, 'metrics', 'bots', 'holds'),
+    hammerUnits: read.number(run, 'metrics', 'bots', 'byPersona', 'hammer', 'orders'),
+  }
+}
+
 function dropRun(read: Reading, run: unknown): DropRun {
   const last = read.list(run, 'attempts').at(-1)
   const purchase = read.at(run, ['metrics', 'purchase'])
   const used = read.boolean(run, 'used')
   const swept = read.at(run, ['plan', 'sweepTickMs']) !== undefined
+  const roomed = read.at(run, ['plan', 'admissionShare']) !== undefined
+  const fleeted = read.at(run, ['plan', 'fleet']) !== undefined
   return {
     approach: read.approach(run, 'plan', 'approach'),
     burst: read.number(run, 'plan', 'burst'),
     stock: read.number(run, 'plan', 'stock'),
     fault: read.at(run, ['plan', 'fault']) === undefined ? null : read.fault(run, 'plan', 'fault'),
+    faultAtMs: read.at(run, ['plan', 'faultAtMs']) === undefined ? null : read.number(run, 'plan', 'faultAtMs', '0'),
     proxied: read.at(run, ['plan', 'proxied']) === true,
     role: read.role(run, 'role'),
     used,
@@ -315,6 +382,8 @@ function dropRun(read: Reading, run: unknown): DropRun {
     errorShare: read.number(run, 'metrics', 'requests', 'errorShare'),
     earlierLoserShare: read.numberOrNull(run, 'metrics', 'fairness', 'arrival', 'earlierLoserShare'),
     ...(used && swept && { expiry: expiryOf(read, last, read.number(run, 'plan', 'sweepTickMs')) }),
+    ...(roomed && { room: roomRun(read, run, last) }),
+    ...(fleeted && { fleet: fleetRun(read, run) }),
   }
 }
 
@@ -420,6 +489,9 @@ export function readResults(root: string): Results {
     e1b: filesOf(root, 'e1b-all').map(session),
     e1b20k: filesOf(root, 'e1b-all-20k').map(session),
     e3: filesOf(root, 'e3').map(session),
+    e2: filesOf(root, 'e2').map(session),
+    e3Room: filesOf(root, 'e3-room').map(session),
+    e4: filesOf(root, 'e4').map(session),
     e6: filesOf(root, 'e6').map(session),
     campaigns: filesOf(root, 'campaign').map(campaign),
   }

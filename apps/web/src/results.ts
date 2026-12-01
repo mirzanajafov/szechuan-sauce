@@ -1,5 +1,5 @@
 import type { Approach } from '@szechuan/contracts'
-import { type Campaign, caseOf, type DropRun, type Fault, type Floors, type Role, type Session, type Stop } from './server/results-files.ts'
+import { type Campaign, caseOf, type DropRun, type Fault, type Floors, type LineOrder, type Role, type Session, type Stop } from './server/results-files.ts'
 
 export interface Spread {
   median: number
@@ -16,10 +16,38 @@ export interface Validity {
   probes: number
 }
 
+export interface RoomCell {
+  share: number
+  rate: number
+  lineOrder: LineOrder
+  humans: Spread | undefined
+  joined: Spread | undefined
+  admitted: Spread | undefined
+  admissionP50Ms: Spread | undefined
+  admissionP99Ms: Spread | undefined
+  lineInversions: Spread | undefined
+}
+
+export interface FleetCell {
+  addresses: number
+  limits: boolean
+  proofOfWork: boolean
+  units: Spread | undefined
+  holds: Spread | undefined
+  hammerUnits: Spread | undefined
+}
+
+export interface RoomSetup {
+  burst: number
+  stock: number
+  earlyShare: number
+}
+
 export interface Cell {
   approach: Approach
   burst: number
   fault: Fault | null
+  faultAtMs: number | null
   proxied: boolean
   role: Role
   runs: number
@@ -35,6 +63,8 @@ export interface Cell {
   unsold: Spread | undefined
   stuck: Spread | undefined
   earlierLoserShare: Spread | undefined
+  room: RoomCell | undefined
+  fleet: FleetCell | undefined
 }
 
 export interface ExpiryCell {
@@ -75,6 +105,8 @@ const landings = new Set(['in the sell-out', 'after the sell-out', 'while settli
 
 const present = <T>(value: T | null): value is T => value !== null
 
+const known = (value: number | null | undefined): value is number => value !== null && value !== undefined
+
 export function spreadOf(values: readonly number[]): Spread | undefined {
   const sorted = [...values].sort((a, b) => a - b)
   const low = sorted[Math.floor((sorted.length - 1) / 2)]
@@ -100,13 +132,14 @@ export function validityOf(sessions: readonly Session[]): Validity {
   }
 }
 
-function cellOf(runs: readonly DropRun[], { approach, burst, fault, proxied, role }: DropRun): Cell {
-  const spread = (value: (run: DropRun) => number | null) => spreadOf(runs.map(value).filter(present))
+function cellOf(runs: readonly DropRun[], { approach, burst, fault, faultAtMs, proxied, role, room, fleet }: DropRun): Cell {
+  const spread = (value: (run: DropRun) => number | null | undefined) => spreadOf(runs.map(value).filter(known))
   const unlessOversold = (value: (run: DropRun) => number | null) => spread((run) => (run.maxOversell > 0 ? null : value(run)))
   return {
     approach,
     burst,
     fault,
+    faultAtMs,
     proxied,
     role,
     runs: runs.length,
@@ -122,17 +155,52 @@ function cellOf(runs: readonly DropRun[], { approach, burst, fault, proxied, rol
     unsold: unlessOversold((run) => run.unsold),
     stuck: unlessOversold((run) => run.stuck),
     earlierLoserShare: spread((run) => run.earlierLoserShare),
+    room: room && {
+      share: room.share,
+      rate: room.rate,
+      lineOrder: room.lineOrder,
+      humans: spread((run) => run.room?.humans),
+      joined: spread((run) => run.room?.joined),
+      admitted: spread((run) => run.room?.admitted),
+      admissionP50Ms: spread((run) => run.room?.admissionP50Ms),
+      admissionP99Ms: spread((run) => run.room?.admissionP99Ms),
+      lineInversions: spread((run) => run.room?.lineInversions),
+    },
+    fleet: fleet && {
+      addresses: fleet.addresses,
+      limits: fleet.limits,
+      proofOfWork: fleet.proofOfWork,
+      units: spread((run) => run.fleet?.units),
+      holds: spread((run) => run.fleet?.holds),
+      hammerUnits: spread((run) => run.fleet?.hammerUnits),
+    },
   }
 }
 
 const anchors = new Set<Role>(['anchor', 'closing anchor'])
 
+const setupOf = ({ approach, burst, fault, faultAtMs, proxied, role, room, fleet }: DropRun) =>
+  [approach, burst, fault, faultAtMs, proxied, role, room?.share, room?.rate, room?.lineOrder, fleet?.addresses, fleet?.limits, fleet?.proofOfWork].join('|')
+
 export function cellsOf(sessions: readonly Session[]): Cell[] {
   const counted = stood(sessions)
     .flatMap((session) => session.drops)
     .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
-  const groups = Map.groupBy(counted, (run) => [run.approach, run.burst, run.fault, run.proxied, run.role].join('|'))
-  return [...groups.values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
+  return [...Map.groupBy(counted, setupOf).values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
+}
+
+export function roomSetupOf(series: string, sessions: readonly Session[]): RoomSetup {
+  const setups = new Map(
+    stood(sessions)
+      .flatMap((session) => session.drops)
+      .flatMap(({ burst, stock, room }) =>
+        room ? [[`${String(burst)} buyers for ${String(stock)} units, ${String(room.earlyShare)} of them early`, { burst, stock, earlyShare: room.earlyShare }] as const] : [],
+      ),
+  )
+  const [setup, ...others] = setups.values()
+  if (setup === undefined || others.length > 0)
+    throw new Error(`the results page needs ${series}'s room runs to share one setup, and they have ${String(setups.size)}: ${[...setups.keys()].join(' and ')}`)
+  return setup
 }
 
 export function expiryCellsOf(sessions: readonly Session[]): ExpiryCell[] {

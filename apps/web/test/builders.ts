@@ -1,6 +1,6 @@
 import type { DemoCurrent, DemoDrop } from '@szechuan/contracts'
 import type { DemoView } from '../src/demo-view.ts'
-import type { DropRun, Expiry, Session } from '../src/server/results-files.ts'
+import type { DropRun, Expiry, FleetRun, RoomRun, Session } from '../src/server/results-files.ts'
 
 export function aDrop(overrides: Partial<DemoDrop> = {}): DemoDrop {
   return {
@@ -36,6 +36,7 @@ export function aDropRun(overrides: Partial<DropRun> = {}): DropRun {
     burst: 10_000,
     stock: 1000,
     fault: null,
+    faultAtMs: null,
     proxied: false,
     role: 'cell',
     used: true,
@@ -55,6 +56,26 @@ export function aDropRun(overrides: Partial<DropRun> = {}): DropRun {
 
 export function anExpiry(overrides: Partial<Expiry> = {}): Expiry {
   return { sweepTickMs: 200, holds: 50, latenessP50Ms: 60, latenessP99Ms: 200, busyShares: [0.05, 0.05], ...overrides }
+}
+
+export function aRoomRun(overrides: Partial<RoomRun> = {}): RoomRun {
+  return {
+    share: 0.8,
+    rate: 160,
+    earlyShare: 0.5,
+    lineOrder: 'lottery',
+    humans: 11_000,
+    joined: 11_000,
+    admitted: 1063,
+    admissionP50Ms: 4000,
+    admissionP99Ms: 17_000,
+    lineInversions: 0,
+    ...overrides,
+  }
+}
+
+export function aFleetRun(overrides: Partial<FleetRun> = {}): FleetRun {
+  return { addresses: 1000, limits: true, proofOfWork: true, units: 0.37, holds: 0.35, hammerUnits: 0, ...overrides }
 }
 
 export function aSession(overrides: Partial<Session> = {}): Session {
