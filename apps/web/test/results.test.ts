@@ -92,6 +92,7 @@ describe('the results reader', () => {
       burst: 10_000,
       stock: 1000,
       fault: null,
+      faultAtMs: null,
       proxied: false,
       role: 'cell',
       used: true,
