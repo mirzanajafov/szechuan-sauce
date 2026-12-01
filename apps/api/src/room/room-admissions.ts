@@ -119,7 +119,8 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
   }
 
   private recordSupply(drop: RoomDropToAdmit, { stock, held, confirmed }: DropSupply): Promise<number> {
-    return this.redis.recordSupply(roomKeys(drop.id).supply, String(Math.max(0, stock - held - confirmed)), String(held), expireAtOf(drop))
+    const unheld = String(Math.max(0, stock - held - confirmed))
+    return this.redis.recordSupply(roomKeys(drop.id).supply, unheld, String(held), drop.ended ? '1' : '0', expireAtOf(drop))
   }
 }
 

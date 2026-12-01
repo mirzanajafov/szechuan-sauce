@@ -2,7 +2,7 @@ import type { Redis, Result } from 'ioredis'
 import { luaNowMs } from '../redis/lua-clock.ts'
 import { byArrival } from './order-keys.ts'
 
-type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['too_early', number] | ['waiting', number, number]
+type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['sold_out_for_now', number] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = ['wiped'] | ['admitted', number, string | null]
 
 declare module 'ioredis' {
@@ -32,7 +32,7 @@ declare module 'ioredis' {
     ): Result<StatusReply, Context>
     countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
     lineCounts(line: string, cursor: string, stragglers: string): Result<[number, number], Context>
-    recordSupply(supply: string, unheld: string, liveHolds: string, expireAtMs: string): Result<number, Context>
+    recordSupply(supply: string, unheld: string, liveHolds: string, ended: string, expireAtMs: string): Result<number, Context>
     admitNext(
       outstanding: string,
       stragglers: string,
@@ -163,14 +163,18 @@ if straggling then
 else
   ahead = redis.call('ZCARD', KEYS[5]) + redis.call('ZRANK', KEYS[1], ARGV[2]) - passed(KEYS[1], cursor)
 end
-local supply = redis.call('HMGET', KEYS[6], 'unheld', 'live')
-if tonumber(supply[1]) == 0 and ahead >= tonumber(supply[2]) then
+local supply = redis.call('HMGET', KEYS[6], 'unheld', 'live', 'ended')
+local soldOut = tonumber(supply[1]) == 0
+if soldOut and supply[3] == '1' then
   return {'sold_out'}
 end
 local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(shortestPollMs, math.min(30000, retryMs))
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
 redis.call('PEXPIREAT', KEYS[2], ARGV[4])
+if soldOut and ahead >= tonumber(supply[2]) then
+  return {'sold_out_for_now', retryMs}
+end
 return {'waiting', ahead, retryMs}
 `
 
@@ -186,12 +190,12 @@ return redis.call('ZCARD', KEYS[1])
 `
 
 const recordSupply = `
-local recorded = redis.call('HMGET', KEYS[1], 'unheld', 'live')
-if recorded[1] == ARGV[1] and recorded[2] == ARGV[2] then
+local recorded = redis.call('HMGET', KEYS[1], 'unheld', 'live', 'ended')
+if recorded[1] == ARGV[1] and recorded[2] == ARGV[2] and recorded[3] == ARGV[3] then
   return 0
 end
-redis.call('HSET', KEYS[1], 'unheld', ARGV[1], 'live', ARGV[2])
-redis.call('PEXPIREAT', KEYS[1], ARGV[3])
+redis.call('HSET', KEYS[1], 'unheld', ARGV[1], 'live', ARGV[2], 'ended', ARGV[3])
+redis.call('PEXPIREAT', KEYS[1], ARGV[4])
 return 1
 `
 
