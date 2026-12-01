@@ -10,12 +10,13 @@ import {
   faultKindsOf,
   floorsOf,
   ladderOf,
+  roomSetupOf,
   type Spread,
   spreadOf,
   sweepSetupOf,
   validityOf,
 } from '../../results.ts'
-import { type AnchorMeasure, committedResults, type Conditions, type Fault, type Session, type Stop } from '../../server/results-files.ts'
+import { type AnchorMeasure, committedResults, type Conditions, type Fault, type LineOrder, type Session, type Stop } from '../../server/results-files.ts'
 
 export const dynamic = 'force-static'
 
@@ -39,6 +40,11 @@ const measureNames: Record<AnchorMeasure, string> = {
   winnersPurchaseP50Ms: 'hold p50',
 }
 
+const lineOrderNames: Record<LineOrder, string> = {
+  lottery: 'a lottery',
+  arrival: 'first come',
+}
+
 const oldFloorBefore = '2026-11-06'
 
 const decimals = (value: number, digits: number) => value.toLocaleString('en-US', { maximumFractionDigits: digits })
@@ -50,6 +56,7 @@ const commitsOf = (sessions: readonly Session[]) => [...new Set(sessions.map((se
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
 const sessionName = (name: string) => name.replace('-', ' ')
 const orList = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`)
+const yesNo = (value: boolean | undefined) => (value === undefined ? '—' : value ? 'yes' : 'no')
 
 function stopText(name: string, stop: Stop): string {
   if ('moves' in stop) {
@@ -242,6 +249,80 @@ function DropLines() {
   )
 }
 
+function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell: Cell) => Cell | undefined }) {
+  const sorted = [...cells].sort((a, b) => order(a) - order(b) || (a.room?.share ?? 0) - (b.room?.share ?? 0))
+  return (
+    <Scroll>
+      <table>
+        <thead>
+          <tr>
+            <th>Approach</th>
+            <th>Share</th>
+            <th>Let in a second</th>
+            <th>Runs</th>
+            <th>Let in</th>
+            <th>Sold out, ms</th>
+            <th>Without the room, ms</th>
+            <th>Admission p50, ms</th>
+            <th>Admission p99, ms</th>
+            <th>Hold p50, ms</th>
+            <th>Hold p99, ms</th>
+            <th>Oversell</th>
+            <th>Unsold</th>
+            <th>Line inversions, %</th>
+            <th>Verdict</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((cell) => (
+            <tr key={`${cell.approach} ${String(cell.room?.share)}`}>
+              <td>
+                <code>{cell.approach}</code>
+              </td>
+              <td>{cell.room === undefined ? '—' : decimals(cell.room.share, 2)}</td>
+              <td>{cell.room === undefined ? '—' : plain(cell.room.rate)}</td>
+              <td>{cell.runs}</td>
+              <td>
+                <Measured spread={cell.room?.admitted} format={plain} />
+              </td>
+              <td>
+                <SoldOut cell={cell} />
+              </td>
+              <td>
+                <SoldOut cell={without(cell)} />
+              </td>
+              <td>
+                <Measured spread={cell.room?.admissionP50Ms} format={ms} />
+              </td>
+              <td>
+                <Measured spread={cell.room?.admissionP99Ms} format={ms} />
+              </td>
+              <td>
+                <Measured spread={cell.holdP50Ms} format={ms} />
+              </td>
+              <td>
+                <Measured spread={cell.holdP99Ms} format={ms} />
+              </td>
+              <td>
+                <Measured spread={cell.maxOversell} format={plain} />
+              </td>
+              <td>
+                <Measured spread={cell.unsold} format={plain} />
+              </td>
+              <td>
+                <Measured spread={cell.room?.lineInversions} format={share} />
+              </td>
+              <td>
+                {cell.asExpected} of {cell.runs}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Scroll>
+  )
+}
+
 function ConditionsBlock({ sessions }: { sessions: readonly Session[] }) {
   const groups = new Map<string, { conditions: Conditions; names: string[] }>()
   for (const { conditions, name, date } of sessions) {
@@ -285,7 +366,7 @@ function counts(cases: readonly [string, number][]): string {
 
 export default function ResultsPage() {
   const results = committedResults()
-  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...results.e6]
+  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...results.e2, ...results.e3Room, ...results.e4, ...results.e6]
   const ladder = ladderOf(results.e1a)
   const lowest = ladder[0] ?? 0
   const top = ladder.at(-1) ?? 0
@@ -298,6 +379,36 @@ export default function ResultsPage() {
       ? e3Cells.find((other) => other.approach === cell.approach && other.fault === null && other.proxied)
       : e1bCells.find((other) => other.approach === cell.approach && other.burst === cell.burst && other.role === 'cell')
   const faulted = e3Cells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
+  const e2Cells = cellsOf(results.e2)
+  const e3RoomCells = cellsOf(results.e3Room)
+  const roomSetup = roomSetupOf('E2', results.e2)
+  const roomFaultSetup = roomSetupOf('E3-room', results.e3Room)
+  const fleetSetup = roomSetupOf('E4', results.e4)
+  const withoutTheRoom = (cell: Cell) =>
+    e1bCells.find((other) => other.approach === cell.approach && other.burst === cell.burst && other.role === 'cell' && other.fault === null && !other.proxied)
+  const roomFaultFree = (cell: Cell) =>
+    cell.fault === 'postgres-slowed'
+      ? e3RoomCells.find((other) => other.approach === cell.approach && other.fault === null && other.proxied)
+      : e2Cells.find((other) => other.approach === cell.approach && other.fault === null && !other.proxied && other.room?.share === cell.room?.share)
+  const roomFaulted = e3RoomCells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
+  const soldBeforeTheFault = [
+    ...new Set(
+      roomFaulted
+        .filter(
+          ({ fault, faultAtMs, neverSoldOut, soldOutMs }) =>
+            fault !== null && fault.startsWith('redis') && faultAtMs !== null && neverSoldOut === 0 && soldOutMs !== undefined && soldOutMs.max < faultAtMs,
+        )
+        .map(({ approach }) => approach),
+    ),
+  ]
+  const leftUnsold = roomFaulted.filter(({ unsold }) => unsold !== undefined && unsold.max > 0)
+  const fleetCells = cellsOf(results.e4).sort(
+    (a, b) =>
+      Number(a.room !== undefined) - Number(b.room !== undefined) ||
+      Number(a.fleet?.limits ?? false) - Number(b.fleet?.limits ?? false) ||
+      Number(a.room?.lineOrder === 'arrival') - Number(b.room?.lineOrder === 'arrival') ||
+      (a.fleet?.addresses ?? 0) - (b.fleet?.addresses ?? 0),
+  )
   const sweepSetup = sweepSetupOf(results.e6)
   const expiryCells = expiryCellsOf(results.e6)
   const expiryHolds = spreadOf(expiryCells.flatMap(({ holds }) => (holds ? [holds.min, holds.max] : [])))
@@ -482,6 +593,198 @@ export default function ResultsPage() {
           <li>Without it: the same approach at 10,000 buyers with no fault, and for the slowed Postgres, through the same proxy with no delay.</li>
           <li>Hold p99: per request, as in the drop tables.</li>
           <li>Verdict: runs where the checker found nothing wrong after the fault.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>The drop with the room</h2>
+        <p>
+          {plain(roomSetup.stock)} units and {plain(roomSetup.burst)} buyers and the tail, with {share(roomSetup.earlyShare)}% of them arriving while the room is
+          open before the start, each solving the proof of work in a phone&apos;s measured time. The room lets each approach&apos;s buyers in at a share of what
+          it sustained in the capacity runs above.
+        </p>
+        <Validity folder="e2" sessions={results.e2} />
+        <FloorsLine sessions={results.e2} />
+        <RoomTable cells={e2Cells} without={withoutTheRoom} />
+        <ul className="muted">
+          <li>
+            Share: of the rate the approach sustained in the capacity sessions, their median, held for the whole series. Let in a second: the rate that gave.
+          </li>
+          <li>
+            Let in: buyers the room let in during the drop. It lets in as many as the stock counter says are left, so units that come back go out again, and a
+            counter that goes wrong, as naive&apos;s does, lets in more.
+          </li>
+          <li>Without the room: the same approach and buyers in the drop without the room above, at its own commit.</li>
+          <li>Admission p50 and p99: per buyer let in, from arriving, or from the start for anyone who came before it, to being let in.</li>
+          <li>Line inversions: of the pairs of buyers in the line, the share where the one further back got a unit and the one ahead didn&apos;t.</li>
+          <li>Hold, oversell, unsold and verdict: as in the drop tables.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Faults with the room</h2>
+        <p>
+          {plain(roomFaultSetup.burst)} buyers for {plain(roomFaultSetup.stock)} units with the room in front, each kill or Redis fault landing once the room was
+          letting people in.
+        </p>
+        <Validity folder="e3-room" sessions={results.e3Room} />
+        <FloorsLine sessions={results.e3Room} />
+        <Scroll>
+          <table>
+            <thead>
+              <tr>
+                <th>Approach</th>
+                <th className="text">Fault</th>
+                <th>Runs</th>
+                <th>Sold out, ms</th>
+                <th>Without it, ms</th>
+                <th>Hold p99, ms</th>
+                <th>Without it, ms</th>
+                <th>Errors, %</th>
+                <th>Unsold</th>
+                <th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody>
+              {roomFaulted.map((cell) => {
+                const baseline = roomFaultFree(cell)
+                return (
+                  <tr key={`${cell.approach} ${String(cell.fault)}`}>
+                    <td>
+                      <code>{cell.approach}</code>
+                    </td>
+                    <td className="text">{cell.fault === null ? '' : faultNames[cell.fault]}</td>
+                    <td>{cell.runs}</td>
+                    <td>
+                      <SoldOut cell={cell} />
+                    </td>
+                    <td>
+                      <SoldOut cell={baseline} />
+                    </td>
+                    <td>
+                      <Measured spread={cell.holdP99Ms} format={ms} />
+                    </td>
+                    <td>
+                      <Measured spread={baseline?.holdP99Ms} format={ms} />
+                    </td>
+                    <td>
+                      <Measured spread={cell.errorShare} format={share} />
+                    </td>
+                    <td>
+                      <Measured spread={cell.unsold} format={plain} />
+                    </td>
+                    <td>
+                      {cell.asExpected} of {cell.runs}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </Scroll>
+        <ul className="muted">
+          <li>
+            Without it: the same approach with the room at the same share and no fault, from the drop with the room above, and for the slowed Postgres, through
+            the same proxy with no delay.
+          </li>
+          <li>
+            Unsold: units left when the drop ended. The checker calls a run clean when every unit is sold, held or back in stock, so a unit left unsold
+            doesn&apos;t fail it.
+          </li>
+        </ul>
+        {soldBeforeTheFault.length > 0 && (
+          <p className="muted">
+            {soldBeforeTheFault.map((approach, index) => (
+              <span key={approach}>
+                {index > 0 && (index === soldBeforeTheFault.length - 1 ? ' and ' : ', ')}
+                <code>{approach}</code>
+              </span>
+            ))}{' '}
+            sold out before the Redis faults landed in every run, so those rows only show that nothing broke afterwards.
+          </p>
+        )}
+        {leftUnsold.length > 0 && (
+          <p className="muted">
+            {leftUnsold.map((cell, index) => (
+              <span key={`${cell.approach} ${String(cell.fault)}`}>
+                {index > 0 && ', '}
+                <code>{cell.approach}</code> with {cell.fault === null ? 'no fault' : faultNames[cell.fault]}
+              </span>
+            ))}{' '}
+            ended with a unit unsold in at least one run. At {commitsOf(results.e3Room)} the room told buyers the sold out was final while units could still
+            come back, so when one came back it offered it only to people who had stopped asking. That rule was fixed after these runs.
+          </p>
+        )}
+      </section>
+
+      <section>
+        <h2>Bots against the defenses</h2>
+        <p>
+          {plain(fleetSetup.burst)} buyers and the tail for {plain(fleetSetup.stock)} units, and a simulated fleet: accounts that join the line from many
+          addresses, bots that press the purchase API from just before the start, and bots that try to get around the room. With the room on,{' '}
+          {share(fleetSetup.earlyShare)}% of the people arrive while it is open before the start.
+        </p>
+        <Validity folder="e4" sessions={results.e4} />
+        <FloorsLine sessions={results.e4} />
+        <Scroll>
+          <table>
+            <thead>
+              <tr>
+                <th className="text">Room</th>
+                <th className="text">Before the start</th>
+                <th className="text">Proof of work</th>
+                <th className="text">Limits</th>
+                <th>Fleet addresses</th>
+                <th>Runs</th>
+                <th>Units to the fleet, %</th>
+                <th>Holds to the fleet, %</th>
+                <th>Hammer&apos;s units, %</th>
+                <th>In the line</th>
+                <th>Sold out, ms</th>
+                <th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fleetCells.map((cell) => (
+                <tr key={`${String(cell.room?.lineOrder)} ${String(cell.fleet?.limits)} ${String(cell.fleet?.addresses)}`}>
+                  <td className="text">{yesNo(cell.room !== undefined)}</td>
+                  <td className="text">{cell.room === undefined ? '—' : lineOrderNames[cell.room.lineOrder]}</td>
+                  <td className="text">{yesNo(cell.fleet?.proofOfWork)}</td>
+                  <td className="text">{yesNo(cell.fleet?.limits)}</td>
+                  <td>{cell.fleet === undefined ? '—' : plain(cell.fleet.addresses)}</td>
+                  <td>{cell.runs}</td>
+                  <td>
+                    <Measured spread={cell.fleet?.units} format={share} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.fleet?.holds} format={share} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.fleet?.hammerUnits} format={share} />
+                  </td>
+                  <td>
+                    <Measured spread={cell.room?.joined} format={plain} />
+                    {cell.room?.humans !== undefined && <small>of {spreadText(cell.room.humans, plain)}</small>}
+                  </td>
+                  <td>
+                    <SoldOut cell={cell} />
+                  </td>
+                  <td>
+                    {cell.asExpected} of {cell.runs}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Scroll>
+        <ul className="muted">
+          <li>Before the start: how the room orders the people who join while it is open before the start, by a lottery or first come, first served.</li>
+          <li>Limits: three new accounts an hour and three places in the line for each address, and one unit for each account.</li>
+          <li>
+            Units and holds to the fleet: the share of all units sold, and of all holds, that went to the fleet&apos;s accounts. Hammer&apos;s units: the share
+            of all units that went to the fleet&apos;s bots pressing the purchase API, which is part of the fleet&apos;s.
+          </li>
+          <li>In the line: the people who got a place in it, of all who came, bots apart.</li>
         </ul>
       </section>
 
