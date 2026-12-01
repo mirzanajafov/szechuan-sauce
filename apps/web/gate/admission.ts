@@ -4,6 +4,8 @@ export type Admission = 'proxy' | 'local' | 'refused'
 
 export type Resolve = (host: string) => Promise<string[]>
 
+const trustFoundAddressesForMs = 30_000
+
 const loopback = new Set(['127.0.0.1', '::1'])
 
 const plain = (address: string) => address.replace(/^::ffff:/, '')
@@ -16,6 +18,7 @@ export class EdgeProxy {
   private readonly host: string
   private readonly resolve: Resolve
   private addresses: ReadonlySet<string> = new Set()
+  private foundAt = -Infinity
   private lookingUp: Promise<void> | undefined
 
   constructor(host: string, resolve: Resolve = resolved) {
@@ -24,16 +27,9 @@ export class EdgeProxy {
   }
 
   lookUp(): Promise<void> {
-    this.lookingUp ??= this.resolve(this.host)
-      .then((addresses) => {
-        this.addresses = new Set(addresses.map(plain))
-      })
-      .catch((error: unknown) => {
-        if (isGone(error)) this.addresses = new Set()
-      })
-      .finally(() => {
-        this.lookingUp = undefined
-      })
+    this.lookingUp ??= this.find().finally(() => {
+      this.lookingUp = undefined
+    })
     return this.lookingUp
   }
 
@@ -41,7 +37,22 @@ export class EdgeProxy {
     if (peer === undefined) return 'refused'
     const address = plain(peer)
     if (loopback.has(address)) return 'local'
-    if (!this.addresses.has(address)) await this.lookUp()
-    return this.addresses.has(address) ? 'proxy' : 'refused'
+    if (!this.trusts(address)) await this.lookUp()
+    return this.trusts(address) ? 'proxy' : 'refused'
+  }
+
+  private trusts(address: string): boolean {
+    return this.addresses.has(address) && Date.now() - this.foundAt < trustFoundAddressesForMs
+  }
+
+  private async find(): Promise<void> {
+    const startedAt = Date.now()
+    try {
+      const addresses = await this.resolve(this.host)
+      this.addresses = new Set(addresses.map(plain))
+      this.foundAt = startedAt
+    } catch (error) {
+      if (isGone(error)) this.addresses = new Set()
+    }
   }
 }

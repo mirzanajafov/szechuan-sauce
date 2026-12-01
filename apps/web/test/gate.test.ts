@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
 import { fakeApi } from './fake-api.ts'
@@ -10,7 +10,16 @@ const aLookup = () => vi.fn<Resolve>()
 
 const failed = (code: string) => Object.assign(new Error(`getaddrinfo ${code} edge-caddy`), { code })
 
-describe("the gate in front of web's pages", () => {
+describe("the gate's trust in the edge proxy", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(0)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('lets the edge proxy through, the container itself through on loopback, and refuses anyone else', async () => {
     const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValue(['::ffff:172.21.0.4']))
     await edge.lookUp()
@@ -29,13 +38,14 @@ describe("the gate in front of web's pages", () => {
     expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
   })
 
-  it('keeps the addresses it last found when a lookup fails for now, so one failed lookup turns no visitor away', async () => {
-    const resolve = aLookup().mockResolvedValueOnce(['172.21.0.4']).mockRejectedValue(failed('EAI_AGAIN'))
-    const edge = new EdgeProxy('edge-caddy', resolve)
+  it('keeps the addresses it last found while lookups fail for now, but only for 30 s after the lookup that found them', async () => {
+    const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValueOnce(['172.21.0.4']).mockRejectedValue(failed('EAI_AGAIN')))
     await edge.lookUp()
+    vi.setSystemTime(29_999)
     await edge.lookUp()
-    expect(resolve).toHaveBeenCalledTimes(2)
     expect(await edge.admissionOf('172.21.0.4')).toBe('proxy')
+    vi.setSystemTime(30_000)
+    expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
   })
 
   it("forgets the proxy's addresses once its name no longer exists, so whoever takes its old address is refused", async () => {
@@ -63,7 +73,9 @@ describe("the gate in front of web's pages", () => {
     expect(admissions).toEqual(['refused', 'refused', 'refused'])
     expect(resolve).toHaveBeenCalledTimes(2)
   })
+})
 
+describe('the gate forwarding to Next', () => {
   it("cuts the visitor's answer off when Next dies in the middle of its body, rather than leaving it open or letting it look complete", async () => {
     const next = await fakeApi((_, response) => {
       response.writeHead(200, { 'content-type': 'text/plain' })
