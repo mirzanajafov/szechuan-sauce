@@ -4,7 +4,7 @@ import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import type { JoinAnswer } from '@szechuan/contracts'
 import { solve } from '@szechuan/pow'
 import { Redis } from 'ioredis'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
 import { createApp } from '../src/bootstrap.ts'
 import { DropConfigs } from '../src/drops/drop-configs.ts'
@@ -49,6 +49,27 @@ const aRoomDrop = (admissionRate = 100, overrides: Parameters<typeof aDrop>[0] =
 const issuedDirectly = (dropId: number, buyer: SessionClaims) => {
   const { challenge, difficulty } = app.get(ProofOfWork).issue({ id: dropId, endsAt: new Date(Date.now() + 60_000) }, buyer)
   return { challenge, solution: solve(challenge, difficulty).solution }
+}
+
+async function sentBeforeAndFoundAfter(dropId: number, moment: Date) {
+  const buyer = await aBuyer()
+  const configs = app.get(DropConfigs)
+  const find = configs.find.bind(configs)
+  let foundAt = 0
+  const finds = vi.spyOn(configs, 'find').mockImplementation(async (id) => {
+    await new Promise((resolve) => setTimeout(resolve, moment.getTime() + 50 - Date.now()))
+    foundAt = Date.now()
+    return find(id)
+  })
+  onTestFinished(() => {
+    finds.mockRestore()
+  })
+  const sentAt = Date.now()
+  const [challenge, join] = await Promise.all([
+    app.inject({ method: 'POST', url: `/drops/${String(dropId)}/room/challenge`, headers: bearer(buyer) }),
+    joinLine(app, dropId, buyer, issuedDirectly(dropId, buyer)),
+  ])
+  return { sentAt, foundAt, challenge: { status: challenge.statusCode, message: challenge.json<{ message: string }>().message }, join }
 }
 
 const keyOf = (ticket: string) => {
@@ -107,6 +128,30 @@ describe('joining the line', () => {
       status: 409,
       answer: { outcome: 'not_open', opensAt: opensAt.toISOString() },
     })
+  })
+
+  it('answers a challenge and a join that arrived before the room opens as not open, even when the drop is found after it opens', async () => {
+    const opensAt = new Date(Date.now() + 3000)
+    const dropId = await aRoomDrop(100, { opensAt, startsAt: new Date(Date.now() + 60_000), endsAt: new Date(Date.now() + 300_000) })
+
+    const { sentAt, foundAt, challenge, join } = await sentBeforeAndFoundAfter(dropId, opensAt)
+
+    expect(sentAt).toBeLessThan(opensAt.getTime())
+    expect(foundAt).toBeGreaterThan(opensAt.getTime())
+    expect(challenge).toEqual({ status: 409, message: `the room of drop ${String(dropId)} opens at ${opensAt.toISOString()}` })
+    expect(join).toEqual({ status: 409, answer: { outcome: 'not_open', opensAt: opensAt.toISOString() } })
+  })
+
+  it('answers a challenge and a join found after the end as ended, even when they arrived before it, since a late one is refused', async () => {
+    const endsAt = new Date(Date.now() + 3000)
+    const dropId = await aRoomDrop(100, { endsAt })
+
+    const { sentAt, foundAt, challenge, join } = await sentBeforeAndFoundAfter(dropId, endsAt)
+
+    expect(sentAt).toBeLessThan(endsAt.getTime())
+    expect(foundAt).toBeGreaterThan(endsAt.getTime())
+    expect(challenge).toEqual({ status: 409, message: `drop ${String(dropId)} has ended, so it admits nobody` })
+    expect(join).toEqual({ status: 409, answer: { outcome: 'ended' } })
   })
 
   it('draws a lottery key in [0, 1) for a join after the room opens and before the start', async () => {

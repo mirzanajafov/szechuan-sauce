@@ -1,10 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { Logger } from '@nestjs/common'
-import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
+import type { NestFastifyApplication } from '@nestjs/platform-fastify'
 import { Test } from '@nestjs/testing'
 import type { PayAnswer, PurchaseAnswer } from '@szechuan/contracts'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
+import { adapterFor } from '../src/bootstrap.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
 import { type Charge, PaymentProvider } from '../src/payments/payment-provider.ts'
 import { ReservationsRepository } from '../src/reservations/reservations.repository.ts'
@@ -43,7 +44,7 @@ beforeAll(async () => {
     .overrideProvider(PaymentProvider)
     .useValue(payments)
     .compile()
-  app = module.createNestApplication<NestFastifyApplication>(new FastifyAdapter())
+  app = module.createNestApplication<NestFastifyApplication>(adapterFor([]))
   await app.init()
   drops = app.get(DropsRepository)
   return () => app.close()

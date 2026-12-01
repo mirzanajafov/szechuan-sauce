@@ -2,11 +2,14 @@ import { type DynamicModule, Logger } from '@nestjs/common'
 import { NestFactory } from '@nestjs/core'
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
 import { type ApiConfig, configWarnings, loadApiConfig } from './config.ts'
+import { stampArrivals } from './received-at.ts'
 
 export const appOptions = { abortOnError: false } as const
 
 export function adapterFor(trustProxy: readonly string[] | true): FastifyAdapter {
-  return new FastifyAdapter({ trustProxy: trustProxy === true ? true : [...trustProxy] })
+  const adapter = new FastifyAdapter({ trustProxy: trustProxy === true ? true : [...trustProxy] })
+  stampArrivals(adapter.getInstance())
+  return adapter
 }
 
 export function createApp(module: DynamicModule, trustedProxies: readonly string[] = []): Promise<NestFastifyApplication> {

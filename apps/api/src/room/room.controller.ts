@@ -7,6 +7,7 @@ import { RateLimits } from '../limits/rate-limits.ts'
 import { DropConfigs } from '../drops/drop-configs.ts'
 import { PositiveIdPipe } from '../positive-id.pipe.ts'
 import { joinStatusOf, roomStatusOf } from '../purchases/answer-statuses.ts'
+import { ReceivedAt } from '../received-at.ts'
 import { RequestHeader } from '../request-header.ts'
 import { SessionPipe } from '../sessions/session.pipe.ts'
 import type { SessionClaims } from '../sessions/session-tokens.ts'
@@ -33,12 +34,13 @@ export class RoomController {
     @Param('id', new PositiveIdPipe('a drop id')) dropId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
     @ClientAddress() address: string,
+    @ReceivedAt() receivedAt: number,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<IssuedChallenge | RateLimited> {
     const drop = await this.roomDrop(dropId)
     const now = Date.now()
     if (now >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
-    if (now < drop.opensAt.getTime()) throw new ConflictException(`the room of drop ${String(dropId)} opens at ${drop.opensAt.toISOString()}`)
+    if (receivedAt < drop.opensAt.getTime()) throw new ConflictException(`the room of drop ${String(dropId)} opens at ${drop.opensAt.toISOString()}`)
     const limited = await this.limits.challenge(session.accountId, address)
     if (limited) {
       reply.status(429).header('retry-after', retryAfterOf(limited.retryAfterMs))
@@ -53,12 +55,13 @@ export class RoomController {
     @Param('id', new PositiveIdPipe('a drop id')) dropId: number,
     @RequestHeader('authorization', SessionPipe) session: SessionClaims,
     @ClientAddress() address: string,
+    @ReceivedAt() receivedAt: number,
     @Body() body: unknown,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<JoinAnswer> {
     const drop = await this.roomDrop(dropId)
     const { challenge, solution } = joinBodyOf(body)
-    const answer = await this.line.join(drop, session, address, challenge, solution)
+    const answer = await this.line.join(drop, session, address, challenge, solution, receivedAt)
     reply.status(joinStatusOf[answer.outcome])
     if (answer.outcome === 'rate_limited') reply.header('retry-after', retryAfterOf(answer.retryAfterMs))
     return answer
