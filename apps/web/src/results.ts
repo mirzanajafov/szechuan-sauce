@@ -207,6 +207,29 @@ export function sameSetupIn(cells: readonly Cell[], setup: Setup): Cell | undefi
 
 export const faultFreeIn = (cells: readonly Cell[], cell: Cell) => sameSetupIn(cells, { ...cell, fault: null, faultAtMs: null })
 
+export interface UnsoldRuns {
+  commit: string
+  approach: Approach
+  fault: Fault | null
+  runs: number
+  most: number
+  cause: string
+}
+
+export function unsoldOf(sessions: readonly Session[], causes: ReadonlyMap<string, string>): UnsoldRuns[] {
+  const left = stood(sessions).flatMap(({ commit, drops }) =>
+    drops.filter((run) => run.used && !anchors.has(run.role) && run.maxOversell === 0 && run.unsold > 0).map((run) => ({ commit, run })),
+  )
+  return [...Map.groupBy(left, ({ commit, run }) => `${commit} ${setupKeyOf(run)}`).values()].flatMap((group) => {
+    const [first] = group
+    if (first === undefined) return []
+    const commit = first.commit.slice(0, 7)
+    const cause = causes.get(commit)
+    if (cause === undefined) throw new Error(`a run at ${commit} ended with units unsold, and the results page has no cause written for it`)
+    return [{ commit, approach: first.run.approach, fault: first.run.fault, runs: group.length, most: Math.max(...group.map(({ run }) => run.unsold)), cause }]
+  })
+}
+
 export const soldOutBeforeTheFault = (cells: readonly Cell[]) =>
   cells.filter(({ faultAtMs, neverSoldOut, soldOutMs }) => faultAtMs !== null && neverSoldOut === 0 && soldOutMs !== undefined && soldOutMs.max < faultAtMs)
 

@@ -18,6 +18,7 @@ import {
   type Spread,
   spreadOf,
   sweepSetupOf,
+  unsoldOf,
   validityOf,
 } from '../../results.ts'
 import { type AnchorMeasure, committedResults, type Conditions, type Fault, type LineOrder, type Session, type Stop } from '../../server/results-files.ts'
@@ -48,6 +49,13 @@ const lineOrderNames: Record<LineOrder, string> = {
   lottery: 'a lottery',
   arrival: 'first come',
 }
+
+const unsoldCauses = new Map([
+  [
+    '93fc10f',
+    'The room told buyers the sold out was final while units could still come back, so when one came back it offered it only to people who had stopped asking. That rule was fixed after these runs.',
+  ],
+])
 
 const oldFloorBefore = '2026-11-06'
 
@@ -402,7 +410,7 @@ export default function ResultsPage() {
   const roomFaultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3RoomCells : e2Cells, cell)
   const roomFaulted = e3RoomCells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
   const soldBeforeTheFault = soldOutBeforeTheFault(roomFaulted)
-  const leftUnsold = roomFaulted.filter(({ unsold }) => unsold !== undefined && unsold.max > 0)
+  const leftUnsold = unsoldOf(results.e3Room, unsoldCauses)
   const fleetCells = cellsOf(results.e4).sort(
     (a, b) =>
       Number(a.room !== undefined) - Number(b.room !== undefined) ||
@@ -699,18 +707,12 @@ export default function ResultsPage() {
             test paying and giving units back, not selling.
           </p>
         )}
-        {leftUnsold.length > 0 && (
-          <p className="muted">
-            {leftUnsold.map((cell, index) => (
-              <span key={`${cell.approach} ${String(cell.fault)}`}>
-                {index > 0 && ', '}
-                <code>{cell.approach}</code> with {cell.fault === null ? 'no fault' : faultNames[cell.fault]}
-              </span>
-            ))}{' '}
-            ended with a unit unsold in at least one run. At {commitsOf(results.e3Room)} the room told buyers the sold out was final while units could still
-            come back, so when one came back it offered it only to people who had stopped asking. That rule was fixed after these runs.
+        {leftUnsold.map(({ commit, approach, fault, runs, most, cause }) => (
+          <p className="muted" key={`${commit} ${approach} ${String(fault)}`}>
+            At {commit}, <code>{approach}</code> with {fault === null ? 'no fault' : faultNames[fault]} ended with{' '}
+            {most === 1 ? 'a unit' : `${plain(most)} units`} unsold in {runs === 1 ? 'one run' : `${plain(runs)} runs`}. {cause}
           </p>
-        )}
+        ))}
       </section>
 
       <section>
