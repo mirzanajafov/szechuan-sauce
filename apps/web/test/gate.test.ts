@@ -3,7 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
 import { EdgeProxy } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
-import { fakeApi, listening } from './fake-api.ts'
+import { fakeApi } from './fake-api.ts'
+import { listening } from './listening.ts'
 
 const aLookup = () => vi.fn<(host: string) => Promise<string[]>>()
 

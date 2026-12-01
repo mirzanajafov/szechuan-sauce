@@ -1,6 +1,6 @@
-import { createServer, type IncomingHttpHeaders, type Server, type ServerResponse } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { onTestFinished } from 'vitest'
+import { listening } from './listening.ts'
 
 export interface Received {
   method: string
@@ -38,22 +38,6 @@ export async function fakeApi(answer: (received: Received, response: ServerRespo
   })
   api.url = await listening(server)
   return api
-}
-
-export async function listening(server: Server): Promise<URL> {
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  onTestFinished(
-    () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections()
-        server.close(() => {
-          resolve()
-        })
-      }),
-  )
-  const address = server.address()
-  if (address === null || typeof address === 'string') throw new Error('the test server has no port')
-  return new URL(`http://127.0.0.1:${String(address.port)}`)
 }
 
 export async function until(what: string, done: () => boolean, withinMs = 5000): Promise<void> {
