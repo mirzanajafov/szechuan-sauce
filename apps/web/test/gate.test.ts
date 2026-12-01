@@ -74,6 +74,19 @@ describe("the gate's trust in the edge proxy", () => {
     expect(await edge.admissionOf('172.21.0.10')).toBe('refused')
     expect(resolve).toHaveBeenCalledTimes(2)
   })
+
+  it("refuses a stranger at once while a lookup that started before it arrived is still out, rather than waiting for its old answer", async () => {
+    const polled = Promise.withResolvers<string[]>()
+    const resolve = aLookup().mockReturnValueOnce(polled.promise).mockResolvedValue(['172.21.0.7'])
+    const edge = new EdgeProxy('edge-caddy', resolve)
+    const polling = edge.lookUp()
+    vi.setSystemTime(1000)
+    expect(await edge.admissionOf('172.21.0.7')).toBe('refused')
+    polled.resolve(['172.21.0.4'])
+    await polling
+    expect(await edge.admissionOf('172.21.0.7')).toBe('proxy')
+    expect(resolve).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe('the gate forwarding to Next', () => {

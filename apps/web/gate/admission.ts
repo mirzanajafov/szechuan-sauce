@@ -41,7 +41,7 @@ export class EdgeProxy {
     const address = plain(peer)
     if (loopback.has(address)) return 'local'
     if (this.trusts(address)) return 'proxy'
-    if (Date.now() - this.lookupStartedAt < lookUpForStrangersEveryMs) return 'refused'
+    if (this.lookingUp !== undefined || Date.now() - this.lookupStartedAt < lookUpForStrangersEveryMs) return 'refused'
     await this.lookUp()
     return this.trusts(address) ? 'proxy' : 'refused'
   }
