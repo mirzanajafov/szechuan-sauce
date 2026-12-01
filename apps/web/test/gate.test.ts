@@ -1,4 +1,4 @@
-import { type ClientRequest, createServer, type IncomingMessage, request } from 'node:http'
+import { Agent, type ClientRequest, createServer, type IncomingMessage, request } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { type Admission, EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
@@ -148,16 +148,28 @@ describe('the gate forwarding to Next', () => {
     await expect(answer.text()).rejects.toThrow('terminated')
   })
 
-  it('answers 502 when Next drops the connection, even to a visitor that has sent only half of a large body', async () => {
+  it('answers 502 when Next drops the connection, even to a visitor that has sent only half of a large body, and still reads that connection for its next request', async () => {
     const next = createServer()
     next.on('connection', (socket) => {
       socket.destroy()
     })
     const forwarding = await forwardingTo(Number((await listening(next)).port))
-    const visitor = request(forwarding, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) } })
+    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+    onTestFinished(() => {
+      agent.destroy()
+    })
+    const visitor = request(forwarding, { agent, method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) } })
     const answered = answerOf(visitor)
     visitor.write(Buffer.alloc(512 * 1024))
-    expect((await answered).statusCode).toBe(502)
+    const answer = await answered
+    answer.resume()
+    expect(answer.statusCode).toBe(502)
+    visitor.end(Buffer.alloc(512 * 1024))
+    const again = request(forwarding, { agent })
+    const answeredAgain = answerOf(again)
+    again.end()
+    expect((await answeredAgain).statusCode).toBe(502)
+    expect(again.reusedSocket).toBe(true)
   })
 
   it("drops the visitor's hop-by-hop headers, and the ones its Connection names, before Next sees the request", async () => {
