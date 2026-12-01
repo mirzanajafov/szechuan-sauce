@@ -156,7 +156,11 @@ describe('the gate forwarding to Next', () => {
     onTestFinished(() => {
       agent.destroy()
     })
-    const visitor = request(forwarding, { agent, method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) } })
+    const visitor = request(forwarding, {
+      agent,
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) },
+    })
     const answered = answerOf(visitor)
     visitor.write(Buffer.alloc(512 * 1024))
     const answer = await answered
