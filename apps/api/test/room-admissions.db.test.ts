@@ -188,6 +188,24 @@ describe('the room controller', () => {
     expect(await redis.scard(free)).toBe(2)
   })
 
+  it("counts a redis drop's slot claimed by an admitted buyer once, not as gone and outstanding both, so the room admits the rest", async () => {
+    const dropId = await aSellingRoom(3, 50, 'redis')
+    const { free, pending } = slotKeys(dropId)
+    const now = Date.now()
+    await redis.sadd(free, '2', '3')
+    await redis.zadd(pending, String(now), '1')
+    onTestFinished(async () => {
+      await redis.del(free, pending)
+    })
+    await redis.zadd(roomKeys(dropId).outstanding, String(now + 60_000), 'claiming', String(now + 60_000), 'not-yet-pressed')
+    await lineUp(dropId, 10)
+
+    await admissions.tick(now)
+    await admissions.tick(now + 100)
+
+    expect((await outstanding(dropId)).toSorted()).toEqual(['buyer-000', 'claiming', 'not-yet-pressed'])
+  })
+
   it("admits nothing more when another keeper's admissions land between this keeper's count and its admitting", async () => {
     const dropId = await aSellingRoom(3, 50)
     await lineUp(dropId, 10)
