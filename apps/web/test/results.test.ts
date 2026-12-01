@@ -64,6 +64,12 @@ describe('the results reader', () => {
     expect(update?.find((drop) => drop.fault === 'postgres-slowed')?.faultAtMs).toBeNull()
   })
 
+  it('refuses a fault planned at more than one time, so a run with two kills never joins the runs with one', () => {
+    const summary = committedText('e3-room/2026-11-30/session-1.json').replaceAll(/"faultAtMs": \[\s*8000\s*\]/g, '"faultAtMs": [8000, 12000]')
+
+    expect(() => readResults(resultsFolderWith('e3-room', summary))).toThrow(/no single fault time at plan\.faultAtMs/)
+  })
+
   it('refuses a room run without its admissions, so a renamed field fails the build', () => {
     const summary = committedText('e2/2026-11-30/session-2.json').replaceAll('"admitted":', '"renamedAdmitted":')
 
