@@ -7,7 +7,6 @@ export function forward(incoming: IncomingMessage, outgoing: ServerResponse, hea
     pipeline(answer, outgoing, () => undefined)
   })
   upstream.on('error', () => {
-    incoming.unpipe(upstream)
     if (outgoing.headersSent) outgoing.destroy()
     else outgoing.writeHead(502, { connection: 'close' }).end()
   })
