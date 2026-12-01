@@ -99,7 +99,7 @@ describe('a sold-out room drop whose unit keeps coming back', () => {
     await cancel(api, secondHold, second.buyer)
 
     const thirdHold = await holds(third)
-    expect(await told(dropId, fourth)).toMatchObject(notFinal)
+    expect(await told(dropId, fourth)).toMatchObject({ status: 200, answer: { outcome: 'waiting', ahead: 0 } })
     await db.pool.query(`UPDATE reservations SET status = 'confirmed', confirmed_at = now() WHERE id = $1`, [thirdHold])
     await worker.get(DropJob).tick()
     await tick()
