@@ -26,14 +26,12 @@ export function forward(incoming: IncomingMessage, outgoing: ServerResponse, hea
     pipeline(answer, outgoing, () => undefined)
   })
   upstream.on('error', () => {
-    if (outgoing.headersSent) {
-      outgoing.destroy()
-    } else {
-      incoming.resume()
-      outgoing.writeHead(502).end()
-    }
+    if (outgoing.headersSent) outgoing.destroy()
+    else outgoing.writeHead(502).end()
   })
   outgoing.on('close', () => {
+    incoming.unpipe(upstream)
+    incoming.resume()
     upstream.destroy()
   })
   incoming.pipe(upstream)

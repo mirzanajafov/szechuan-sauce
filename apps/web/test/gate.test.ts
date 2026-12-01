@@ -35,6 +35,28 @@ function answerOf(visitor: ClientRequest): Promise<IncomingMessage> {
   })
 }
 
+async function halfABodyThenAnother(forwarding: URL): Promise<{ first: number | undefined; second: number | undefined; reused: boolean }> {
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 })
+  onTestFinished(() => {
+    agent.destroy()
+  })
+  const visitor = request(forwarding, {
+    agent,
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) },
+  })
+  const answered = answerOf(visitor)
+  visitor.write(Buffer.alloc(512 * 1024))
+  const answer = await answered
+  answer.resume()
+  visitor.end(Buffer.alloc(512 * 1024))
+  await once(visitor, 'close')
+  const again = request(forwarding, { agent })
+  const answeredAgain = answerOf(again)
+  again.end()
+  return { first: answer.statusCode, second: (await answeredAgain).statusCode, reused: again.reusedSocket }
+}
+
 describe("the gate's trust in the edge proxy", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -152,27 +174,15 @@ describe('the gate forwarding to Next', () => {
       socket.destroy()
     })
     const forwarding = await forwardingTo(Number((await listening(next)).port))
-    const agent = new Agent({ keepAlive: true, maxSockets: 1 })
-    onTestFinished(() => {
-      agent.destroy()
+    expect(await halfABodyThenAnother(forwarding)).toEqual({ first: 502, second: 502, reused: true })
+  })
+
+  it('reads the rest of a body Next answered without reading it, so the connection still serves its next request', async () => {
+    const next = createServer((_, response) => {
+      response.end()
     })
-    const visitor = request(forwarding, {
-      agent,
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) },
-    })
-    const answered = answerOf(visitor)
-    visitor.write(Buffer.alloc(512 * 1024))
-    const answer = await answered
-    answer.resume()
-    expect(answer.statusCode).toBe(502)
-    visitor.end(Buffer.alloc(512 * 1024))
-    await once(visitor, 'close')
-    const again = request(forwarding, { agent })
-    const answeredAgain = answerOf(again)
-    again.end()
-    expect((await answeredAgain).statusCode).toBe(502)
-    expect(again.reusedSocket).toBe(true)
+    const forwarding = await forwardingTo(Number((await listening(next)).port))
+    expect(await halfABodyThenAnother(forwarding)).toEqual({ first: 200, second: 200, reused: true })
   })
 
   it("drops the visitor's hop-by-hop headers, and the ones its Connection names, before Next sees the request", async () => {
