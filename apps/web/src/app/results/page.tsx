@@ -61,6 +61,7 @@ const oldFloorBefore = '2026-11-06'
 
 const decimals = (value: number, digits: number) => value.toLocaleString('en-US', { maximumFractionDigits: digits })
 const ms = (value: number) => decimals(value, value < 10 ? 1 : 0)
+const seconds = (value: number) => decimals(value / 1000, 1)
 const share = (value: number) => decimals(value * 100, 1)
 const plain = (value: number) => decimals(value, 0)
 const short = (commit: string) => commit.slice(0, 7)
@@ -275,8 +276,8 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
             <th>Let in</th>
             <th>Sold out, ms</th>
             <th>No room, ms</th>
-            <th>Admission p50, ms</th>
-            <th>Admission p99, ms</th>
+            <th>Admission p50, s</th>
+            <th>Admission p99, s</th>
             <th>Hold p50, ms</th>
             <th>Hold p99, ms</th>
             <th>Oversell</th>
@@ -304,10 +305,10 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
                 <SoldOut cell={without(cell)} />
               </td>
               <td>
-                <Measured spread={cell.room?.admissionP50Ms} format={ms} />
+                <Measured spread={cell.room?.admissionP50Ms} format={seconds} />
               </td>
               <td>
-                <Measured spread={cell.room?.admissionP99Ms} format={ms} />
+                <Measured spread={cell.room?.admissionP99Ms} format={seconds} />
               </td>
               <td>
                 <Measured spread={cell.holdP50Ms} format={ms} />
