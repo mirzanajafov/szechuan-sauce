@@ -13,6 +13,7 @@ import {
   ladderOf,
   roomSetupOf,
   sameSetupIn,
+  setupKeyOf,
   type Spread,
   spreadOf,
   sweepSetupOf,
@@ -186,7 +187,7 @@ function DropTable({ cells }: { cells: readonly Cell[] }) {
         </thead>
         <tbody>
           {sorted.map((cell) => (
-            <tr key={`${cell.approach} ${String(cell.burst)} ${cell.role}`}>
+            <tr key={setupKeyOf(cell)}>
               <td>
                 <Approach cell={cell} />
               </td>
@@ -277,7 +278,7 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
         </thead>
         <tbody>
           {sorted.map((cell) => (
-            <tr key={`${cell.approach} ${String(cell.room?.share)}`}>
+            <tr key={setupKeyOf(cell)}>
               <td>
                 <code>{cell.approach}</code>
               </td>
@@ -554,7 +555,7 @@ export default function ResultsPage() {
               {faulted.map((cell) => {
                 const baseline = faultFree(cell)
                 return (
-                  <tr key={`${cell.approach} ${String(cell.fault)}`}>
+                  <tr key={setupKeyOf(cell)}>
                     <td>
                       <code>{cell.approach}</code>
                     </td>
@@ -644,7 +645,7 @@ export default function ResultsPage() {
               {roomFaulted.map((cell) => {
                 const baseline = roomFaultFree(cell)
                 return (
-                  <tr key={`${cell.approach} ${String(cell.fault)}`}>
+                  <tr key={setupKeyOf(cell)}>
                     <td>
                       <code>{cell.approach}</code>
                     </td>
@@ -741,7 +742,7 @@ export default function ResultsPage() {
             </thead>
             <tbody>
               {fleetCells.map((cell) => (
-                <tr key={`${String(cell.room?.lineOrder)} ${String(cell.fleet?.limits)} ${String(cell.fleet?.addresses)}`}>
+                <tr key={setupKeyOf(cell)}>
                   <td className="text">{yesNo(cell.room !== undefined)}</td>
                   <td className="text">{cell.room === undefined ? '—' : lineOrderNames[cell.room.lineOrder]}</td>
                   <td className="text">{yesNo(cell.fleet?.proofOfWork)}</td>
