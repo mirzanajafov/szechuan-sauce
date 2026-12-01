@@ -9,7 +9,7 @@ import { DropSlots } from '../slots/drop-slots.ts'
 import { defineRoomScripts, expireAtOf, roomKeys, roomKeysOutliveTheDropMs } from './line-scripts.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
-const admitForMs = 10_000
+export const admitForMs = 10_000
 export const rebuildingMs = 30_000
 const countedAfterExpiryMs = longestPurchaseMs + 1000
 const cursorSavedEveryMs = 1000

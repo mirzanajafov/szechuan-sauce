@@ -29,6 +29,7 @@ declare module 'ioredis' {
       accountId: string,
       ratePerSecond: string,
       expireAtMs: string,
+      soldOutPollMs: string,
     ): Result<StatusReply, Context>
     countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
     lineCounts(line: string, cursor: string, stragglers: string): Result<[number, number], Context>
@@ -171,9 +172,13 @@ if supply[3] == '1' then
 end
 local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(shortestPollMs, math.min(30000, retryMs))
+local forNow = soldOut and ahead >= tonumber(supply[2])
+if forNow then
+  retryMs = math.max(retryMs, tonumber(ARGV[5]))
+end
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
 redis.call('PEXPIREAT', KEYS[2], ARGV[4])
-if soldOut and ahead >= tonumber(supply[2]) then
+if forNow then
   return {'sold_out_for_now', retryMs}
 end
 return {'waiting', ahead, retryMs}

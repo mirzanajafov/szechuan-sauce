@@ -8,10 +8,12 @@ import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
 import { Admissions } from './admissions.ts'
 import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
+import { admitForMs } from './room-admissions.ts'
 import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
+const soldOutPollMs = admitForMs / 2
 
 export type RoomDrop = ConfiguredDrop & { room: true; admissionRate: number }
 
@@ -102,6 +104,7 @@ export class RoomLine {
       session.accountId,
       String(drop.admissionRate),
       expireAtOf(drop),
+      String(soldOutPollMs),
     )
     switch (reply[0]) {
       case 'admitted': {

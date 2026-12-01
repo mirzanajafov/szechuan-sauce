@@ -410,12 +410,12 @@ describe('a sold-out line', () => {
     expect((await status(dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting', ahead: 1 })
   })
 
-  it('tells a ticket sold out but not final while any hold is live, however many are ahead, and paces its next poll like a wait', async () => {
+  it('tells a ticket sold out but not final while any hold is live, however many are ahead, and paces its next poll no sooner than half the admission window, since only a unit coming back can admit it', async () => {
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '1', 'ended', '0')
     const { buyer, ticket } = await behindOne(dropId)
 
-    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false, retryAfterMs: 1000 } })
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false, retryAfterMs: 5000 } })
     expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
   })
 
