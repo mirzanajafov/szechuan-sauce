@@ -147,12 +147,12 @@ Admission counts from the start for anyone who arrived before it.
 - **`naive` still oversells**, by 1,179 to 1,408, and the room follows it there. The room admits as many people as the stock counter says are left, `naive`'s counter goes wrong under its own races, so the room let in 2,250 to 2,489 people for 1,000 units, and every one of them got one.
 - **`update`'s sell-out isn't steady behind the room.** At 0.8 it took 9.2 to 12.4 s in four sessions and 21.2 s in the fifth, and the other rates split the same way. In the slow run, units that had come back were still being sold again 20 seconds in.
 
-`update` also ran at other shares of its capacity, three sessions each:
+`update` also ran at other shares of its capacity in sessions 2 to 4, so the 0.8 row here is from those three too:
 
 | admitted a second | share | sold out | hold p50 | hold p99 |
 |---|---|---|---|---|
 | 100 | 0.5 | 24.2 s | 8 ms | 85 ms |
-| 160 | 0.8 | 10.5 s | 21 ms | 202 ms |
+| 160 | 0.8 | 10.5 s | 19 ms | 192 ms |
 | 200 | 1.0 | 9.8 s | 146 ms | 1.2 s |
 | 300 | 1.5 | 10.3 s | 576 ms | 1.9 s |
 
