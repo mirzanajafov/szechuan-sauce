@@ -2,7 +2,7 @@ import type { Redis, Result } from 'ioredis'
 import { luaNowMs } from '../redis/lua-clock.ts'
 import { byArrival } from './order-keys.ts'
 
-type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['sold_out_for_now', number] | ['too_early', number] | ['waiting', number, number]
+type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['sold_out_for_now', number] | ['ended'] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = ['wiped'] | ['admitted', number, string | null]
 
 declare module 'ioredis' {
@@ -165,8 +165,9 @@ else
 end
 local supply = redis.call('HMGET', KEYS[6], 'unheld', 'live', 'ended')
 local soldOut = tonumber(supply[1]) == 0
-if soldOut and supply[3] == '1' then
-  return {'sold_out'}
+if supply[3] == '1' then
+  if soldOut then return {'sold_out'} end
+  return {'ended'}
 end
 local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(shortestPollMs, math.min(30000, retryMs))

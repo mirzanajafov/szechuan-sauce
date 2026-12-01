@@ -434,4 +434,12 @@ describe('a sold-out line', () => {
 
     expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
   })
+
+  it('tells a ticket the drop has ended once it has with units left that nobody can buy, as a closed queue line can', async () => {
+    const dropId = await aRoomDrop()
+    await redis.hset(roomKeys(dropId).supply, 'unheld', '2', 'live', '0', 'ended', '1')
+    const { buyer, ticket } = await behindOne(dropId)
+
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'ended' } })
+  })
 })
