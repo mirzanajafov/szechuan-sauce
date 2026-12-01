@@ -110,8 +110,8 @@ describe("a buyer's calls to the API", () => {
   })
 
   it('passes a sold out in the line through with whether it is final, and the time to ask again when it is not', async () => {
-    const forNow = await anApi(409, { outcome: 'sold_out', final: false, retryAfterMs: 4000 })
-    expect(await checkLine(forNow.client, buyer, 7, 't1')).toEqual({ outcome: 'sold_out', final: false, retryAfterMs: 4000 })
+    const forNow = await anApi(409, { outcome: 'sold_out', final: false, ahead: 40, retryAfterMs: 4000 })
+    expect(await checkLine(forNow.client, buyer, 7, 't1')).toEqual({ outcome: 'sold_out', final: false, ahead: 40, retryAfterMs: 4000 })
 
     const final = await anApi(409, { outcome: 'sold_out', final: true })
     expect(await checkLine(final.client, buyer, 7, 't1')).toEqual({ outcome: 'sold_out', final: true })

@@ -2,7 +2,7 @@ import type { Redis, Result } from 'ioredis'
 import { luaNowMs } from '../redis/lua-clock.ts'
 import { byArrival } from './order-keys.ts'
 
-type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['sold_out_for_now', number] | ['ended'] | ['too_early', number] | ['waiting', number, number]
+type StatusReply = ['admitted', number] | ['lapsed'] | ['sold_out'] | ['sold_out_for_now', number, number] | ['ended'] | ['too_early', number] | ['waiting', number, number]
 type AdmitReply = ['wiped'] | ['admitted', number, string | null]
 
 declare module 'ioredis' {
@@ -179,7 +179,7 @@ end
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)
 redis.call('PEXPIREAT', KEYS[2], ARGV[4])
 if forNow then
-  return {'sold_out_for_now', retryMs}
+  return {'sold_out_for_now', ahead, retryMs}
 end
 return {'waiting', ahead, retryMs}
 `

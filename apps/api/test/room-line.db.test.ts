@@ -415,7 +415,7 @@ describe('a sold-out line', () => {
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '1', 'ended', '0')
     const { buyer, ticket } = await behindOne(dropId)
 
-    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false, retryAfterMs: 5000 } })
+    expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: false, ahead: 1, retryAfterMs: 5000 } })
     expect(await status(dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
   })
 

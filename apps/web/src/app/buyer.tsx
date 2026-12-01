@@ -134,7 +134,7 @@ function afterLine(answer: StatusAnswer | SignedOut, { ticket, solvedMs }: Ticke
       return { next: stopped('Your turn came and went before you bought.') }
     case 'sold_out':
       if (answer.final) return { next: stopped('Sold out before your turn came.') }
-      return { next: { name: 'in_line', ticket, solvedMs, ahead: undefined, note: soldOutInLine }, retryMs: answer.retryAfterMs }
+      return { next: { name: 'in_line', ticket, solvedMs, ahead: answer.ahead, note: soldOutInLine }, retryMs: answer.retryAfterMs }
     case 'refused':
       return { next: stopped('The line did not accept your ticket.') }
     case 'ended':

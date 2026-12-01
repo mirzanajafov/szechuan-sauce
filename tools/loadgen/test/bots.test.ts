@@ -291,7 +291,7 @@ describe('the bypass', () => {
       ({ path }, response) => {
         if (path.endsWith('/status')) {
           polls += 1
-          if (polls === 1) reply(response, 409, { outcome: 'sold_out', final: false, retryAfterMs: 20 })
+          if (polls === 1) reply(response, 409, { outcome: 'sold_out', final: false, ahead: 2, retryAfterMs: 20 })
           else reply(response, 200, admitted)
           return
         }

@@ -270,7 +270,7 @@ describe('a simulated human in a room drop', () => {
       challenge: [[201, issued]],
       join: [[201, joined]],
       status: [
-        [409, { outcome: 'sold_out', final: false, retryAfterMs: 40 }],
+        [409, { outcome: 'sold_out', final: false, ahead: 2, retryAfterMs: 40 }],
         [200, admitted],
       ],
       purchase: [[409, { outcome: 'sold_out', final: true }]],

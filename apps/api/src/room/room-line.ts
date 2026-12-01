@@ -117,7 +117,7 @@ export class RoomLine {
       case 'sold_out':
         return { outcome: 'sold_out', final: true }
       case 'sold_out_for_now':
-        return { outcome: 'sold_out', final: false, retryAfterMs: reply[1] }
+        return { outcome: 'sold_out', final: false, ahead: reply[1], retryAfterMs: reply[2] }
       case 'ended':
         return { outcome: 'ended' }
       case 'too_early':

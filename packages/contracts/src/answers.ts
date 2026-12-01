@@ -124,8 +124,8 @@ export function statusAnswer(body: unknown): StatusAnswer | undefined {
       return typeof answer.retryAfterMs === 'number' ? { outcome: answer.outcome, retryAfterMs: answer.retryAfterMs } : undefined
     case 'sold_out':
       if (answer.final === true) return { outcome: 'sold_out', final: true }
-      return answer.final === false && typeof answer.retryAfterMs === 'number'
-        ? { outcome: 'sold_out', final: false, retryAfterMs: answer.retryAfterMs }
+      return answer.final === false && typeof answer.ahead === 'number' && typeof answer.retryAfterMs === 'number'
+        ? { outcome: 'sold_out', final: false, ahead: answer.ahead, retryAfterMs: answer.retryAfterMs }
         : undefined
     case 'refused':
       return oneOf(ticketRefusals, answer.reason) ? { outcome: 'refused', reason: answer.reason } : undefined
