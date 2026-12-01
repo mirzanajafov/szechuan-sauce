@@ -195,7 +195,7 @@ The first two back each other up. Either one alone still holds the fleet to thre
 
 What it costs honest people:
 
-- **A shared address.** A carrier NAT can put thousands of phones behind one address, and the fourth of them to join is refused. The lab's buyers share addresses only a few at a time, so my numbers don't show that cost.
+- **A shared address.** A carrier NAT can put thousands of phones behind one address, and the fourth of them to join is refused. The lab spreads its people over addresses by a hash, two to an address on average, so some addresses get four or more. In the bot series below, every run with the room and the limits on had that cap turn away 1,190 of its 11,000 people, 10.8%, before the fleet had anything to do with it. A carrier NAT would turn away far more.
 - **The server's own overload.** The account limit counts attempts, not successes, so a sign-up the server answered with a 503 still uses up that address's hour. In one smoke run, 1,089 of the fleet's sign-ups got a 503 in the burst before the start. Refunding them would give bots free retries exactly when the server is overloaded, so I kept it, and a household behind one address can lose its hour to my overload.
 
 None of this stops a determined, distributed bot. With enough addresses it gets its share, and the share grows with the addresses. What would stop it is everything I left out on purpose: a verified phone or payment method per account, device attestation, fingerprinting, a CAPTCHA, address reputation, purchase history.
@@ -217,7 +217,7 @@ Then the fleet in a proper series (E4): `update`, 10,000 buyers and the tail, ha
 | everything, strict first-come before the start | 20 | 6.0% |
 | everything, strict first-come before the start | 1,000 | 99.8% |
 
-- **Strict first-come hands the drop to the fleet.** Its 3,000 accounts join the moment the room opens, at script speed, ahead of every person, and took 997 to 998 of the 1,000 units. With 20 addresses it gets its 60 places at the front, 5.9 to 6.0%. The lottery holds the same fleet to 36.9% and 0.8%, about its share of the entries (38% and 1.2% by the formula). This is the number behind the lottery.
+- **Strict first-come hands the drop to the fleet.** Its 3,000 accounts join the moment the room opens, at script speed, ahead of every person, and took 997 to 998 of the 1,000 units. With 20 addresses it gets its 60 places at the front, 5.9 to 6.0%. The lottery holds the same fleet to 36.9% and 0.8%, about its share of the entries (38% and 1.2% by the formula). Those entries are the 9,810 people the cap of three per address let in, plus the fleet (see the shared address above). This is the number behind the lottery.
 - **The room alone makes it worse.** With no limits, all 9,000 of the fleet's accounts join, they are about 62% of the lottery, and they took 64% of the units, three times what the same fleet got racing people with no room at all. The room only works with the limits behind it.
 - **Without a room, the limits do most of it.** They cut the fleet from 20.2% to 4.2% with 1,000 addresses and to 1.8% with 20, where all of it went to the bots hammering the purchase API from just before the start. With the room on the hammer got nothing, and the bypass tricks got nothing in any run.
 
