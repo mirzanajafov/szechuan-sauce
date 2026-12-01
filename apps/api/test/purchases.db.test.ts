@@ -8,6 +8,7 @@ import { createApp } from '../src/bootstrap.ts'
 import { Database, isDatabaseBusy } from '../src/database/database.ts'
 import type { Approach } from '../src/drops/drop-status.ts'
 import { DropsRepository } from '../src/drops/drops.repository.ts'
+import { RateLimits } from '../src/limits/rate-limits.ts'
 import { ForUpdateGate } from '../src/purchases/for-update.gate.ts'
 import { NaiveGate } from '../src/purchases/naive.gate.ts'
 import { OptimisticGate } from '../src/purchases/optimistic.gate.ts'
@@ -113,6 +114,31 @@ describe('the rules around every approach', () => {
       status: 409,
       answer: { outcome: 'not_started', startsAt: startsAt.toISOString() },
     })
+  })
+
+  it('tells a buyer whose press arrived before the start that it is early, even when counting it against the limits ends after the start', async () => {
+    const startsAt = new Date(Date.now() + 1000)
+    const dropId = await drops.create(aDrop({ approach: 'update', stock: 3, startsAt, endsAt: new Date(startsAt.getTime() + 120_000) }))
+    const buyer = await aBuyer(db.pool)
+    const limits = app.get(RateLimits)
+    const count = limits.purchase.bind(limits)
+    let countedAt = 0
+    const counts = vi.spyOn(limits, 'purchase').mockImplementation(async (accountId, address) => {
+      await new Promise((resolve) => setTimeout(resolve, startsAt.getTime() + 50 - Date.now()))
+      countedAt = Date.now()
+      return count(accountId, address)
+    })
+    onTestFinished(() => {
+      counts.mockRestore()
+    })
+    const sentAt = Date.now()
+
+    const answer = await purchase(app, dropId, buyer)
+
+    expect(sentAt).toBeLessThan(startsAt.getTime())
+    expect(countedAt).toBeGreaterThan(startsAt.getTime())
+    expect(answer).toMatchObject({ status: 409, answer: { outcome: 'not_started', startsAt: startsAt.toISOString() } })
+    expect(await availableIn(db.pool, dropId)).toBe(3)
   })
 
   it('still answers a retry after the end with the hold, and tells anyone without one that the drop has ended', async () => {

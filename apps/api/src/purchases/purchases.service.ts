@@ -26,6 +26,7 @@ export interface PurchaseRequest {
   address: string
   idempotencyKey: string
   admission: string
+  receivedAt: number
 }
 
 @Injectable()
@@ -61,8 +62,8 @@ export class PurchasesService {
   }
 
   private async purchaseFrom(drop: ConfiguredDrop, request: PurchaseRequest): Promise<PurchaseAnswer> {
+    if (request.receivedAt < drop.startsAt.getTime()) return { outcome: 'not_started', startsAt: drop.startsAt.toISOString() }
     const checkedAt = Date.now()
-    if (checkedAt < drop.startsAt.getTime()) return { outcome: 'not_started', startsAt: drop.startsAt.toISOString() }
     if (checkedAt >= drop.endsAt.getTime()) {
       const outcome = await this.afterTheEnd(drop, request.session.accountId)
       return outcome ? answer(outcome, request.idempotencyKey) : { outcome: 'ended' }

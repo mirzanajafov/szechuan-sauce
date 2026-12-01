@@ -51,7 +51,7 @@ export class RoomLine {
     if (!(await this.sessions.isActive(session.sessionId))) throw new UnauthorizedException('the session was revoked')
   }
 
-  async join(drop: RoomDrop, session: SessionClaims, address: string, challenge: string, solution: unknown, receivedAt = Date.now()): Promise<JoinAnswer> {
+  async join(drop: RoomDrop, session: SessionClaims, address: string, challenge: string, solution: unknown, receivedAt: number): Promise<JoinAnswer> {
     if (receivedAt >= drop.endsAt.getTime()) return { outcome: 'ended' }
     if (receivedAt < drop.opensAt.getTime()) return { outcome: 'not_open', opensAt: drop.opensAt.toISOString() }
     const limited = await this.limits.join(session.accountId)
