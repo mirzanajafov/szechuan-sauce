@@ -38,7 +38,8 @@ export class RoomController {
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<IssuedChallenge | RateLimited> {
     const drop = await this.roomDrop(dropId)
-    if (receivedAt >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
+    const now = Date.now()
+    if (now >= drop.endsAt.getTime()) throw new ConflictException(`drop ${String(dropId)} has ended, so it admits nobody`)
     if (receivedAt < drop.opensAt.getTime()) throw new ConflictException(`the room of drop ${String(dropId)} opens at ${drop.opensAt.toISOString()}`)
     const limited = await this.limits.challenge(session.accountId, address)
     if (limited) {
@@ -46,7 +47,7 @@ export class RoomController {
       return limited
     }
     await this.line.requireActive(session)
-    return this.proofOfWork.issue(drop, session, receivedAt)
+    return this.proofOfWork.issue(drop, session, now)
   }
 
   @Post(':id/room/join')

@@ -52,11 +52,12 @@ export class RoomLine {
   }
 
   async join(drop: RoomDrop, session: SessionClaims, address: string, challenge: string, solution: unknown, receivedAt: number): Promise<JoinAnswer> {
-    if (receivedAt >= drop.endsAt.getTime()) return { outcome: 'ended' }
+    const checkedAt = Date.now()
+    if (checkedAt >= drop.endsAt.getTime()) return { outcome: 'ended' }
     if (receivedAt < drop.opensAt.getTime()) return { outcome: 'not_open', opensAt: drop.opensAt.toISOString() }
     const limited = await this.limits.join(session.accountId)
     if (limited) return limited
-    const refusal = this.proofOfWork.refusal(challenge, solution, session, drop.id, receivedAt)
+    const refusal = this.proofOfWork.refusal(challenge, solution, session, drop.id, checkedAt)
     if (refusal) return { outcome: 'refused', reason: refusal }
     await this.requireActive(session)
     const key = this.orderKeys.keyOf(drop, session.accountId, receivedAt)
