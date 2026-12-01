@@ -330,9 +330,7 @@ function expiryOf(read: Reading, attempt: unknown, sweepTickMs: number): Expiry 
 
 function faultTimeOf(read: Reading, run: unknown): number | null {
   if (read.at(run, ['plan', 'faultAtMs']) === undefined) return null
-  return read.list(run, 'plan', 'faultAtMs').length === 1
-    ? read.number(run, 'plan', 'faultAtMs', '0')
-    : read.fail(['plan', 'faultAtMs'], 'single fault time')
+  return read.list(run, 'plan', 'faultAtMs').length === 1 ? read.number(run, 'plan', 'faultAtMs', '0') : read.fail(['plan', 'faultAtMs'], 'single fault time')
 }
 
 function roomRun(read: Reading, run: unknown, attempt: unknown): RoomRun {
