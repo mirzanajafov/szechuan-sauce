@@ -7,10 +7,12 @@ import {
   capacitiesOf,
   cellsOf,
   expiryCellsOf,
+  faultFreeIn,
   faultKindsOf,
   floorsOf,
   ladderOf,
   roomSetupOf,
+  sameSetupIn,
   type Spread,
   spreadOf,
   sweepSetupOf,
@@ -374,22 +376,15 @@ export default function ResultsPage() {
   const probed = capacities.flatMap(({ probe }) => probe ?? [])
   const e1bCells = cellsOf(results.e1b)
   const e3Cells = cellsOf(results.e3)
-  const faultFree = (cell: Cell) =>
-    cell.fault === 'postgres-slowed'
-      ? e3Cells.find((other) => other.approach === cell.approach && other.fault === null && other.proxied)
-      : e1bCells.find((other) => other.approach === cell.approach && other.burst === cell.burst && other.role === 'cell')
+  const faultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3Cells : e1bCells, cell)
   const faulted = e3Cells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
   const e2Cells = cellsOf(results.e2)
   const e3RoomCells = cellsOf(results.e3Room)
   const roomSetup = roomSetupOf('E2', results.e2)
   const roomFaultSetup = roomSetupOf('E3-room', results.e3Room)
   const fleetSetup = roomSetupOf('E4', results.e4)
-  const withoutTheRoom = (cell: Cell) =>
-    e1bCells.find((other) => other.approach === cell.approach && other.burst === cell.burst && other.role === 'cell' && other.fault === null && !other.proxied)
-  const roomFaultFree = (cell: Cell) =>
-    cell.fault === 'postgres-slowed'
-      ? e3RoomCells.find((other) => other.approach === cell.approach && other.fault === null && other.proxied)
-      : e2Cells.find((other) => other.approach === cell.approach && other.fault === null && !other.proxied && other.room?.share === cell.room?.share)
+  const withoutTheRoom = (cell: Cell) => sameSetupIn(e1bCells, { ...cell, room: undefined })
+  const roomFaultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3RoomCells : e2Cells, cell)
   const roomFaulted = e3RoomCells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
   const soldBeforeTheFault = [
     ...new Set(

@@ -179,15 +179,33 @@ function cellOf(runs: readonly DropRun[], { approach, burst, fault, faultAtMs, p
 
 const anchors = new Set<Role>(['anchor', 'closing anchor'])
 
-const setupOf = ({ approach, burst, fault, faultAtMs, proxied, role, room, fleet }: DropRun) =>
+export interface Setup {
+  approach: Approach
+  burst: number
+  fault: Fault | null
+  faultAtMs: number | null
+  proxied: boolean
+  role: Role
+  room?: { share: number; rate: number; lineOrder: LineOrder } | undefined
+  fleet?: { addresses: number; limits: boolean; proofOfWork: boolean } | undefined
+}
+
+export const setupKeyOf = ({ approach, burst, fault, faultAtMs, proxied, role, room, fleet }: Setup) =>
   [approach, burst, fault, faultAtMs, proxied, role, room?.share, room?.rate, room?.lineOrder, fleet?.addresses, fleet?.limits, fleet?.proofOfWork].join('|')
 
 export function cellsOf(sessions: readonly Session[]): Cell[] {
   const counted = stood(sessions)
     .flatMap((session) => session.drops)
     .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
-  return [...Map.groupBy(counted, setupOf).values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
+  return [...Map.groupBy(counted, setupKeyOf).values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
 }
+
+export function sameSetupIn(cells: readonly Cell[], setup: Setup): Cell | undefined {
+  const key = setupKeyOf(setup)
+  return cells.find((cell) => setupKeyOf(cell) === key)
+}
+
+export const faultFreeIn = (cells: readonly Cell[], cell: Cell) => sameSetupIn(cells, { ...cell, fault: null, faultAtMs: null })
 
 export function roomSetupOf(series: string, sessions: readonly Session[]): RoomSetup {
   const setups = new Map(

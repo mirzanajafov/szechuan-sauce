@@ -3,7 +3,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, roomSetupOf, spreadOf, sweepSetupOf, validityOf } from '../src/results.ts'
+import {
+  capacitiesOf,
+  cellsOf,
+  expiryCellsOf,
+  faultFreeIn,
+  faultKindsOf,
+  roomSetupOf,
+  sameSetupIn,
+  spreadOf,
+  sweepSetupOf,
+  validityOf,
+} from '../src/results.ts'
 import { readResults } from '../src/server/results-files.ts'
 import { aDropRun, aFleetRun, anExpiry, aRoomRun, aSession } from './builders.ts'
 
@@ -289,6 +300,31 @@ describe('the cells', () => {
     expect(cells[0]).toMatchObject({ runs: 2, room: { share: 0.8, rate: 160, admitted: { median: 1065, min: 1060, max: 1070 } }, fleet: undefined })
     expect(cells[2]).toMatchObject({ runs: 2, fleet: { addresses: 1000, units: { median: 0.37 } } })
     expect(cells.at(-1)).toMatchObject({ room: undefined, fleet: { limits: false, proofOfWork: false } })
+  })
+})
+
+describe('the baseline of a cell', () => {
+  it('is the cell with the same setup and no fault, share and fleet included, so a run at another share never stands in', () => {
+    const cells = cellsOf([
+      aSession({
+        drops: [
+          aDropRun({ room: aRoomRun({ share: 0.5, rate: 100 }), soldOutMs: 24_000 }),
+          aDropRun({ room: aRoomRun(), soldOutMs: 10_000 }),
+          aDropRun({ room: aRoomRun(), fault: 'api-killed', faultAtMs: 8000, soldOutMs: 9000 }),
+        ],
+      }),
+    ])
+    const killed = cells.find((cell) => cell.fault === 'api-killed')
+
+    expect(killed && faultFreeIn(cells, killed)?.soldOutMs?.median).toBe(10_000)
+  })
+
+  it('finds the same setup without the room in another series when the room is taken off it', () => {
+    const withRoom = cellsOf([aSession({ drops: [aDropRun({ room: aRoomRun() })] })])
+    const without = cellsOf([aSession({ drops: [aDropRun({ burst: 2500 }), aDropRun({ soldOutMs: 4100 })] })])
+    const [cell] = withRoom
+
+    expect(cell && sameSetupIn(without, { ...cell, room: undefined })?.soldOutMs?.median).toBe(4100)
   })
 })
 
