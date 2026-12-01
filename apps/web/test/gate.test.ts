@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { Agent, type ClientRequest, createServer, type IncomingMessage, request } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { type Admission, EdgeProxy, type Resolve } from '../gate/admission.ts'
@@ -162,6 +163,7 @@ describe('the gate forwarding to Next', () => {
     answer.resume()
     expect(answer.statusCode).toBe(502)
     visitor.end(Buffer.alloc(512 * 1024))
+    await once(visitor, 'close')
     const again = request(forwarding, { agent })
     const answeredAgain = answerOf(again)
     again.end()
