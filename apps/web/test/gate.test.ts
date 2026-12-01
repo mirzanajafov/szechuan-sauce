@@ -102,7 +102,7 @@ describe("the gate's trust in the edge proxy", () => {
     expect(resolve).toHaveBeenCalledTimes(2)
   })
 
-  it("refuses a stranger at once while a lookup that started before it arrived is still out, rather than waiting for its old answer", async () => {
+  it('refuses a stranger at once while a lookup that started before it arrived is still out, rather than waiting for its old answer', async () => {
     const polled = Promise.withResolvers<string[]>()
     const resolve = aLookup().mockReturnValueOnce(polled.promise).mockResolvedValue(['172.21.0.7'])
     const edge = new EdgeProxy('edge-caddy', resolve)
