@@ -1,10 +1,10 @@
 import { createServer, type IncomingMessage, request } from 'node:http'
 import { connect } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EdgeProxy, type Resolve } from '../gate/admission.ts'
+import { type Admission, EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
 import { type Admit, gate } from '../gate/gate.ts'
-import { fakeApi } from './fake-api.ts'
+import { fakeApi, until } from './fake-api.ts'
 import { listening } from './listening.ts'
 
 const aLookup = () => vi.fn<Resolve>()
@@ -177,5 +177,32 @@ describe('the gate', () => {
     const atGate = await listening(createServer(gate(vi.fn<Admit>().mockResolvedValue('local'), Number(next.url.port))))
     expect(await answerTo(atGate, 'GET /a\tb HTTP/1.1\r\nhost: gate\r\nconnection: close\r\n\r\n')).toMatch(/^HTTP\/1\.1 400 /)
     expect(next.received).toEqual([])
+  })
+
+  it('forwards nothing for a visitor who left while the gate waited on its admission', async () => {
+    const next = await fakeApi((_, response) => {
+      response.end()
+    })
+    const admission = Promise.withResolvers<Admission>()
+    const admit = vi.fn<Admit>().mockReturnValueOnce(admission.promise).mockResolvedValue('local')
+    const listener = gate(admit, Number(next.url.port))
+    let closed = 0
+    const atGate = await listening(
+      createServer((incoming, outgoing) => {
+        outgoing.on('close', () => {
+          closed += 1
+        })
+        listener(incoming, outgoing)
+      }),
+    )
+    const leaving = request(atGate)
+    leaving.on('error', () => undefined)
+    leaving.end()
+    await until('the gate to wait on the admission', () => admit.mock.calls.length === 1)
+    leaving.destroy()
+    await until('the gate to see the visitor leave', () => closed === 1)
+    admission.resolve('local')
+    expect((await fetch(atGate)).status).toBe(200)
+    expect(next.connections).toBe(1)
   })
 })

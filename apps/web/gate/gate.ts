@@ -6,6 +6,7 @@ export type Admit = (peer: string | undefined) => Promise<Admission>
 
 async function serve(admit: Admit, nextPort: number, incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
   const admission = await admit(incoming.socket.remoteAddress)
+  if (outgoing.destroyed) return
   if (admission === 'refused') {
     outgoing.writeHead(403).end()
     return
