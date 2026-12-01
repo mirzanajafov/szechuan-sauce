@@ -159,20 +159,14 @@ describe('the gate forwarding to Next', () => {
     await expect(answer.text()).rejects.toThrow('terminated')
   })
 
-  it('answers 502 when Next is unreachable, even to a visitor that has sent only half of a large body', async () => {
+  it('answers 502 when Next drops the connection, even to a visitor that has sent only half of a large body', async () => {
     const next = createServer()
-    const closedPort = Number((await listening(next)).port)
-    await new Promise<void>((resolve) => {
-      next.close(() => {
-        resolve()
-      })
+    next.on('connection', (socket) => {
+      socket.destroy()
     })
-    const forwarding = await forwardingTo(closedPort)
+    const forwarding = await forwardingTo(Number((await listening(next)).port))
     const visitor = request(forwarding, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) } })
-    const answered = new Promise<IncomingMessage>((resolve, reject) => {
-      visitor.on('response', resolve)
-      visitor.on('error', reject)
-    })
+    const answered = answerOf(visitor)
     visitor.write(Buffer.alloc(512 * 1024))
     expect((await answered).statusCode).toBe(502)
   })
