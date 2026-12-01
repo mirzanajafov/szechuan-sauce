@@ -34,7 +34,7 @@ async function aSellingRoom(stock: number, admissionRate: number, approach: Drop
   const dropId = await worker.get(DropsRepository).create(aDrop({ room: true, admissionRate, stock, approach }))
   await db.pool.query(`UPDATE drops SET status = 'selling' WHERE id = $1`, [dropId])
   onTestFinished(async () => {
-    await db.pool.query(`UPDATE drops SET status = 'settled' WHERE id = $1`, [dropId])
+    await db.pool.query(`UPDATE drops SET status = 'settled', ended_at = coalesce(ended_at, now()), settled_at = now() WHERE id = $1`, [dropId])
   })
   return dropId
 }
@@ -67,7 +67,7 @@ describe('the room controller', () => {
     }
     expect((await outstanding(dropId)).toSorted()).toEqual(accounts.slice(0, 3))
     expect(await cursorOf(dropId)).toEqual({ score: '0.003', member: 'buyer-002' })
-    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '3', live: '0' })
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '3', live: '0', ended: '0' })
 
     await lapseEveryAdmission(dropId)
     await admissions.tick(now + 400)
@@ -218,20 +218,21 @@ describe('the room controller', () => {
     expect(await outstanding(dropId)).toEqual(['buyer-000'])
   })
 
-  it('reads nothing on a tick that has no whole token to spend', async () => {
+  it("reads nothing of a drop's supply on a tick that has no whole token to spend", async () => {
     const dropId = await aSellingRoom(100, 5)
     await lineUp(dropId, 3)
     const reads = vi.spyOn(worker.get(DropsRepository), 'supplyOf')
     onTestFinished(() => {
       reads.mockRestore()
     })
+    const readsOfThisDrop = () => reads.mock.calls.filter(([id]) => id === dropId)
     const now = Date.now()
 
     await admissions.tick(now)
     await admissions.tick(now + 100)
-    expect(reads).not.toHaveBeenCalled()
+    expect(readsOfThisDrop()).toHaveLength(0)
     await admissions.tick(now + 200)
-    expect(reads).toHaveBeenCalledTimes(1)
+    expect(readsOfThisDrop()).toHaveLength(1)
     expect(await outstanding(dropId)).toEqual(['buyer-000'])
   })
 
@@ -240,7 +241,7 @@ describe('the room controller', () => {
     const now = Date.now()
     await admissions.tick(now)
     await admissions.tick(now + 100)
-    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '2', live: '0' })
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '2', live: '0', ended: '0' })
 
     const [buyer] = await insertBuyers(db.pool, 1)
     if (!buyer) throw new Error('a buyer was inserted')
@@ -249,15 +250,15 @@ describe('the room controller', () => {
       [dropId, buyer.accountId],
     )
     await admissions.tick(now + 200)
-    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '1', live: '1' })
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '1', live: '1', ended: '0' })
   })
 
-  it('records the supply once more when a room drop ends early, so the line answers sold out instead of waiting until the end', async () => {
+  it('records the supply once more when a room drop ends early, marked ended, so the line can tell the rest the sold out is final', async () => {
     const dropId = await aSellingRoom(1, 50)
     const now = Date.now()
     await admissions.tick(now)
     await admissions.tick(now + 100)
-    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '1', live: '0' })
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '1', live: '0', ended: '0' })
 
     const [buyer] = await insertBuyers(db.pool, 1)
     if (!buyer) throw new Error('a buyer was inserted')
@@ -265,10 +266,30 @@ describe('the room controller', () => {
       `INSERT INTO reservations (id, drop_id, account_id, idempotency_key, status, expires_at, confirmed_at) VALUES (gen_random_uuid(), $1, $2, 'key-00000001', 'confirmed', now() + interval '1 minute', now())`,
       [dropId, buyer.accountId],
     )
-    await db.pool.query(`UPDATE drops SET status = 'ended' WHERE id = $1`, [dropId])
+    await db.pool.query(`UPDATE drops SET status = 'ended', ended_at = now() WHERE id = $1`, [dropId])
     await admissions.tick(now + 200)
 
-    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '0', live: '0' })
+    expect(await redis.hgetall(roomKeys(dropId).supply)).toEqual({ unheld: '0', live: '0', ended: '1' })
+  })
+
+  it("records the end of a drop that settled before a keeper saw it end, as after a takeover, while the drop's line keys live", async () => {
+    const dropId = await aSellingRoom(1, 50)
+    await db.pool.query(`UPDATE drops SET status = 'settled', ended_at = now(), settled_at = now() WHERE id = $1`, [dropId])
+    await admissions.tick(Date.now())
+
+    expect(await redis.hget(roomKeys(dropId).supply, 'ended')).toBe('1')
+  })
+
+  it('lets a settled drop go once its line keys have expired, so the keepers never walk the month of drops the demo keeps', async () => {
+    const dropId = await aSellingRoom(1, 50)
+    await db.pool.query(
+      `UPDATE drops SET opens_at = now() - interval '13 minutes', starts_at = now() - interval '12 minutes', ends_at = now() - interval '11 minutes',
+         status = 'settled', ended_at = now() - interval '11 minutes', settled_at = now() WHERE id = $1`,
+      [dropId],
+    )
+    await admissions.tick(Date.now())
+
+    expect(await redis.exists(roomKeys(dropId).supply)).toBe(0)
   })
 
   it('fails loudly for a drop that sells from drop_stock without a row there, instead of admitting nobody', async () => {
@@ -323,7 +344,7 @@ describe('the room controller', () => {
     await lineUp(dropId, 5)
     await db.pool.query(`UPDATE drops SET status = 'open' WHERE id = $1`, [dropId])
     await admissions.tick(Date.now())
-    await db.pool.query(`UPDATE drops SET status = 'ended' WHERE id = $1`, [dropId])
+    await db.pool.query(`UPDATE drops SET status = 'ended', ended_at = now() WHERE id = $1`, [dropId])
     await admissions.tick(Date.now())
     expect(await redis.zcard(roomKeys(dropId).outstanding)).toBe(0)
   })

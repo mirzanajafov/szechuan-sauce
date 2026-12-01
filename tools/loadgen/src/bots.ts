@@ -1,4 +1,4 @@
-import { fields, isFinalNo, isHold, issuedChallenge, joinAnswer, purchaseAnswer, type ReservationView, statusAnswer } from '@szechuan/contracts'
+import { fields, isFinalNo, isHold, isStillInLine, issuedChallenge, joinAnswer, purchaseAnswer, type ReservationView, statusAnswer } from '@szechuan/contracts'
 import { now, sleepUntil } from './clock.ts'
 import { actAsHuman, scriptHabits } from './human.ts'
 import { humans, type LabBuyer, labBuyer } from './lab-buyers.ts'
@@ -207,7 +207,7 @@ async function actAsBypass(
       await sendAt(told.record.endedAt, twin, 'purchase', `/drops/${String(context.dropId)}/purchase`, headers)
       return
     }
-    if (told?.value.outcome !== 'waiting' && told?.value.outcome !== 'too_early') return
+    if (!told || !isStillInLine(told.value)) return
     at = told.record.endedAt + told.value.retryAfterMs
   }
 }

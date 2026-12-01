@@ -6,10 +6,10 @@ import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.t
 import { type DropSupply, DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
 import { DropSlots } from '../slots/drop-slots.ts'
-import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
+import { defineRoomScripts, expireAtOf, roomKeys, roomKeysOutliveTheDropMs } from './line-scripts.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
-const admitForMs = 10_000
+export const admitForMs = 10_000
 export const rebuildingMs = 30_000
 const countedAfterExpiryMs = longestPurchaseMs + 1000
 const cursorSavedEveryMs = 1000
@@ -52,7 +52,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
   }
 
   async tick(now = performance.now()): Promise<void> {
-    const drops = await this.drops.roomDropsToAdmit()
+    const drops = await this.drops.roomDropsToAdmit(roomKeysOutliveTheDropMs)
     await this.keepers.keepOnly(new Set(drops.map((drop) => drop.id)))
     const failures: string[] = []
     for (const drop of drops) {
@@ -119,7 +119,8 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
   }
 
   private recordSupply(drop: RoomDropToAdmit, { stock, held, confirmed }: DropSupply): Promise<number> {
-    return this.redis.recordSupply(roomKeys(drop.id).supply, String(Math.max(0, stock - held - confirmed)), String(held), expireAtOf(drop))
+    const unheld = String(Math.max(0, stock - held - confirmed))
+    return this.redis.recordSupply(roomKeys(drop.id).supply, unheld, String(held), drop.ended ? '1' : '0', expireAtOf(drop))
   }
 }
 

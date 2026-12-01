@@ -1,4 +1,4 @@
-import { type IssuedChallenge, issuedChallenge, joinAnswer, statusAnswer } from '@szechuan/contracts'
+import { type IssuedChallenge, issuedChallenge, isStillInLine, joinAnswer, statusAnswer } from '@szechuan/contracts'
 import { solve } from '@szechuan/pow'
 import { sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
@@ -83,7 +83,7 @@ export async function enterTheRoom(visitor: RoomVisitor, recorder: Recorder, aut
     const record = await sendAt(at, 'status', { ticket: joined.value })
     const status = statusAnswer(record.answer)
     if (status?.outcome === 'admitted') return { admission: status.admission, admittedAt: record.endedAt }
-    if (status?.outcome === 'waiting' || status?.outcome === 'too_early') {
+    if (isStillInLine(status)) {
       failures = 0
       at = record.endedAt + status.retryAfterMs
       continue

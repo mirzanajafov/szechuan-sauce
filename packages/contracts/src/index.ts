@@ -3,6 +3,7 @@ export {
   createdSession,
   isFinalNo,
   isHold,
+  isStillInLine,
   issuedChallenge,
   isTime,
   joinAnswer,
@@ -70,6 +71,7 @@ export type StatusAnswer =
   | { outcome: 'admitted'; admission: string; expiresAt: string }
   | { outcome: 'lapsed' }
   | { outcome: 'sold_out'; final: true }
+  | { outcome: 'sold_out'; final: false; ahead: number; retryAfterMs: number }
   | { outcome: 'waiting'; ahead: number; retryAfterMs: number }
   | { outcome: 'too_early'; retryAfterMs: number }
   | { outcome: 'refused'; reason: TicketRefusal }

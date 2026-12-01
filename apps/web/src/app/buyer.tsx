@@ -16,6 +16,7 @@ interface Ticket {
 interface InLine extends Ticket {
   name: 'in_line'
   ahead: number | undefined
+  note?: string
 }
 
 interface Admitted extends Ticket {
@@ -63,6 +64,7 @@ const idle: Step = { name: 'idle' }
 const signedOut: Step = { name: 'idle', note: 'Your session ended. Join again to buy.' }
 const ended: Step = { name: 'stopped', why: 'The drop has ended.' }
 const soldOutForNow = 'Sold out for now. A hold that runs out goes back on sale, so you can try again.'
+const soldOutInLine = 'Sold out for now. A packet whose hold runs out goes to the next in line, so stay on this page.'
 const ranOut = 'Your hold ran out before it was paid.'
 const over = new Set(['ended', 'settled'])
 
@@ -131,7 +133,8 @@ function afterLine(answer: StatusAnswer | SignedOut, { ticket, solvedMs }: Ticke
     case 'lapsed':
       return { next: stopped('Your turn came and went before you bought.') }
     case 'sold_out':
-      return { next: stopped('Sold out before your turn came.') }
+      if (answer.final) return { next: stopped('Sold out before your turn came.') }
+      return { next: { name: 'in_line', ticket, solvedMs, ahead: answer.ahead, note: soldOutInLine }, retryMs: answer.retryAfterMs }
     case 'refused':
       return { next: stopped('The line did not accept your ticket.') }
     case 'ended':
@@ -383,6 +386,7 @@ function BuyerStep({ step, drop, now, actions }: { step: Step; drop: DemoDrop; n
       return (
         <>
           <LineOf line={{ state: 'You are in the line.', timer: step.ahead === undefined ? undefined : `${count(step.ahead)} ahead of you.` }} />
+          {step.note && <p role="status">{step.note}</p>}
           <p className="muted">Your browser proved itself in {(step.solvedMs / 1000).toFixed(1)} s.</p>
         </>
       )

@@ -284,6 +284,32 @@ describe('the bypass', () => {
     ).toBe(true)
   })
 
+  it('keeps the bot that passes its admission on polling through a sold out that is not final, and hands the admission over once it comes', async () => {
+    let polls = 0
+    const admitted = { outcome: 'admitted', admission: 'an admission', expiresAt: '2026-11-18T12:01:00.000Z' }
+    const { heard } = await fleetAgainst(
+      ({ path }, response) => {
+        if (path.endsWith('/status')) {
+          polls += 1
+          if (polls === 1) reply(response, 409, { outcome: 'sold_out', final: false, ahead: 2, retryAfterMs: 20 })
+          else reply(response, 200, admitted)
+          return
+        }
+        const answers: [string, number, unknown][] = [
+          ['/challenge', 201, challenge],
+          ['/join', 201, { outcome: 'joined', ticket: ticketOf(7) }],
+          ['/purchase', 403, { outcome: 'not_admitted' }],
+        ]
+        const [, status, body] = answers.find(([end]) => path.endsWith(end)) ?? ['', 404, {}]
+        reply(response, status, body)
+      },
+      { owns: (slot) => slot === firstBypass + 3, room: true, startsInMs: 200 },
+    )
+
+    expect(heard.filter(({ path }) => path.endsWith('/status'))).toHaveLength(2)
+    expect(heard.some(({ path, headers }) => path.endsWith('/purchase') && headers.admission === 'an admission')).toBe(true)
+  })
+
   it("refuses a proof of work harder than the lab's, as a human does", async () => {
     await expect(
       fleetAgainst(
