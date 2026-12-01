@@ -179,25 +179,27 @@ export class DropsRepository {
     }))
   }
 
-  async roomDropsToAdmit(): Promise<RoomDropToAdmit[]> {
+  async roomDropsToAdmit(linesOutliveTheDropMs: number): Promise<RoomDropToAdmit[]> {
     const { rows } = await this.db.pool.query<{
       id: string
       approach: Approach
       admission_rate: number
       ends_at: Date
-      status: DropStatus
+      ended_at: Date | null
       room_cursor: number | null
     }>(
-      `SELECT id, approach, admission_rate, ends_at, status, room_cursor FROM drops
-       WHERE room AND status IN ('selling', 'sold_out', 'ended')
+      `SELECT id, approach, admission_rate, ends_at, ended_at, room_cursor FROM drops
+       WHERE room AND (status IN ('selling', 'sold_out', 'ended')
+         OR (status = 'settled' AND clock_timestamp() < ends_at + $1 * interval '1 millisecond'))
        ORDER BY id`,
+      [linesOutliveTheDropMs],
     )
     return rows.map((row) => ({
       id: Number(row.id),
       approach: row.approach,
       admissionRate: row.admission_rate,
       endsAt: row.ends_at,
-      ended: row.status === 'ended',
+      ended: row.ended_at !== null,
       roomCursor: row.room_cursor,
     }))
   }

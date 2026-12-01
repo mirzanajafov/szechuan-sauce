@@ -6,7 +6,7 @@ import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.t
 import { type DropSupply, DropsRepository, type RoomDropToAdmit } from '../drops/drops.repository.ts'
 import { Periodic } from '../periodic.ts'
 import { DropSlots } from '../slots/drop-slots.ts'
-import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
+import { defineRoomScripts, expireAtOf, roomKeys, roomKeysOutliveTheDropMs } from './line-scripts.ts'
 
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 const admitForMs = 10_000
@@ -52,7 +52,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
   }
 
   async tick(now = performance.now()): Promise<void> {
-    const drops = await this.drops.roomDropsToAdmit()
+    const drops = await this.drops.roomDropsToAdmit(roomKeysOutliveTheDropMs)
     await this.keepers.keepOnly(new Set(drops.map((drop) => drop.id)))
     const failures: string[] = []
     for (const drop of drops) {
