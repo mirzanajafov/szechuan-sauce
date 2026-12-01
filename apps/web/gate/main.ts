@@ -1,6 +1,6 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer } from 'node:http'
 import { EdgeProxy } from './admission.ts'
-import { forward } from './forward.ts'
+import { gate } from './gate.ts'
 
 const edgeHost = process.env.EDGE_PROXY_HOST
 if (edgeHost === undefined || edgeHost === '') throw new Error('EDGE_PROXY_HOST is required: the name of the one proxy whose X-Forwarded-For web believes')
@@ -22,16 +22,4 @@ process.env.HOSTNAME = '127.0.0.1'
 const nextServer = new URL('../server.js', import.meta.url).href
 await import(nextServer)
 
-async function serve(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
-  const admission = await edge.admissionOf(incoming.socket.remoteAddress)
-  if (admission === 'refused') {
-    outgoing.writeHead(403).end()
-    return
-  }
-  const headers = admission === 'proxy' ? incoming.headers : Object.fromEntries(Object.entries(incoming.headers).filter(([name]) => name !== 'x-forwarded-for'))
-  forward(incoming, outgoing, headers, nextPort)
-}
-
-createServer((incoming, outgoing) => {
-  void serve(incoming, outgoing)
-}).listen(publicPort, '0.0.0.0')
+createServer(gate((peer) => edge.admissionOf(peer), nextPort)).listen(publicPort, '0.0.0.0')
