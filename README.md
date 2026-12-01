@@ -156,7 +156,7 @@ Admission counts from the start for anyone who arrived before it.
 | 200 | 1.0 | 9.8 s | 146 ms | 1.2 s |
 | 300 | 1.5 | 10.3 s | 576 ms | 1.9 s |
 
-Above 0.8 the room stops buying anything: the sell-out is no faster and checkout gets slow again. That's the reason for 0.8.
+Above 0.8 the room stops buying anything. The sell-out takes about the same time, 9.8 s at 1.0 and 10.3 s at 1.5 against 10.5, with the same slow run in one session of three, and checkout gets slow again. That's the reason for 0.8.
 
 The faults again, with the room in front (E3 with the room): `update`, `queue` and `redis`, three sessions, with each kill or Redis fault landing 8 seconds after the start on a running room. Every one of the 45 runs got the verdict it should: nothing oversold, and every unit accounted for as sold, held or back in stock. `naive` oversold as the control.
 
