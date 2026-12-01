@@ -9,8 +9,8 @@ import {
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
-  roomSetupOf,
   sameSetupIn,
+  seriesSetupOf,
   soldOutBeforeTheFault,
   spreadOf,
   sweepSetupOf,
@@ -379,23 +379,29 @@ describe('the units left unsold', () => {
   })
 })
 
-describe('the room setup', () => {
-  it('is the buyers, units and early share every room run of a series shares, whatever ran without the room', () => {
+describe("a series' setup", () => {
+  it('is the buyers and units every run shares, room or not, and the early share of its room runs, whatever the anchors ran', () => {
     const sessions = [aSession({ drops: [aDropRun({ role: 'anchor', burst: 2500 }), aDropRun({ room: aRoomRun() }), aDropRun({ fleet: aFleetRun() })] })]
 
-    expect(roomSetupOf('E4', sessions)).toEqual({ burst: 10_000, stock: 1000, earlyShare: 0.5 })
+    expect(seriesSetupOf('E4', sessions)).toEqual({ burst: 10_000, stock: 1000, earlyShare: 0.5 })
   })
 
-  it('fails the build when the room runs differ, naming the series and each setup', () => {
-    const sessions = [aSession({ drops: [aDropRun({ room: aRoomRun() }), aDropRun({ room: aRoomRun({ earlyShare: 0.3 }) })] })]
+  it('fails the build when a run without the room has other buyers or units, naming each count', () => {
+    const sessions = [aSession({ drops: [aDropRun({ room: aRoomRun() }), aDropRun({ burst: 20_000, fleet: aFleetRun() })] })]
 
-    expect(() => roomSetupOf('E2', sessions)).toThrow(
-      "E2's room runs to share one setup, and they have 2: 10000 buyers for 1000 units, 0.5 of them early and 10000 buyers for 1000 units, 0.3 of them early",
+    expect(() => seriesSetupOf('E4', sessions)).toThrow(
+      "E4's runs to share one count of buyers and units, and they have 2: 10000 buyers for 1000 units and 20000 buyers for 1000 units",
     )
   })
 
-  it('fails the build when the series has no room run to read it from', () => {
-    expect(() => roomSetupOf('E3-room', [aSession()])).toThrow('they have 0')
+  it('fails the build when the room runs differ in their early share, naming each', () => {
+    const sessions = [aSession({ drops: [aDropRun({ room: aRoomRun() }), aDropRun({ room: aRoomRun({ earlyShare: 0.3 }) })] })]
+
+    expect(() => seriesSetupOf('E2', sessions)).toThrow("E2's room runs to share one early share, and they have 2: 0.5 of them early and 0.3 of them early")
+  })
+
+  it('fails the build when the series has no room run to read the early share from', () => {
+    expect(() => seriesSetupOf('E3-room', [aSession()])).toThrow('they have 0')
   })
 })
 

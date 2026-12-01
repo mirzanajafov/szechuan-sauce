@@ -37,7 +37,7 @@ export interface FleetCell {
   hammerUnits: Spread | undefined
 }
 
-export interface RoomSetup {
+export interface SeriesSetup {
   burst: number
   stock: number
   earlyShare: number
@@ -233,27 +233,25 @@ export function unsoldOf(sessions: readonly Session[], causes: ReadonlyMap<strin
 export const soldOutBeforeTheFault = (cells: readonly Cell[]) =>
   cells.filter(({ faultAtMs, neverSoldOut, soldOutMs }) => faultAtMs !== null && neverSoldOut === 0 && soldOutMs !== undefined && soldOutMs.max < faultAtMs)
 
-export function roomSetupOf(series: string, sessions: readonly Session[]): RoomSetup {
-  const setups = new Map(
-    stood(sessions)
-      .flatMap((session) => session.drops)
-      .flatMap(({ burst, stock, room }) =>
-        room
-          ? [
-              [
-                `${String(burst)} buyers for ${String(stock)} units, ${String(room.earlyShare)} of them early`,
-                { burst, stock, earlyShare: room.earlyShare },
-              ] as const,
-            ]
-          : [],
-      ),
+function onlyOne<T>(found: ReadonlyMap<string, T>, needs: string): T {
+  const [one, ...others] = found.values()
+  if (one === undefined || others.length > 0) throw new Error(`${needs}, and they have ${String(found.size)}: ${[...found.keys()].join(' and ')}`)
+  return one
+}
+
+export function seriesSetupOf(series: string, sessions: readonly Session[]): SeriesSetup {
+  const runs = stood(sessions)
+    .flatMap((session) => session.drops)
+    .filter((run) => !anchors.has(run.role))
+  const { burst, stock } = onlyOne(
+    new Map(runs.map(({ burst, stock }) => [`${String(burst)} buyers for ${String(stock)} units`, { burst, stock }])),
+    `the results page needs ${series}'s runs to share one count of buyers and units`,
   )
-  const [setup, ...others] = setups.values()
-  if (setup === undefined || others.length > 0)
-    throw new Error(
-      `the results page needs ${series}'s room runs to share one setup, and they have ${String(setups.size)}: ${[...setups.keys()].join(' and ')}`,
-    )
-  return setup
+  const earlyShare = onlyOne(
+    new Map(runs.flatMap(({ room }) => (room ? [[`${String(room.earlyShare)} of them early`, room.earlyShare] as const] : []))),
+    `the results page needs ${series}'s room runs to share one early share`,
+  )
+  return { burst, stock, earlyShare }
 }
 
 export function expiryCellsOf(sessions: readonly Session[]): ExpiryCell[] {
@@ -271,16 +269,15 @@ export function expiryCellsOf(sessions: readonly Session[]): ExpiryCell[] {
 }
 
 export function sweepSetupOf(sessions: readonly Session[]): SweepSetup {
-  const setups = new Map(
-    stood(sessions)
-      .flatMap((session) => session.drops)
-      .filter((run) => run.expiry !== undefined)
-      .map(({ approach, burst, stock }) => [`${approach} with ${String(burst)} buyers for ${String(stock)} units`, { approach, burst, stock }]),
+  return onlyOne(
+    new Map(
+      stood(sessions)
+        .flatMap((session) => session.drops)
+        .filter((run) => run.expiry !== undefined)
+        .map(({ approach, burst, stock }) => [`${approach} with ${String(burst)} buyers for ${String(stock)} units`, { approach, burst, stock }]),
+    ),
+    "the results page needs E6's swept runs to share one setup",
   )
-  const [setup, ...others] = setups.values()
-  if (setup === undefined || others.length > 0)
-    throw new Error(`the results page needs E6's swept runs to share one setup, and they have ${String(setups.size)}: ${[...setups.keys()].join(' and ')}`)
-  return setup
 }
 
 export function ladderOf(sessions: readonly Session[]): number[] {

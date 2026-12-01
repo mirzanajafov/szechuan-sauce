@@ -11,8 +11,8 @@ import {
   faultKindsOf,
   floorsOf,
   ladderOf,
-  roomSetupOf,
   sameSetupIn,
+  seriesSetupOf,
   setupKeyOf,
   soldOutBeforeTheFault,
   type Spread,
@@ -403,9 +403,9 @@ export default function ResultsPage() {
   const faulted = e3Cells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
   const e2Cells = cellsOf(results.e2)
   const e3RoomCells = cellsOf(results.e3Room)
-  const roomSetup = roomSetupOf('E2', results.e2)
-  const roomFaultSetup = roomSetupOf('E3-room', results.e3Room)
-  const fleetSetup = roomSetupOf('E4', results.e4)
+  const roomSetup = seriesSetupOf('E2', results.e2)
+  const roomFaultSetup = seriesSetupOf('E3-room', results.e3Room)
+  const fleetSetup = seriesSetupOf('E4', results.e4)
   const withoutTheRoom = (cell: Cell) => sameSetupIn(e1bCells, { ...cell, room: undefined })
   const roomFaultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3RoomCells : e2Cells, cell)
   const roomFaulted = e3RoomCells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
