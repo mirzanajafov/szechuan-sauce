@@ -8,10 +8,10 @@ export function forward(incoming: IncomingMessage, outgoing: ServerResponse, hea
   })
   upstream.on('error', () => {
     if (outgoing.headersSent) outgoing.destroy()
-    else outgoing.writeHead(502).end()
+    else outgoing.writeHead(502, { connection: 'close' }).end()
   })
   outgoing.on('close', () => {
     upstream.destroy()
   })
-  pipeline(incoming, upstream, () => undefined)
+  incoming.pipe(upstream)
 }
