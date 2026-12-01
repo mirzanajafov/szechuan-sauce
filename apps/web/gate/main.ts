@@ -1,5 +1,5 @@
-import { createServer } from 'node:http'
-import { admissionOf, proxiesOf } from './admission.ts'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { EdgeProxy } from './admission.ts'
 import { forward } from './forward.ts'
 
 const edgeHost = process.env.EDGE_PROXY_HOST
@@ -8,9 +8,9 @@ const publicPort = Number(process.env.PORT ?? '3160')
 const nextPort = publicPort + 1
 const lookupEveryMs = 5000
 
-let proxies: ReadonlySet<string> = new Set()
+const edge = new EdgeProxy(edgeHost)
 const lookUp = async (): Promise<void> => {
-  proxies = await proxiesOf(edgeHost)
+  await edge.lookUp()
   setTimeout(() => {
     void lookUp()
   }, lookupEveryMs)
@@ -22,12 +22,16 @@ process.env.HOSTNAME = '127.0.0.1'
 const nextServer = new URL('../server.js', import.meta.url).href
 await import(nextServer)
 
-createServer((incoming, outgoing) => {
-  const admission = admissionOf(incoming.socket.remoteAddress, proxies)
+async function serve(incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
+  const admission = await edge.admissionOf(incoming.socket.remoteAddress)
   if (admission === 'refused') {
     outgoing.writeHead(403).end()
     return
   }
   const headers = admission === 'proxy' ? incoming.headers : Object.fromEntries(Object.entries(incoming.headers).filter(([name]) => name !== 'x-forwarded-for'))
   forward(incoming, outgoing, headers, nextPort)
+}
+
+createServer((incoming, outgoing) => {
+  void serve(incoming, outgoing)
 }).listen(publicPort, '0.0.0.0')

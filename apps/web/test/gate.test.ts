@@ -1,25 +1,57 @@
 import { createServer } from 'node:http'
-import { describe, expect, it } from 'vitest'
-import { admissionOf, proxiesOf } from '../gate/admission.ts'
+import { setTimeout as delay } from 'node:timers/promises'
+import { describe, expect, it, vi } from 'vitest'
+import { EdgeProxy } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
 import { fakeApi, listening } from './fake-api.ts'
 
-const caddy = new Set(['172.21.0.4'])
+const aLookup = () => vi.fn<(host: string) => Promise<string[]>>()
 
 describe("the gate in front of web's pages", () => {
-  it('lets the edge proxy through with its X-Forwarded-For, the container itself through without one, and refuses anyone else', () => {
-    expect(admissionOf('172.21.0.4', caddy)).toBe('proxy')
-    expect(admissionOf('::ffff:172.21.0.4', caddy)).toBe('proxy')
-    expect(admissionOf('127.0.0.1', caddy)).toBe('local')
-    expect(admissionOf('::1', caddy)).toBe('local')
-    expect(admissionOf('172.21.0.9', caddy)).toBe('refused')
-    expect(admissionOf('10.88.17.1', caddy)).toBe('refused')
-    expect(admissionOf(undefined, caddy)).toBe('refused')
+  it('lets the edge proxy through, the container itself through on loopback, and refuses anyone else', async () => {
+    const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValue(['::ffff:172.21.0.4']))
+    await edge.lookUp()
+    expect(await edge.admissionOf('172.21.0.4')).toBe('proxy')
+    expect(await edge.admissionOf('::ffff:172.21.0.4')).toBe('proxy')
+    expect(await edge.admissionOf('127.0.0.1')).toBe('local')
+    expect(await edge.admissionOf('::1')).toBe('local')
+    expect(await edge.admissionOf('172.21.0.9')).toBe('refused')
+    expect(await edge.admissionOf('10.88.17.1')).toBe('refused')
+    expect(await edge.admissionOf(undefined)).toBe('refused')
   })
 
-  it("reads the proxy's addresses by its name, and trusts nobody when the name doesn't resolve", async () => {
-    expect(await proxiesOf('edge-caddy', () => Promise.resolve(['::ffff:172.21.0.4']))).toEqual(new Set(['172.21.0.4']))
-    expect(await proxiesOf('edge-caddy', () => Promise.reject(new Error('no such host')))).toEqual(new Set())
+  it("trusts nobody until the proxy's name resolves", async () => {
+    const edge = new EdgeProxy('edge-caddy', aLookup().mockRejectedValue(new Error('no such host')))
+    await edge.lookUp()
+    expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
+  })
+
+  it('keeps the addresses it last found when a lookup fails, so one failed lookup turns no visitor away', async () => {
+    const resolve = aLookup().mockResolvedValueOnce(['172.21.0.4']).mockRejectedValue(new Error('timed out'))
+    const edge = new EdgeProxy('edge-caddy', resolve)
+    await edge.lookUp()
+    await edge.lookUp()
+    expect(resolve).toHaveBeenCalledTimes(2)
+    expect(await edge.admissionOf('172.21.0.4')).toBe('proxy')
+  })
+
+  it('looks the name up again before it refuses a peer, so a proxy recreated with a new address gets through at once', async () => {
+    const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValueOnce(['172.21.0.4']).mockResolvedValue(['172.21.0.7']))
+    await edge.lookUp()
+    expect(await edge.admissionOf('172.21.0.7')).toBe('proxy')
+    expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
+  })
+
+  it('makes strangers who arrive together share one lookup', async () => {
+    const resolve = aLookup().mockImplementation(async () => {
+      await delay(20)
+      return ['172.21.0.4']
+    })
+    const edge = new EdgeProxy('edge-caddy', resolve)
+    await edge.lookUp()
+    const admissions = await Promise.all(['172.21.0.9', '172.21.0.10', '172.21.0.11'].map((peer) => edge.admissionOf(peer)))
+    expect(admissions).toEqual(['refused', 'refused', 'refused'])
+    expect(resolve).toHaveBeenCalledTimes(2)
   })
 
   it("cuts the visitor's answer off when Next dies in the middle of its body, rather than leaving it open or letting it look complete", async () => {
