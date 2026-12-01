@@ -158,17 +158,19 @@ Admission counts from the start for anyone who arrived before it.
 
 Above 0.8 the room stops buying anything: the sell-out is no faster and checkout gets slow again. That's the reason for 0.8.
 
-The faults again, with the room in front (E3 with the room): `update`, `queue` and `redis`, three sessions, with each kill or Redis fault landing 8 seconds after the start on a running room. Every one of the 45 runs got the verdict it should, with no oversell and no lost unit, and `naive` oversold as the control.
+The faults again, with the room in front (E3 with the room): `update`, `queue` and `redis`, three sessions, with each kill or Redis fault landing 8 seconds after the start on a running room. Every one of the 45 runs got the verdict it should: nothing oversold, and every unit accounted for as sold, held or back in stock. `naive` oversold as the control.
 
 | fault | what it cost behind the room |
 |---|---|
-| an API instance killed | almost nothing. `update` sold out in 9.4 s, though one run of three ended with one unit unsold, and `queue` sold out in 4.8 s with no unit left over, where without the room it left 29 to 48 |
+| an API instance killed | `update` sold out in 9.0 to 9.5 s, but one run of three ended with a unit unsold (below). `queue` sold out in 4.8 s with no unit left over, where without the room it left 29 to 48 |
 | Postgres slowed by 5 ms each way | `update` sold out in 19.9 to 21.2 s, against 10.0 to 21.9 through the same proxy without the delay. `queue` didn't notice |
 | Redis restarted or killed | `redis` sold out in 10.5 s, against 9.7 without a fault |
 | Redis killed with its last writes cut | `update` and `redis` took about 27 s instead of about 10 |
 | Redis wiped | `update` and `redis` took about 41 s, the 30-second pause while the polls rebuild the line |
 
 `queue` sold out in under 5.2 s every time, before the Redis faults at 8 s, so its Redis rows only show that nothing broke afterwards.
+
+The unsold unit is a bug in the room, and the kill only set it up. The room tells someone "sold out, final" once nothing is left and there are at least as many people ahead of them as there are live holds, on the idea that only those holds can give a unit back. But a unit that comes back is offered again, and it can be held and come back a second time. In that run, 6,609 people were told "final" between 21 and 25 seconds in and stopped asking. Then more units came back than there had been people ahead of some of them, and the room's next offers went to people who had already left. Each offer took 18 seconds to lapse, the next 40 in line had all gone, and the 3,296 people still waiting further back never reached the unit before the drop ended. The checker had nothing to flag: the unit was there, unheld, the whole time. The fix is its own PR.
 
 ## Bots
 
