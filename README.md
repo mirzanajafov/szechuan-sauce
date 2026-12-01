@@ -221,7 +221,7 @@ Then the fleet in a proper series (E4): `update`, 10,000 buyers and the tail, ha
 - **The room alone makes it worse.** With no limits, all 9,000 of the fleet's accounts join, they are about 62% of the lottery, and they took 64% of the units, three times what the same fleet got racing people with no room at all. The room only works with the limits behind it.
 - **Without a room, the limits do most of it.** They cut the fleet from 20.2% to 4.2% with 1,000 addresses and to 1.8% with 20, where all of it went to the bots hammering the purchase API from just before the start. With the room on the hammer got nothing, and the bypass tricks got nothing in any run.
 
-The proof of work didn't change any of this: the fleet's 3,000 joins cost about 870 core-seconds at the script's rate, which an operator spreads over as many machines as it has.
+None of these cells turns the proof of work off with the limits on, so I can't show what it adds here. My argument is its cost: the fleet's 3,000 joins take about 870 core-seconds at the script's rate, which an operator spreads over as many machines as it has, so I don't expect it to move these shares.
 
 ## Running it next to my other apps
 
