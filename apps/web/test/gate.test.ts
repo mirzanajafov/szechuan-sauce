@@ -1,5 +1,4 @@
 import { createServer } from 'node:http'
-import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
@@ -58,19 +57,21 @@ describe("the gate's trust in the edge proxy", () => {
   it('looks the name up again before it refuses a peer, so a proxy recreated with a new address gets through at once', async () => {
     const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValueOnce(['172.21.0.4']).mockResolvedValue(['172.21.0.7']))
     await edge.lookUp()
+    vi.setSystemTime(1000)
     expect(await edge.admissionOf('172.21.0.7')).toBe('proxy')
     expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
   })
 
-  it('makes strangers who arrive together share one lookup', async () => {
-    const resolve = aLookup().mockImplementation(async () => {
-      await delay(20)
-      return ['172.21.0.4']
-    })
+  it('looks the name up for strangers at most once a second, and refuses the others at once from what it knows', async () => {
+    const resolve = aLookup().mockResolvedValue(['172.21.0.4'])
     const edge = new EdgeProxy('edge-caddy', resolve)
     await edge.lookUp()
-    const admissions = await Promise.all(['172.21.0.9', '172.21.0.10', '172.21.0.11'].map((peer) => edge.admissionOf(peer)))
-    expect(admissions).toEqual(['refused', 'refused', 'refused'])
+    vi.setSystemTime(999)
+    expect(await edge.admissionOf('172.21.0.9')).toBe('refused')
+    expect(resolve).toHaveBeenCalledOnce()
+    vi.setSystemTime(1000)
+    expect(await edge.admissionOf('172.21.0.9')).toBe('refused')
+    expect(await edge.admissionOf('172.21.0.10')).toBe('refused')
     expect(resolve).toHaveBeenCalledTimes(2)
   })
 })

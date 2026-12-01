@@ -6,6 +6,8 @@ export type Resolve = (host: string) => Promise<string[]>
 
 const trustFoundAddressesForMs = 30_000
 
+const lookUpForStrangersEveryMs = 1000
+
 const loopback = new Set(['127.0.0.1', '::1'])
 
 const plain = (address: string) => address.replace(/^::ffff:/, '')
@@ -19,6 +21,7 @@ export class EdgeProxy {
   private readonly resolve: Resolve
   private addresses: ReadonlySet<string> = new Set()
   private foundAt = -Infinity
+  private lookupStartedAt = -Infinity
   private lookingUp: Promise<void> | undefined
 
   constructor(host: string, resolve: Resolve = resolved) {
@@ -37,7 +40,9 @@ export class EdgeProxy {
     if (peer === undefined) return 'refused'
     const address = plain(peer)
     if (loopback.has(address)) return 'local'
-    if (!this.trusts(address)) await this.lookUp()
+    if (this.trusts(address)) return 'proxy'
+    if (Date.now() - this.lookupStartedAt < lookUpForStrangersEveryMs) return 'refused'
+    await this.lookUp()
     return this.trusts(address) ? 'proxy' : 'refused'
   }
 
@@ -47,6 +52,7 @@ export class EdgeProxy {
 
   private async find(): Promise<void> {
     const startedAt = Date.now()
+    this.lookupStartedAt = startedAt
     try {
       const addresses = await this.resolve(this.host)
       this.addresses = new Set(addresses.map(plain))
