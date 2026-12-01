@@ -8,7 +8,7 @@ x-database-url: &database-url postgresql://szechuan:${POSTGRES_PASSWORD:?set POS
 
 x-node-healthcheck: &node-healthcheck
   interval: 30s
-  start_interval: 2s
+  start_interval: 5s
   start_period: 60s
   retries: 2
 
