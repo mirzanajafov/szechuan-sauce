@@ -3,9 +3,22 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { capacitiesOf, cellsOf, expiryCellsOf, faultKindsOf, spreadOf, sweepSetupOf, validityOf } from '../src/results.ts'
+import {
+  capacitiesOf,
+  cellsOf,
+  expiryCellsOf,
+  faultFreeIn,
+  faultKindsOf,
+  sameSetupIn,
+  seriesSetupOf,
+  soldOutBeforeTheFault,
+  spreadOf,
+  sweepSetupOf,
+  unsoldOf,
+  validityOf,
+} from '../src/results.ts'
 import { readResults } from '../src/server/results-files.ts'
-import { aDropRun, anExpiry, aSession } from './builders.ts'
+import { aDropRun, aFleetRun, anExpiry, aRoomRun, aSession } from './builders.ts'
 
 const committed = join(import.meta.dirname, '..', '..', '..', 'bench', 'results')
 
@@ -16,16 +29,76 @@ function resultsFolderWith(series: string, summary: string): string {
   onTestFinished(() => {
     rmSync(root, { recursive: true })
   })
-  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'e6', 'campaign']) mkdirSync(join(root, folder, '2026-11-17'), { recursive: true })
+  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'e2', 'e3-room', 'e4', 'e6', 'campaign'])
+    mkdirSync(join(root, folder, '2026-11-17'), { recursive: true })
   writeFileSync(join(root, series, '2026-11-17', 'session-1.json'), summary)
   return root
 }
 
 describe('the results reader', () => {
-  it('reads every summary committed in bench/results', () => {
-    const { e0, e1a, e1b, e1b20k, e3, e6, campaigns } = readResults(committed)
+  it('reads at least one summary for every series the page shows, each from its own folder', () => {
+    const { e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e6, campaigns } = readResults(committed)
 
-    expect([e0, e1a, e1b, e1b20k, e3, e6, campaigns].map((series) => series.length)).not.toContain(0)
+    expect([e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e6, campaigns].map((series) => series.length)).not.toContain(0)
+  })
+
+  it("gives a known E2 run's room as its summary has it, and no fleet", () => {
+    const session = readResults(committed).e2.find(({ date, name }) => date === '2026-11-30' && name === 'session-2')
+    const run = session?.drops.find((drop) => drop.approach === 'update' && drop.room?.share === 0.8)
+
+    expect(run?.room).toEqual({
+      share: 0.8,
+      rate: 160,
+      earlyShare: 0.5,
+      lineOrder: 'lottery',
+      humans: 11_000,
+      joined: 11_000,
+      admitted: 1063,
+      admissionP50Ms: 4083.388671875,
+      admissionP99Ms: 17418.972412109375,
+      lineInversions: 0,
+    })
+    expect(run?.fleet).toBeUndefined()
+  })
+
+  it("gives a known E4 run's fleet as its summary has it, with the line order it ran in", () => {
+    const session = readResults(committed).e4.find(({ date, name }) => date === '2026-11-30' && name === 'session-1')
+    const run = session?.drops.find((drop) => drop.fleet?.addresses === 1000 && drop.room?.lineOrder === 'arrival')
+
+    expect(run?.fleet).toEqual({ addresses: 1000, limits: true, proofOfWork: true, units: 0.998, holds: 0.99800796812749, hammerUnits: 0 })
+    expect(run?.room).toMatchObject({ lineOrder: 'arrival', joined: 9810 })
+  })
+
+  it('reads when an E3-room fault was planned to land, and none for the slowed Postgres, which runs on a window of its own', () => {
+    const session = readResults(committed).e3Room.find(({ date, name }) => date === '2026-11-30' && name === 'session-1')
+    const update = session?.drops.filter((drop) => drop.approach === 'update')
+
+    expect(update?.find((drop) => drop.fault === 'api-killed')?.faultAtMs).toBe(8000)
+    expect(update?.find((drop) => drop.fault === 'postgres-slowed')?.faultAtMs).toBeNull()
+  })
+
+  it('refuses a fault planned at more than one time, so a run with two kills never joins the runs with one', () => {
+    const summary = committedText('e3-room/2026-11-30/session-1.json').replaceAll(/"faultAtMs": \[\s*8000\s*\]/g, '"faultAtMs": [8000, 12000]')
+
+    expect(() => readResults(resultsFolderWith('e3-room', summary))).toThrow(/no single fault time at plan\.faultAtMs/)
+  })
+
+  it('refuses a room run without its admissions, so a renamed field fails the build', () => {
+    const summary = committedText('e2/2026-11-30/session-2.json').replaceAll('"admitted":', '"renamedAdmitted":')
+
+    expect(() => readResults(resultsFolderWith('e2', summary))).toThrow(/has no number at metrics\.room\.admitted/)
+  })
+
+  it("refuses a fleet run without the fleet's share of the units, so a renamed field fails the build", () => {
+    const summary = committedText('e4/2026-11-30/session-1.json').replaceAll('"orders":', '"renamedOrders":')
+
+    expect(() => readResults(resultsFolderWith('e4', summary))).toThrow(/has no number at metrics\.bots\.orders/)
+  })
+
+  it('refuses a line order it has no name for', () => {
+    const summary = committedText('e4/2026-11-30/session-1.json').replace('"lineOrder": "arrival"', '"lineOrder": "by height"')
+
+    expect(() => readResults(resultsFolderWith('e4', summary))).toThrow(/no line order at plan\.lineOrder/)
   })
 
   it("gives a known session's numbers as its summary has them", () => {
@@ -38,6 +111,7 @@ describe('the results reader', () => {
       burst: 10_000,
       stock: 1000,
       fault: null,
+      faultAtMs: null,
       proxied: false,
       role: 'cell',
       used: true,
@@ -206,6 +280,130 @@ describe('the cells', () => {
     const cells = cellsOf([aSession({ drops: [aDropRun({ approach: 'naive', maxOversell: 1132, unsold: 929, stuck: -1877 })] })])
 
     expect(cells).toMatchObject([{ approach: 'naive', maxOversell: { median: 1132 }, unsold: undefined, stuck: undefined }])
+  })
+
+  it('keep each admission share, line order and fleet setup apart, and give the room and the fleet over the runs of each', () => {
+    const cells = cellsOf([
+      aSession({
+        drops: [
+          aDropRun({ room: aRoomRun({ admitted: 1060 }) }),
+          aDropRun({ room: aRoomRun({ admitted: 1070 }) }),
+          aDropRun({ room: aRoomRun({ share: 0.5, rate: 100 }) }),
+          aDropRun({ room: aRoomRun(), fleet: aFleetRun({ units: 0.36 }) }),
+          aDropRun({ room: aRoomRun(), fleet: aFleetRun({ units: 0.38 }) }),
+          aDropRun({ room: aRoomRun({ lineOrder: 'arrival' }), fleet: aFleetRun() }),
+          aDropRun({ room: aRoomRun(), fleet: aFleetRun({ addresses: 20 }) }),
+          aDropRun({ fleet: aFleetRun({ limits: false, proofOfWork: false }) }),
+        ],
+      }),
+    ])
+
+    expect(cells).toHaveLength(6)
+    expect(cells[0]).toMatchObject({ runs: 2, room: { share: 0.8, rate: 160, admitted: { median: 1065, min: 1060, max: 1070 } }, fleet: undefined })
+    expect(cells[2]).toMatchObject({ runs: 2, fleet: { addresses: 1000, units: { median: 0.37 } } })
+    expect(cells.at(-1)).toMatchObject({ room: undefined, fleet: { limits: false, proofOfWork: false } })
+  })
+})
+
+describe('the baseline of a cell', () => {
+  it('is the cell with the same setup and no fault, share and fleet included, so a run at another share never stands in', () => {
+    const cells = cellsOf([
+      aSession({
+        drops: [
+          aDropRun({ room: aRoomRun({ share: 0.5, rate: 100 }), soldOutMs: 24_000 }),
+          aDropRun({ room: aRoomRun(), soldOutMs: 10_000 }),
+          aDropRun({ room: aRoomRun(), fault: 'api-killed', faultAtMs: 8000, soldOutMs: 9000 }),
+        ],
+      }),
+    ])
+    const killed = cells.find((cell) => cell.fault === 'api-killed')
+
+    expect(killed && faultFreeIn(cells, killed)?.soldOutMs?.median).toBe(10_000)
+  })
+
+  it('finds the same setup without the room in another series when the room is taken off it', () => {
+    const withRoom = cellsOf([aSession({ drops: [aDropRun({ room: aRoomRun() })] })])
+    const without = cellsOf([aSession({ drops: [aDropRun({ burst: 2500 }), aDropRun({ soldOutMs: 4100 })] })])
+    const [cell] = withRoom
+
+    expect(cell && sameSetupIn(without, { ...cell, room: undefined })?.soldOutMs?.median).toBe(4100)
+  })
+})
+
+describe('the faults that landed after the sell-out', () => {
+  it('are the cells whose every run sold out before the fault was due, kills as well as Redis faults, named cell by cell', () => {
+    const cells = cellsOf([
+      aSession({
+        drops: [
+          aDropRun({ approach: 'queue', fault: 'api-killed', faultAtMs: 8000, soldOutMs: 4900 }),
+          aDropRun({ approach: 'queue', fault: 'postgres-slowed', proxied: true, soldOutMs: 5000 }),
+          aDropRun({ approach: 'queue', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 4800 }),
+          aDropRun({ approach: 'queue', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 5100 }),
+          aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 7000 }),
+          aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 40_000 }),
+          aDropRun({ approach: 'redis', fault: 'redis-killed', faultAtMs: 8000, soldOutMs: null }),
+        ],
+      }),
+    ])
+
+    expect(soldOutBeforeTheFault(cells).map(({ approach, fault }) => `${approach} ${String(fault)}`)).toEqual(['queue api-killed', 'queue redis-wiped'])
+  })
+})
+
+describe('the units left unsold', () => {
+  const causes = new Map([['97de3a2 update api-killed', 'a cause written for that cell']])
+
+  it('are counted by commit and cell over the used runs of the sessions that stood, leaving out a run that oversold, with their cause', () => {
+    const sessions = [
+      aSession({
+        drops: [
+          aDropRun({ fault: 'api-killed', faultAtMs: 8000, unsold: 1 }),
+          aDropRun({ fault: 'api-killed', faultAtMs: 8000, unsold: 2 }),
+          aDropRun({ fault: 'api-killed', faultAtMs: 8000, unsold: 3, used: false }),
+          aDropRun({ approach: 'naive', maxOversell: 1100, unsold: 960 }),
+          aDropRun({ role: 'anchor', unsold: 4 }),
+          aDropRun(),
+        ],
+      }),
+    ]
+
+    expect(unsoldOf(sessions, causes)).toEqual([
+      { commit: '97de3a2', approach: 'update', fault: 'api-killed', runs: 2, most: 2, cause: 'a cause written for that cell' },
+    ])
+  })
+
+  it('fail the build for a cell no cause is written for, even at a commit where another cell has one', () => {
+    const sessions = [aSession({ drops: [aDropRun({ fault: 'redis-wiped', faultAtMs: 8000, unsold: 1 })] })]
+
+    expect(() => unsoldOf(sessions, causes)).toThrow(
+      'a run of 97de3a2 update redis-wiped ended with units unsold, and the results page has no cause written for it',
+    )
+  })
+})
+
+describe("a series' setup", () => {
+  it('is the buyers and units every run shares, room or not, and the early share of its room runs, whatever the anchors ran', () => {
+    const sessions = [aSession({ drops: [aDropRun({ role: 'anchor', burst: 2500 }), aDropRun({ room: aRoomRun() }), aDropRun({ fleet: aFleetRun() })] })]
+
+    expect(seriesSetupOf('E4', sessions)).toEqual({ burst: 10_000, stock: 1000, earlyShare: 0.5 })
+  })
+
+  it('fails the build when a run without the room has other buyers or units, naming each count', () => {
+    const sessions = [aSession({ drops: [aDropRun({ room: aRoomRun() }), aDropRun({ burst: 20_000, fleet: aFleetRun() })] })]
+
+    expect(() => seriesSetupOf('E4', sessions)).toThrow(
+      "E4's runs to share one count of buyers and units, and they have 2: 10000 buyers for 1000 units and 20000 buyers for 1000 units",
+    )
+  })
+
+  it('fails the build when the room runs differ in their early share, naming each', () => {
+    const sessions = [aSession({ drops: [aDropRun({ room: aRoomRun() }), aDropRun({ room: aRoomRun({ earlyShare: 0.3 }) })] })]
+
+    expect(() => seriesSetupOf('E2', sessions)).toThrow("E2's room runs to share one early share, and they have 2: 0.5 of them early and 0.3 of them early")
+  })
+
+  it('fails the build when the series has no room run to read the early share from', () => {
+    expect(() => seriesSetupOf('E3-room', [aSession()])).toThrow('they have 0')
   })
 })
 
