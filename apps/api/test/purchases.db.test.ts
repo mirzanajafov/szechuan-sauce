@@ -117,7 +117,7 @@ describe('the rules around every approach', () => {
   })
 
   it('tells a buyer whose press arrived before the start that it is early, even when counting it against the limits ends after the start', async () => {
-    const startsAt = new Date(Date.now() + 1000)
+    const startsAt = new Date(Date.now() + 3000)
     const dropId = await drops.create(aDrop({ approach: 'update', stock: 3, startsAt, endsAt: new Date(startsAt.getTime() + 120_000) }))
     const buyer = await aBuyer(db.pool)
     const limits = app.get(RateLimits)
