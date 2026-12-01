@@ -1,5 +1,8 @@
+import { createServer } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import { admissionOf, proxiesOf } from '../gate/admission.ts'
+import { forward } from '../gate/forward.ts'
+import { fakeApi, listening } from './fake-api.ts'
 
 const caddy = new Set(['172.21.0.4'])
 
@@ -17,5 +20,22 @@ describe("the gate in front of web's pages", () => {
   it("reads the proxy's addresses by its name, and trusts nobody when the name doesn't resolve", async () => {
     expect(await proxiesOf('edge-caddy', () => Promise.resolve(['::ffff:172.21.0.4']))).toEqual(new Set(['172.21.0.4']))
     expect(await proxiesOf('edge-caddy', () => Promise.reject(new Error('no such host')))).toEqual(new Set())
+  })
+
+  it("cuts the visitor's answer off when Next dies in the middle of its body, rather than leaving it open or letting it look complete", async () => {
+    const next = await fakeApi((_, response) => {
+      response.writeHead(200, { 'content-type': 'text/plain' })
+      response.write('the first half', () => {
+        response.destroy()
+      })
+    })
+    const gate = await listening(
+      createServer((incoming, outgoing) => {
+        forward(incoming, outgoing, incoming.headers, Number(next.url.port))
+      }),
+    )
+    const answer = await fetch(gate)
+    expect(answer.status).toBe(200)
+    await expect(answer.text()).rejects.toThrow('terminated')
   })
 })

@@ -1,5 +1,6 @@
-import { createServer, type IncomingMessage, request, type ServerResponse } from 'node:http'
+import { createServer } from 'node:http'
 import { admissionOf, proxiesOf } from './admission.ts'
+import { forward } from './forward.ts'
 
 const edgeHost = process.env.EDGE_PROXY_HOST
 if (edgeHost === undefined || edgeHost === '') throw new Error('EDGE_PROXY_HOST is required: the name of the one proxy whose X-Forwarded-For web believes')
@@ -21,21 +22,6 @@ process.env.HOSTNAME = '127.0.0.1'
 const nextServer = new URL('../server.js', import.meta.url).href
 await import(nextServer)
 
-function forward(incoming: IncomingMessage, outgoing: ServerResponse, headers: IncomingMessage['headers']): void {
-  const upstream = request({ host: '127.0.0.1', port: nextPort, method: incoming.method, path: incoming.url, headers }, (answer) => {
-    outgoing.writeHead(answer.statusCode ?? 502, answer.headers)
-    answer.pipe(outgoing)
-  })
-  upstream.on('error', () => {
-    if (!outgoing.headersSent) outgoing.writeHead(502)
-    outgoing.end()
-  })
-  outgoing.on('close', () => {
-    upstream.destroy()
-  })
-  incoming.pipe(upstream)
-}
-
 createServer((incoming, outgoing) => {
   const admission = admissionOf(incoming.socket.remoteAddress, proxies)
   if (admission === 'refused') {
@@ -43,5 +29,5 @@ createServer((incoming, outgoing) => {
     return
   }
   const headers = admission === 'proxy' ? incoming.headers : Object.fromEntries(Object.entries(incoming.headers).filter(([name]) => name !== 'x-forwarded-for'))
-  forward(incoming, outgoing, headers)
+  forward(incoming, outgoing, headers, nextPort)
 }).listen(publicPort, '0.0.0.0')
