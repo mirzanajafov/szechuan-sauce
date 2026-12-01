@@ -1,13 +1,32 @@
 import { createServer, type IncomingMessage, request } from 'node:http'
+import { connect } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
+import { type Admit, gate } from '../gate/gate.ts'
 import { fakeApi } from './fake-api.ts'
 import { listening } from './listening.ts'
 
 const aLookup = () => vi.fn<Resolve>()
 
 const failed = (code: string) => Object.assign(new Error(`getaddrinfo ${code} edge-caddy`), { code })
+
+function answerTo(url: URL, raw: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let answer = ''
+    const socket = connect(Number(url.port), url.hostname, () => {
+      socket.write(raw)
+    })
+    socket.setEncoding('utf8')
+    socket.on('data', (chunk: string) => {
+      answer += chunk
+    })
+    socket.on('end', () => {
+      resolve(answer)
+    })
+    socket.on('error', reject)
+  })
+}
 
 describe("the gate's trust in the edge proxy", () => {
   beforeEach(() => {
@@ -117,12 +136,12 @@ describe('the gate forwarding to Next', () => {
         response.destroy()
       })
     })
-    const gate = await listening(
+    const forwarding = await listening(
       createServer((incoming, outgoing) => {
         forward(incoming, outgoing, incoming.headers, Number(next.url.port))
       }),
     )
-    const answer = await fetch(gate)
+    const answer = await fetch(forwarding)
     expect(answer.status).toBe(200)
     await expect(answer.text()).rejects.toThrow('terminated')
   })
@@ -135,17 +154,28 @@ describe('the gate forwarding to Next', () => {
         resolve()
       })
     })
-    const gate = await listening(
+    const forwarding = await listening(
       createServer((incoming, outgoing) => {
         forward(incoming, outgoing, incoming.headers, closedPort)
       }),
     )
-    const visitor = request(gate, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) } })
+    const visitor = request(forwarding, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'content-length': String(1024 * 1024) } })
     const answered = new Promise<IncomingMessage>((resolve, reject) => {
       visitor.on('response', resolve)
       visitor.on('error', reject)
     })
     visitor.write(Buffer.alloc(512 * 1024))
     expect((await answered).statusCode).toBe(502)
+  })
+})
+
+describe('the gate', () => {
+  it('answers 400 to a path Node refuses to send on, rather than leave a rejection that ends the process', async () => {
+    const next = await fakeApi((_, response) => {
+      response.end()
+    })
+    const atGate = await listening(createServer(gate(vi.fn<Admit>().mockResolvedValue('local'), Number(next.url.port))))
+    expect(await answerTo(atGate, 'GET /a\tb HTTP/1.1\r\nhost: gate\r\nconnection: close\r\n\r\n')).toMatch(/^HTTP\/1\.1 400 /)
+    expect(next.received).toEqual([])
   })
 })

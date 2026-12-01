@@ -16,6 +16,10 @@ async function serve(admit: Admit, nextPort: number, incoming: IncomingMessage, 
 
 export function gate(admit: Admit, nextPort: number): RequestListener {
   return (incoming, outgoing) => {
-    void serve(admit, nextPort, incoming, outgoing)
+    serve(admit, nextPort, incoming, outgoing).catch((error: unknown) => {
+      const unsendable = error instanceof Error && 'code' in error && error.code === 'ERR_UNESCAPED_CHARACTERS'
+      if (!unsendable) console.error('the gate could not forward a request', error)
+      outgoing.writeHead(unsendable ? 400 : 502).end()
+    })
   }
 }
