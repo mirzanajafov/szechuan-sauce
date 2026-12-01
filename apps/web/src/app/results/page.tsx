@@ -14,6 +14,7 @@ import {
   roomSetupOf,
   sameSetupIn,
   setupKeyOf,
+  soldOutBeforeTheFault,
   type Spread,
   spreadOf,
   sweepSetupOf,
@@ -326,6 +327,19 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
   )
 }
 
+function FaultedCells({ cells }: { cells: readonly Cell[] }) {
+  return (
+    <>
+      {cells.map((cell, index) => (
+        <span key={setupKeyOf(cell)}>
+          {index > 0 && (index === cells.length - 1 ? ' and ' : ', ')}
+          <code>{cell.approach}</code> with {cell.fault === null ? 'no fault' : faultNames[cell.fault]}
+        </span>
+      ))}
+    </>
+  )
+}
+
 function ConditionsBlock({ sessions }: { sessions: readonly Session[] }) {
   const groups = new Map<string, { conditions: Conditions; names: string[] }>()
   for (const { conditions, name, date } of sessions) {
@@ -387,16 +401,7 @@ export default function ResultsPage() {
   const withoutTheRoom = (cell: Cell) => sameSetupIn(e1bCells, { ...cell, room: undefined })
   const roomFaultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3RoomCells : e2Cells, cell)
   const roomFaulted = e3RoomCells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
-  const soldBeforeTheFault = [
-    ...new Set(
-      roomFaulted
-        .filter(
-          ({ fault, faultAtMs, neverSoldOut, soldOutMs }) =>
-            fault !== null && fault.startsWith('redis') && faultAtMs !== null && neverSoldOut === 0 && soldOutMs !== undefined && soldOutMs.max < faultAtMs,
-        )
-        .map(({ approach }) => approach),
-    ),
-  ]
+  const soldBeforeTheFault = soldOutBeforeTheFault(roomFaulted)
   const leftUnsold = roomFaulted.filter(({ unsold }) => unsold !== undefined && unsold.max > 0)
   const fleetCells = cellsOf(results.e4).sort(
     (a, b) =>
@@ -690,13 +695,7 @@ export default function ResultsPage() {
         </ul>
         {soldBeforeTheFault.length > 0 && (
           <p className="muted">
-            {soldBeforeTheFault.map((approach, index) => (
-              <span key={approach}>
-                {index > 0 && (index === soldBeforeTheFault.length - 1 ? ' and ' : ', ')}
-                <code>{approach}</code>
-              </span>
-            ))}{' '}
-            sold out before the Redis faults landed in every run, so those rows only show that nothing broke afterwards.
+            <FaultedCells cells={soldBeforeTheFault} /> sold out before the fault landed in every run, so those rows only show that nothing broke afterwards.
           </p>
         )}
         {leftUnsold.length > 0 && (

@@ -11,6 +11,7 @@ import {
   faultKindsOf,
   roomSetupOf,
   sameSetupIn,
+  soldOutBeforeTheFault,
   spreadOf,
   sweepSetupOf,
   validityOf,
@@ -325,6 +326,24 @@ describe('the baseline of a cell', () => {
     const [cell] = withRoom
 
     expect(cell && sameSetupIn(without, { ...cell, room: undefined })?.soldOutMs?.median).toBe(4100)
+  })
+})
+
+describe('the faults that landed after the sell-out', () => {
+  it('are the cells whose every run sold out before the fault was due, named cell by cell', () => {
+    const cells = cellsOf([
+      aSession({
+        drops: [
+          aDropRun({ approach: 'queue', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 4800 }),
+          aDropRun({ approach: 'queue', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 5100 }),
+          aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 7000 }),
+          aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 40_000 }),
+          aDropRun({ approach: 'redis', fault: 'redis-killed', faultAtMs: 8000, soldOutMs: null }),
+        ],
+      }),
+    ])
+
+    expect(soldOutBeforeTheFault(cells).map(({ approach, fault }) => `${approach} ${String(fault)}`)).toEqual(['queue redis-wiped'])
   })
 })
 
