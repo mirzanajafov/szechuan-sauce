@@ -179,6 +179,18 @@ describe('the gate forwarding to Next', () => {
     expect(dropped.filter((name) => received?.headers[name] !== undefined)).toEqual([])
   })
 
+  it("keeps a chunked body chunked on its way to Next whatever the method, so a body that reads as a request can't become a second one", async () => {
+    const next = await fakeApi((_, response) => {
+      response.end()
+    })
+    const smuggled = 'GET /smuggled HTTP/1.1\r\nHost: next\r\nX-Forwarded-For: 6.6.6.6\r\n\r\n'
+    const visitor = request(await forwardingTo(Number(next.url.port)), { method: 'DELETE', headers: { 'transfer-encoding': 'chunked' } })
+    const answered = answerOf(visitor)
+    visitor.end(smuggled)
+    await answered
+    expect(next.received.map(({ method, url, body }) => ({ method, url, body }))).toEqual([{ method: 'DELETE', url: '/', body: smuggled }])
+  })
+
   it("drops Next's hop-by-hop headers, and the ones its Connection names, before the visitor sees the answer", async () => {
     const next = await fakeApi((_, response) => {
       response.writeHead(200, { ...hopByHop, 'proxy-authenticate': 'Basic', 'x-end-to-end': '1' })

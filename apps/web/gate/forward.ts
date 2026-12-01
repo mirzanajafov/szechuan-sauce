@@ -19,7 +19,9 @@ function endToEnd(headers: IncomingHttpHeaders): IncomingHttpHeaders {
 }
 
 export function forward(incoming: IncomingMessage, outgoing: ServerResponse, headers: IncomingHttpHeaders, port: number): void {
-  const upstream = request({ host: '127.0.0.1', port, method: incoming.method, path: incoming.url, headers: endToEnd(headers) }, (answer) => {
+  const forwarded = endToEnd(headers)
+  if (headers['transfer-encoding'] !== undefined) forwarded['transfer-encoding'] = 'chunked'
+  const upstream = request({ host: '127.0.0.1', port, method: incoming.method, path: incoming.url, headers: forwarded }, (answer) => {
     outgoing.writeHead(answer.statusCode ?? 502, endToEnd(answer.headers))
     pipeline(answer, outgoing, () => undefined)
   })
