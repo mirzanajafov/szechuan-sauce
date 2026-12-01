@@ -127,10 +127,7 @@ describe("the gate's trust in the edge proxy", () => {
         .mockRejectedValue(failed('ENOTFOUND')),
     )
     for (let poll = 0; poll < 5; poll += 1) await edge.lookUp()
-    expect(warned.mock.calls).toEqual([
-      [expect.stringMatching(/^looking up edge-caddy failed with EAI_AGAIN/)],
-      [expect.stringMatching(/^looking up edge-caddy failed with EAI_AGAIN/)],
-    ])
+    expect(warned.mock.calls).toEqual([['looking up edge-caddy failed with EAI_AGAIN'], ['looking up edge-caddy failed with EAI_AGAIN']])
   })
 })
 

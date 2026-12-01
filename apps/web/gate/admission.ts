@@ -64,7 +64,7 @@ export class EdgeProxy {
       if (failure === 'ENOTFOUND') {
         this.addresses = new Set()
       } else if (failure !== this.lastFailure) {
-        console.warn(`looking up ${this.host} failed with ${failure}, so its last addresses stay trusted for ${String(trustFoundAddressesForMs)} ms at most`)
+        console.warn(`looking up ${this.host} failed with ${failure}`)
       }
       this.lastFailure = failure
     }
