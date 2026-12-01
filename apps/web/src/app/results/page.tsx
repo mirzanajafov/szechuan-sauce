@@ -747,7 +747,7 @@ export default function ResultsPage() {
                 <tr key={setupKeyOf(cell)}>
                   <td className="text">{yesNo(cell.room !== undefined)}</td>
                   <td className="text">{cell.room === undefined ? '—' : lineOrderNames[cell.room.lineOrder]}</td>
-                  <td className="text">{yesNo(cell.fleet?.proofOfWork)}</td>
+                  <td className="text">{cell.room === undefined ? '—' : yesNo(cell.fleet?.proofOfWork)}</td>
                   <td className="text">{yesNo(cell.fleet?.limits)}</td>
                   <td>{cell.fleet === undefined ? '—' : plain(cell.fleet.addresses)}</td>
                   <td>{cell.runs}</td>
@@ -777,7 +777,7 @@ export default function ResultsPage() {
         </Scroll>
         <ul className="muted">
           <li>Before the start: how the room orders the people who join while it is open before the start, by a lottery or first come, first served.</li>
-          <li>Proof of work: asked only when joining the room, so in a row without the room it is on in name only.</li>
+          <li>Proof of work: asked only when joining the room.</li>
           <li>Limits: three new accounts an hour and three places in the line for each address, and one unit for each account.</li>
           <li>
             Units and holds to the fleet: the share of all units sold, and of all holds, that went to the fleet&apos;s accounts. Hammer&apos;s units: the share
