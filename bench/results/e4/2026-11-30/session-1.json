@@ -1,0 +1,2089 @@
+{
+  "series": "e4",
+  "session": 1,
+  "commit": "93fc10fcd63e906210e916aac4c13928e757ebc2",
+  "environment": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-1270P",
+    "logicalProcessors": 16,
+    "pluggedIn": true,
+    "powerMode": "best performance",
+    "maxProcessorState": 100,
+    "maxProcessorStateClass1": 100,
+    "docker": {
+      "cpus": 16,
+      "memoryBytes": 8325320704,
+      "kernel": "6.18.33.2-microsoft-standard-WSL2",
+      "version": "29.6.2",
+      "system": "Docker Desktop"
+    },
+    "images": {
+      "postgres:17.10-alpine": "sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193",
+      "redis:8.10.2-alpine": "sha256:9f8d2d789b9a1d1e3f283f979aa9cbf393373806472e1ccd460e2f9c869b833b",
+      "grafana/k6:1.8.2": "sha256:00fdcebafbc86cb0137d429529b1caa401a02e09025f02fc74866fa6e2b004d8",
+      "python:3.14.9-alpine": "sha256:dbeb11d16bb95c3a7e3c25c842cb9f20cbc8c18f8be0461a4a0dcc861ad386a0",
+      "ghcr.io/shopify/toxiproxy:2.12.0": "sha256:9378ed52a28bc50edc1350f936f518f31fa95f0d15917d6eb40b8e376d1a214e",
+      "szechuan-lab-api": "sha256:193aec67b7d8800251f472971faaf7d07daa5d2880dcbfc7cba5fecf2f7eb5d8",
+      "szechuan-lab-loadgen": "sha256:7d36b1b8f3e8bbb81d39134ea0888c1cd708d83c348ab4648c245400fd8a36b1"
+    }
+  },
+  "settings": {
+    "postgres": {
+      "synchronous_commit": "on",
+      "fsync": "on",
+      "wal_level": "logical",
+      "shared_buffers": "256MB",
+      "max_connections": "200"
+    },
+    "cpusets": {
+      "system": "0-11",
+      "clients": "12,13,14,15",
+      "unpinned": "0-15"
+    },
+    "sampleSeconds": 5,
+    "quietLimits": {
+      "leastWindowsSamples": 4,
+      "windowsMeanPercent": 12,
+      "windowsMaxPercent": 30,
+      "othersMeanCores": 1,
+      "othersMaxCores": 3,
+      "othersIoMaxMBps": 3,
+      "clockDrift": 0.1,
+      "pressurePercent": 5,
+      "busyProcessPercent": 1
+    }
+  },
+  "before": [],
+  "settle": {
+    "waitedMs": 0,
+    "busyWhileWaiting": []
+  },
+  "floors": {
+    "fsync": {
+      "opsPerSecond": 295.471,
+      "usecsPerOp": 3384,
+      "startedAt": 1796082268437,
+      "endedAt": 1796082300768
+    },
+    "selectOne": {
+      "p50Ms": 0.042,
+      "p99Ms": 0.125,
+      "startedAt": 1796082300768,
+      "endedAt": 1796082311731
+    },
+    "emptyEndpoint": {
+      "p50Ms": 0.182112,
+      "p99Ms": 0.444532,
+      "startedAt": 1796082311731,
+      "endedAt": 1796082324828
+    },
+    "redis": {
+      "pingRoundTripMs": 0.0500999995992,
+      "emptyLuaRoundTripMs": 0.053250007721251116,
+      "startedAt": 1796082324828,
+      "endedAt": 1796082328462
+    }
+  },
+  "reference": {
+    "throughput": 273.039059,
+    "openLoop": {
+      "rate": 137,
+      "expected": 4110,
+      "count": 4142,
+      "p50Ms": 5.664,
+      "p99Ms": 20.866
+    },
+    "startedAt": 1796082328462,
+    "endedAt": 1796082390485
+  },
+  "floorsQuiet": {
+    "stats": {
+      "windowsSamples": 23,
+      "vmSamples": 23,
+      "processorPerformanceMean": 124.11017513043478,
+      "processorPerformanceMin": 85.885769,
+      "outsideVmMeanPercent": 3.4538190706521736,
+      "outsideVmMaxPercent": 13.734703625,
+      "othersCoresMean": 0.06442267952790151,
+      "othersCoresMax": 0.4069556886227368,
+      "othersIoMBpsMax": 0.10301317365269012,
+      "cpuSomeMax": 0,
+      "ioSomeMax": 64.8
+    },
+    "noise": []
+  },
+  "anchor": {
+    "numbers": {
+      "timeToSellOutMs": 4161,
+      "winnersPurchaseP50Ms": 1977.16552734375
+    },
+    "drift": [],
+    "first": {
+      "timeToSellOutMs": 4521,
+      "winnersPurchaseP50Ms": 2079.5771484375
+    },
+    "firstOf": "e1b-all"
+  },
+  "roomCapacities": {
+    "update": 200
+  },
+  "roomCapacitiesFrom": "e1a-all's sessions that stood",
+  "closingAnchor": {
+    "numbers": {
+      "timeToSellOutMs": 4044,
+      "winnersPurchaseP50Ms": 1913.22216796875
+    },
+    "drift": []
+  },
+  "runAgain": false,
+  "stoppedBy": null,
+  "runs": [
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000
+      },
+      "role": "anchor",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_fc7868b4598d44cfb2b647b50613ad44",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 230.657,
+            "soldOutAt": "2026-11-30T23:47:01.285Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 10,
+            "vmSamples": 10,
+            "processorPerformanceMean": 154.9811498,
+            "processorPerformanceMin": 113.398874,
+            "outsideVmMeanPercent": 4.8566107,
+            "outsideVmMaxPercent": 14.642583000000002,
+            "othersCoresMean": 0.03285978286233643,
+            "othersCoresMax": 0.08057011952191263,
+            "othersIoMBpsMax": 0.030189641434263056,
+            "cpuSomeMax": 3.32,
+            "ioSomeMax": 2.88
+          },
+          "wallClock": {
+            "readingCount": 4134,
+            "longestGapMs": 13.61083984375,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796082423823.685,
+                "to": 1796082423831.864,
+                "byUs": -2059.839,
+                "thresholdUs": 11.944
+              },
+              {
+                "from": 1796082453832.852,
+                "to": 1796082453841.674,
+                "byUs": -1433.605,
+                "thresholdUs": 14.1465
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 1057,
+        "bought": 1000,
+        "losers": 9943,
+        "gaveUp": 0,
+        "purchasesPerHuman": 10.469818181818182,
+        "timeToSellOutMs": 4161,
+        "timeToEndMs": 35479,
+        "purchase": {
+          "all": {
+            "count": 115168,
+            "p50": 4.624267578125,
+            "p99": 5924.102783203125,
+            "p999": 6079.921142578125,
+            "max": 6111.236083984375
+          },
+          "held": {
+            "count": 1057,
+            "p50": 1977.16552734375,
+            "p99": 4036.8330078125,
+            "p999": 4074.700927734375,
+            "max": 4079.5576171875
+          },
+          "toldNo": {
+            "count": 108964,
+            "p50": 4.571044921875,
+            "p99": 5933.798583984375,
+            "p999": 6080.478759765625,
+            "max": 6111.236083984375
+          },
+          "decision": {
+            "count": 11000,
+            "p50": 36669.992431640625,
+            "p99": 39208.868408203125,
+            "p999": 39559.497802734375,
+            "max": 39902.11962890625
+          },
+          "queue": {
+            "count": 115168,
+            "p50": 0.011474609375,
+            "p99": 5772.654296875,
+            "p999": 5936.724609375,
+            "max": 5969.6328125
+          }
+        },
+        "pay": {
+          "count": 1115,
+          "p50": 3335.28759765625,
+          "p99": 6213.860107421875,
+          "p999": 6975.917236328125,
+          "max": 7116.5888671875
+        },
+        "requests": {
+          "count": 116294,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 6.927001953125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.8647114474929044,
+            "pairInversionRate": 0.45830650419757113
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.16461684011352887,
+            "pairInversionRate": 0.024987842242884726
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 1000
+        },
+        "defenses": {
+          "limits": false,
+          "proofOfWork": false
+        }
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_a2abc1cf6f9d4c9e91e044721fa37ec5",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 352.077,
+            "soldOutAt": "2026-11-30T23:48:06.470Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 10,
+            "vmSamples": 11,
+            "processorPerformanceMean": 149.6364999,
+            "processorPerformanceMin": 129.517008,
+            "outsideVmMeanPercent": 4.975911181250001,
+            "outsideVmMaxPercent": 17.540790625,
+            "othersCoresMean": 0.029675957858636724,
+            "othersCoresMax": 0.03493665338645431,
+            "othersIoMBpsMax": 0.014686852589641489,
+            "cpuSomeMax": 9.64,
+            "ioSomeMax": 3.15
+          },
+          "wallClock": {
+            "readingCount": 4550,
+            "longestGapMs": 15.817138671875,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796082483824.398,
+                "to": 1796082483833.792,
+                "byUs": -845.292,
+                "thresholdUs": 13.939
+              },
+              {
+                "from": 1796082513825.445,
+                "to": 1796082513833.084,
+                "byUs": -2751.552,
+                "thresholdUs": 10.395
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 935,
+        "bought": 786,
+        "losers": 10065,
+        "gaveUp": 0,
+        "purchasesPerHuman": 7.285818181818182,
+        "timeToSellOutMs": 4144,
+        "timeToEndMs": 40239,
+        "purchase": {
+          "all": {
+            "count": 80144,
+            "p50": 2935.430908203125,
+            "p99": 6299.693359375,
+            "p999": 6473.5654296875,
+            "max": 6551.3564453125
+          },
+          "held": {
+            "count": 935,
+            "p50": 2398.20361328125,
+            "p99": 4044.95361328125,
+            "p999": 4137.38134765625,
+            "max": 4137.38134765625
+          },
+          "toldNo": {
+            "count": 74094,
+            "p50": 2957.135986328125,
+            "p99": 6307.75537109375,
+            "p999": 6474.309814453125,
+            "max": 6551.3564453125
+          },
+          "decision": {
+            "count": 11000,
+            "p50": 42427.412841796875,
+            "p99": 46031.523681640625,
+            "p999": 46276.210693359375,
+            "max": 46385.90283203125
+          },
+          "queue": {
+            "count": 80144,
+            "p50": 2780.138427734375,
+            "p99": 6169.7919921875,
+            "p999": 6342.11181640625,
+            "max": 6420.846923828125
+          }
+        },
+        "pay": {
+          "count": 1009,
+          "p50": 5591.697021484375,
+          "p99": 7200.394775390625,
+          "p999": 7591.714111328125,
+          "max": 7596.640625
+        },
+        "requests": {
+          "count": 81155,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 14.509521484375,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.8406417112299466,
+            "pairInversionRate": 0.45329027152008705
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.20748663101604278,
+            "pairInversionRate": 0.056707763175721446
+          }
+        },
+        "bots": {
+          "holds": 0.19465977605512488,
+          "orders": 0.214,
+          "byPersona": {
+            "hammer": {
+              "holds": 0.017226528854435832,
+              "orders": 0.018
+            },
+            "swarm": {
+              "holds": 0.17743324720068906,
+              "orders": 0.196
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 1000
+        },
+        "admissionShare": 0.8,
+        "earlyShare": 0.5,
+        "defenses": {
+          "limits": false,
+          "proofOfWork": true
+        }
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_6a74a8a9b456426897357893449976c0",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 185.477,
+            "soldOutAt": "2026-11-30T23:50:31.058Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "admissionRate": 160,
+          "quiet": {
+            "windowsSamples": 25,
+            "vmSamples": 25,
+            "processorPerformanceMean": 158.49473052,
+            "processorPerformanceMin": 106.929737,
+            "outsideVmMeanPercent": 3.5770086750000005,
+            "outsideVmMaxPercent": 18.7938511875,
+            "othersCoresMean": 0.01757803609819404,
+            "othersCoresMax": 0.026798203592815633,
+            "othersIoMBpsMax": 0.013081037924151126,
+            "cpuSomeMax": 2.38,
+            "ioSomeMax": 2.29
+          },
+          "wallClock": {
+            "readingCount": 2906,
+            "longestGapMs": 11.195068359375,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796082543833.859,
+                "to": 1796082543842.76,
+                "byUs": -1226.687,
+                "thresholdUs": 12.0395
+              },
+              {
+                "from": 1796082573833.644,
+                "to": 1796082573842.834,
+                "byUs": -968.831,
+                "thresholdUs": 12.8805
+              },
+              {
+                "from": 1796082603830.459,
+                "to": 1796082603838.848,
+                "byUs": -1805.778,
+                "thresholdUs": 13.294
+              },
+              {
+                "from": 1796082633834.778,
+                "to": 1796082633843.836,
+                "byUs": -1180.664,
+                "thresholdUs": 13.1835
+              },
+              {
+                "from": 1796082663831.768,
+                "to": 1796082663840.466,
+                "byUs": -1511.864,
+                "thresholdUs": 11.9175
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 382,
+        "bought": 360,
+        "losers": 10618,
+        "gaveUp": 0,
+        "purchasesPerHuman": 0.037,
+        "timeToSellOutMs": 11842,
+        "timeToEndMs": 22686,
+        "purchase": {
+          "all": {
+            "count": 407,
+            "p50": 193.25537109375,
+            "p99": 1369.610107421875,
+            "p999": 1645.3017578125,
+            "max": 1645.3017578125
+          },
+          "held": {
+            "count": 382,
+            "p50": 183.15380859375,
+            "p99": 1390.901611328125,
+            "p999": 1645.3017578125,
+            "max": 1645.3017578125
+          },
+          "toldNo": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "decision": {
+            "count": 382,
+            "p50": 183.15380859375,
+            "p99": 1390.901611328125,
+            "p999": 1645.3017578125,
+            "max": 1645.3017578125
+          },
+          "queue": {
+            "count": 407,
+            "p50": 0.01318359375,
+            "p99": 394.651611328125,
+            "p999": 455.873291015625,
+            "max": 455.873291015625
+          }
+        },
+        "pay": {
+          "count": 413,
+          "p50": 873.156982421875,
+          "p99": 2380.191162109375,
+          "p999": 2760.41748046875,
+          "max": 2760.41748046875
+        },
+        "requests": {
+          "count": 824,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 9.494384765625,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.01832460732984293,
+            "pairInversionRate": 0.001079861422714959
+          }
+        },
+        "room": {
+          "requests": {
+            "count": 69693,
+            "errorShare": 0,
+            "busyShare": 0,
+            "rejected": 0
+          },
+          "humans": 11000,
+          "joined": 11000,
+          "admitted": 382,
+          "lapsed": 0,
+          "arrivalToAdmission": {
+            "count": 382,
+            "p50": 4123.9267578125,
+            "p99": 16856.380859375,
+            "p999": 19359.628173828125,
+            "max": 19359.628173828125
+          },
+          "pollsPerHuman": 4.335727272727273,
+          "tooEarly": 0,
+          "lineFairness": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "joinFairness": {
+            "earlierLoserShare": 1,
+            "pairInversionRate": 0.23961779808859598
+          }
+        },
+        "bots": {
+          "holds": 0.6294859359844811,
+          "orders": 0.64,
+          "byPersona": {
+            "swarm": {
+              "holds": 0.6294859359844811,
+              "orders": 0.64
+            },
+            "bypass": {
+              "holds": 0,
+              "orders": 0
+            },
+            "hammer": {
+              "holds": 0,
+              "orders": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 20
+        },
+        "defenses": {
+          "limits": true,
+          "proofOfWork": true
+        }
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_388c8eaab2814ba3bd5b3729c2a6a1c6",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 358.57,
+            "soldOutAt": "2026-11-30T23:51:41.026Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 11,
+            "vmSamples": 11,
+            "processorPerformanceMean": 154.71656345454545,
+            "processorPerformanceMin": 116.778762,
+            "outsideVmMeanPercent": 5.0343142215909085,
+            "outsideVmMaxPercent": 14.1251819375,
+            "othersCoresMean": 0.0589769216727001,
+            "othersCoresMax": 0.34073804780876615,
+            "othersIoMBpsMax": 0.10770358565737091,
+            "cpuSomeMax": 5.24,
+            "ioSomeMax": 3.02
+          },
+          "wallClock": {
+            "readingCount": 4475,
+            "longestGapMs": 16.133056640625,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796082693830.599,
+                "to": 1796082693839.181,
+                "byUs": -1499.928,
+                "thresholdUs": 11.539
+              },
+              {
+                "from": 1796082723837.558,
+                "to": 1796082723845.935,
+                "byUs": -1912.507,
+                "thresholdUs": 10.359
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 1068,
+        "bought": 983,
+        "losers": 9932,
+        "gaveUp": 0,
+        "purchasesPerHuman": 9.906363636363636,
+        "timeToSellOutMs": 4343,
+        "timeToEndMs": 39429,
+        "purchase": {
+          "all": {
+            "count": 108970,
+            "p50": 594.265380859375,
+            "p99": 6884.80029296875,
+            "p999": 7167.169677734375,
+            "max": 7225.145751953125
+          },
+          "held": {
+            "count": 1068,
+            "p50": 2230.150390625,
+            "p99": 4380.44482421875,
+            "p999": 4421.712890625,
+            "max": 4427.21484375
+          },
+          "toldNo": {
+            "count": 104506,
+            "p50": 633.0888671875,
+            "p99": 6892.4931640625,
+            "p999": 7168.147705078125,
+            "max": 7225.145751953125
+          },
+          "decision": {
+            "count": 11000,
+            "p50": 40793.521484375,
+            "p99": 43340.827392578125,
+            "p999": 43555.64501953125,
+            "max": 43865.791259765625
+          },
+          "queue": {
+            "count": 108970,
+            "p50": 407.60888671875,
+            "p99": 6711.0859375,
+            "p999": 6935.45361328125,
+            "max": 6982.04541015625
+          }
+        },
+        "pay": {
+          "count": 1169,
+          "p50": 4181.63427734375,
+          "p99": 7488.029296875,
+          "p999": 8062.03466796875,
+          "max": 8065.3935546875
+        },
+        "requests": {
+          "count": 110147,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 10.270751953125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.04119850187265917,
+            "pairInversionRate": 0.04700753616305628
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.22752808988764045,
+            "pairInversionRate": 0.041163903306529345
+          }
+        },
+        "bots": {
+          "holds": 0.01838235294117647,
+          "orders": 0.017,
+          "byPersona": {
+            "hammer": {
+              "holds": 0.01838235294117647,
+              "orders": 0.017
+            },
+            "swarm": {
+              "holds": 0,
+              "orders": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 1000
+        },
+        "defenses": {
+          "limits": true,
+          "proofOfWork": true
+        }
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_3e03ae12fe29403fa58b7b0c072a8939",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 396.14,
+            "soldOutAt": "2026-11-30T23:52:50.450Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 8,
+            "vmSamples": 9,
+            "processorPerformanceMean": 153.6460145,
+            "processorPerformanceMin": 111.680447,
+            "outsideVmMeanPercent": 4.443328703125001,
+            "outsideVmMaxPercent": 12.053493750000005,
+            "othersCoresMean": 0.02707495981918419,
+            "othersCoresMax": 0.0338456175298806,
+            "othersIoMBpsMax": 0.011423107569721157,
+            "cpuSomeMax": 5.94,
+            "ioSomeMax": 3.03
+          },
+          "wallClock": {
+            "readingCount": 3344,
+            "longestGapMs": 15.927001953125,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796082753839.391,
+                "to": 1796082753848.77,
+                "byUs": -814.158,
+                "thresholdUs": 13.521
+              },
+              {
+                "from": 1796082783833.041,
+                "to": 1796082783841.243,
+                "byUs": -2047.36,
+                "thresholdUs": 14.5095
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 1064,
+        "bought": 950,
+        "losers": 9936,
+        "gaveUp": 0,
+        "purchasesPerHuman": 5.938,
+        "timeToSellOutMs": 4105,
+        "timeToEndMs": 27525,
+        "purchase": {
+          "all": {
+            "count": 65318,
+            "p50": 1615.302978515625,
+            "p99": 7242.951904296875,
+            "p999": 7463.8115234375,
+            "max": 7537.55615234375
+          },
+          "held": {
+            "count": 1064,
+            "p50": 2150.03857421875,
+            "p99": 4088.824951171875,
+            "p999": 4129.818115234375,
+            "max": 4131.54443359375
+          },
+          "toldNo": {
+            "count": 60316,
+            "p50": 1638.598388671875,
+            "p99": 7256.92529296875,
+            "p999": 7465.424072265625,
+            "max": 7537.55615234375
+          },
+          "decision": {
+            "count": 11000,
+            "p50": 29171.114501953125,
+            "p99": 32064.59619140625,
+            "p999": 32280.24951171875,
+            "max": 32343.21875
+          },
+          "queue": {
+            "count": 65318,
+            "p50": 1437.720703125,
+            "p99": 7086.79736328125,
+            "p999": 7294.537109375,
+            "max": 7337.61962890625
+          }
+        },
+        "pay": {
+          "count": 1151,
+          "p50": 4560.69580078125,
+          "p99": 7808.001953125,
+          "p999": 8047.124267578125,
+          "max": 8105.454345703125
+        },
+        "requests": {
+          "count": 66474,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 10.119384765625,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.03853383458646616,
+            "pairInversionRate": 0.04448035368396968
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.14943609022556392,
+            "pairInversionRate": 0.03693658209533496
+          }
+        },
+        "bots": {
+          "holds": 0.045739910313901344,
+          "orders": 0.05,
+          "byPersona": {
+            "hammer": {
+              "holds": 0.017937219730941704,
+              "orders": 0.02
+            },
+            "swarm": {
+              "holds": 0.02780269058295964,
+              "orders": 0.03
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 20
+        },
+        "admissionShare": 0.8,
+        "earlyShare": 0.5,
+        "defenses": {
+          "limits": true,
+          "proofOfWork": true
+        }
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_925e9dd8226d45a2bac47ece308c838b",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 157.77,
+            "soldOutAt": "2026-11-30T23:55:13.862Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "admissionRate": 160,
+          "quiet": {
+            "windowsSamples": 26,
+            "vmSamples": 26,
+            "processorPerformanceMean": 158.32691615384613,
+            "processorPerformanceMin": 121.810743,
+            "outsideVmMeanPercent": 2.9658142548076922,
+            "outsideVmMaxPercent": 14.425165875000001,
+            "othersCoresMean": 0.03226964246890888,
+            "othersCoresMax": 0.210043113772465,
+            "othersIoMBpsMax": 0.06540518962076157,
+            "cpuSomeMax": 2.41,
+            "ioSomeMax": 2.31
+          },
+          "wallClock": {
+            "readingCount": 3864,
+            "longestGapMs": 10.4990234375,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796082813837.382,
+                "to": 1796082813846.548,
+                "byUs": -979.23,
+                "thresholdUs": 12.8385
+              },
+              {
+                "from": 1796082843833.723,
+                "to": 1796082843842.091,
+                "byUs": -1801.108,
+                "thresholdUs": 13.9795
+              },
+              {
+                "from": 1796082873838.155,
+                "to": 1796082873847.279,
+                "byUs": -1026.171,
+                "thresholdUs": 13.351
+              },
+              {
+                "from": 1796082903840.269,
+                "to": 1796082903848.575,
+                "byUs": -1885.627,
+                "thresholdUs": 13.347
+              },
+              {
+                "from": 1796082933837.196,
+                "to": 1796082933845.846,
+                "byUs": -1597.751,
+                "thresholdUs": 11.717
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 1057,
+        "bought": 992,
+        "losers": 8753,
+        "gaveUp": 1190,
+        "purchasesPerHuman": 0.10118181818181818,
+        "timeToSellOutMs": 24834,
+        "timeToEndMs": 32410,
+        "purchase": {
+          "all": {
+            "count": 1113,
+            "p50": 149.697509765625,
+            "p99": 958.4208984375,
+            "p999": 1379.67724609375,
+            "max": 1384.310546875
+          },
+          "held": {
+            "count": 1057,
+            "p50": 149.697509765625,
+            "p99": 965.69091796875,
+            "p999": 1379.67724609375,
+            "max": 1384.310546875
+          },
+          "toldNo": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "decision": {
+            "count": 1057,
+            "p50": 150.3583984375,
+            "p99": 965.69091796875,
+            "p999": 1379.67724609375,
+            "max": 1384.310546875
+          },
+          "queue": {
+            "count": 1113,
+            "p50": 0.01220703125,
+            "p99": 235.1181640625,
+            "p999": 251.439453125,
+            "max": 254.734130859375
+          }
+        },
+        "pay": {
+          "count": 1124,
+          "p50": 639.627685546875,
+          "p99": 1617.48291015625,
+          "p999": 2043.314453125,
+          "max": 2337.29150390625
+        },
+        "requests": {
+          "count": 2247,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 4.5302734375,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.002838221381267739,
+            "pairInversionRate": 0.00038294749814660114
+          }
+        },
+        "room": {
+          "requests": {
+            "count": 126704,
+            "errorShare": 0,
+            "busyShare": 0,
+            "rejected": 0
+          },
+          "humans": 11000,
+          "joined": 9810,
+          "admitted": 1057,
+          "lapsed": 0,
+          "arrivalToAdmission": {
+            "count": 1057,
+            "p50": 4298.568115234375,
+            "p99": 18673.5361328125,
+            "p999": 27005.1162109375,
+            "max": 29013.542236328125
+          },
+          "pollsPerHuman": 9.518545454545455,
+          "tooEarly": 0,
+          "lineFairness": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "joinFairness": {
+            "earlierLoserShare": 0.9990539262062441,
+            "pairInversionRate": 0.23611572126480543
+          }
+        },
+        "turnedAway": {
+          "capped": 1190,
+          "rateLimited": 0
+        },
+        "bots": {
+          "holds": 0.008442776735459663,
+          "orders": 0.008,
+          "byPersona": {
+            "hammer": {
+              "holds": 0,
+              "orders": 0
+            },
+            "bypass": {
+              "holds": 0,
+              "orders": 0
+            },
+            "swarm": {
+              "holds": 0.008442776735459663,
+              "orders": 0.008
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 1000
+        },
+        "admissionShare": 0.8,
+        "earlyShare": 0.5,
+        "defenses": {
+          "limits": true,
+          "proofOfWork": true
+        }
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_3b9e3b18ec884c65bcf302da8301f826",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 121.074,
+            "soldOutAt": "2026-11-30T23:57:37.011Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "admissionRate": 160,
+          "quiet": {
+            "windowsSamples": 25,
+            "vmSamples": 25,
+            "processorPerformanceMean": 159.27790148000003,
+            "processorPerformanceMin": 112.691493,
+            "outsideVmMeanPercent": 3.313933115,
+            "outsideVmMaxPercent": 15.883764687500005,
+            "othersCoresMean": 0.02734983645769776,
+            "othersCoresMax": 0.2525497005987914,
+            "othersIoMBpsMax": 0.055594411177642286,
+            "cpuSomeMax": 1.51,
+            "ioSomeMax": 2.32
+          },
+          "wallClock": {
+            "readingCount": 3042,
+            "longestGapMs": 14.552978515625,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796082963838.624,
+                "to": 1796082963847.777,
+                "byUs": -1035.979,
+                "thresholdUs": 12.9685
+              },
+              {
+                "from": 1796082993836.398,
+                "to": 1796082993844.893,
+                "byUs": -1671.859,
+                "thresholdUs": 12.839
+              },
+              {
+                "from": 1796083023839.657,
+                "to": 1796083023848.288,
+                "byUs": -1535.696,
+                "thresholdUs": 13.145
+              },
+              {
+                "from": 1796083053837.997,
+                "to": 1796083053847.003,
+                "byUs": -1142.701,
+                "thresholdUs": 13.005
+              },
+              {
+                "from": 1796083083844.701,
+                "to": 1796083083853.472,
+                "byUs": -1418.418,
+                "thresholdUs": 11.49
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 677,
+        "bought": 631,
+        "losers": 9133,
+        "gaveUp": 1190,
+        "purchasesPerHuman": 0.06527272727272727,
+        "timeToSellOutMs": 20688,
+        "timeToEndMs": 24079,
+        "purchase": {
+          "all": {
+            "count": 718,
+            "p50": 148.1279296875,
+            "p99": 1284.204345703125,
+            "p999": 1804.043212890625,
+            "max": 1804.043212890625
+          },
+          "held": {
+            "count": 677,
+            "p50": 148.00439453125,
+            "p99": 1328.08251953125,
+            "p999": 1804.043212890625,
+            "max": 1804.043212890625
+          },
+          "toldNo": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "decision": {
+            "count": 677,
+            "p50": 148.1279296875,
+            "p99": 1328.08251953125,
+            "p999": 1804.043212890625,
+            "max": 1804.043212890625
+          },
+          "queue": {
+            "count": 718,
+            "p50": 0.01513671875,
+            "p99": 505.889404296875,
+            "p999": 649.373046875,
+            "max": 649.373046875
+          }
+        },
+        "pay": {
+          "count": 711,
+          "p50": 798.481201171875,
+          "p99": 2155.149169921875,
+          "p999": 2834.63623046875,
+          "max": 2834.63623046875
+        },
+        "requests": {
+          "count": 1436,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 5.754150390625,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        },
+        "room": {
+          "requests": {
+            "count": 87633,
+            "errorShare": 0,
+            "busyShare": 0,
+            "rejected": 0
+          },
+          "humans": 11000,
+          "joined": 9810,
+          "admitted": 677,
+          "lapsed": 0,
+          "arrivalToAdmission": {
+            "count": 677,
+            "p50": 4167.39794921875,
+            "p99": 17776.357421875,
+            "p999": 19746.1689453125,
+            "max": 19746.1689453125
+          },
+          "pollsPerHuman": 5.966636363636364,
+          "tooEarly": 0,
+          "lineFairness": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "joinFairness": {
+            "earlierLoserShare": 1,
+            "pairInversionRate": 0.2578965593144215
+          }
+        },
+        "turnedAway": {
+          "capped": 1190,
+          "rateLimited": 0
+        },
+        "bots": {
+          "holds": 0.3546234509056244,
+          "orders": 0.369,
+          "byPersona": {
+            "hammer": {
+              "holds": 0,
+              "orders": 0
+            },
+            "bypass": {
+              "holds": 0,
+              "orders": 0
+            },
+            "swarm": {
+              "holds": 0.3546234509056244,
+              "orders": 0.369
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 20
+        },
+        "admissionShare": 0.8,
+        "earlyShare": 0.5,
+        "defenses": {
+          "limits": true,
+          "proofOfWork": true
+        },
+        "lineOrder": "arrival"
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_771660012cb0497885d953de325dd274",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 172.698,
+            "soldOutAt": "2026-11-30T23:59:58.370Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "admissionRate": 160,
+          "quiet": {
+            "windowsSamples": 27,
+            "vmSamples": 27,
+            "processorPerformanceMean": 156.51564292592593,
+            "processorPerformanceMin": 108.717866,
+            "outsideVmMeanPercent": 2.7983196481481487,
+            "outsideVmMaxPercent": 13.780286624999999,
+            "othersCoresMean": 0.040455364976819154,
+            "othersCoresMax": 0.4644962075848101,
+            "othersIoMBpsMax": 0.165148103792408,
+            "cpuSomeMax": 1.37,
+            "ioSomeMax": 2.55
+          },
+          "wallClock": {
+            "readingCount": 3905,
+            "longestGapMs": 11.026123046875,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796083113846.677,
+                "to": 1796083113854.956,
+                "byUs": -1895.014,
+                "thresholdUs": 11.682
+              },
+              {
+                "from": 1796083143845.71,
+                "to": 1796083143854.344,
+                "byUs": -1515.712,
+                "thresholdUs": 12.738
+              },
+              {
+                "from": 1796083173842.146,
+                "to": 1796083173850.853,
+                "byUs": -1490.805,
+                "thresholdUs": 12.306
+              },
+              {
+                "from": 1796083203844.805,
+                "to": 1796083203853.651,
+                "byUs": -1426.989,
+                "thresholdUs": 13.398
+              },
+              {
+                "from": 1796083233846.632,
+                "to": 1796083233855.53,
+                "byUs": -1265.205,
+                "thresholdUs": 11.892
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 1005,
+        "bought": 940,
+        "losers": 8805,
+        "gaveUp": 1190,
+        "purchasesPerHuman": 0.09536363636363636,
+        "timeToSellOutMs": 20461,
+        "timeToEndMs": 32876,
+        "purchase": {
+          "all": {
+            "count": 1049,
+            "p50": 117.637939453125,
+            "p99": 603.864990234375,
+            "p999": 773.631103515625,
+            "max": 898.256591796875
+          },
+          "held": {
+            "count": 1005,
+            "p50": 118.980712890625,
+            "p99": 603.864990234375,
+            "p999": 773.631103515625,
+            "max": 898.256591796875
+          },
+          "toldNo": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "decision": {
+            "count": 1005,
+            "p50": 119.03076171875,
+            "p99": 603.864990234375,
+            "p999": 773.631103515625,
+            "max": 898.256591796875
+          },
+          "queue": {
+            "count": 1049,
+            "p50": 0.01025390625,
+            "p99": 15.697509765625,
+            "p999": 35.825927734375,
+            "max": 39.58642578125
+          }
+        },
+        "pay": {
+          "count": 1057,
+          "p50": 499.5087890625,
+          "p99": 1431.197021484375,
+          "p999": 1888.283447265625,
+          "max": 2110.33544921875
+        },
+        "requests": {
+          "count": 2113,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 4.71630859375,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.0029850746268656717,
+            "pairInversionRate": 0.0016826712547427542
+          }
+        },
+        "room": {
+          "requests": {
+            "count": 114715,
+            "errorShare": 0,
+            "busyShare": 0,
+            "rejected": 0
+          },
+          "humans": 11000,
+          "joined": 9810,
+          "admitted": 1005,
+          "lapsed": 0,
+          "arrivalToAdmission": {
+            "count": 1005,
+            "p50": 4368.874755859375,
+            "p99": 18589.07177734375,
+            "p999": 28797.6591796875,
+            "max": 30818.40234375
+          },
+          "pollsPerHuman": 8.428636363636363,
+          "tooEarly": 0,
+          "lineFairness": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "joinFairness": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        },
+        "turnedAway": {
+          "capped": 1190,
+          "rateLimited": 0
+        },
+        "bots": {
+          "holds": 0.056338028169014086,
+          "orders": 0.06,
+          "byPersona": {
+            "hammer": {
+              "holds": 0,
+              "orders": 0
+            },
+            "bypass": {
+              "holds": 0,
+              "orders": 0
+            },
+            "swarm": {
+              "holds": 0.056338028169014086,
+              "orders": 0.06
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000,
+        "fleet": {
+          "addresses": 1000
+        },
+        "admissionShare": 0.8,
+        "earlyShare": 0.5,
+        "defenses": {
+          "limits": true,
+          "proofOfWork": true
+        },
+        "lineOrder": "arrival"
+      },
+      "role": "cell",
+      "clockReference": null,
+      "attempts": [
+        {
+          "database": "szechuan_run_c90778393e3f44a9bb03c0af3675979e",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 0,
+            "soldOutAt": "2026-12-01T00:02:27.969Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "admissionRate": 160,
+          "quiet": {
+            "windowsSamples": 25,
+            "vmSamples": 25,
+            "processorPerformanceMean": 159.10353700000002,
+            "processorPerformanceMin": 121.660174,
+            "outsideVmMeanPercent": 3.645833407499999,
+            "outsideVmMaxPercent": 16.0870830625,
+            "othersCoresMean": 0.025076797742078768,
+            "othersCoresMax": 0.19578243512976753,
+            "othersIoMBpsMax": 0.05722954091817156,
+            "cpuSomeMax": 2.15,
+            "ioSomeMax": 2.07
+          },
+          "wallClock": {
+            "readingCount": 2793,
+            "longestGapMs": 10.5087890625,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796083263848.093,
+                "to": 1796083263856.694,
+                "byUs": -1521.737,
+                "thresholdUs": 11.281
+              },
+              {
+                "from": 1796083293843.902,
+                "to": 1796083293852.711,
+                "byUs": -1366.432,
+                "thresholdUs": 11.772
+              },
+              {
+                "from": 1796083323849.714,
+                "to": 1796083323858.375,
+                "byUs": -1503.876,
+                "thresholdUs": 13.7865
+              },
+              {
+                "from": 1796083353850.455,
+                "to": 1796083353859.05,
+                "byUs": -1554.969,
+                "thresholdUs": 13.449
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 2,
+        "bought": 2,
+        "losers": 9808,
+        "gaveUp": 1190,
+        "purchasesPerHuman": 0.0001818181818181818,
+        "timeToSellOutMs": 20684,
+        "timeToEndMs": 21521,
+        "purchase": {
+          "all": {
+            "count": 2,
+            "p50": 152.20947265625,
+            "p99": 825.713623046875,
+            "p999": 825.713623046875,
+            "max": 825.713623046875
+          },
+          "held": {
+            "count": 2,
+            "p50": 152.20947265625,
+            "p99": 825.713623046875,
+            "p999": 825.713623046875,
+            "max": 825.713623046875
+          },
+          "toldNo": {
+            "count": 0,
+            "p50": 0,
+            "p99": 0,
+            "p999": 0,
+            "max": 0
+          },
+          "decision": {
+            "count": 2,
+            "p50": 152.20947265625,
+            "p99": 825.713623046875,
+            "p999": 825.713623046875,
+            "max": 825.713623046875
+          },
+          "queue": {
+            "count": 2,
+            "p50": 0.009521484375,
+            "p99": 0.032958984375,
+            "p999": 0.032958984375,
+            "max": 0.032958984375
+          }
+        },
+        "pay": {
+          "count": 2,
+          "p50": 582.716064453125,
+          "p99": 2202.189697265625,
+          "p999": 2202.189697265625,
+          "max": 2202.189697265625
+        },
+        "requests": {
+          "count": 4,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 4.134033203125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        },
+        "room": {
+          "requests": {
+            "count": 57930,
+            "errorShare": 0,
+            "busyShare": 0,
+            "rejected": 0
+          },
+          "humans": 11000,
+          "joined": 9810,
+          "admitted": 2,
+          "lapsed": 0,
+          "arrivalToAdmission": {
+            "count": 2,
+            "p50": 3278.635498046875,
+            "p99": 5351.08349609375,
+            "p999": 5351.08349609375,
+            "max": 5351.08349609375
+          },
+          "pollsPerHuman": 3.2663636363636366,
+          "tooEarly": 0,
+          "lineFairness": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          },
+          "joinFairness": {
+            "earlierLoserShare": 0,
+            "pairInversionRate": 0
+          }
+        },
+        "turnedAway": {
+          "capped": 1190,
+          "rateLimited": 0
+        },
+        "bots": {
+          "holds": 0.99800796812749,
+          "orders": 0.998,
+          "byPersona": {
+            "hammer": {
+              "holds": 0,
+              "orders": 0
+            },
+            "bypass": {
+              "holds": 0,
+              "orders": 0
+            },
+            "swarm": {
+              "holds": 0.99800796812749,
+              "orders": 0.998
+            }
+          }
+        }
+      }
+    },
+    {
+      "plan": {
+        "kind": "drop",
+        "approach": "update",
+        "burst": 10000,
+        "stock": 1000
+      },
+      "role": "closing anchor",
+      "clockReference": {
+        "clock": 154.9811498,
+        "from": "this session's first clean run"
+      },
+      "attempts": [
+        {
+          "database": "szechuan_run_abadc09c69e54befb77316fa23e3b224",
+          "problems": [],
+          "verdictAsExpected": true,
+          "refusedConstraints": [],
+          "verdict": {
+            "maxOversell": 0,
+            "oversellAtEnd": 0,
+            "unsold": 0,
+            "stuck": 0,
+            "longestOverdueMs": 156.091,
+            "soldOutAt": "2026-12-01T00:03:27.247Z",
+            "unknownOutcomes": 0,
+            "longestSlotOutMs": null,
+            "longestSlotSampleGapMs": null,
+            "sparseSampling": null,
+            "recoveries": [],
+            "violations": 0,
+            "firstViolations": []
+          },
+          "quiet": {
+            "windowsSamples": 9,
+            "vmSamples": 9,
+            "processorPerformanceMean": 159.32875288888889,
+            "processorPerformanceMin": 131.551326,
+            "outsideVmMeanPercent": 4.4351592222222225,
+            "outsideVmMaxPercent": 10.146431687500002,
+            "othersCoresMean": 0.14307491365212568,
+            "othersCoresMax": 0.6210077844312234,
+            "othersIoMBpsMax": 0.1256541832669441,
+            "cpuSomeMax": 5.1,
+            "ioSomeMax": 2.56
+          },
+          "wallClock": {
+            "readingCount": 3077,
+            "longestGapMs": 15.301025390625,
+            "gapUnknown": null,
+            "steps": [
+              {
+                "from": 1796083413854.238,
+                "to": 1796083413862.68,
+                "byUs": -1740.109,
+                "thresholdUs": 13.8
+              }
+            ],
+            "sampler": "stopped"
+          },
+          "explained": 0,
+          "firstExplained": [],
+          "tickFailures": 0,
+          "firstTickFailures": [],
+          "refusedWrites": 0,
+          "firstRefusedWrites": []
+        }
+      ],
+      "used": true,
+      "metrics": {
+        "humans": 11000,
+        "winners": 1055,
+        "bought": 1000,
+        "losers": 9945,
+        "gaveUp": 0,
+        "purchasesPerHuman": 7.342,
+        "timeToSellOutMs": 4044,
+        "timeToEndMs": 24724,
+        "purchase": {
+          "all": {
+            "count": 80762,
+            "p50": 8.296142578125,
+            "p99": 5772.412109375,
+            "p999": 5863.963623046875,
+            "max": 5888.4521484375
+          },
+          "held": {
+            "count": 1055,
+            "p50": 1913.22216796875,
+            "p99": 3916.96435546875,
+            "p999": 3962.704833984375,
+            "max": 3965.81103515625
+          },
+          "toldNo": {
+            "count": 74562,
+            "p50": 8.3359375,
+            "p99": 5781.208984375,
+            "p999": 5864.810302734375,
+            "max": 5888.4521484375
+          },
+          "decision": {
+            "count": 11000,
+            "p50": 25916.1396484375,
+            "p99": 28471.548828125,
+            "p999": 28872.27001953125,
+            "max": 29052.16552734375
+          },
+          "queue": {
+            "count": 80762,
+            "p50": 0.013427734375,
+            "p99": 5635.7421875,
+            "p999": 5733.861572265625,
+            "max": 5759.621826171875
+          }
+        },
+        "pay": {
+          "count": 1146,
+          "p50": 3064.76953125,
+          "p99": 6088.515380859375,
+          "p999": 6811.93408203125,
+          "max": 7104.59814453125
+        },
+        "requests": {
+          "count": 81925,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "polls": {
+          "count": 0,
+          "errorShare": 0,
+          "busyShare": 0,
+          "rejected": 0
+        },
+        "scheduleLagP99Ms": 7.126220703125,
+        "fairness": {
+          "arrival": {
+            "earlierLoserShare": 0.8578199052132701,
+            "pairInversionRate": 0.45568952759877
+          },
+          "firstRequest": {
+            "earlierLoserShare": 0.16872037914691942,
+            "pairInversionRate": 0.025855951810788723
+          }
+        }
+      }
+    }
+  ],
+  "skipped": []
+}

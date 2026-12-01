@@ -59,7 +59,7 @@ All of it ran on my laptop, because the server was too busy to measure on. Befor
 
 The load is open-loop. Buyers arrive on a schedule (a burst in one second, then a tail) whether or not the system keeps up, and latency counts from the moment a request was scheduled to go, not from when the generator got around to sending it. Otherwise a slow server slows the generator down and its own queueing disappears from the numbers. I wrote the generator myself, because it has to play the edge proxy (a pool of 256 connections per API instance, with `X-Forwarded-For` set so one laptop looks like 1,000 addresses), and I checked it against k6 on the same schedule, with a planted stall it has to show.
 
-The experiments have names, E0 to E6, which the results page and `bench/results` use too. E0 is the lab checking the laptop and itself, E1 is the runs without the waiting room, and E3 is faults. E5, what the proof of work costs a script and a phone, is measured too (under Bots), and so is E6, how late an expired hold goes back (under What I'd change). The rest are still to come and are named where they come up.
+The experiments have names, E0 to E6, which the results page and `bench/results` use too. E0 is the lab checking the laptop and itself, E1 is the runs without the waiting room, E2 is the drop with the room, and E3 is faults, without the room and with it. E4 is the bot fleet against the defenses, and E5, what the proof of work costs a script and a phone, is next to it under Bots. E6, how late an expired hold goes back, is under What I'd change.
 
 Capacity first. Each approach at a constant purchase rate, stepped from 100 to 3,200 a second, three sessions, medians:
 
@@ -127,7 +127,50 @@ The room turns the stampede into a line:
 
 The line lives in Redis, because 50,000 joins in a second as Postgres commits would fight the purchases for the same WAL flushes. If Redis loses the tail, every poll puts its ticket back, so the line repairs itself within one poll interval. If Redis is wiped, admission pauses for 30 seconds while the polls rebuild the line, then carries on from the cursor saved in Postgres.
 
-**Still to be measured:** the drop with the room in front, with the line's fairness and what the room costs the sell-out (E2), and the faults again with the room in front (E3 with the room). Both run on the phone's measured solve times (E5) and wait only for quiet nights on the laptop.
+Then the same drop with the room in front (E2): 10,000 buyers and the tail, half of them arriving in the minute the room is open before the start, each solving the proof of work in my phone's measured time, and every approach admitted at 0.8 of what it sustained in the capacity runs. Five sessions, medians:
+
+| approach | admitted a second | sold out | without the room | admission p50 | admission p99 | hold p50 |
+|---|---|---|---|---|---|---|
+| `naive` | 160 | 9.0 s, oversold by 1,250 | 4.9 s | 8.2 s | 17.0 s | 607 ms |
+| `update` | 160 | 10.5 s | 4.1 s | 4.1 s | 17.4 s | 21 ms |
+| `for_update` | 80 | 26.8 s | 4.7 s | 7.4 s | 23.0 s | 8 ms |
+| `optimistic` | 80 | never, 509 left unsold | never, 876 left | 53 s | 121 s | 4.1 s |
+| `redis` | 1,280 | 9.7 s | 0.56 s | 1.3 s | 13.9 s | 339 ms |
+| `queue` | 1,280 | 4.9 s | 0.32 s | 1.3 s | 14.2 s | 555 ms |
+
+Admission counts from the start for anyone who arrived before it.
+
+- **The line is fair the way it promises.** In every run but one of `optimistic`'s, nobody who arrived after the start got a unit while somebody who arrived before them went without. In the runs without the room, 85 to 88% of the winners had somebody like that, who arrived earlier and got nothing. Before the start the lottery decides, as designed. Nobody got a unit while someone ahead of them in the line went without either, except under `optimistic` and, in 0.2% of the pairs, `naive`.
+- **Everyone admitted got one.** For `update`, `for_update`, `redis` and `queue` the winners equal the admissions in every run, 1,060 to 1,074 for 1,000 units, the extra being units that came back from a cancel or a failed payment and went out again.
+- **The price is time.** The admission rate sets a floor, 6.25 seconds for 1,000 units at 160 a second and 12.5 at 80, and the runs take up to about two and a half times that: `update` sells out in 10.5 s instead of 4.1, `for_update` at 80 a second in 27, and `update` at 100 a second in 24. I traced the rest in one run of each. The room offers the first 1,000 units at its rate, then offers again every unit that comes back from a failed payment, a cancel or a lapsed 10-second hold, a few every two seconds, and the drop isn't sold out until no unit is left unheld. In return checkout is quiet for the two that lock in Postgres: an admitted buyer's hold comes back in 21 ms at the median on `update` and 8 ms on `for_update`, against 2.0 and 2.7 s in the stampede. Not for `redis` and `queue`, whose holds took 339 and 555 ms behind the room against 230 and 203 ms without it. They are also admitted at the same rate, and `redis` still takes twice as long as `queue` to sell out. I haven't traced either yet.
+- **The room doesn't save `optimistic`.** Admitted at 80 a second, below the 100 it sustained in two capacity sessions of three, it never sold out in any of the five sessions and left 506 to 595 units unsold. The room kept letting people in, about 5,300 of them, because the units were still there, and 35% of their requests were still answered busy. In 19% of the pairs, someone further back in the line got a unit that someone ahead of them didn't. The room limits who may try, and it can't make the retries cheaper.
+- **`naive` still oversells**, by 1,179 to 1,408, and the room follows it there. The room admits as many people as the stock counter says are left, `naive`'s counter goes wrong under its own races, so the room let in 2,250 to 2,489 people for 1,000 units, and every one of them got one.
+- **`update`'s sell-out isn't steady behind the room.** At 0.8 it took 9.2 to 12.4 s in four sessions and 21.2 s in the fifth, and the other rates split the same way. In the slow run, units that had come back were still being sold again 20 seconds in.
+
+`update` also ran at other shares of its capacity in sessions 2 to 4, so the 0.8 row here is from those three too:
+
+| admitted a second | share | sold out | hold p50 | hold p99 |
+|---|---|---|---|---|
+| 100 | 0.5 | 24.2 s | 8 ms | 85 ms |
+| 160 | 0.8 | 10.5 s | 19 ms | 192 ms |
+| 200 | 1.0 | 9.8 s | 146 ms | 1.2 s |
+| 300 | 1.5 | 10.3 s | 576 ms | 1.9 s |
+
+Above 0.8 the room stops buying anything. The sell-out takes about the same time, 9.8 s at 1.0 and 10.3 s at 1.5 against 10.5, with the same slow run in one session of three, and checkout gets slow again. That's the reason for 0.8.
+
+The faults again, with the room in front (E3 with the room): `update`, `queue` and `redis`, three sessions, with each kill or Redis fault landing 8 seconds after the start on a running room. Every one of the 45 runs got the verdict it should: nothing oversold, and every unit accounted for as sold, held or back in stock. `naive` oversold as the control.
+
+| fault | what it cost behind the room |
+|---|---|
+| an API instance killed | `update` sold out in 9.0 to 9.5 s, but one run of three ended with a unit unsold (below). `queue` sold out in 4.8 s with no unit left over, where without the room it left 29 to 48 |
+| Postgres slowed by 5 ms each way | `update` sold out in 19.9 to 21.2 s, against 10.0 to 21.9 through the same proxy without the delay. `queue` didn't notice |
+| Redis restarted or killed | `redis` sold out in 10.4 to 16.1 s after a restart and 10.4 to 17.2 s after a kill, slow in the same session both times, against 9.7 without a fault |
+| Redis killed with its last writes cut | `update` took 9.6 to 28.4 s and `redis` 26.3 to 31.4 s, against about 10 |
+| Redis wiped | `update` took 40.7 to 41.4 s and `redis` 10.4 to 41.0 s, the 30-second pause while the polls rebuild the line |
+
+`queue` sold out in under 5.2 s every time, before the Redis faults at 8 s, so its Redis rows only show that nothing broke afterwards. In the one fast run of `update` with its writes cut and of `redis` wiped, the admissions made before the fault were already enough to sell out. In the others the last units came back after it and had to wait for the room to recover.
+
+The unsold unit is a bug in the room, and the kill only set it up. The room tells someone "sold out, final" once nothing is left and there are at least as many people ahead of them as there are live holds, on the idea that only those holds can give a unit back. But a unit that comes back is offered again, and it can be held and come back a second time. In that run, 6,609 people were told "final" between 21 and 25 seconds in and stopped asking. Then more units came back than there had been people ahead of some of them, and the room's next offers went to people who had already left. Each offer took 18 seconds to lapse, the next 40 in line had all gone, and the 3,296 people still waiting further back never reached the unit before the drop ended. The checker had nothing to flag: the unit was there, unheld, the whole time. The same rule told 9,928 people "final" in E2's slowest `update` run, and three units came back after that too, but they happened to reach people who were still asking. So the room series stand as measured with the bug in, and the fix is #128.
 
 ## Bots
 
@@ -152,7 +195,7 @@ The first two back each other up. Either one alone still holds the fleet to thre
 
 What it costs honest people:
 
-- **A shared address.** A carrier NAT can put thousands of phones behind one address, and the fourth of them to join is refused. The lab's buyers share addresses only a few at a time, so my numbers don't show that cost.
+- **A shared address.** A carrier NAT can put thousands of phones behind one address, and the fourth of them to join is refused. The lab spreads its people over addresses by a hash, two to an address on average, so some addresses get four or more. In the bot series below, every run with the room and the limits on had that cap turn away 1,190 of its 11,000 people, 10.8%, before the fleet had anything to do with it. A carrier NAT would turn away far more.
 - **The server's own overload.** The account limit counts attempts, not successes, so a sign-up the server answered with a 503 still uses up that address's hour. In one smoke run, 1,089 of the fleet's sign-ups got a 503 in the burst before the start. Refunding them would give bots free retries exactly when the server is overloaded, so I kept it, and a household behind one address can lose its hour to my overload.
 
 None of this stops a determined, distributed bot. With enough addresses it gets its share, and the share grows with the addresses. What would stop it is everything I left out on purpose: a verified phone or payment method per account, device attestation, fingerprinting, a CAPTCHA, address reputation, purchase history.
@@ -161,7 +204,24 @@ I measured both sides of the proof of work (E5). `openssl` on one P-core of my l
 
 I wanted about a second on a mid-range phone, and mine is a high-end one. A mid-range Android is likely slower, and I haven't measured one, so read that second as a best case. The difficulty stays at 18 bits.
 
-**Still to be measured:** the fleet in a proper series with the lottery against strict first-come order (E4). The series is built, and with the phone's times in, it waits only for quiet nights on the laptop.
+Then the fleet in a proper series (E4): `update`, 10,000 buyers and the tail, half of them early, three sessions. No cell's share moved by more than 2.2 points between sessions, so these are medians:
+
+| defenses | the fleet's addresses | the fleet's share of the units |
+|---|---|---|
+| none, and no room | 1,000 | 20.2% |
+| the room alone, no limits | 1,000 | 64.0% |
+| the limits, no room | 20 | 1.8% |
+| the limits, no room | 1,000 | 4.2% |
+| everything, the lottery before the start | 20 | 0.8% |
+| everything, the lottery before the start | 1,000 | 36.9% |
+| everything, strict first-come before the start | 20 | 6.0% |
+| everything, strict first-come before the start | 1,000 | 99.8% |
+
+- **Strict first-come hands the drop to the fleet.** Its 3,000 accounts join the moment the room opens, at script speed, ahead of every person, and took 997 to 998 of the 1,000 units. With 20 addresses it gets its 60 places at the front, 5.9 to 6.0%. The lottery holds the same fleet to 36.9% and 0.8%, about its share of the entries (38% and 1.2% by the formula). Those entries are the 9,810 people the cap of three per address let in, plus the fleet (see the shared address above). This is the number behind the lottery.
+- **The room alone makes it worse.** With no limits, all 9,000 of the fleet's accounts join, they are about 62% of the lottery, and they took 64% of the units, three times what the same fleet got racing people with no room at all. The room only works with the limits behind it.
+- **Without a room, the limits do most of it.** They cut the fleet from 20.2% to 4.2% with 1,000 addresses and to 1.8% with 20, where all of it went to the bots hammering the purchase API from just before the start. With the room on, the hammer got nothing, and the bypass tricks got nothing in any run.
+
+None of these cells turns the proof of work off with the limits on, so I can't show what it adds here. My argument is its cost: the fleet's 3,000 joins take about 870 core-seconds at the script's rate, which an operator spreads over as many machines as it has, so I don't expect it to move these shares.
 
 ## Running it next to my other apps
 
@@ -201,7 +261,7 @@ Simulated:
 
 ## What I'd change
 
-The first thing is `queue` at 50,000 buyers. In 8 probe runs, with the generator and the system on 8 vCPUs each, it sold 0 of 1,000 units every time. It isn't a lock problem or a bug in the code, it's the design doing what it says. A winner's payment waits in the same client connection pool as the burst's purchases (the payments' p50 was 8.9 s), so the 10-second hold lapses before the payment gets through, about 1,900 payments a run came back too late, and the closed line never offers a returned unit again, so every unit that comes back stays unsold. The same chain in small is the 29 to 48 units left over when an API instance dies at 10,000. Two fixes, each with a cost:
+The first thing is `queue` at 50,000 buyers. In 8 probe runs, with the generator and the system on 8 vCPUs each, it sold 0 of 1,000 units every time. It isn't a lock problem or a bug in the code, it's the design doing what it says. A winner's payment waits in the same client connection pool as the burst's purchases (the payments' p50 was 8.9 s), so the 10-second hold lapses before the payment gets through, about 1,900 payments a run came back too late, and the closed line never offers a returned unit again, so every unit that comes back stays unsold. The same chain in small is the 29 to 48 units left over when an API instance dies at 10,000. Behind the room that kill left none: with admissions paced at 0.8 of capacity, there is no burst for the payments to wait behind. Two fixes, each with a cost:
 
 - **Payments on a lane of their own**, a share of each client's connections kept for payments and polls. Purchases then get fewer connections in the burst and queue longer.
 - **A line that reopens for returned units**, offering a lapsed hold's unit to the next request. That breaks the promise that "sold out" is final, and it's exactly the out-of-order win the line exists to prevent. The promise would have to become "final unless a hold lapses".
@@ -209,6 +269,7 @@ The first thing is `queue` at 50,000 buyers. In 8 probe runs, with the generator
 Smaller ones:
 
 - **How late expiry is (E6).** I measured how long after its deadline a hold really goes back, in three sessions of 10,000 buyers with the sweeper every 50, 200 and 1,000 ms. The median follows the interval: about 20 ms at 50, 52 to 95 ms at 200 and 400 to 510 ms at 1,000, with the sweeper busy 8 to 12%, 3 to 6% and about 1% of the time. The worst hold doesn't: 160 to 240 ms at 50 and 140 to 320 ms at 200 (each the latest of about 50 holds), because every tick over 50 ms came in a second when holds were given back, and those ticks took 140 ms at the median and up to 390. They run while the returned units are being bought again, which fits a wait for the stock row's lock, but my records can't tell that apart from the commit or the notify. Sampling Postgres's wait events in those seconds is what I'd do next.
+- **The baseline I hold sessions to.** Every drop session opens and closes with the same run, `update` at 10,000 buyers without the room. A session goes back if its opening run's sell-out is more than 10% from the first session's, or if its closing run's is more than 10% from its own opening. The first session's opening, 4,521 ms on 2026-11-17, turned out to be the slowest of all 33 openings: the other 32 ran 4,016 to 4,410 ms, with a median of about 4,120. So 8 sessions came back, 5 of them in the night of the room series, every one on the fast side at 10.2 to 11.2% quicker, and none was ever slower. No closing run sent a session back, so nothing drifted within an evening. I kept the rule as it was for every series, so they all compare the same way, and a session sent back costs only its first four minutes. Moving the baseline to the median is the obvious change, but it would put two rules under one set of results, and I haven't decided it.
 - **The lab's check of itself.** Before a series, E0 measures the laptop's floors and checks that nothing else is running. It failed twice on 2026-11-17, both times on one benchmark whose short window included starting and stopping a Redis container. The fix, which judges only the benchmark, is in. So is a wait of up to 3 minutes for background noise to pass before the first step, which got E5's run through when Defender was busy at its start. The fix has held since: on 2026-11-28 every step was quiet. E0 still failed, on G3's 10% rule against a read that now takes about half a millisecond, and after I gave that rule a 0.15 ms floor it passed later the same night, with no noise to wait out.
 
 ## Running it

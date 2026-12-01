@@ -645,18 +645,6 @@ export default function ResultsPage() {
           </li>
         </ul>
       </section>
-
-      <section>
-        <h2>Still to be measured</h2>
-        <ul>
-          <li>The drop with the waiting room in front: the same approaches, with the line&apos;s fairness and what the room costs the sell-out.</li>
-          <li>Faults with the waiting room in front.</li>
-          <li>
-            Bots in a series: the share of the stock a bot fleet gets with the defenses and without them. The defenses were smoke-tested, and those numbers are
-            in the design notes.
-          </li>
-        </ul>
-      </section>
     </main>
   )
 }
