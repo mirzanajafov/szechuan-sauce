@@ -52,7 +52,7 @@ const lineOrderNames: Record<LineOrder, string> = {
 
 const unsoldCauses = new Map([
   [
-    '93fc10f',
+    '93fc10f update api-killed',
     'The room told buyers the sold out was final while units could still come back, so when one came back it offered it only to people who had stopped asking. That rule was fixed after these runs.',
   ],
 ])

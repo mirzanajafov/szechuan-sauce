@@ -224,9 +224,11 @@ export function unsoldOf(sessions: readonly Session[], causes: ReadonlyMap<strin
     const [first] = group
     if (first === undefined) return []
     const commit = first.commit.slice(0, 7)
-    const cause = causes.get(commit)
-    if (cause === undefined) throw new Error(`a run at ${commit} ended with units unsold, and the results page has no cause written for it`)
-    return [{ commit, approach: first.run.approach, fault: first.run.fault, runs: group.length, most: Math.max(...group.map(({ run }) => run.unsold)), cause }]
+    const { approach, fault } = first.run
+    const cell = `${commit} ${approach} ${fault ?? 'no fault'}`
+    const cause = causes.get(cell)
+    if (cause === undefined) throw new Error(`a run of ${cell} ended with units unsold, and the results page has no cause written for it`)
+    return [{ commit, approach, fault, runs: group.length, most: Math.max(...group.map(({ run }) => run.unsold)), cause }]
   })
 }
 

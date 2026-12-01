@@ -351,7 +351,7 @@ describe('the faults that landed after the sell-out', () => {
 })
 
 describe('the units left unsold', () => {
-  const causes = new Map([['97de3a2', 'a cause written for that commit']])
+  const causes = new Map([['97de3a2 update api-killed', 'a cause written for that cell']])
 
   it('are counted by commit and cell over the used runs of the sessions that stood, leaving out a run that oversold, with their cause', () => {
     const sessions = [
@@ -368,14 +368,16 @@ describe('the units left unsold', () => {
     ]
 
     expect(unsoldOf(sessions, causes)).toEqual([
-      { commit: '97de3a2', approach: 'update', fault: 'api-killed', runs: 2, most: 2, cause: 'a cause written for that commit' },
+      { commit: '97de3a2', approach: 'update', fault: 'api-killed', runs: 2, most: 2, cause: 'a cause written for that cell' },
     ])
   })
 
-  it('fail the build at a commit no cause is written for', () => {
-    const sessions = [aSession({ commit: '93fc10fcd63e906210e916aac4c13928e757ebc2', drops: [aDropRun({ unsold: 1 })] })]
+  it('fail the build for a cell no cause is written for, even at a commit where another cell has one', () => {
+    const sessions = [aSession({ drops: [aDropRun({ fault: 'redis-wiped', faultAtMs: 8000, unsold: 1 })] })]
 
-    expect(() => unsoldOf(sessions, causes)).toThrow('a run at 93fc10f ended with units unsold, and the results page has no cause written for it')
+    expect(() => unsoldOf(sessions, causes)).toThrow(
+      'a run of 97de3a2 update redis-wiped ended with units unsold, and the results page has no cause written for it',
+    )
   })
 })
 
