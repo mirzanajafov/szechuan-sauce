@@ -18,9 +18,13 @@ function endToEnd(headers: IncomingHttpHeaders): IncomingHttpHeaders {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !hopByHop.has(name) && !named.has(name)))
 }
 
+function framingOf(headers: IncomingHttpHeaders): IncomingHttpHeaders {
+  if (headers['transfer-encoding'] !== undefined) return { 'transfer-encoding': 'chunked' }
+  return headers['content-length'] === undefined ? {} : { 'content-length': headers['content-length'] }
+}
+
 export function forward(incoming: IncomingMessage, outgoing: ServerResponse, headers: IncomingHttpHeaders, port: number): void {
-  const forwarded = endToEnd(headers)
-  if (headers['transfer-encoding'] !== undefined) forwarded['transfer-encoding'] = 'chunked'
+  const forwarded = { ...endToEnd(headers), ...framingOf(headers) }
   const upstream = request({ host: '127.0.0.1', port, method: incoming.method, path: incoming.url, headers: forwarded }, (answer) => {
     outgoing.writeHead(answer.statusCode ?? 502, endToEnd(answer.headers))
     pipeline(answer, outgoing, () => undefined)
