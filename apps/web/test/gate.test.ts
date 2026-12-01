@@ -7,6 +7,8 @@ import { fakeApi, listening } from './fake-api.ts'
 
 const aLookup = () => vi.fn<(host: string) => Promise<string[]>>()
 
+const failed = (code: string) => Object.assign(new Error(`getaddrinfo ${code} edge-caddy`), { code })
+
 describe("the gate in front of web's pages", () => {
   it('lets the edge proxy through, the container itself through on loopback, and refuses anyone else', async () => {
     const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValue(['::ffff:172.21.0.4']))
@@ -26,13 +28,20 @@ describe("the gate in front of web's pages", () => {
     expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
   })
 
-  it('keeps the addresses it last found when a lookup fails, so one failed lookup turns no visitor away', async () => {
-    const resolve = aLookup().mockResolvedValueOnce(['172.21.0.4']).mockRejectedValue(new Error('timed out'))
+  it('keeps the addresses it last found when a lookup fails for now, so one failed lookup turns no visitor away', async () => {
+    const resolve = aLookup().mockResolvedValueOnce(['172.21.0.4']).mockRejectedValue(failed('EAI_AGAIN'))
     const edge = new EdgeProxy('edge-caddy', resolve)
     await edge.lookUp()
     await edge.lookUp()
     expect(resolve).toHaveBeenCalledTimes(2)
     expect(await edge.admissionOf('172.21.0.4')).toBe('proxy')
+  })
+
+  it("forgets the proxy's addresses once its name no longer exists, so whoever takes its old address is refused", async () => {
+    const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValueOnce(['172.21.0.4']).mockRejectedValue(failed('ENOTFOUND')))
+    await edge.lookUp()
+    await edge.lookUp()
+    expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
   })
 
   it('looks the name up again before it refuses a peer, so a proxy recreated with a new address gets through at once', async () => {

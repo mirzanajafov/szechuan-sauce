@@ -10,6 +10,8 @@ const plain = (address: string) => address.replace(/^::ffff:/, '')
 
 const resolved: Resolve = async (host) => (await lookup(host, { all: true })).map((entry) => entry.address)
 
+const isGone = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOTFOUND'
+
 export class EdgeProxy {
   private readonly host: string
   private readonly resolve: Resolve
@@ -26,7 +28,9 @@ export class EdgeProxy {
       .then((addresses) => {
         this.addresses = new Set(addresses.map(plain))
       })
-      .catch(() => undefined)
+      .catch((error: unknown) => {
+        if (isGone(error)) this.addresses = new Set()
+      })
       .finally(() => {
         this.lookingUp = undefined
       })
