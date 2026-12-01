@@ -270,18 +270,18 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
           <tr>
             <th>Approach</th>
             <th>Share</th>
-            <th>Let in a second</th>
+            <th>Rate, /s</th>
             <th>Runs</th>
             <th>Let in</th>
             <th>Sold out, ms</th>
-            <th>Without the room, ms</th>
+            <th>No room, ms</th>
             <th>Admission p50, ms</th>
             <th>Admission p99, ms</th>
             <th>Hold p50, ms</th>
             <th>Hold p99, ms</th>
             <th>Oversell</th>
             <th>Unsold</th>
-            <th>Line inversions, %</th>
+            <th>Inversions, %</th>
             <th>Verdict</th>
           </tr>
         </thead>
@@ -617,15 +617,16 @@ export default function ResultsPage() {
         <RoomTable cells={e2Cells} without={withoutTheRoom} />
         <ul className="muted">
           <li>
-            Share: of the rate the approach sustained in the capacity sessions, their median, held for the whole series. Let in a second: the rate that gave.
+            Share: of the rate the approach sustained in the capacity sessions, their median, held for the whole series. Rate: the buyers a second that share
+            let in.
           </li>
           <li>
             Let in: buyers the room let in during the drop. It lets in as many as the stock counter says are left, so units that come back go out again, and a
             counter that goes wrong, as naive&apos;s does, lets in more.
           </li>
-          <li>Without the room: the same approach and buyers in the drop without the room above, at its own commit.</li>
+          <li>No room: the same approach and buyers in the drop without the room above, at its own commit.</li>
           <li>Admission p50 and p99: per buyer let in, from arriving, or from the start for anyone who came before it, to being let in.</li>
-          <li>Line inversions: of the pairs of buyers in the line, the share where the one further back got a unit and the one ahead didn&apos;t.</li>
+          <li>Inversions: of the pairs of buyers in the line, the share where the one further back got a unit and the one ahead didn&apos;t.</li>
           <li>Hold, oversell, unsold and verdict: as in the drop tables.</li>
         </ul>
       </section>
