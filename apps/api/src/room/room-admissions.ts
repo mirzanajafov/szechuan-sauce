@@ -81,7 +81,7 @@ export class RoomAdmissions implements OnApplicationBootstrap, OnApplicationShut
     }
     const countedBefore = await whileHeld(keeper, () => this.redis.countOutstanding(outstanding, String(countedAfterExpiryMs)))
     const supply = await this.drops.supplyOf(drop.id)
-    const available = drop.approach === 'redis' ? await this.slots.freeCount(drop.id) : stockOf(drop, supply)
+    const available = drop.approach === 'redis' ? await this.slots.unheldCount(drop.id) : stockOf(drop, supply)
     await whileHeld(keeper, () => this.recordSupply(drop, supply))
     const reply = await whileHeld(keeper, () =>
       this.redis.admitNext(
