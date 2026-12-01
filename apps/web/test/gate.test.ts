@@ -1,6 +1,5 @@
 import { type ClientRequest, createServer, type IncomingMessage, request } from 'node:http'
-import { connect } from 'node:net'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { type Admission, EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
 import { type Admit, gate } from '../gate/gate.ts'
@@ -32,23 +31,6 @@ function answerOf(visitor: ClientRequest): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     visitor.on('response', resolve)
     visitor.on('error', reject)
-  })
-}
-
-function answerTo(url: URL, raw: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let answer = ''
-    const socket = connect(Number(url.port), url.hostname, () => {
-      socket.write(raw)
-    })
-    socket.setEncoding('utf8')
-    socket.on('data', (chunk: string) => {
-      answer += chunk
-    })
-    socket.on('end', () => {
-      resolve(answer)
-    })
-    socket.on('error', reject)
   })
 }
 
@@ -212,13 +194,15 @@ describe('the gate forwarding to Next', () => {
 })
 
 describe('the gate', () => {
-  it('answers 400 to a path Node refuses to send on, rather than leave a rejection that ends the process', async () => {
-    const next = await fakeApi((_, response) => {
-      response.end()
+  it('answers 502 and stays up when forwarding throws, rather than leave a rejection that ends the process', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    onTestFinished(() => {
+      logged.mockRestore()
     })
-    const atGate = await listening(createServer(gate(vi.fn<Admit>().mockResolvedValue('local'), Number(next.url.port))))
-    expect(await answerTo(atGate, 'GET /a\tb HTTP/1.1\r\nhost: gate\r\nconnection: close\r\n\r\n')).toMatch(/^HTTP\/1\.1 400 /)
-    expect(next.received).toEqual([])
+    const atGate = await listening(createServer(gate(vi.fn<Admit>().mockResolvedValue('local'), 70_000)))
+    expect((await fetch(atGate)).status).toBe(502)
+    expect((await fetch(atGate)).status).toBe(502)
+    expect(logged).toHaveBeenCalledTimes(2)
   })
 
   it('forwards nothing for a visitor who left while the gate waited on its admission', async () => {
