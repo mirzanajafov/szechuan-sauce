@@ -208,10 +208,7 @@ export function sameSetupIn(cells: readonly Cell[], setup: Setup): Cell | undefi
 export const faultFreeIn = (cells: readonly Cell[], cell: Cell) => sameSetupIn(cells, { ...cell, fault: null, faultAtMs: null })
 
 export const soldOutBeforeTheFault = (cells: readonly Cell[]) =>
-  cells.filter(
-    ({ fault, faultAtMs, neverSoldOut, soldOutMs }) =>
-      fault !== null && fault.startsWith('redis') && faultAtMs !== null && neverSoldOut === 0 && soldOutMs !== undefined && soldOutMs.max < faultAtMs,
-  )
+  cells.filter(({ faultAtMs, neverSoldOut, soldOutMs }) => faultAtMs !== null && neverSoldOut === 0 && soldOutMs !== undefined && soldOutMs.max < faultAtMs)
 
 export function roomSetupOf(series: string, sessions: readonly Session[]): RoomSetup {
   const setups = new Map(

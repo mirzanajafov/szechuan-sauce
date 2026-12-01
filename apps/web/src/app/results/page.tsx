@@ -695,7 +695,8 @@ export default function ResultsPage() {
         </ul>
         {soldBeforeTheFault.length > 0 && (
           <p className="muted">
-            <FaultedCells cells={soldBeforeTheFault} /> sold out before the fault landed in every run, so those rows only show that nothing broke afterwards.
+            <FaultedCells cells={soldBeforeTheFault} /> sold out before the fault landed in every run. The fault hit once every unit was held, so those rows
+            test paying and giving units back, not selling.
           </p>
         )}
         {leftUnsold.length > 0 && (

@@ -330,10 +330,12 @@ describe('the baseline of a cell', () => {
 })
 
 describe('the faults that landed after the sell-out', () => {
-  it('are the cells whose every run sold out before the fault was due, named cell by cell', () => {
+  it('are the cells whose every run sold out before the fault was due, kills as well as Redis faults, named cell by cell', () => {
     const cells = cellsOf([
       aSession({
         drops: [
+          aDropRun({ approach: 'queue', fault: 'api-killed', faultAtMs: 8000, soldOutMs: 4900 }),
+          aDropRun({ approach: 'queue', fault: 'postgres-slowed', proxied: true, soldOutMs: 5000 }),
           aDropRun({ approach: 'queue', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 4800 }),
           aDropRun({ approach: 'queue', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 5100 }),
           aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000, soldOutMs: 7000 }),
@@ -343,7 +345,7 @@ describe('the faults that landed after the sell-out', () => {
       }),
     ])
 
-    expect(soldOutBeforeTheFault(cells).map(({ approach, fault }) => `${approach} ${String(fault)}`)).toEqual(['queue redis-wiped'])
+    expect(soldOutBeforeTheFault(cells).map(({ approach, fault }) => `${approach} ${String(fault)}`)).toEqual(['queue api-killed', 'queue redis-wiped'])
   })
 })
 
