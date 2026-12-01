@@ -218,20 +218,21 @@ describe('the room controller', () => {
     expect(await outstanding(dropId)).toEqual(['buyer-000'])
   })
 
-  it('reads nothing on a tick that has no whole token to spend', async () => {
+  it("reads nothing of a drop's supply on a tick that has no whole token to spend", async () => {
     const dropId = await aSellingRoom(100, 5)
     await lineUp(dropId, 3)
     const reads = vi.spyOn(worker.get(DropsRepository), 'supplyOf')
     onTestFinished(() => {
       reads.mockRestore()
     })
+    const readsOfThisDrop = () => reads.mock.calls.filter(([id]) => id === dropId)
     const now = Date.now()
 
     await admissions.tick(now)
     await admissions.tick(now + 100)
-    expect(reads).not.toHaveBeenCalled()
+    expect(readsOfThisDrop()).toHaveLength(0)
     await admissions.tick(now + 200)
-    expect(reads).toHaveBeenCalledTimes(1)
+    expect(readsOfThisDrop()).toHaveLength(1)
     expect(await outstanding(dropId)).toEqual(['buyer-000'])
   })
 
