@@ -599,9 +599,9 @@ export default function ResultsPage() {
       <section>
         <h2>The drop with the room</h2>
         <p>
-          {plain(roomSetup.stock)} units and {plain(roomSetup.burst)} buyers and the tail, with {share(roomSetup.earlyShare)}% of them arriving while the room is
-          open before the start, each solving the proof of work in a phone&apos;s measured time. The room lets each approach&apos;s buyers in at a share of what
-          it sustained in the capacity runs above.
+          {plain(roomSetup.stock)} units and {plain(roomSetup.burst)} buyers and the tail, with {share(roomSetup.earlyShare)}% of them arriving while the room
+          is open before the start, each solving the proof of work in a phone&apos;s measured time. The room lets each approach&apos;s buyers in at a share of
+          what it sustained in the capacity runs above.
         </p>
         <Validity folder="e2" sessions={results.e2} />
         <FloorsLine sessions={results.e2} />
@@ -624,8 +624,8 @@ export default function ResultsPage() {
       <section>
         <h2>Faults with the room</h2>
         <p>
-          {plain(roomFaultSetup.burst)} buyers for {plain(roomFaultSetup.stock)} units with the room in front, each kill or Redis fault landing once the room was
-          letting people in.
+          {plain(roomFaultSetup.burst)} buyers for {plain(roomFaultSetup.stock)} units with the room in front, each kill or Redis fault landing once the room
+          was letting people in.
         </p>
         <Validity folder="e3-room" sessions={results.e3Room} />
         <FloorsLine sessions={results.e3Room} />

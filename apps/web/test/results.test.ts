@@ -56,7 +56,7 @@ describe('the results reader', () => {
     expect(run?.room).toMatchObject({ lineOrder: 'arrival', joined: 9810 })
   })
 
-  it("reads when an E3-room fault was planned to land, and none for the slowed Postgres, which runs on a window of its own", () => {
+  it('reads when an E3-room fault was planned to land, and none for the slowed Postgres, which runs on a window of its own', () => {
     const session = readResults(committed).e3Room.find(({ date, name }) => date === '2026-11-30' && name === 'session-1')
     const update = session?.drops.filter((drop) => drop.approach === 'update')
 

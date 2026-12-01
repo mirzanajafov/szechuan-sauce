@@ -194,12 +194,21 @@ export function roomSetupOf(series: string, sessions: readonly Session[]): RoomS
     stood(sessions)
       .flatMap((session) => session.drops)
       .flatMap(({ burst, stock, room }) =>
-        room ? [[`${String(burst)} buyers for ${String(stock)} units, ${String(room.earlyShare)} of them early`, { burst, stock, earlyShare: room.earlyShare }] as const] : [],
+        room
+          ? [
+              [
+                `${String(burst)} buyers for ${String(stock)} units, ${String(room.earlyShare)} of them early`,
+                { burst, stock, earlyShare: room.earlyShare },
+              ] as const,
+            ]
+          : [],
       ),
   )
   const [setup, ...others] = setups.values()
   if (setup === undefined || others.length > 0)
-    throw new Error(`the results page needs ${series}'s room runs to share one setup, and they have ${String(setups.size)}: ${[...setups.keys()].join(' and ')}`)
+    throw new Error(
+      `the results page needs ${series}'s room runs to share one setup, and they have ${String(setups.size)}: ${[...setups.keys()].join(' and ')}`,
+    )
   return setup
 }
 
