@@ -2,7 +2,7 @@ import { lookup } from 'node:dns/promises'
 
 export type Admission = 'proxy' | 'local' | 'refused'
 
-type Resolve = (host: string) => Promise<string[]>
+export type Resolve = (host: string) => Promise<string[]>
 
 const loopback = new Set(['127.0.0.1', '::1'])
 

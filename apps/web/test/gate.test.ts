@@ -1,12 +1,12 @@
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { describe, expect, it, vi } from 'vitest'
-import { EdgeProxy } from '../gate/admission.ts'
+import { EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
 import { fakeApi } from './fake-api.ts'
 import { listening } from './listening.ts'
 
-const aLookup = () => vi.fn<(host: string) => Promise<string[]>>()
+const aLookup = () => vi.fn<Resolve>()
 
 const failed = (code: string) => Object.assign(new Error(`getaddrinfo ${code} edge-caddy`), { code })
 
