@@ -14,7 +14,7 @@ const plain = (address: string) => address.replace(/^::ffff:/, '')
 
 const resolved: Resolve = async (host) => (await lookup(host, { all: true })).map((entry) => entry.address)
 
-const isGone = (error: unknown) => error instanceof Error && 'code' in error && error.code === 'ENOTFOUND'
+const failureOf = (error: unknown) => (error instanceof Error && 'code' in error && typeof error.code === 'string' ? error.code : String(error))
 
 export class EdgeProxy {
   private readonly host: string
@@ -23,6 +23,7 @@ export class EdgeProxy {
   private foundAt = -Infinity
   private lookupStartedAt = -Infinity
   private lookingUp: Promise<void> | undefined
+  private lastFailure: string | undefined
 
   constructor(host: string, resolve: Resolve = resolved) {
     this.host = host
@@ -57,8 +58,15 @@ export class EdgeProxy {
       const addresses = await this.resolve(this.host)
       this.addresses = new Set(addresses.map(plain))
       this.foundAt = startedAt
+      this.lastFailure = undefined
     } catch (error) {
-      if (isGone(error)) this.addresses = new Set()
+      const failure = failureOf(error)
+      if (failure === 'ENOTFOUND') {
+        this.addresses = new Set()
+      } else if (failure !== this.lastFailure) {
+        console.warn(`looking up ${this.host} failed with ${failure}, so its last addresses stay trusted for ${String(trustFoundAddressesForMs)} ms at most`)
+      }
+      this.lastFailure = failure
     }
   }
 }

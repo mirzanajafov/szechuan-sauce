@@ -17,6 +17,7 @@ describe("the gate's trust in the edge proxy", () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.restoreAllMocks()
   })
 
   it('lets the edge proxy through, the container itself through on loopback, and refuses anyone else', async () => {
@@ -32,12 +33,13 @@ describe("the gate's trust in the edge proxy", () => {
   })
 
   it("trusts nobody until the proxy's name resolves", async () => {
-    const edge = new EdgeProxy('edge-caddy', aLookup().mockRejectedValue(new Error('no such host')))
+    const edge = new EdgeProxy('edge-caddy', aLookup().mockRejectedValue(failed('ENOTFOUND')))
     await edge.lookUp()
     expect(await edge.admissionOf('172.21.0.4')).toBe('refused')
   })
 
   it('keeps the addresses it last found while lookups fail for now, but only for 30 s after the lookup that found them', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const edge = new EdgeProxy('edge-caddy', aLookup().mockResolvedValueOnce(['172.21.0.4']).mockRejectedValue(failed('EAI_AGAIN')))
     await edge.lookUp()
     vi.setSystemTime(29_999)
@@ -86,6 +88,24 @@ describe("the gate's trust in the edge proxy", () => {
     await polling
     expect(await edge.admissionOf('172.21.0.7')).toBe('proxy')
     expect(resolve).toHaveBeenCalledTimes(2)
+  })
+
+  it('warns with the host and the code when lookups start failing for now, once rather than on every poll, and never for a name that is gone', async () => {
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const edge = new EdgeProxy(
+      'edge-caddy',
+      aLookup()
+        .mockRejectedValueOnce(failed('EAI_AGAIN'))
+        .mockRejectedValueOnce(failed('EAI_AGAIN'))
+        .mockResolvedValueOnce(['172.21.0.4'])
+        .mockRejectedValueOnce(failed('EAI_AGAIN'))
+        .mockRejectedValue(failed('ENOTFOUND')),
+    )
+    for (let poll = 0; poll < 5; poll += 1) await edge.lookUp()
+    expect(warned.mock.calls).toEqual([
+      [expect.stringMatching(/^looking up edge-caddy failed with EAI_AGAIN/)],
+      [expect.stringMatching(/^looking up edge-caddy failed with EAI_AGAIN/)],
+    ])
   })
 })
 
