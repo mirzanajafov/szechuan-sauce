@@ -1,4 +1,4 @@
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, request } from 'node:http'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EdgeProxy, type Resolve } from '../gate/admission.ts'
 import { forward } from '../gate/forward.ts'
@@ -125,5 +125,27 @@ describe('the gate forwarding to Next', () => {
     const answer = await fetch(gate)
     expect(answer.status).toBe(200)
     await expect(answer.text()).rejects.toThrow('terminated')
+  })
+
+  it('answers 502 when Next is unreachable, even while the visitor is still sending its body', async () => {
+    const next = createServer()
+    const closedPort = Number((await listening(next)).port)
+    await new Promise<void>((resolve) => {
+      next.close(() => {
+        resolve()
+      })
+    })
+    const gate = await listening(
+      createServer((incoming, outgoing) => {
+        forward(incoming, outgoing, incoming.headers, closedPort)
+      }),
+    )
+    const visitor = request(gate, { method: 'POST', headers: { 'content-type': 'text/plain' } })
+    const answered = new Promise<IncomingMessage>((resolve, reject) => {
+      visitor.on('response', resolve)
+      visitor.on('error', reject)
+    })
+    visitor.write('the first half of the body')
+    expect((await answered).statusCode).toBe(502)
   })
 })
