@@ -15,4 +15,6 @@ export function stampArrivals(fastify: FastifyInstance): void {
   })
 }
 
-export const ReceivedAt = createParamDecorator((_: unknown, context: ExecutionContext): number => context.switchToHttp().getRequest<FastifyRequest>().receivedAt)
+export const ReceivedAt = createParamDecorator(
+  (_: unknown, context: ExecutionContext): number => context.switchToHttp().getRequest<FastifyRequest>().receivedAt,
+)
