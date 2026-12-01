@@ -123,7 +123,10 @@ export function statusAnswer(body: unknown): StatusAnswer | undefined {
     case 'busy':
       return typeof answer.retryAfterMs === 'number' ? { outcome: answer.outcome, retryAfterMs: answer.retryAfterMs } : undefined
     case 'sold_out':
-      return { outcome: 'sold_out', final: true }
+      if (answer.final === true) return { outcome: 'sold_out', final: true }
+      return answer.final === false && typeof answer.retryAfterMs === 'number'
+        ? { outcome: 'sold_out', final: false, retryAfterMs: answer.retryAfterMs }
+        : undefined
     case 'refused':
       return oneOf(ticketRefusals, answer.reason) ? { outcome: 'refused', reason: answer.reason } : undefined
     case 'lapsed':
@@ -167,4 +170,10 @@ export function isHold(answer: PurchaseAnswer | undefined): answer is Hold {
 
 export function isFinalNo(answer: PurchaseAnswer | undefined): boolean {
   return answer?.outcome === 'ended' || (answer?.outcome === 'sold_out' && answer.final)
+}
+
+type StillInLine = Extract<StatusAnswer, { outcome: 'waiting' | 'too_early' } | { outcome: 'sold_out'; final: false }>
+
+export function isStillInLine(answer: StatusAnswer | undefined): answer is StillInLine {
+  return answer?.outcome === 'waiting' || answer?.outcome === 'too_early' || (answer?.outcome === 'sold_out' && !answer.final)
 }

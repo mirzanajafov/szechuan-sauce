@@ -109,6 +109,14 @@ describe("a buyer's calls to the API", () => {
     expect(api.received[0]?.headers).not.toHaveProperty('admission')
   })
 
+  it('passes a sold out in the line through with whether it is final, and the time to ask again when it is not', async () => {
+    const forNow = await anApi(409, { outcome: 'sold_out', final: false, retryAfterMs: 4000 })
+    expect(await checkLine(forNow.client, buyer, 7, 't1')).toEqual({ outcome: 'sold_out', final: false, retryAfterMs: 4000 })
+
+    const final = await anApi(409, { outcome: 'sold_out', final: true })
+    expect(await checkLine(final.client, buyer, 7, 't1')).toEqual({ outcome: 'sold_out', final: true })
+  })
+
   it('reads a refused session as signed out, and a closed room as closed', async () => {
     const revoked = await anApi(401, { message: 'the session was revoked' })
     expect(await buy(revoked.client, buyer, 7, 'buy-key-1', undefined)).toEqual({ outcome: 'signed_out' })

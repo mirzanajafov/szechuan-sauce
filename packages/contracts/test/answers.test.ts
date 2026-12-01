@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cancelAnswer, createdSession, isFinalNo, joinAnswer, payAnswer, purchaseAnswer, waitAnswer } from '../src/index.ts'
+import { cancelAnswer, createdSession, isFinalNo, isStillInLine, joinAnswer, payAnswer, purchaseAnswer, statusAnswer, waitAnswer } from '../src/index.ts'
 import { aReservationView } from './builders.ts'
 
 const reservation = aReservationView()
@@ -66,5 +66,25 @@ describe('a final no', () => {
     expect(isFinalNo({ outcome: 'held', reservation })).toBe(false)
     expect(isFinalNo({ outcome: 'queued', requestId: '7' })).toBe(false)
     expect(isFinalNo(undefined)).toBe(false)
+  })
+})
+
+describe("a place in the room's line", () => {
+  it('reads a sold-out that is final, and one that is not with the time to ask again, and refuses one that is not and gives no time', () => {
+    expect(statusAnswer({ outcome: 'sold_out', final: true })).toEqual({ outcome: 'sold_out', final: true })
+    expect(statusAnswer({ outcome: 'sold_out', final: false, retryAfterMs: 4000 })).toEqual({ outcome: 'sold_out', final: false, retryAfterMs: 4000 })
+    expect(statusAnswer({ outcome: 'sold_out', final: false })).toBeUndefined()
+    expect(statusAnswer({ outcome: 'sold_out' })).toBeUndefined()
+  })
+
+  it('is still held by a wait, a poll too early and a sold-out that is not final, and not by an admission, a final sold-out or a refusal', () => {
+    expect(isStillInLine({ outcome: 'waiting', ahead: 3, retryAfterMs: 1000 })).toBe(true)
+    expect(isStillInLine({ outcome: 'too_early', retryAfterMs: 300 })).toBe(true)
+    expect(isStillInLine({ outcome: 'sold_out', final: false, retryAfterMs: 4000 })).toBe(true)
+    expect(isStillInLine({ outcome: 'sold_out', final: true })).toBe(false)
+    expect(isStillInLine({ outcome: 'admitted', admission: 'an admission', expiresAt: '2026-12-01T00:00:10.000Z' })).toBe(false)
+    expect(isStillInLine({ outcome: 'busy', retryAfterMs: 1000 })).toBe(false)
+    expect(isStillInLine({ outcome: 'ended' })).toBe(false)
+    expect(isStillInLine(undefined)).toBe(false)
   })
 })

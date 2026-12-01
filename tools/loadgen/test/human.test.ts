@@ -265,6 +265,22 @@ describe('a simulated human in a room drop', () => {
     expect(records[0]?.scheduledAt).toBe(arrivesAt + 50)
   })
 
+  it('stays in the line through a sold out that is not final, asks again when it is told, and buys once a unit comes back to it', async () => {
+    const { records } = await roomHumanAgainst({
+      challenge: [[201, issued]],
+      join: [[201, joined]],
+      status: [
+        [409, { outcome: 'sold_out', final: false, retryAfterMs: 40 }],
+        [200, admitted],
+      ],
+      purchase: [[409, { outcome: 'sold_out', final: true }]],
+    })
+
+    const [, , soldOutForNow, admittedPoll] = records
+    expect(records.map((record) => record.type)).toEqual(['challenge', 'join', 'status', 'status', 'purchase'])
+    expect(admittedPoll?.scheduledAt).toBe((soldOutForNow?.endedAt ?? 0) + 40)
+  })
+
   it('retries a busy join and a busy poll after the time they name, and leaves without buying once its turn lapsed', async () => {
     const busy = { outcome: 'busy', retryAfterMs: 30 }
     const { records } = await roomHumanAgainst({
