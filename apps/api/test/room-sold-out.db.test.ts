@@ -1,7 +1,6 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import type { IssuedChallenge, JoinAnswer, PurchaseAnswer, StatusAnswer } from '@szechuan/contracts'
-import { solve } from '@szechuan/pow'
+import type { PurchaseAnswer } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
@@ -15,7 +14,7 @@ import { startWorker } from './support/apps.ts'
 import { aDrop, apiConfig } from './support/builders.ts'
 import { createTestDatabase, type TestDatabase } from './support/database.ts'
 import { insertBuyers } from './support/fixtures.ts'
-import { cancel, signed } from './support/requests.ts'
+import { bearer, cancel, joinedTicket, lineStatus } from './support/requests.ts'
 import { until } from './support/until.ts'
 
 let db: TestDatabase
@@ -45,27 +44,19 @@ interface InLine {
   ticket: string
 }
 
-const bearer = (buyer: SessionClaims) => ({ authorization: `Bearer ${signed(buyer)}` })
-
-async function joined(dropId: number, buyer: SessionClaims): Promise<InLine> {
-  const room = `/drops/${String(dropId)}/room`
-  const { challenge, difficulty } = (await api.inject({ method: 'POST', url: `${room}/challenge`, headers: bearer(buyer) })).json<IssuedChallenge>()
-  const payload = { challenge, solution: solve(challenge, difficulty).solution }
-  const answer = (await api.inject({ method: 'POST', url: `${room}/join`, headers: bearer(buyer), payload })).json<JoinAnswer>()
-  if (answer.outcome !== 'joined') throw new Error(`the join was answered ${answer.outcome}`)
-  return { buyer, ticket: answer.ticket }
-}
-
 async function lineOf(dropId: number, count: number): Promise<InLine[]> {
-  const places = await Promise.all((await insertBuyers(db.pool, count)).map((buyer) => joined(dropId, buyer)))
+  const buyers = await insertBuyers(db.pool, count)
+  const places = await Promise.all(buyers.map(async (buyer) => ({ buyer, ticket: await joinedTicket(api, dropId, buyer) })))
   const keys = await Promise.all(places.map(({ buyer }) => redis.zscore(roomKeys(dropId).line, buyer.accountId)))
-  return places.map((place, index) => ({ place, key: Number(keys[index]) })).sort((a, b) => a.key - b.key).map(({ place }) => place)
+  return places
+    .map((place, index) => ({ place, key: Number(keys[index]) }))
+    .sort((a, b) => a.key - b.key)
+    .map(({ place }) => place)
 }
 
 async function told(dropId: number, { buyer, ticket }: InLine) {
   await redis.hdel(roomKeys(dropId).polled, buyer.accountId)
-  const response = await api.inject({ method: 'GET', url: `/drops/${String(dropId)}/room/status`, headers: { ...bearer(buyer), ticket } })
-  return { status: response.statusCode, answer: response.json<StatusAnswer>() }
+  return lineStatus(api, dropId, buyer, ticket)
 }
 
 describe('a sold-out room drop whose unit keeps coming back', () => {
