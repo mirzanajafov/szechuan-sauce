@@ -1,9 +1,16 @@
 import { type IncomingHttpHeaders, type IncomingMessage, request, type ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream'
 
+const hopByHop = new Set(['connection', 'keep-alive', 'upgrade', 'te', 'proxy-connection', 'transfer-encoding'])
+
+function endToEnd(headers: IncomingHttpHeaders): IncomingHttpHeaders {
+  const named = new Set((headers.connection ?? '').split(',').map((name) => name.trim().toLowerCase()))
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !hopByHop.has(name) && !named.has(name)))
+}
+
 export function forward(incoming: IncomingMessage, outgoing: ServerResponse, headers: IncomingHttpHeaders, port: number): void {
-  const upstream = request({ host: '127.0.0.1', port, method: incoming.method, path: incoming.url, headers }, (answer) => {
-    outgoing.writeHead(answer.statusCode ?? 502, answer.headers)
+  const upstream = request({ host: '127.0.0.1', port, method: incoming.method, path: incoming.url, headers: endToEnd(headers) }, (answer) => {
+    outgoing.writeHead(answer.statusCode ?? 502, endToEnd(answer.headers))
     pipeline(answer, outgoing, () => undefined)
   })
   upstream.on('error', () => {

@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, request } from 'node:http'
+import { type ClientRequest, createServer, type IncomingMessage, request } from 'node:http'
 import { connect } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Admission, EdgeProxy, type Resolve } from '../gate/admission.ts'
@@ -11,12 +11,21 @@ const aLookup = () => vi.fn<Resolve>()
 
 const failed = (code: string) => Object.assign(new Error(`getaddrinfo ${code} edge-caddy`), { code })
 
+const hopByHop = { connection: 'keep-alive, x-hop', 'x-hop': '1', 'keep-alive': 'timeout=99', 'proxy-connection': 'keep-alive', upgrade: 'h2c' }
+
 function forwardingTo(port: number): Promise<URL> {
   return listening(
     createServer((incoming, outgoing) => {
       forward(incoming, outgoing, incoming.headers, port)
     }),
   )
+}
+
+function answerOf(visitor: ClientRequest): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    visitor.on('response', resolve)
+    visitor.on('error', reject)
+  })
 }
 
 function answerTo(url: URL, raw: string): Promise<string> {
@@ -166,6 +175,33 @@ describe('the gate forwarding to Next', () => {
     })
     visitor.write(Buffer.alloc(512 * 1024))
     expect((await answered).statusCode).toBe(502)
+  })
+
+  it("drops the visitor's hop-by-hop headers, and the ones its Connection names, before Next sees the request", async () => {
+    const next = await fakeApi((_, response) => {
+      response.end()
+    })
+    const visitor = request(await forwardingTo(Number(next.url.port)), { method: 'POST', headers: { ...hopByHop, te: 'trailers', 'x-end-to-end': '1' } })
+    const answered = answerOf(visitor)
+    visitor.write('first ')
+    visitor.end('second')
+    await answered
+    const [received] = next.received
+    expect(received?.body).toBe('first second')
+    expect(received?.headers['x-end-to-end']).toBe('1')
+    for (const name of ['x-hop', 'keep-alive', 'te', 'proxy-connection', 'upgrade']) expect(received?.headers).not.toHaveProperty(name)
+  })
+
+  it("drops Next's hop-by-hop headers, and the ones its Connection names, before the visitor sees the answer", async () => {
+    const next = await fakeApi((_, response) => {
+      response.writeHead(200, { ...hopByHop, 'x-end-to-end': '1' })
+      response.end('the answer')
+    })
+    const answer = await fetch(await forwardingTo(Number(next.url.port)))
+    expect(await answer.text()).toBe('the answer')
+    expect(answer.headers.get('x-end-to-end')).toBe('1')
+    expect(answer.headers.get('keep-alive')).not.toBe('timeout=99')
+    for (const name of ['x-hop', 'upgrade', 'proxy-connection']) expect(answer.headers.get(name)).toBeNull()
   })
 })
 
