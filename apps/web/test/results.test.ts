@@ -9,8 +9,10 @@ import {
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
+  fixedBugsIn,
   sameSetupIn,
   seriesSetupOf,
+  setupKeyOf,
   soldOutBeforeTheFault,
   spreadOf,
   sweepSetupOf,
@@ -377,6 +379,56 @@ describe('the units left unsold', () => {
 
     expect(() => unsoldOf(sessions, causes)).toThrow(
       'a run of 97de3a2 update redis-wiped ended with units unsold, and the results page has no cause written for it',
+    )
+  })
+})
+
+describe('the bugs fixed after a run', () => {
+  it('mark every cell a note names at its commit, fleet setups included, and give the cells that share a note together', () => {
+    const wiped = aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000 })
+    const killed = aDropRun({ approach: 'redis', fault: 'redis-killed', faultAtMs: 8000 })
+    const fewAddresses = aDropRun({ fleet: aFleetRun({ addresses: 20 }) })
+    const manyAddresses = aDropRun({ fleet: aFleetRun({ addresses: 1000 }) })
+    const sessions = [
+      aSession({
+        drops: [
+          wiped,
+          killed,
+          fewAddresses,
+          manyAddresses,
+          aDropRun({ fleet: aFleetRun(), room: aRoomRun() }),
+          aDropRun({ fleet: aFleetRun({ limits: false }) }),
+          aDropRun({ role: 'anchor' }),
+        ],
+      }),
+    ]
+    const notes = new Map([
+      ['97de3a2 redis redis-wiped', 'a note on redis'],
+      ['97de3a2 redis redis-killed', 'a note on redis'],
+      ['97de3a2 update no fault limits no room', 'a note on the limits'],
+    ])
+
+    expect(fixedBugsIn(sessions, notes)).toEqual([
+      { commit: '97de3a2', note: 'a note on redis', setups: new Set([setupKeyOf(wiped), setupKeyOf(killed)]) },
+      { commit: '97de3a2', note: 'a note on the limits', setups: new Set([setupKeyOf(fewAddresses), setupKeyOf(manyAddresses)]) },
+    ])
+  })
+
+  it('fail the build for a note on a cell no session that stood ran at that commit', () => {
+    const sessions = [
+      aSession({ drops: [aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000 })] }),
+      aSession({
+        name: 'session-2',
+        stop: { by: 'something else', reason: 'the API stopped' },
+        drops: [aDropRun({ approach: 'redis', fault: 'redis-killed', faultAtMs: 8000 })],
+      }),
+    ]
+
+    expect(() => fixedBugsIn(sessions, new Map([['97de3a2 redis redis-killed', 'a note']]))).toThrow(
+      'the results page notes a bug in 97de3a2 redis redis-killed, and no session that stood ran that cell',
+    )
+    expect(() => fixedBugsIn(sessions, new Map([['93fc10f redis redis-wiped', 'a note']]))).toThrow(
+      'the results page notes a bug in 93fc10f redis redis-wiped, and no session that stood ran that cell',
     )
   })
 })

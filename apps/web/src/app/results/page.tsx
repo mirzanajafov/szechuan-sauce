@@ -9,6 +9,8 @@ import {
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
+  type FixedBug,
+  fixedBugsIn,
   floorsOf,
   ladderOf,
   sameSetupIn,
@@ -54,6 +56,24 @@ const unsoldCauses = new Map([
   [
     '93fc10f update api-killed',
     'The room told buyers the sold out was final while units could still come back, so when one came back it offered it only to people who had stopped asking. That rule was fixed after these runs.',
+  ],
+])
+
+const redisCountedTwice =
+  "For a redis drop the room counted a purchase in flight twice, as a slot claimed in Redis and as an admission not yet used, so it held the last few units back until the burst's claims had drained, about 4.8 seconds in."
+
+const roomBugs = new Map([['93fc10f redis no fault', redisCountedTwice]])
+
+const redisSellingAtTheFault = `${redisCountedTwice} That kept these drops selling when the faults landed.`
+
+const roomFaultBugs = new Map(
+  ['redis-restarted', 'redis-killed', 'redis-tail-lost', 'redis-wiped'].map((fault): [string, string] => [`93fc10f redis ${fault}`, redisSellingAtTheFault]),
+)
+
+const fleetBugs = new Map([
+  [
+    '93fc10f update no fault limits no room',
+    "The API counted each purchase against the limits before it read the clock, so a press sent up to about 180 ms before the start could be checked after it and get a unit. People pressing early, and the bots hammering the purchase API, took the first race that way, while the fleet's buying accounts press from the start.",
   ],
 ])
 
@@ -110,6 +130,23 @@ function SoldOut({ cell }: { cell: Cell | undefined }) {
     <>
       <Measured spread={cell.soldOutMs} format={ms} />
       {cell.neverSoldOut > 0 && <small>never in {cell.neverSoldOut}</small>}
+    </>
+  )
+}
+
+function BeforeAFix({ bugs, cell }: { bugs: readonly FixedBug[]; cell: Cell }) {
+  const key = setupKeyOf(cell)
+  return bugs.some(({ setups }) => setups.has(key)) ? <small>before a fix</small> : null
+}
+
+function FixedBugNotes({ bugs }: { bugs: readonly FixedBug[] }) {
+  return (
+    <>
+      {bugs.map(({ commit, note }) => (
+        <p className="muted" key={`${commit} ${note}`}>
+          The rows marked before a fix ran at {commit} and haven&apos;t been run again since the fix. {note}
+        </p>
+      ))}
     </>
   )
 }
@@ -262,7 +299,7 @@ function DropLines() {
   )
 }
 
-function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell: Cell) => Cell | undefined }) {
+function RoomTable({ cells, without, bugs }: { cells: readonly Cell[]; without: (cell: Cell) => Cell | undefined; bugs: readonly FixedBug[] }) {
   const sorted = [...cells].sort((a, b) => order(a) - order(b) || (a.room?.share ?? 0) - (b.room?.share ?? 0))
   return (
     <Scroll>
@@ -291,6 +328,7 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
             <tr key={setupKeyOf(cell)}>
               <td>
                 <code>{cell.approach}</code>
+                <BeforeAFix bugs={bugs} cell={cell} />
               </td>
               <td>{cell.room === undefined ? '—' : decimals(cell.room.share, 2)}</td>
               <td>{cell.room === undefined ? '—' : plain(cell.room.rate)}</td>
@@ -412,6 +450,9 @@ export default function ResultsPage() {
   const roomFaulted = e3RoomCells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
   const soldBeforeTheFault = soldOutBeforeTheFault(roomFaulted)
   const leftUnsold = unsoldOf(results.e3Room, unsoldCauses)
+  const roomFixed = fixedBugsIn(results.e2, roomBugs)
+  const roomFaultFixed = fixedBugsIn(results.e3Room, roomFaultBugs)
+  const fleetFixed = fixedBugsIn(results.e4, fleetBugs)
   const fleetCells = cellsOf(results.e4).sort(
     (a, b) =>
       Number(a.room !== undefined) - Number(b.room !== undefined) ||
@@ -615,7 +656,7 @@ export default function ResultsPage() {
         </p>
         <Validity folder="e2" sessions={results.e2} />
         <FloorsLine sessions={results.e2} />
-        <RoomTable cells={e2Cells} without={withoutTheRoom} />
+        <RoomTable cells={e2Cells} without={withoutTheRoom} bugs={roomFixed} />
         <ul className="muted">
           <li>
             Share: of the rate the approach sustained in the capacity sessions, their median, held for the whole series. Rate: the buyers a second that share
@@ -630,6 +671,7 @@ export default function ResultsPage() {
           <li>Inversions: of the pairs of buyers in the line, the share where the one further back got a unit and the one ahead didn&apos;t.</li>
           <li>Hold, oversell, unsold and verdict: as in the drop tables.</li>
         </ul>
+        <FixedBugNotes bugs={roomFixed} />
       </section>
 
       <section>
@@ -663,6 +705,7 @@ export default function ResultsPage() {
                   <tr key={setupKeyOf(cell)}>
                     <td>
                       <code>{cell.approach}</code>
+                      <BeforeAFix bugs={roomFaultFixed} cell={cell} />
                     </td>
                     <td className="text">{cell.fault === null ? '' : faultNames[cell.fault]}</td>
                     <td>{cell.runs}</td>
@@ -715,6 +758,7 @@ export default function ResultsPage() {
             {most === 1 ? 'a unit' : `${plain(most)} units`} unsold in {runs === 1 ? 'one run' : `${plain(runs)} runs`}. {cause}
           </p>
         ))}
+        <FixedBugNotes bugs={roomFaultFixed} />
       </section>
 
       <section>
@@ -747,7 +791,10 @@ export default function ResultsPage() {
             <tbody>
               {fleetCells.map((cell) => (
                 <tr key={setupKeyOf(cell)}>
-                  <td className="text">{yesNo(cell.room !== undefined)}</td>
+                  <td className="text">
+                    {yesNo(cell.room !== undefined)}
+                    <BeforeAFix bugs={fleetFixed} cell={cell} />
+                  </td>
                   <td className="text">{cell.room === undefined ? '—' : lineOrderNames[cell.room.lineOrder]}</td>
                   <td className="text">{cell.room === undefined ? '—' : yesNo(cell.fleet?.proofOfWork)}</td>
                   <td className="text">{yesNo(cell.fleet?.limits)}</td>
@@ -787,6 +834,7 @@ export default function ResultsPage() {
           </li>
           <li>In the line: the people who got a place in it, of all who came, bots apart.</li>
         </ul>
+        <FixedBugNotes bugs={fleetFixed} />
       </section>
 
       {results.campaigns.map((campaign) => (

@@ -193,10 +193,13 @@ export interface Setup {
 export const setupKeyOf = ({ approach, burst, fault, faultAtMs, proxied, role, room, fleet }: Setup) =>
   [approach, burst, fault, faultAtMs, proxied, role, room?.share, room?.rate, room?.lineOrder, fleet?.addresses, fleet?.limits, fleet?.proofOfWork].join('|')
 
+const cellNameOf = ({ approach, fault, room, fleet }: Setup) =>
+  [approach, fault ?? 'no fault', ...(fleet === undefined ? [] : [fleet.limits ? 'limits' : 'no limits', room === undefined ? 'no room' : 'room'])].join(' ')
+
+const inACell = (run: DropRun) => !anchors.has(run.role) && (run.used || run.role === 'probe')
+
 export function cellsOf(sessions: readonly Session[]): Cell[] {
-  const counted = stood(sessions)
-    .flatMap((session) => session.drops)
-    .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
+  const counted = stood(sessions).flatMap(({ drops }) => drops.filter(inACell))
   return [...Map.groupBy(counted, setupKeyOf).values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
 }
 
@@ -225,10 +228,33 @@ export function unsoldOf(sessions: readonly Session[], causes: ReadonlyMap<strin
     if (first === undefined) return []
     const commit = first.commit.slice(0, 7)
     const { approach, fault } = first.run
-    const cell = `${commit} ${approach} ${fault ?? 'no fault'}`
+    const cell = `${commit} ${cellNameOf(first.run)}`
     const cause = causes.get(cell)
     if (cause === undefined) throw new Error(`a run of ${cell} ended with units unsold, and the results page has no cause written for it`)
     return [{ commit, approach, fault, runs: group.length, most: Math.max(...group.map(({ run }) => run.unsold)), cause }]
+  })
+}
+
+export interface FixedBug {
+  commit: string
+  note: string
+  setups: ReadonlySet<string>
+}
+
+export function fixedBugsIn(sessions: readonly Session[], notes: ReadonlyMap<string, string>): FixedBug[] {
+  const measured = Map.groupBy(
+    stood(sessions).flatMap(({ commit, drops }) => drops.filter(inACell).map((run) => ({ commit: commit.slice(0, 7), run }))),
+    ({ commit, run }) => `${commit} ${cellNameOf(run)}`,
+  )
+  const noted = [...notes].map(([cell, note]) => {
+    const runs = measured.get(cell) ?? []
+    const [first] = runs
+    if (first === undefined) throw new Error(`the results page notes a bug in ${cell}, and no session that stood ran that cell`)
+    return { commit: first.commit, note, setups: runs.map(({ run }) => setupKeyOf(run)) }
+  })
+  return [...Map.groupBy(noted, ({ commit, note }) => `${commit} ${note}`).values()].flatMap((group) => {
+    const [first] = group
+    return first === undefined ? [] : [{ commit: first.commit, note: first.note, setups: new Set(group.flatMap(({ setups }) => setups)) }]
   })
 }
 
