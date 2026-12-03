@@ -259,6 +259,27 @@ Simulated:
 - **Time.** A hold lasts 10 seconds in the lab and 30 in the demo, where a real shop would give several minutes.
 - **The crowd's proof of work.** The demo's 2,000 buyers don't solve it. Each one waits a delay drawn from my phone's solve times (E5), about a second at the median. Their line, tickets, admissions and purchase checks are the real ones.
 
+## What I expected, and what happened
+
+Before the first run I wrote down what I expected from each part. About half of it held.
+
+| | what I expected | what happened |
+|---|---|---|
+| `update` | 60 to 90% of the disk's flushes a second, the same at 8, 20 and 64 connections | Right: 200 a second against 289 to 313 flushes, at all three. Its peak fell with more connections, from 266 to 276 at 8 to 204 at 64 |
+| `for_update` | within 30% of `update`, and ten times worse with 5 ms added to Postgres each way | Half right. Its peak was 12% under `update`'s, but with the 5 ms it sold out in 14.6 s against 3.9, about four times slower, not ten. I haven't traced why |
+| `optimistic` | below `update` past the first step | Far below: 11 to 16 a second from 200 a second up, and it never sold out a drop |
+| `naive` | oversells every time, by thousands at 10,000 buyers, least with one connection per instance | Right: 2,861 at 10,000, and over 1,000 even with one connection per instance |
+| `redis` | several times `update`'s capacity, and losers told no ten times faster | Capacity right, about 3,400 a second, while Redis alone did 49,000 claims a second. Losers heard 14 to 25 times faster at 2,500 and 5,000 buyers but only 7 times at 10,000, which I haven't traced |
+| `queue` | above `update` and below `redis`, and sold out once the first 1,000 are in | It topped out above `redis`, at about 4,000 a second against 3,400, which I haven't traced. It sold out in 0.3 to 0.4 s, as expected |
+| the room | every correct approach sells out in about the same time, with `update`'s p99 under 50 ms | Wrong on both. Each approach is let in at 0.8 of its own capacity, so the room sets each its own floor, and units coming back stretched the slower ones to up to two and a half times theirs: 4.9 s for `queue`, 10.5 for `update`, 26.8 for `for_update`. `update`'s hold p99 was 202 ms, and only at half its capacity did it come under 100 |
+| fairness with the room | under 5% of pairs out of order | Right: no winner had an earlier loser in any cell but one `optimistic` run (0.17%), against 85 to 88% of winners without the room |
+| faults | no invariant broken, Redis right again within a second, a worker taken over in under a second, a wipe's 503s over in under 2 s | Right, but the wipe only after a fix. The first tries gave 503s for 2.1 to 3.2 s, because the system's Redis clients came back about 2 s after Redis did. With Redis's address pinned, a wipe gave no 503 at all |
+| bots | over half the drop with every defense off, and about 38% and 1.2% with them on (as revised before E4 ran) | With them on, right: 36.9% and 0.8%. With them off, 20.2%, since without a room the fleet presses as a stream from the start and `update` sells out in about 4 s. Under strict first-come order the fleet took 99.8%, as I expected |
+| proof of work | `openssl` on one core 10 to 30 times faster than a phone | 3.5 times. The phone was a fast one, at 2.03 million hashes a second, and at 37 bytes `openssl` pays as much for each call as for the hashing, so one P-core did 7.18 million rather than tens of millions |
+| expiry | the latest hold late by about the sweep interval plus 20 ms | Right at 1,000 ms, wrong at 50, where the latest hold was 162 to 240 ms late, since a hold that falls due during a slow tick waits for that tick and the next |
+| logical decoding | under 5% on `update` and `queue` | Right: nothing measurable on `update`, and 4% more WAL a purchase on `queue` |
+| the laptop | measurements steady within 10%, thermal drift in the first minutes, turbo off needed | Mostly wrong. The anchor's spread was 9.3%, close to the line as expected, but `fsync` spread 13.7%, there was no drift over an hour, and it passed with turbo on |
+
 ## What I'd change
 
 The first thing is `queue` at 50,000 buyers. In 8 probe runs, with the generator and the system on 8 vCPUs each, it sold 0 of 1,000 units every time. It isn't a lock problem or a bug in the code, it's the design doing what it says. A winner's payment waits in the same client connection pool as the burst's purchases (the payments' p50 was 8.9 s), so the 10-second hold lapses before the payment gets through, about 1,900 payments a run came back too late, and the closed line never offers a returned unit again, so every unit that comes back stays unsold. The same chain in small is the 29 to 48 units left over when an API instance dies at 10,000. Behind the room that kill left none: with admissions paced at 0.8 of capacity, there is no burst for the payments to wait behind. Two fixes, each with a cost:
