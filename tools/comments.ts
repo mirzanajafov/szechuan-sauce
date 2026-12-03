@@ -1,3 +1,5 @@
+import { basename } from 'node:path'
+
 interface CommentRule {
   name: RegExp
   comment: RegExp
@@ -5,7 +7,6 @@ interface CommentRule {
 }
 
 const lintedByEslint = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/
-const plainText = /^LICENSE$/
 
 const rules: CommentRule[] = [
   { name: /\.(sql|lua)$/, comment: /--|\/\*/ },
@@ -17,8 +18,9 @@ const rules: CommentRule[] = [
   { name: /\.(ya?ml|toml)$|Dockerfile|^\.env|^\.(gitignore|dockerignore|prettierignore|gitattributes)$/, comment: /#/ },
 ]
 
-export function findComments(name: string, text: string): string[] {
-  if (lintedByEslint.test(name) || plainText.test(name)) return []
+export function findComments(path: string, text: string): string[] {
+  const name = basename(path)
+  if (lintedByEslint.test(name) || path === 'LICENSE') return []
   if (name.endsWith('.json')) return jsonComments(text)
   const rule = rules.find((candidate) => candidate.name.test(name))
   if (!rule) return ['no comment rule for this file type']
