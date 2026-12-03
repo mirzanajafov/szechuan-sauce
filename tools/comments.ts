@@ -5,6 +5,7 @@ interface CommentRule {
 }
 
 const lintedByEslint = /\.(ts|tsx|mts|cts|js|mjs|cjs)$/
+const plainText = /^LICENSE$/
 
 const rules: CommentRule[] = [
   { name: /\.(sql|lua)$/, comment: /--|\/\*/ },
@@ -17,7 +18,7 @@ const rules: CommentRule[] = [
 ]
 
 export function findComments(name: string, text: string): string[] {
-  if (lintedByEslint.test(name)) return []
+  if (lintedByEslint.test(name) || plainText.test(name)) return []
   if (name.endsWith('.json')) return jsonComments(text)
   const rule = rules.find((candidate) => candidate.name.test(name))
   if (!rule) return ['no comment rule for this file type']

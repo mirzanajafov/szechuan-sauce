@@ -46,7 +46,12 @@ describe('the comment check', () => {
     expect(findComments('load.mts', '// why')).toEqual([])
   })
 
+  it('passes the license, which is plain text with no comment syntax of its own', () => {
+    expect(findComments('LICENSE', 'THE SOFTWARE IS PROVIDED "AS IS" # // -- /*')).toEqual([])
+  })
+
   it('refuses a file type it has no rule for', () => {
     expect(findComments('redis.conf', 'appendonly yes')).toEqual(['no comment rule for this file type'])
+    expect(findComments('LICENSE.txt', 'MIT License')).toEqual(['no comment rule for this file type'])
   })
 })
