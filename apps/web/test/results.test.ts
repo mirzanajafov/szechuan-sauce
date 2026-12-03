@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import type { Run } from '../src/pow-samples.ts'
 import {
   capacitiesOf,
   type CellName,
@@ -11,7 +12,10 @@ import {
   faultFreeIn,
   faultKindsOf,
   type FixedBug,
+  phoneCostsOf,
   sameSetupIn,
+  scriptCostOf,
+  scriptRunsOf,
   seriesSetupOf,
   setupKeyOf,
   setupsBeforeFixes,
@@ -22,28 +26,54 @@ import {
   validityOf,
 } from '../src/results.ts'
 import { readResults } from '../src/server/results-files.ts'
-import { aDropRun, aFleetRun, anExpiry, aRoomRun, aSession } from './builders.ts'
+import { aDropRun, aFleetRun, anE5Run, anExpiry, aRoomRun, aSession } from './builders.ts'
 
 const committed = join(import.meta.dirname, '..', '..', '..', 'bench', 'results')
 
 const committedText = (path: string) => readFileSync(join(committed, path), 'utf8')
 
-function resultsFolderWith(series: string, summary: string): string {
+function resultsFolderWith(series: string, summary: string, name = 'session-1'): string {
   const root = mkdtempSync(join(tmpdir(), 'szechuan-results-'))
   onTestFinished(() => {
     rmSync(root, { recursive: true })
   })
-  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'e2', 'e3-room', 'e4', 'e6', 'campaign'])
+  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'e2', 'e3-room', 'e4', 'e5', 'e6', 'campaign'])
     mkdirSync(join(root, folder, '2026-11-17'), { recursive: true })
-  writeFileSync(join(root, series, '2026-11-17', 'session-1.json'), summary)
+  writeFileSync(join(root, series, '2026-11-17', `${name}.json`), summary)
   return root
 }
 
 describe('the results reader', () => {
   it('reads at least one summary for every series the page shows, each from its own folder', () => {
-    const { e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e6, campaigns } = readResults(committed)
+    const { e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e5, phones, e6, campaigns } = readResults(committed)
 
-    expect([e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e6, campaigns].map((series) => series.length)).not.toContain(0)
+    expect([e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e5, phones, e6, campaigns].map((series) => series.length)).not.toContain(0)
+  })
+
+  it("gives the committed E5 run's work and rates, and the phone's passes as the /pow page wrote them", () => {
+    const { e5, phones } = readResults(committed)
+
+    expect(e5.map((run) => [run.commit.slice(0, 7), run.passes, run.difficulty, run.joinsCosted])).toEqual([['cf30f49', true, 18, 1000]])
+    expect(e5[0]?.challengeHashes).toHaveLength(100)
+    expect(Math.round(e5[0]?.opensslPCore ?? 0)).toBe(7_175_615)
+    expect(phones.map(({ model }) => model)).toEqual(['iPhone 16 Pro'])
+    expect(phones[0]?.runs.map(({ difficulty, results }) => `${String(difficulty)} bits, ${String(results.length)} solves`)).toEqual([
+      '14 bits, 100 solves',
+      '18 bits, 20 solves',
+    ])
+  })
+
+  it("refuses a phone pass the /pow page didn't finish, so a run cut short never stands for the phone", () => {
+    const lines = ['device: a phone', 'run: 18 bits, 8 sub-puzzles a challenge, 1 of 20 solved, still running', 'ms,hashes', '900.0,2000000']
+    const root = resultsFolderWith('e5', JSON.stringify({ model: 'a phone', commit: 'abc', passes: { '?n=20': lines } }), 'phone-1')
+
+    expect(() => readResults(root)).toThrow("has no complete run in the /pow page's text at passes.?n=20")
+  })
+
+  it('refuses a file in the e5 folder that is neither an E5 run nor a phone, rather than leave it unread', () => {
+    const root = resultsFolderWith('e5', '{}', 'e5-notes')
+
+    expect(() => readResults(root)).toThrow('e5-notes.json is neither an e5 nor a phone summary')
   })
 
   it("gives a known E2 run's room as its summary has it, and no fleet", () => {
@@ -615,6 +645,58 @@ describe('the fault campaign', () => {
         ],
         outcomes: [['taken over before the restart', 1]],
       },
+    ])
+  })
+})
+
+describe('what the proof of work costs', () => {
+  it("is each real solve's hashes at the solver's rate, with a p99 only from as many solves as the /pow page gives one for", () => {
+    expect(scriptCostOf(anE5Run({ challengeHashes: [3_000_000, 2_000_000] }), 10_000_000)).toEqual({
+      difficulty: 18,
+      solves: 2,
+      hashesPerSecond: 10_000_000,
+      p50Ms: 200,
+      p99Ms: undefined,
+    })
+  })
+
+  it('costs the script from the E5 runs that passed their checks, keeps the failed ones to name, and fails the build when none passed', () => {
+    const passed = anE5Run()
+    const failed = anE5Run({ name: 'e5-2', passes: false })
+
+    expect(scriptRunsOf([passed, failed])).toEqual({ passed: [passed], failed: [failed] })
+    expect(() => scriptRunsOf([failed])).toThrow('no run in bench/results/e5 passed its checks, so the results page has no script to cost')
+  })
+
+  it("times a phone's top pass as it ran and scales an easier pass up to it at that pass's own rate", () => {
+    const pass = (difficulty: number, results: Run['results']): Run => ({ device: 'phone', difficulty, asked: 100, status: { name: 'complete' }, results })
+    const phone = {
+      name: 'phone-1',
+      date: '2026-11-30',
+      commit: 'abc',
+      model: 'a phone',
+      runs: [
+        pass(14, [
+          { ms: 50, hashes: 100_000 },
+          { ms: 150, hashes: 300_000 },
+        ]),
+        pass(18, [{ ms: 1000, hashes: 2_000_000 }]),
+      ],
+    }
+
+    expect(phoneCostsOf(phone)).toEqual([
+      { difficulty: 18, solves: 2, hashesPerSecond: 2_000_000, p50Ms: 800, p99Ms: undefined, scaledFrom: 14 },
+      { difficulty: 18, solves: 1, hashesPerSecond: 2_000_000, p50Ms: 1000, p99Ms: undefined, scaledFrom: undefined },
+    ])
+  })
+
+  it('gives the committed phone the solve times the generator draws from: 982 and 2,023 ms scaled from 14 bits, 893 ms measured at 18', () => {
+    const [phone] = readResults(committed).phones
+    const costs = phone === undefined ? [] : phoneCostsOf(phone)
+
+    expect(costs.map(({ p50Ms, p99Ms }) => [Math.round(p50Ms), p99Ms === undefined ? undefined : Math.round(p99Ms)])).toEqual([
+      [982, 2023],
+      [893, undefined],
     ])
   })
 })

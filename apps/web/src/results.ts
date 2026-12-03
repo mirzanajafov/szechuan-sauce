@@ -1,5 +1,18 @@
 import type { Approach } from '@szechuan/contracts'
-import { type Campaign, caseOf, type DropRun, type Fault, type Floors, type LineOrder, type Role, type Session, type Stop } from './server/results-files.ts'
+import { percentile, realPercentileFrom } from './pow-samples.ts'
+import {
+  type Campaign,
+  caseOf,
+  type DropRun,
+  type E5Run,
+  type Fault,
+  type Floors,
+  type LineOrder,
+  type PhoneRun,
+  type Role,
+  type Session,
+  type Stop,
+} from './server/results-files.ts'
 
 export interface Spread {
   median: number
@@ -74,6 +87,18 @@ export interface ExpiryCell {
   latenessP50Ms: Spread | undefined
   latenessP99Ms: Spread | undefined
   busyShare: Spread | undefined
+}
+
+export interface SolveCost {
+  difficulty: number
+  solves: number
+  hashesPerSecond: number
+  p50Ms: number
+  p99Ms: number | undefined
+}
+
+export interface PhoneCost extends SolveCost {
+  scaledFrom: number | undefined
 }
 
 export interface SweepSetup {
@@ -372,5 +397,34 @@ export function faultKindsOf({ runs, cases }: Campaign): FaultKind[] {
         outcomes: counted.filter(([path]) => !landings.has(path)),
       },
     ]
+  })
+}
+
+function costOf(difficulty: number, hashesPerSecond: number, timesMs: readonly number[]): SolveCost {
+  const sorted = [...timesMs].sort((a, b) => a - b)
+  const p99Ms = sorted.length >= realPercentileFrom ? percentile(sorted, 0.99) : undefined
+  return { difficulty, solves: sorted.length, hashesPerSecond, p50Ms: percentile(sorted, 0.5), p99Ms }
+}
+
+export function scriptRunsOf(runs: readonly E5Run[]): { passed: E5Run[]; failed: E5Run[] } {
+  const { passed = [], failed = [] } = Object.groupBy(runs, ({ passes }) => (passes ? 'passed' : 'failed'))
+  if (passed.length === 0) throw new Error('no run in bench/results/e5 passed its checks, so the results page has no script to cost')
+  return { passed, failed }
+}
+
+export const scriptCostOf = ({ difficulty, challengeHashes }: E5Run, hashesPerSecond: number): SolveCost =>
+  costOf(
+    difficulty,
+    hashesPerSecond,
+    challengeHashes.map((hashes) => (hashes / hashesPerSecond) * 1000),
+  )
+
+export function phoneCostsOf({ runs }: PhoneRun): PhoneCost[] {
+  const top = Math.max(...runs.map(({ difficulty }) => difficulty))
+  return runs.map(({ difficulty, results }) => {
+    const hashesPerSecond = (results.reduce((total, { hashes }) => total + hashes, 0) * 1000) / results.reduce((total, { ms }) => total + ms, 0)
+    const scale = 2 ** (top - difficulty)
+    const timesMs = difficulty === top ? results.map(({ ms }) => ms) : results.map(({ hashes }) => ((hashes * scale) / hashesPerSecond) * 1000)
+    return { ...costOf(top, hashesPerSecond, timesMs), scaledFrom: difficulty === top ? undefined : difficulty }
   })
 }

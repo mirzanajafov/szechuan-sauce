@@ -2,6 +2,7 @@ import { approaches } from '@szechuan/contracts'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { realPercentileFrom } from '../../pow-samples.ts'
 import {
   type Cell,
   type CellName,
@@ -13,7 +14,11 @@ import {
   type FixedBug,
   floorsOf,
   ladderOf,
+  type PhoneCost,
+  phoneCostsOf,
   sameSetupIn,
+  scriptCostOf,
+  scriptRunsOf,
   seriesSetupOf,
   setupKeyOf,
   setupsBeforeFixes,
@@ -24,7 +29,16 @@ import {
   unsoldOf,
   validityOf,
 } from '../../results.ts'
-import { type AnchorMeasure, committedResults, type Conditions, type Fault, type LineOrder, type Session, type Stop } from '../../server/results-files.ts'
+import {
+  type AnchorMeasure,
+  committedResults,
+  type Conditions,
+  type E5Run,
+  type Fault,
+  type LineOrder,
+  type Session,
+  type Stop,
+} from '../../server/results-files.ts'
 
 export const dynamic = 'force-static'
 
@@ -84,6 +98,15 @@ const fleetFixes: FixedBug[] = [
   },
 ]
 
+const scriptSolvers = (run: E5Run): [string, number][] => [
+  ['openssl on one P-core with the SHA extensions, the script', run.opensslPCore],
+  ['openssl on one P-core without them', run.opensslPCoreWithoutSha],
+  ['openssl on one E-core', run.opensslECore],
+  ["Node's createHash on one vCPU", run.nodeOneVcpu],
+]
+
+const phoneSolver = (model: string, { scaledFrom }: PhoneCost) => (scaledFrom === undefined ? model : `${model}, scaled from ${String(scaledFrom)} bits`)
+
 const oldFloorBefore = '2026-11-06'
 
 const decimals = (value: number, digits: number) => value.toLocaleString('en-US', { maximumFractionDigits: digits })
@@ -92,7 +115,8 @@ const seconds = (value: number) => decimals(value / 1000, 1)
 const share = (value: number) => decimals(value * 100, 1)
 const plain = (value: number) => decimals(value, 0)
 const short = (commit: string) => commit.slice(0, 7)
-const commitsOf = (sessions: readonly Session[]) => [...new Set(sessions.map((session) => short(session.commit)))].join(', ')
+const fileOf = ({ date, name }: { date: string; name: string }) => `${date}/${name}`
+const commitsOf = (runs: readonly { commit: string }[]) => [...new Set(runs.map(({ commit }) => short(commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
 const sessionName = (name: string) => name.replace('-', ' ')
 const orList = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`)
@@ -467,6 +491,11 @@ export default function ResultsPage() {
       Number(a.room?.lineOrder === 'arrival') - Number(b.room?.lineOrder === 'arrival') ||
       (a.fleet?.addresses ?? 0) - (b.fleet?.addresses ?? 0),
   )
+  const scripts = scriptRunsOf(results.e5)
+  const solveRows = [
+    ...scripts.passed.flatMap((run) => scriptSolvers(run).map(([solver, rate]) => ({ file: fileOf(run), solver, cost: scriptCostOf(run, rate) }))),
+    ...results.phones.flatMap((phone) => phoneCostsOf(phone).map((cost) => ({ file: fileOf(phone), solver: phoneSolver(phone.model, cost), cost }))),
+  ]
   const sweepSetup = sweepSetupOf(results.e6)
   const expiryCells = expiryCellsOf(results.e6)
   const expiryHolds = spreadOf(expiryCells.flatMap(({ holds }) => (holds ? [holds.min, holds.max] : [])))
@@ -842,6 +871,59 @@ export default function ResultsPage() {
           <li>In the line: the people who got a place in it, of all who came, bots apart.</li>
         </ul>
         <FixedBugNotes fixes={fleetFixes} />
+      </section>
+
+      <section>
+        <h2>What the proof of work costs</h2>
+        <p>
+          The challenge a buyer solves to join the room, solved the way a script would and on a phone. The script stands for a bot that can rent as many cores
+          as it wants, and the phone for the person the challenge slows down.
+        </p>
+        <p className="muted">
+          From <code>bench/results/e5</code>, the script at {commitsOf(scripts.passed)} and the phone at {commitsOf(results.phones)}.
+          {scripts.failed.length > 0 && ` The script's runs at ${commitsOf(scripts.failed)} failed their checks and are left out.`}
+        </p>
+        <Scroll>
+          <table>
+            <thead>
+              <tr>
+                <th className="text">Solver</th>
+                <th>Bits</th>
+                <th>Solves</th>
+                <th>Million hashes a second</th>
+                <th>Solve p50, ms</th>
+                <th>Solve p99, ms</th>
+              </tr>
+            </thead>
+            <tbody>
+              {solveRows.map(({ file, solver, cost }) => (
+                <tr key={`${file} ${solver}`}>
+                  <td className="text">{solver}</td>
+                  <td>{cost.difficulty}</td>
+                  <td>{cost.solves}</td>
+                  <td>{decimals(cost.hashesPerSecond / 1_000_000, 2)}</td>
+                  <td>{ms(cost.p50Ms)}</td>
+                  <td>{cost.p99Ms === undefined ? '—' : ms(cost.p99Ms)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Scroll>
+        <ul className="muted">
+          <li>openssl and Node: each real solve&apos;s hashes at the solver&apos;s measured rate, so the work is real and the speed is theirs.</li>
+          <li>The phone: Chrome on it, on the /pow page, with its own times at the top difficulty.</li>
+          <li>
+            Scaled: each solve&apos;s hashes from the easier pass, scaled up to the top difficulty at that pass&apos;s own rate, the times the generator draws
+            for people joining the room. The top pass hashed a little slower, and its median is lower only because its challenges happened to need fewer hashes.
+          </li>
+          <li>Solve p99: only from {realPercentileFrom} solves or more.</li>
+        </ul>
+        {scripts.passed.map((run) => (
+          <p className="muted" key={fileOf(run)}>
+            The script spends {plain(run.coreSecondsPerJoinsCosted)} core-seconds on {plain(run.joinsCosted)} joins, and the API {decimals(run.checkUs, 1)} µs
+            on a check.
+          </p>
+        ))}
       </section>
 
       {results.campaigns.map((campaign) => (
