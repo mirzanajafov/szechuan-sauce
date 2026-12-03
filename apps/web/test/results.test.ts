@@ -690,7 +690,7 @@ describe('what the proof of work costs', () => {
     ])
   })
 
-  it("gives the committed phone the solve times the generator draws from: 982 and 2,023 ms scaled from 14 bits, 893 ms measured at 18", () => {
+  it('gives the committed phone the solve times the generator draws from: 982 and 2,023 ms scaled from 14 bits, 893 ms measured at 18', () => {
     const [phone] = readResults(committed).phones
     const costs = phone === undefined ? [] : phoneCostsOf(phone)
 

@@ -413,7 +413,11 @@ export function scriptRunsOf(runs: readonly E5Run[]): { passed: E5Run[]; failed:
 }
 
 export const scriptCostOf = ({ difficulty, challengeHashes }: E5Run, hashesPerSecond: number): SolveCost =>
-  costOf(difficulty, hashesPerSecond, challengeHashes.map((hashes) => (hashes / hashesPerSecond) * 1000))
+  costOf(
+    difficulty,
+    hashesPerSecond,
+    challengeHashes.map((hashes) => (hashes / hashesPerSecond) * 1000),
+  )
 
 export function phoneCostsOf({ runs }: PhoneRun): PhoneCost[] {
   const top = Math.max(...runs.map(({ difficulty }) => difficulty))
