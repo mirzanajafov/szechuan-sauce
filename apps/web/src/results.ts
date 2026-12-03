@@ -193,10 +193,24 @@ export interface Setup {
 export const setupKeyOf = ({ approach, burst, fault, faultAtMs, proxied, role, room, fleet }: Setup) =>
   [approach, burst, fault, faultAtMs, proxied, role, room?.share, room?.rate, room?.lineOrder, fleet?.addresses, fleet?.limits, fleet?.proofOfWork].join('|')
 
+export type CellName = `${Approach} ${Fault | 'no fault'} ${'room' | 'no room'} ${'limits' | 'no limits'}`
+
+const cellNameOf = ({ approach, fault, room, fleet }: Setup): CellName =>
+  `${approach} ${fault ?? 'no fault'} ${room === undefined ? 'no room' : 'room'} ${fleet?.limits ? 'limits' : 'no limits'}`
+
+interface CountedRun {
+  cell: CellName
+  commit: string
+  run: DropRun
+}
+
+const inACell = (run: DropRun) => !anchors.has(run.role) && (run.used || run.role === 'probe')
+
+const countedRunsOf = (sessions: readonly Session[]): CountedRun[] =>
+  stood(sessions).flatMap(({ commit, drops }) => drops.filter(inACell).map((run) => ({ cell: cellNameOf(run), commit: commit.slice(0, 7), run })))
+
 export function cellsOf(sessions: readonly Session[]): Cell[] {
-  const counted = stood(sessions)
-    .flatMap((session) => session.drops)
-    .filter((run) => !anchors.has(run.role) && (run.used || run.role === 'probe'))
+  const counted = countedRunsOf(sessions).map(({ run }) => run)
   return [...Map.groupBy(counted, setupKeyOf).values()].flatMap((runs) => (runs[0] ? [cellOf(runs, runs[0])] : []))
 }
 
@@ -207,28 +221,47 @@ export function sameSetupIn(cells: readonly Cell[], setup: Setup): Cell | undefi
 
 export const faultFreeIn = (cells: readonly Cell[], cell: Cell) => sameSetupIn(cells, { ...cell, fault: null, faultAtMs: null })
 
-export interface UnsoldRuns {
+export interface FixedBug {
+  fix: string
   commit: string
+  cells: readonly CellName[]
+  note: string
+}
+
+const ranBefore = (fixed: FixedBug, { cell, commit }: CountedRun) => commit === fixed.commit && fixed.cells.includes(cell)
+
+export function setupsBeforeFixes(sessions: readonly Session[], fixes: readonly FixedBug[]): ReadonlyMap<string, FixedBug> {
+  const counted = countedRunsOf(sessions)
+  return new Map(
+    fixes.flatMap((fixed) => {
+      const missing = fixed.cells.find((cell) => !counted.some((run) => run.commit === fixed.commit && run.cell === cell))
+      if (missing !== undefined) throw new Error(`the results page marks ${fixed.commit} ${missing} as before ${fixed.fix}, and no session that stood ran it`)
+      const setups = new Set(counted.filter((run) => ranBefore(fixed, run)).map(({ run }) => setupKeyOf(run)))
+      const again = counted.find(({ commit, run }) => commit !== fixed.commit && setups.has(setupKeyOf(run)))
+      if (again !== undefined) throw new Error(`a session at ${again.commit} ran ${again.cell} again, and the results page marks it as before ${fixed.fix}`)
+      return [...setups].map((setup): [string, FixedBug] => [setup, fixed])
+    }),
+  )
+}
+
+export interface UnsoldRuns {
+  cell: CellName
   approach: Approach
   fault: Fault | null
   runs: number
   most: number
-  cause: string
+  fixed: FixedBug
 }
 
-export function unsoldOf(sessions: readonly Session[], causes: ReadonlyMap<string, string>): UnsoldRuns[] {
-  const left = stood(sessions).flatMap(({ commit, drops }) =>
-    drops.filter((run) => run.used && !anchors.has(run.role) && run.maxOversell === 0 && run.unsold > 0).map((run) => ({ commit, run })),
-  )
-  return [...Map.groupBy(left, ({ commit, run }) => `${commit} ${setupKeyOf(run)}`).values()].flatMap((group) => {
+export function unsoldOf(sessions: readonly Session[], fixes: readonly FixedBug[]): UnsoldRuns[] {
+  const left = countedRunsOf(sessions).filter(({ run }) => run.maxOversell === 0 && run.unsold > 0)
+  return [...Map.groupBy(left, ({ cell, commit }) => `${commit} ${cell}`).values()].flatMap((group) => {
     const [first] = group
     if (first === undefined) return []
-    const commit = first.commit.slice(0, 7)
+    const fixed = fixes.find((candidate) => ranBefore(candidate, first))
+    if (fixed === undefined) throw new Error(`a run of ${first.commit} ${first.cell} ended with units unsold, and the results page names no fix for it`)
     const { approach, fault } = first.run
-    const cell = `${commit} ${approach} ${fault ?? 'no fault'}`
-    const cause = causes.get(cell)
-    if (cause === undefined) throw new Error(`a run of ${cell} ended with units unsold, and the results page has no cause written for it`)
-    return [{ commit, approach, fault, runs: group.length, most: Math.max(...group.map(({ run }) => run.unsold)), cause }]
+    return [{ cell: first.cell, approach, fault, runs: group.length, most: Math.max(...group.map(({ run }) => run.unsold)), fixed }]
   })
 }
 

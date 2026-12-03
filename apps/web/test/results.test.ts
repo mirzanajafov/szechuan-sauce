@@ -5,12 +5,16 @@ import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import {
   capacitiesOf,
+  type CellName,
   cellsOf,
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
+  type FixedBug,
   sameSetupIn,
   seriesSetupOf,
+  setupKeyOf,
+  setupsBeforeFixes,
   soldOutBeforeTheFault,
   spreadOf,
   sweepSetupOf,
@@ -351,9 +355,9 @@ describe('the faults that landed after the sell-out', () => {
 })
 
 describe('the units left unsold', () => {
-  const causes = new Map([['97de3a2 update api-killed', 'a cause written for that cell']])
+  const killed: FixedBug = { fix: '#128', commit: '97de3a2', cells: ['update api-killed no room no limits'], note: 'a note on the kill' }
 
-  it('are counted by commit and cell over the used runs of the sessions that stood, leaving out a run that oversold, with their cause', () => {
+  it('are counted by commit and cell over the counted runs of the sessions that stood, leaving out a run that oversold, with the fix naming the cell', () => {
     const sessions = [
       aSession({
         drops: [
@@ -367,16 +371,98 @@ describe('the units left unsold', () => {
       }),
     ]
 
-    expect(unsoldOf(sessions, causes)).toEqual([
-      { commit: '97de3a2', approach: 'update', fault: 'api-killed', runs: 2, most: 2, cause: 'a cause written for that cell' },
+    expect(unsoldOf(sessions, [killed])).toEqual([
+      { cell: 'update api-killed no room no limits', approach: 'update', fault: 'api-killed', runs: 2, most: 2, fixed: killed },
     ])
   })
 
-  it('fail the build for a cell no cause is written for, even at a commit where another cell has one', () => {
+  it('name a fleet run by its limits and its room, so a fix for the drop without the room leaves the one with it unexplained', () => {
+    const limits: FixedBug = { fix: '#133', commit: '97de3a2', cells: ['update no fault no room limits'], note: 'a note on the limits' }
+    const withRoom = [aSession({ drops: [aDropRun({ fleet: aFleetRun(), room: aRoomRun(), unsold: 1 })] })]
+
+    expect(unsoldOf([aSession({ drops: [aDropRun({ fleet: aFleetRun(), unsold: 1 })] })], [limits])).toEqual([
+      { cell: 'update no fault no room limits', approach: 'update', fault: null, runs: 1, most: 1, fixed: limits },
+    ])
+    expect(() => unsoldOf(withRoom, [limits])).toThrow(
+      'a run of 97de3a2 update no fault room limits ended with units unsold, and the results page names no fix for it',
+    )
+  })
+
+  it('fail the build for a cell no fix names, even at a commit where another cell has one', () => {
     const sessions = [aSession({ drops: [aDropRun({ fault: 'redis-wiped', faultAtMs: 8000, unsold: 1 })] })]
 
-    expect(() => unsoldOf(sessions, causes)).toThrow(
-      'a run of 97de3a2 update redis-wiped ended with units unsold, and the results page has no cause written for it',
+    expect(() => unsoldOf(sessions, [killed])).toThrow(
+      'a run of 97de3a2 update redis-wiped no room no limits ended with units unsold, and the results page names no fix for it',
+    )
+  })
+})
+
+describe('the rows run before a fix', () => {
+  const fixAt = (commit: string, cell: CellName): FixedBug => ({ fix: '#135', commit, cells: [cell], note: 'a note' })
+
+  it('are every setup of the cells a fix names at its commit, fleet setups included, each with its fix', () => {
+    const wiped = aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000 })
+    const killed = aDropRun({ approach: 'redis', fault: 'redis-killed', faultAtMs: 8000 })
+    const fewAddresses = aDropRun({ fleet: aFleetRun({ addresses: 20 }) })
+    const manyAddresses = aDropRun({ fleet: aFleetRun({ addresses: 1000 }) })
+    const sessions = [
+      aSession({
+        drops: [
+          wiped,
+          killed,
+          fewAddresses,
+          manyAddresses,
+          aDropRun({ fleet: aFleetRun(), room: aRoomRun() }),
+          aDropRun({ fleet: aFleetRun({ limits: false }) }),
+          aDropRun({ role: 'anchor' }),
+        ],
+      }),
+    ]
+    const redis: FixedBug = {
+      fix: '#135',
+      commit: '97de3a2',
+      cells: ['redis redis-wiped no room no limits', 'redis redis-killed no room no limits'],
+      note: 'a note on redis',
+    }
+    const limits: FixedBug = { fix: '#133', commit: '97de3a2', cells: ['update no fault no room limits'], note: 'a note on the limits' }
+
+    expect(setupsBeforeFixes(sessions, [redis, limits])).toEqual(
+      new Map([
+        [setupKeyOf(wiped), redis],
+        [setupKeyOf(killed), redis],
+        [setupKeyOf(fewAddresses), limits],
+        [setupKeyOf(manyAddresses), limits],
+      ]),
+    )
+  })
+
+  it("fail the build for a cell no session that stood ran at the fix's commit", () => {
+    const sessions = [
+      aSession({ drops: [aDropRun({ approach: 'redis', fault: 'redis-wiped', faultAtMs: 8000 })] }),
+      aSession({
+        name: 'session-2',
+        stop: { by: 'something else', reason: 'the API stopped' },
+        drops: [aDropRun({ approach: 'redis', fault: 'redis-killed', faultAtMs: 8000 })],
+      }),
+    ]
+
+    expect(() => setupsBeforeFixes(sessions, [fixAt('97de3a2', 'redis redis-killed no room no limits')])).toThrow(
+      'the results page marks 97de3a2 redis redis-killed no room no limits as before #135, and no session that stood ran it',
+    )
+    expect(() => setupsBeforeFixes(sessions, [fixAt('93fc10f', 'redis redis-wiped no room no limits')])).toThrow(
+      'the results page marks 93fc10f redis redis-wiped no room no limits as before #135, and no session that stood ran it',
+    )
+  })
+
+  it('fail the build once a session at another commit ran a marked setup again, since its runs would join the marked row', () => {
+    const fixed = fixAt('93fc10f', 'redis no fault room no limits')
+    const before = aSession({ commit: '93fc10fcd63e906210e916aac4c13928e757ebc2', drops: [aDropRun({ approach: 'redis', room: aRoomRun() })] })
+    const otherShare = aDropRun({ approach: 'redis', room: aRoomRun({ share: 1 }) })
+    const again = aSession({ name: 'session-2', drops: [aDropRun({ approach: 'redis', room: aRoomRun() })] })
+
+    expect(setupsBeforeFixes([before, aSession({ name: 'session-2', drops: [otherShare] })], [fixed]).has(setupKeyOf(otherShare))).toBe(false)
+    expect(() => setupsBeforeFixes([before, again], [fixed])).toThrow(
+      'a session at 97de3a2 ran redis no fault room no limits again, and the results page marks it as before #135',
     )
   })
 })
