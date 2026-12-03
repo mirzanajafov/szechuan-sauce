@@ -1,5 +1,4 @@
 import { subPuzzles } from '@szechuan/pow'
-import type { SolveResult } from './solver.ts'
 
 export type RunStatus = { name: 'running' } | { name: 'complete' } | { name: 'failed'; reason: string }
 
@@ -8,7 +7,7 @@ export interface Run {
   difficulty: number
   asked: number
   status: RunStatus
-  results: readonly Pick<SolveResult, 'ms' | 'hashes'>[]
+  results: readonly { ms: number; hashes: number }[]
 }
 
 export const realPercentileFrom = 100
@@ -52,6 +51,7 @@ export function runOf(text: string): Run | undefined {
     return ms === undefined || hashes === undefined ? [] : [{ ms: Number(ms), hashes: Number(hashes) }]
   })
   const inFormat = deviceLine.startsWith(deviceLabel) && header === csvHeader && Number(puzzles) === subPuzzles && results.length === rows.length
-  if (!inFormat || status === undefined || results.length !== Number(solved)) return undefined
+  const solvedAsSaid = results.length === Number(solved) && (status?.name !== 'complete' || results.length === Number(asked))
+  if (!inFormat || status === undefined || !solvedAsSaid) return undefined
   return { device: deviceLine.slice(deviceLabel.length), difficulty: Number(difficulty), asked: Number(asked), status, results }
 }

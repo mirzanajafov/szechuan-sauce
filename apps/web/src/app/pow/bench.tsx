@@ -2,7 +2,7 @@
 
 import { subPuzzles } from '@szechuan/pow'
 import { useEffect, useId, useRef, useState } from 'react'
-import { percentile, realPercentileFrom, type RunStatus, samplesText } from './samples.ts'
+import { percentile, realPercentileFrom, type RunStatus, samplesText } from '../../pow-samples.ts'
 import type { SolveResult } from './solver.ts'
 import { aSolver, solvedIn } from './solving.ts'
 

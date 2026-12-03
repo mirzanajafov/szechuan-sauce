@@ -1,6 +1,6 @@
 import { subPuzzles } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
-import { type Run, runOf, samplesText } from '../src/app/pow/samples.ts'
+import { type Run, runOf, samplesText } from '../src/pow-samples.ts'
 
 const aRun = (run: Partial<Run>): Run => ({ device: 'Pixel 7, 8 cores', difficulty: 14, asked: 100, status: { name: 'complete' }, results: [], ...run })
 const csvOf = (text: string) => {
@@ -81,5 +81,9 @@ describe("the /pow page's samples", () => {
     expect(runOf(text.replace('ms,hashes', 'hashes,ms'))).toBeUndefined()
     expect(runOf(text.replace('900.0,100000', '900.0'))).toBeUndefined()
     expect(runOf(text.replace('1 of 1 solved', '2 of 1 solved'))).toBeUndefined()
+  })
+
+  it('read nothing from a run that says it is complete with fewer solves than it was asked for', () => {
+    expect(runOf(samplesText(aRun({ asked: 2, results: [{ ms: 900, hashes: 100_000 }] })))).toBeUndefined()
   })
 })

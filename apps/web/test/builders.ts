@@ -107,6 +107,7 @@ export function aSession(overrides: Partial<Session> = {}): Session {
 
 export function anE5Run(overrides: Partial<E5Run> = {}): E5Run {
   return {
+    name: 'e5-1',
     date: '2026-11-19',
     commit: 'cf30f498226919e2591670658b552b0dfb1b84a0',
     passes: true,

@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Approach, fields, isApproach, oneOf } from '@szechuan/contracts'
-import { type Run, runOf } from '../app/pow/samples.ts'
+import { type Run, runOf } from '../pow-samples.ts'
 
 const faults = {
   'api-killed': true,
@@ -158,6 +158,7 @@ export interface E0Run {
 }
 
 export interface E5Run {
+  name: string
   date: string
   commit: string
   passes: boolean
@@ -173,10 +174,11 @@ export interface E5Run {
 }
 
 export interface PhoneRun {
+  name: string
   date: string
   commit: string
   model: string
-  passes: Run[]
+  runs: Run[]
 }
 
 export interface CampaignRun {
@@ -495,11 +497,12 @@ function e0Run({ file, date, name }: SummaryFile): E0Run {
   }
 }
 
-function e5Run({ file, date }: SummaryFile): E5Run {
+function e5Run({ file, date, name }: SummaryFile): E5Run {
   const read = new Reading(file)
   const summary = summaryOf(file)
   const rate = (...path: string[]) => read.number(summary, ...path, 'hashesPerSecond')
   return {
+    name,
     date,
     commit: read.string(summary, 'commit'),
     passes: read.boolean(summary, 'passes'),
@@ -515,18 +518,26 @@ function e5Run({ file, date }: SummaryFile): E5Run {
   }
 }
 
-function phoneRun({ file, date }: SummaryFile): PhoneRun {
+function phoneRun({ file, date, name }: SummaryFile): PhoneRun {
   const read = new Reading(file)
   const summary = summaryOf(file)
   return {
+    name,
     date,
     commit: read.string(summary, 'commit'),
     model: read.string(summary, 'model'),
-    passes: read.keys(summary, 'passes').map((page) => {
+    runs: read.keys(summary, 'passes').map((page) => {
       const run = runOf(read.strings(summary, 'passes', page).join('\n'))
       return run?.status.name === 'complete' ? run : read.fail(['passes', page], "complete run in the /pow page's text")
     }),
   }
+}
+
+function e5Series(root: string): Pick<Results, 'e5' | 'phones'> {
+  const { e5 = [], phone = [], ...others } = Object.groupBy(filesOf(root, 'e5'), ({ name }) => name.replace(/-\d+$/, ''))
+  const [other] = Object.values(others).flat()
+  if (other !== undefined) throw new Error(`${other.file} is neither an e5 nor a phone summary, so the results page can't read it`)
+  return { e5: e5.map(e5Run), phones: phone.map(phoneRun) }
 }
 
 function campaign({ file, date }: SummaryFile): Campaign {
@@ -547,7 +558,6 @@ function campaign({ file, date }: SummaryFile): Campaign {
 }
 
 export function readResults(root: string): Results {
-  const e5Files = filesOf(root, 'e5')
   return {
     e0: filesOf(root, 'e0').map(e0Run),
     e1a: filesOf(root, 'e1a-all').map(session),
@@ -557,8 +567,7 @@ export function readResults(root: string): Results {
     e2: filesOf(root, 'e2').map(session),
     e3Room: filesOf(root, 'e3-room').map(session),
     e4: filesOf(root, 'e4').map(session),
-    e5: e5Files.filter(({ name }) => name.startsWith('e5-')).map(e5Run),
-    phones: e5Files.filter(({ name }) => name.startsWith('phone-')).map(phoneRun),
+    ...e5Series(root),
     e6: filesOf(root, 'e6').map(session),
     campaigns: filesOf(root, 'campaign').map(campaign),
   }

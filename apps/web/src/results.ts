@@ -1,5 +1,5 @@
 import type { Approach } from '@szechuan/contracts'
-import { percentile, realPercentileFrom } from './app/pow/samples.ts'
+import { percentile, realPercentileFrom } from './pow-samples.ts'
 import {
   type Campaign,
   caseOf,
@@ -373,12 +373,18 @@ function costOf(difficulty: number, hashesPerSecond: number, timesMs: readonly n
   return { difficulty, solves: sorted.length, hashesPerSecond, p50Ms: percentile(sorted, 0.5), p99Ms }
 }
 
+export function scriptRunsOf(runs: readonly E5Run[]): { passed: E5Run[]; failed: E5Run[] } {
+  const { passed = [], failed = [] } = Object.groupBy(runs, ({ passes }) => (passes ? 'passed' : 'failed'))
+  if (passed.length === 0) throw new Error('no run in bench/results/e5 passed its checks, so the results page has no script to cost')
+  return { passed, failed }
+}
+
 export const scriptCostOf = ({ difficulty, challengeHashes }: E5Run, hashesPerSecond: number): SolveCost =>
   costOf(difficulty, hashesPerSecond, challengeHashes.map((hashes) => (hashes / hashesPerSecond) * 1000))
 
-export function phoneCostsOf({ passes }: PhoneRun): PhoneCost[] {
-  const top = Math.max(...passes.map(({ difficulty }) => difficulty))
-  return passes.map(({ difficulty, results }) => {
+export function phoneCostsOf({ runs }: PhoneRun): PhoneCost[] {
+  const top = Math.max(...runs.map(({ difficulty }) => difficulty))
+  return runs.map(({ difficulty, results }) => {
     const hashesPerSecond = (results.reduce((total, { hashes }) => total + hashes, 0) * 1000) / results.reduce((total, { ms }) => total + ms, 0)
     const scale = 2 ** (top - difficulty)
     const timesMs = difficulty === top ? results.map(({ ms }) => ms) : results.map(({ hashes }) => ((hashes * scale) / hashesPerSecond) * 1000)

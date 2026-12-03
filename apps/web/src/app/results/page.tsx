@@ -2,6 +2,7 @@ import { approaches } from '@szechuan/contracts'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { realPercentileFrom } from '../../pow-samples.ts'
 import {
   type Cell,
   capacitiesOf,
@@ -15,6 +16,7 @@ import {
   phoneCostsOf,
   sameSetupIn,
   scriptCostOf,
+  scriptRunsOf,
   seriesSetupOf,
   setupKeyOf,
   soldOutBeforeTheFault,
@@ -34,7 +36,6 @@ import {
   type Session,
   type Stop,
 } from '../../server/results-files.ts'
-import { realPercentileFrom } from '../pow/samples.ts'
 
 export const dynamic = 'force-static'
 
@@ -87,6 +88,7 @@ const seconds = (value: number) => decimals(value / 1000, 1)
 const share = (value: number) => decimals(value * 100, 1)
 const plain = (value: number) => decimals(value, 0)
 const short = (commit: string) => commit.slice(0, 7)
+const fileOf = ({ date, name }: { date: string; name: string }) => `${date}/${name}`
 const commitsOf = (runs: readonly { commit: string }[]) => [...new Set(runs.map(({ commit }) => short(commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
 const sessionName = (name: string) => name.replace('-', ' ')
@@ -441,12 +443,10 @@ export default function ResultsPage() {
       Number(a.room?.lineOrder === 'arrival') - Number(b.room?.lineOrder === 'arrival') ||
       (a.fleet?.addresses ?? 0) - (b.fleet?.addresses ?? 0),
   )
-  const scripts = results.e5.filter(({ passes }) => passes)
+  const scripts = scriptRunsOf(results.e5)
   const solveRows = [
-    ...scripts.flatMap((run) => scriptSolvers(run).map(([solver, rate]) => ({ key: `${run.date} ${solver}`, solver, cost: scriptCostOf(run, rate) }))),
-    ...results.phones.flatMap((phone) =>
-      phoneCostsOf(phone).map((cost) => ({ key: `${phone.date} ${String(cost.scaledFrom)}`, solver: phoneSolver(phone.model, cost), cost })),
-    ),
+    ...scripts.passed.flatMap((run) => scriptSolvers(run).map(([solver, rate]) => ({ file: fileOf(run), solver, cost: scriptCostOf(run, rate) }))),
+    ...results.phones.flatMap((phone) => phoneCostsOf(phone).map((cost) => ({ file: fileOf(phone), solver: phoneSolver(phone.model, cost), cost }))),
   ]
   const sweepSetup = sweepSetupOf(results.e6)
   const expiryCells = expiryCellsOf(results.e6)
@@ -824,7 +824,10 @@ export default function ResultsPage() {
           The challenge a buyer solves to join the room, solved the way a script would and on a phone. The script stands for a bot that can rent as many cores
           as it wants, and the phone for the person the challenge slows down.
         </p>
-        <p className="muted">From <code>bench/results/e5</code>, the script at {commitsOf(scripts)} and the phone at {commitsOf(results.phones)}.</p>
+        <p className="muted">
+          From <code>bench/results/e5</code>, the script at {commitsOf(scripts.passed)} and the phone at {commitsOf(results.phones)}.
+          {scripts.failed.length > 0 && ` The script's runs at ${commitsOf(scripts.failed)} failed their checks and are left out.`}
+        </p>
         <Scroll>
           <table>
             <thead>
@@ -838,8 +841,8 @@ export default function ResultsPage() {
               </tr>
             </thead>
             <tbody>
-              {solveRows.map(({ key, solver, cost }) => (
-                <tr key={key}>
+              {solveRows.map(({ file, solver, cost }) => (
+                <tr key={`${file} ${solver}`}>
                   <td className="text">{solver}</td>
                   <td>{cost.difficulty}</td>
                   <td>{cost.solves}</td>
@@ -854,12 +857,16 @@ export default function ResultsPage() {
         <ul className="muted">
           <li>openssl and Node: each real solve&apos;s hashes at the solver&apos;s measured rate, so the work is real and the speed is theirs.</li>
           <li>The phone: Chrome on it, on the /pow page, with its own times at the top difficulty.</li>
-          <li>Scaled: each solve&apos;s hashes from the easier pass, scaled up to the top difficulty at that pass&apos;s own rate.</li>
+          <li>
+            Scaled: each solve&apos;s hashes from the easier pass, scaled up to the top difficulty at that pass&apos;s own rate, the times the generator draws
+            for people joining the room. The top pass hashed a little slower, and its median is lower only because its challenges happened to need fewer hashes.
+          </li>
           <li>Solve p99: only from {realPercentileFrom} solves or more.</li>
         </ul>
-        {scripts.map(({ date, joinsCosted, coreSecondsPerJoinsCosted, checkUs }) => (
-          <p className="muted" key={date}>
-            The script spends {plain(coreSecondsPerJoinsCosted)} core-seconds on {plain(joinsCosted)} joins, and the API {decimals(checkUs, 1)} µs on a check.
+        {scripts.passed.map((run) => (
+          <p className="muted" key={fileOf(run)}>
+            The script spends {plain(run.coreSecondsPerJoinsCosted)} core-seconds on {plain(run.joinsCosted)} joins, and the API {decimals(run.checkUs, 1)} µs
+            on a check.
           </p>
         ))}
       </section>

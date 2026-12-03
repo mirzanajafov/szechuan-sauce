@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import type { Run } from '../src/app/pow/samples.ts'
+import type { Run } from '../src/pow-samples.ts'
 import {
   capacitiesOf,
   cellsOf,
@@ -13,6 +13,7 @@ import {
   phoneCostsOf,
   sameSetupIn,
   scriptCostOf,
+  scriptRunsOf,
   seriesSetupOf,
   soldOutBeforeTheFault,
   spreadOf,
@@ -52,7 +53,7 @@ describe('the results reader', () => {
     expect(e5[0]?.challengeHashes).toHaveLength(100)
     expect(Math.round(e5[0]?.opensslPCore ?? 0)).toBe(7_175_615)
     expect(phones.map(({ model }) => model)).toEqual(['iPhone 16 Pro'])
-    expect(phones[0]?.passes.map(({ difficulty, results }) => `${String(difficulty)} bits, ${String(results.length)} solves`)).toEqual([
+    expect(phones[0]?.runs.map(({ difficulty, results }) => `${String(difficulty)} bits, ${String(results.length)} solves`)).toEqual([
       '14 bits, 100 solves',
       '18 bits, 20 solves',
     ])
@@ -63,6 +64,12 @@ describe('the results reader', () => {
     const root = resultsFolderWith('e5', JSON.stringify({ model: 'a phone', commit: 'abc', passes: { '?n=20': lines } }), 'phone-1')
 
     expect(() => readResults(root)).toThrow("has no complete run in the /pow page's text at passes.?n=20")
+  })
+
+  it('refuses a file in the e5 folder that is neither an E5 run nor a phone, rather than leave it unread', () => {
+    const root = resultsFolderWith('e5', '{}', 'e5-notes')
+
+    expect(() => readResults(root)).toThrow('e5-notes.json is neither an e5 nor a phone summary')
   })
 
   it("gives a known E2 run's room as its summary has it, and no fleet", () => {
@@ -567,13 +574,22 @@ describe('what the proof of work costs', () => {
     })
   })
 
+  it('costs the script from the E5 runs that passed their checks, keeps the failed ones to name, and fails the build when none passed', () => {
+    const passed = anE5Run()
+    const failed = anE5Run({ name: 'e5-2', passes: false })
+
+    expect(scriptRunsOf([passed, failed])).toEqual({ passed: [passed], failed: [failed] })
+    expect(() => scriptRunsOf([failed])).toThrow('no run in bench/results/e5 passed its checks, so the results page has no script to cost')
+  })
+
   it("times a phone's top pass as it ran and scales an easier pass up to it at that pass's own rate", () => {
     const pass = (difficulty: number, results: Run['results']): Run => ({ device: 'phone', difficulty, asked: 100, status: { name: 'complete' }, results })
     const phone = {
+      name: 'phone-1',
       date: '2026-11-30',
       commit: 'abc',
       model: 'a phone',
-      passes: [
+      runs: [
         pass(14, [
           { ms: 50, hashes: 100_000 },
           { ms: 150, hashes: 300_000 },
