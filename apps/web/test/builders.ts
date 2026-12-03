@@ -1,6 +1,6 @@
 import type { DemoCurrent, DemoDrop } from '@szechuan/contracts'
 import type { DemoView } from '../src/demo-view.ts'
-import type { DropRun, Expiry, FleetRun, RoomRun, Session } from '../src/server/results-files.ts'
+import type { DropRun, E5Run, Expiry, FleetRun, RoomRun, Session } from '../src/server/results-files.ts'
 
 export function aDrop(overrides: Partial<DemoDrop> = {}): DemoDrop {
   return {
@@ -101,6 +101,24 @@ export function aSession(overrides: Partial<Session> = {}): Session {
     ladder: [],
     capacities: [],
     capacityProbes: [],
+    ...overrides,
+  }
+}
+
+export function anE5Run(overrides: Partial<E5Run> = {}): E5Run {
+  return {
+    date: '2026-11-19',
+    commit: 'cf30f498226919e2591670658b552b0dfb1b84a0',
+    passes: true,
+    difficulty: 18,
+    challengeHashes: [2_000_000, 3_000_000],
+    opensslPCore: 7_000_000,
+    opensslPCoreWithoutSha: 4_500_000,
+    opensslECore: 4_400_000,
+    nodeOneVcpu: 1_000_000,
+    joinsCosted: 1000,
+    coreSecondsPerJoinsCosted: 357,
+    checkUs: 11,
     ...overrides,
   }
 }

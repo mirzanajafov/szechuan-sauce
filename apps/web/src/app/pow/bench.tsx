@@ -2,21 +2,15 @@
 
 import { subPuzzles } from '@szechuan/pow'
 import { useEffect, useId, useRef, useState } from 'react'
-import { type RunStatus, samplesText } from './samples.ts'
+import { percentile, realPercentileFrom, type RunStatus, samplesText } from './samples.ts'
 import type { SolveResult } from './solver.ts'
 import { aSolver, solvedIn } from './solving.ts'
-
-const realPercentileFrom = 100
 
 type BenchState = { name: 'idle' } | RunStatus
 
 function randomChallenge(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32))
   return `pow-page.${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
-}
-
-function percentile(sorted: readonly number[], share: number): number {
-  return sorted[Math.min(sorted.length - 1, Math.ceil(share * sorted.length) - 1)] ?? 0
 }
 
 interface HighEntropyValues {

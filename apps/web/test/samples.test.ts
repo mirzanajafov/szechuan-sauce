@@ -1,6 +1,6 @@
 import { subPuzzles } from '@szechuan/pow'
 import { describe, expect, it } from 'vitest'
-import { type Run, samplesText } from '../src/app/pow/samples.ts'
+import { type Run, runOf, samplesText } from '../src/app/pow/samples.ts'
 
 const aRun = (run: Partial<Run>): Run => ({ device: 'Pixel 7, 8 cores', difficulty: 14, asked: 100, status: { name: 'complete' }, results: [], ...run })
 const csvOf = (text: string) => {
@@ -60,5 +60,26 @@ describe("the /pow page's samples", () => {
     const results = [0.04, 0.06, 812.04].map((ms) => ({ ms, hashes: 1 }))
 
     expect(csvOf(samplesText(aRun({ results })))).toEqual(['0.0,1', '0.1,1', '812.0,1'])
+  })
+
+  it('read back as the run they were written from, complete, still running or failed, so the results page reads what a phone handed over', () => {
+    const results = [
+      { ms: 812, hashes: 131_072 },
+      { ms: 1500.5, hashes: 262_144 },
+    ]
+
+    for (const status of [{ name: 'complete' }, { name: 'running' }, { name: 'failed', reason: 'Error: the worker stopped' }] as const) {
+      const run = aRun({ asked: 2, status, results })
+      expect(runOf(samplesText(run))).toEqual(run)
+    }
+  })
+
+  it('read nothing from text the page never writes: no device line, another header, a solve that is not a time and a count, or a count that disagrees', () => {
+    const text = samplesText(aRun({ asked: 1, results: [{ ms: 900, hashes: 100_000 }] }))
+
+    expect(runOf(text.replace('device: ', ''))).toBeUndefined()
+    expect(runOf(text.replace('ms,hashes', 'hashes,ms'))).toBeUndefined()
+    expect(runOf(text.replace('900.0,100000', '900.0'))).toBeUndefined()
+    expect(runOf(text.replace('1 of 1 solved', '2 of 1 solved'))).toBeUndefined()
   })
 })
