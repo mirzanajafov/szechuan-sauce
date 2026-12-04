@@ -145,11 +145,7 @@ export function spreadOf(values: readonly number[]): Spread | undefined {
 const stood = (sessions: readonly Session[]) => sessions.filter((session) => session.stop === null)
 
 export function commitOf(series: string, sessions: readonly Session[]): string {
-  const commits = [...new Set(sessions.map((session) => session.commit))]
-  const [commit] = commits
-  if (commit === undefined || commits.length > 1)
-    throw new Error(`${series} to have run at one commit, and it ran at ${String(commits.length)}: ${commits.join(', ')}`)
-  return commit
+  return onlyOne(new Map(sessions.map(({ commit }) => [commit, commit])), `the results page needs ${series} to have run at one commit`)
 }
 
 export function sessionsAt(series: string, sessions: readonly Session[], commit: string): Session[] {

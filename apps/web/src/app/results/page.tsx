@@ -810,7 +810,7 @@ export default function ResultsPage() {
           <li>
             Without it: the same approach with the room at the same share and no fault, from the drop with the room as measured at{' '}
             {commitsOf(e2AtTheRoomFaults)}, the commit these ran at, and for the slowed Postgres, through the same proxy with no delay. For <code>redis</code>{' '}
-            that baseline ran with the bug fixed in #135 too, so it sold out later than the drop with the room above shows.
+            that baseline ran with the bug that #135 fixed, too, so it sold out later than the drop with the room above shows.
           </li>
           <li>
             Unsold: units left when the drop ended. The checker calls a run clean when every unit is sold, held or back in stock, so a unit left unsold

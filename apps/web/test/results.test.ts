@@ -528,12 +528,12 @@ describe("a series' one commit", () => {
 
   it('fails the build when the series ran at more than one commit, naming each', () => {
     expect(() => commitOf('E3-room', [at('93fc10f'), at('31acbca', 'session-2')])).toThrow(
-      'E3-room to have run at one commit, and it ran at 2: 93fc10f, 31acbca',
+      'the results page needs E3-room to have run at one commit, and they have 2: 93fc10f and 31acbca',
     )
   })
 
   it('fails the build when the series has no session', () => {
-    expect(() => commitOf('E3-room', [])).toThrow('E3-room to have run at one commit, and it ran at 0')
+    expect(() => commitOf('E3-room', [])).toThrow('the results page needs E3-room to have run at one commit, and they have 0')
   })
 })
 
