@@ -17,6 +17,7 @@ import {
   scriptCostOf,
   scriptRunsOf,
   seriesSetupOf,
+  sessionsAt,
   setupKeyOf,
   setupsBeforeFixes,
   soldOutBeforeTheFault,
@@ -494,6 +495,24 @@ describe('the rows run before a fix', () => {
     expect(() => setupsBeforeFixes([before, again], [fixed])).toThrow(
       'a session at 97de3a2 ran redis no fault room no limits again, and the results page marks it as before #135',
     )
+  })
+})
+
+describe("a series' sessions at one commit", () => {
+  const before = aSession({ commit: '93fc10fcd63e906210e916aac4c13928e757ebc2' })
+  const after = aSession({ name: 'session-8', commit: '31acbca24a70aa4354e6993823418ff198b51ba9' })
+  const sentBack = aSession({
+    name: 'session-9',
+    commit: '31acbca24a70aa4354e6993823418ff198b51ba9',
+    stop: { by: 'something else', reason: 'the API stopped' },
+  })
+
+  it('are the sessions that ran at that commit, sent back or not, so a rerun never joins the runs it replaces', () => {
+    expect(sessionsAt('E2', [before, after, sentBack], '31acbca')).toEqual([after, sentBack])
+  })
+
+  it('fail the build when the series has no session at that commit', () => {
+    expect(() => sessionsAt('E2', [before], '31acbca')).toThrow('E2 has no session at 31acbca')
   })
 })
 

@@ -144,6 +144,12 @@ export function spreadOf(values: readonly number[]): Spread | undefined {
 
 const stood = (sessions: readonly Session[]) => sessions.filter((session) => session.stop === null)
 
+export function sessionsAt(series: string, sessions: readonly Session[], commit: string): Session[] {
+  const at = sessions.filter((session) => session.commit.startsWith(commit))
+  if (at.length === 0) throw new Error(`${series} has no session at ${commit}`)
+  return at
+}
+
 export function validityOf(sessions: readonly Session[]): Validity {
   const runs = stood(sessions).flatMap((session) => session.runs)
   const series = runs.filter((run) => run.role !== 'probe')
