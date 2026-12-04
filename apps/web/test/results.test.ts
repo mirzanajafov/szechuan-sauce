@@ -8,6 +8,7 @@ import {
   capacitiesOf,
   type CellName,
   cellsOf,
+  commitOf,
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
@@ -513,6 +514,26 @@ describe("a series' sessions at one commit", () => {
 
   it('fail the build when the series has no session at that commit', () => {
     expect(() => sessionsAt('E2', [before], '31acbca')).toThrow('E2 has no session at 31acbca')
+  })
+})
+
+describe("a series' one commit", () => {
+  const at = (commit: string, name = 'session-1') => aSession({ name, commit })
+
+  it('is the commit every session of the series ran at, sent back or not', () => {
+    const sentBack = aSession({ name: 'session-2', stop: { by: 'something else', reason: 'the API stopped' } })
+
+    expect(commitOf('E3-room', [aSession(), sentBack])).toBe('97de3a27270375d2705bd37da3fb33ca47aba11a')
+  })
+
+  it('fails the build when the series ran at more than one commit, naming each', () => {
+    expect(() => commitOf('E3-room', [at('93fc10f'), at('31acbca', 'session-2')])).toThrow(
+      'E3-room to have run at one commit, and it ran at 2: 93fc10f, 31acbca',
+    )
+  })
+
+  it('fails the build when the series has no session', () => {
+    expect(() => commitOf('E3-room', [])).toThrow('E3-room to have run at one commit, and it ran at 0')
   })
 })
 

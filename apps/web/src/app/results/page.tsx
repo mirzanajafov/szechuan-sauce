@@ -8,6 +8,7 @@ import {
   type CellName,
   capacitiesOf,
   cellsOf,
+  commitOf,
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
@@ -71,6 +72,26 @@ const lineOrderNames: Record<LineOrder, string> = {
 const redisCountedTwice =
   "For a redis drop the room counted a purchase in flight twice, as a slot claimed in Redis and as an admission not yet used, so it held the last few units back until the burst's claims had drained, about 4.8 seconds in."
 
+const finalTooEarly =
+  'The room told buyers the sold out was final while units could still come back, so when one came back it offered it only to people who had stopped asking.'
+
+const limitsBeforeTheClock =
+  "The API counted each purchase against the limits before it read the clock, so a press sent up to about 180 ms before the start could be checked after it and get a unit. People pressing early, and the bots hammering the purchase API, took the first race that way, while the fleet's buying accounts press from the start."
+
+type RerunFix = Pick<FixedBug, 'fix' | 'note'>
+
+const roomRerunFixes: RerunFix[] = [
+  { fix: '#128', note: finalTooEarly },
+  { fix: '#135', note: redisCountedTwice },
+]
+
+const fleetRerunFixes: RerunFix[] = [
+  { fix: '#128', note: finalTooEarly },
+  { fix: '#133', note: limitsBeforeTheClock },
+]
+
+const rerunCommit = '31acbca'
+
 const redisFaults: Fault[] = ['redis-restarted', 'redis-killed', 'redis-tail-lost', 'redis-wiped']
 
 const roomFaultFixes: FixedBug[] = [
@@ -78,7 +99,7 @@ const roomFaultFixes: FixedBug[] = [
     fix: '#128',
     commit: '93fc10f',
     cells: ['update api-killed room no limits'],
-    note: 'The room told buyers the sold out was final while units could still come back, so when one came back it offered it only to people who had stopped asking.',
+    note: finalTooEarly,
   },
   {
     fix: '#135',
@@ -109,7 +130,8 @@ const fileOf = ({ date, name }: { date: string; name: string }) => `${date}/${na
 const commitsOf = (runs: readonly { commit: string }[]) => [...new Set(runs.map(({ commit }) => short(commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
 const sessionName = (name: string) => name.replace('-', ' ')
-const orList = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`)
+const listOf = (last: 'and' | 'or', items: readonly string[]) =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${last} ${items.at(-1) ?? ''}`
 const yesNo = (value: boolean | undefined) => (value === undefined ? '—' : value ? 'yes' : 'no')
 
 function stopText(name: string, stop: Stop): string {
@@ -172,13 +194,23 @@ function FixedBugNotes({ fixes }: { fixes: readonly FixedBug[] }) {
   )
 }
 
-function EarlierSessions({ all, read, before }: { all: readonly Session[]; read: readonly Session[]; before: string }) {
+function EarlierSessions({ all, read, fixes }: { all: readonly Session[]; read: readonly Session[]; fixes: readonly RerunFix[] }) {
   const earlier = all.filter((session) => !read.includes(session))
+  if (earlier.length === 0) return null
+  const sessions = (count: number) => (count === 1 ? 'session' : `${plain(count)} sessions`)
+  const fixNames = fixes.map(({ fix }) => fix)
   return (
-    <p className="muted">
-      The {plain(earlier.length)} sessions at {commitsOf(earlier)} ran before {before} and stay in the folder. This section reads the {plain(read.length)} at{' '}
-      {commitsOf(read)}.
-    </p>
+    <div className="muted">
+      <p>
+        The {sessions(earlier.length)} at {commitsOf(earlier)} ran before {listOf('and', fixNames)} and {earlier.length === 1 ? 'stays' : 'stay'} in the folder.
+        This section reads the {sessions(read.length)} at {commitsOf(read)}.
+      </p>
+      {fixes.map(({ fix, note }) => (
+        <p key={fix}>
+          {fix}: {note}
+        </p>
+      ))}
+    </div>
   )
 }
 
@@ -460,10 +492,10 @@ function counts(cases: readonly [string, number][]): string {
 
 export default function ResultsPage() {
   const results = committedResults()
-  const e2 = sessionsAt('E2', results.e2, '31acbca')
-  const e2AtTheRoomFaults = sessionsAt('E2', results.e2, '93fc10f')
-  const e4 = sessionsAt('E4', results.e4, '31acbca')
-  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...results.e2, ...results.e3Room, ...e4, ...results.e6]
+  const e2 = sessionsAt('E2', results.e2, rerunCommit)
+  const e2AtTheRoomFaults = sessionsAt('E2', results.e2, commitOf('E3-room', results.e3Room))
+  const e4 = sessionsAt('E4', results.e4, rerunCommit)
+  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...e2AtTheRoomFaults, ...e2, ...results.e3Room, ...e4, ...results.e6]
   const ladder = ladderOf(results.e1a)
   const lowest = ladder[0] ?? 0
   const top = ladder.at(-1) ?? 0
@@ -500,6 +532,7 @@ export default function ResultsPage() {
   const sweepSetup = sweepSetupOf(results.e6)
   const expiryCells = expiryCellsOf(results.e6)
   const expiryHolds = spreadOf(expiryCells.flatMap(({ holds }) => (holds ? [holds.min, holds.max] : [])))
+  const sweepTicks = expiryCells.map((cell) => plain(cell.sweepTickMs))
   return (
     <main className="wide">
       <p>
@@ -692,7 +725,7 @@ export default function ResultsPage() {
           what it sustained in the capacity runs above.
         </p>
         <Validity folder="e2" sessions={e2} />
-        <EarlierSessions all={results.e2} read={e2} before="#128 and #135" />
+        <EarlierSessions all={results.e2} read={e2} fixes={roomRerunFixes} />
         <FloorsLine sessions={e2} />
         <RoomTable cells={e2Cells} without={withoutTheRoom} />
         <ul className="muted">
@@ -776,13 +809,15 @@ export default function ResultsPage() {
         <ul className="muted">
           <li>
             Without it: the same approach with the room at the same share and no fault, from the drop with the room as measured at{' '}
-            {commitsOf(e2AtTheRoomFaults)}, the commit these ran at, and for the slowed Postgres, through the same proxy with no delay.
+            {commitsOf(e2AtTheRoomFaults)}, the commit these ran at, and for the slowed Postgres, through the same proxy with no delay. For <code>redis</code>{' '}
+            that baseline ran with the bug fixed in #135 too, so it sold out later than the drop with the room above shows.
           </li>
           <li>
             Unsold: units left when the drop ended. The checker calls a run clean when every unit is sold, held or back in stock, so a unit left unsold
             doesn&apos;t fail it.
           </li>
         </ul>
+        <Validity folder="e2" sessions={e2AtTheRoomFaults} />
         {soldBeforeTheFault.length > 0 && (
           <p className="muted">
             <FaultedCells cells={soldBeforeTheFault} /> sold out before the fault landed in every run. The fault hit once every unit was held, so those rows
@@ -806,7 +841,7 @@ export default function ResultsPage() {
           {share(fleetSetup.earlyShare)}% of the people arrive while it is open before the start.
         </p>
         <Validity folder="e4" sessions={e4} />
-        <EarlierSessions all={results.e4} read={e4} before="#128 and #133" />
+        <EarlierSessions all={results.e4} read={e4} fixes={fleetRerunFixes} />
         <FloorsLine sessions={e4} />
         <Scroll>
           <table>
@@ -972,8 +1007,7 @@ export default function ResultsPage() {
         <h2>How late expiry is</h2>
         <p>
           {plain(sweepSetup.burst)} buyers for {plain(sweepSetup.stock)} units with <code>{sweepSetup.approach}</code> and holds of 10 seconds, with the sweeper
-          that gives unpaid holds back running every {orList(expiryCells.map((cell) => plain(cell.sweepTickMs)))} ms. Lateness is how long after its deadline a
-          hold went back to stock.
+          that gives unpaid holds back running every {listOf('or', sweepTicks)} ms. Lateness is how long after its deadline a hold went back to stock.
         </p>
         <Validity folder="e6" sessions={results.e6} />
         <FloorsLine sessions={results.e6} />
