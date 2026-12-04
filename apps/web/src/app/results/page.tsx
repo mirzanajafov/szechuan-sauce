@@ -8,6 +8,7 @@ import {
   type CellName,
   capacitiesOf,
   cellsOf,
+  commitOf,
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
@@ -20,6 +21,7 @@ import {
   scriptCostOf,
   scriptRunsOf,
   seriesSetupOf,
+  sessionsAt,
   setupKeyOf,
   setupsBeforeFixes,
   soldOutBeforeTheFault,
@@ -70,7 +72,25 @@ const lineOrderNames: Record<LineOrder, string> = {
 const redisCountedTwice =
   "For a redis drop the room counted a purchase in flight twice, as a slot claimed in Redis and as an admission not yet used, so it held the last few units back until the burst's claims had drained, about 4.8 seconds in."
 
-const roomFixes: FixedBug[] = [{ fix: '#135', commit: '93fc10f', cells: ['redis no fault room no limits'], note: redisCountedTwice }]
+const finalTooEarly =
+  'The room told buyers the sold out was final while units could still come back, so when one came back it offered it only to people who had stopped asking.'
+
+const limitsBeforeTheClock =
+  "The API counted each purchase against the limits before it read the clock, so a press sent up to about 180 ms before the start could be checked after it and get a unit. People pressing early, and the bots hammering the purchase API, took the first race that way, while the fleet's buying accounts press from the start."
+
+type RerunFix = Pick<FixedBug, 'fix' | 'note'>
+
+const roomRerunFixes: RerunFix[] = [
+  { fix: '#128', note: finalTooEarly },
+  { fix: '#135', note: redisCountedTwice },
+]
+
+const fleetRerunFixes: RerunFix[] = [
+  { fix: '#128', note: finalTooEarly },
+  { fix: '#133', note: limitsBeforeTheClock },
+]
+
+const rerunCommit = '31acbca'
 
 const redisFaults: Fault[] = ['redis-restarted', 'redis-killed', 'redis-tail-lost', 'redis-wiped']
 
@@ -79,22 +99,13 @@ const roomFaultFixes: FixedBug[] = [
     fix: '#128',
     commit: '93fc10f',
     cells: ['update api-killed room no limits'],
-    note: 'The room told buyers the sold out was final while units could still come back, so when one came back it offered it only to people who had stopped asking.',
+    note: finalTooEarly,
   },
   {
     fix: '#135',
     commit: '93fc10f',
     cells: redisFaults.map((fault): CellName => `redis ${fault} room no limits`),
     note: `${redisCountedTwice} That kept these drops selling when the faults landed.`,
-  },
-]
-
-const fleetFixes: FixedBug[] = [
-  {
-    fix: '#133',
-    commit: '93fc10f',
-    cells: ['update no fault no room limits'],
-    note: "The API counted each purchase against the limits before it read the clock, so a press sent up to about 180 ms before the start could be checked after it and get a unit. People pressing early, and the bots hammering the purchase API, took the first race that way, while the fleet's buying accounts press from the start.",
   },
 ]
 
@@ -119,7 +130,8 @@ const fileOf = ({ date, name }: { date: string; name: string }) => `${date}/${na
 const commitsOf = (runs: readonly { commit: string }[]) => [...new Set(runs.map(({ commit }) => short(commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
 const sessionName = (name: string) => name.replace('-', ' ')
-const orList = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1) ?? ''}`)
+const listOf = (last: 'and' | 'or', items: readonly string[]) =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${last} ${items.at(-1) ?? ''}`
 const yesNo = (value: boolean | undefined) => (value === undefined ? '—' : value ? 'yes' : 'no')
 
 function stopText(name: string, stop: Stop): string {
@@ -179,6 +191,26 @@ function FixedBugNotes({ fixes }: { fixes: readonly FixedBug[] }) {
         </p>
       ))}
     </>
+  )
+}
+
+function EarlierSessions({ all, read, fixes }: { all: readonly Session[]; read: readonly Session[]; fixes: readonly RerunFix[] }) {
+  const earlier = all.filter((session) => !read.includes(session))
+  if (earlier.length === 0) return null
+  const sessions = (count: number) => (count === 1 ? 'session' : `${plain(count)} sessions`)
+  const fixNames = fixes.map(({ fix }) => fix)
+  return (
+    <div className="muted">
+      <p>
+        The {sessions(earlier.length)} at {commitsOf(earlier)} ran before {listOf('and', fixNames)} and {earlier.length === 1 ? 'stays' : 'stay'} in the folder.
+        This section reads the {sessions(read.length)} at {commitsOf(read)}.
+      </p>
+      {fixes.map(({ fix, note }) => (
+        <p key={fix}>
+          {fix}: {note}
+        </p>
+      ))}
+    </div>
   )
 }
 
@@ -330,7 +362,7 @@ function DropLines() {
   )
 }
 
-function RoomTable({ cells, without, before }: { cells: readonly Cell[]; without: (cell: Cell) => Cell | undefined; before: ReadonlyMap<string, FixedBug> }) {
+function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell: Cell) => Cell | undefined }) {
   const sorted = [...cells].sort((a, b) => order(a) - order(b) || (a.room?.share ?? 0) - (b.room?.share ?? 0))
   return (
     <Scroll>
@@ -359,7 +391,6 @@ function RoomTable({ cells, without, before }: { cells: readonly Cell[]; without
             <tr key={setupKeyOf(cell)}>
               <td>
                 <code>{cell.approach}</code>
-                <BeforeAFix before={before} cell={cell} />
               </td>
               <td>{cell.room === undefined ? '—' : decimals(cell.room.share, 2)}</td>
               <td>{cell.room === undefined ? '—' : plain(cell.room.rate)}</td>
@@ -461,7 +492,10 @@ function counts(cases: readonly [string, number][]): string {
 
 export default function ResultsPage() {
   const results = committedResults()
-  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...results.e2, ...results.e3Room, ...results.e4, ...results.e6]
+  const e2 = sessionsAt('E2', results.e2, rerunCommit)
+  const e2AtTheRoomFaults = sessionsAt('E2', results.e2, commitOf('E3-room', results.e3Room))
+  const e4 = sessionsAt('E4', results.e4, rerunCommit)
+  const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...e2AtTheRoomFaults, ...e2, ...results.e3Room, ...e4, ...results.e6]
   const ladder = ladderOf(results.e1a)
   const lowest = ladder[0] ?? 0
   const top = ladder.at(-1) ?? 0
@@ -471,20 +505,19 @@ export default function ResultsPage() {
   const e3Cells = cellsOf(results.e3)
   const faultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3Cells : e1bCells, cell)
   const faulted = e3Cells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
-  const e2Cells = cellsOf(results.e2)
+  const e2Cells = cellsOf(e2)
+  const e2CellsAtTheRoomFaults = cellsOf(e2AtTheRoomFaults)
   const e3RoomCells = cellsOf(results.e3Room)
-  const roomSetup = seriesSetupOf('E2', results.e2)
+  const roomSetup = seriesSetupOf('E2', e2)
   const roomFaultSetup = seriesSetupOf('E3-room', results.e3Room)
-  const fleetSetup = seriesSetupOf('E4', results.e4)
+  const fleetSetup = seriesSetupOf('E4', e4)
   const withoutTheRoom = (cell: Cell) => sameSetupIn(e1bCells, { ...cell, room: undefined })
-  const roomFaultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3RoomCells : e2Cells, cell)
+  const roomFaultFree = (cell: Cell) => faultFreeIn(cell.fault === 'postgres-slowed' ? e3RoomCells : e2CellsAtTheRoomFaults, cell)
   const roomFaulted = e3RoomCells.filter((cell) => cell.fault !== null).sort((a, b) => order(a) - order(b))
   const soldBeforeTheFault = soldOutBeforeTheFault(roomFaulted)
   const leftUnsold = unsoldOf(results.e3Room, roomFaultFixes)
-  const roomBefore = setupsBeforeFixes(results.e2, roomFixes)
   const roomFaultBefore = setupsBeforeFixes(results.e3Room, roomFaultFixes)
-  const fleetBefore = setupsBeforeFixes(results.e4, fleetFixes)
-  const fleetCells = cellsOf(results.e4).sort(
+  const fleetCells = cellsOf(e4).sort(
     (a, b) =>
       Number(a.room !== undefined) - Number(b.room !== undefined) ||
       Number(a.fleet?.limits ?? false) - Number(b.fleet?.limits ?? false) ||
@@ -499,6 +532,7 @@ export default function ResultsPage() {
   const sweepSetup = sweepSetupOf(results.e6)
   const expiryCells = expiryCellsOf(results.e6)
   const expiryHolds = spreadOf(expiryCells.flatMap(({ holds }) => (holds ? [holds.min, holds.max] : [])))
+  const sweepTicks = expiryCells.map((cell) => plain(cell.sweepTickMs))
   return (
     <main className="wide">
       <p>
@@ -690,9 +724,10 @@ export default function ResultsPage() {
           is open before the start, each solving the proof of work in a phone&apos;s measured time. The room lets each approach&apos;s buyers in at a share of
           what it sustained in the capacity runs above.
         </p>
-        <Validity folder="e2" sessions={results.e2} />
-        <FloorsLine sessions={results.e2} />
-        <RoomTable cells={e2Cells} without={withoutTheRoom} before={roomBefore} />
+        <Validity folder="e2" sessions={e2} />
+        <EarlierSessions all={results.e2} read={e2} fixes={roomRerunFixes} />
+        <FloorsLine sessions={e2} />
+        <RoomTable cells={e2Cells} without={withoutTheRoom} />
         <ul className="muted">
           <li>
             Share: of the rate the approach sustained in the capacity sessions, their median, held for the whole series. Rate: the buyers a second that share
@@ -707,7 +742,6 @@ export default function ResultsPage() {
           <li>Inversions: of the pairs of buyers in the line, the share where the one further back got a unit and the one ahead didn&apos;t.</li>
           <li>Hold, oversell, unsold and verdict: as in the drop tables.</li>
         </ul>
-        <FixedBugNotes fixes={roomFixes} />
       </section>
 
       <section>
@@ -774,14 +808,16 @@ export default function ResultsPage() {
         </Scroll>
         <ul className="muted">
           <li>
-            Without it: the same approach with the room at the same share and no fault, from the drop with the room above, and for the slowed Postgres, through
-            the same proxy with no delay.
+            Without it: the same approach with the room at the same share and no fault, from the drop with the room as measured at{' '}
+            {commitsOf(e2AtTheRoomFaults)}, the commit these ran at, and for the slowed Postgres, through the same proxy with no delay. For <code>redis</code>{' '}
+            that baseline ran with the bug that #135 fixed, too, so it sold out later than the drop with the room above shows.
           </li>
           <li>
             Unsold: units left when the drop ended. The checker calls a run clean when every unit is sold, held or back in stock, so a unit left unsold
             doesn&apos;t fail it.
           </li>
         </ul>
+        <Validity folder="e2" sessions={e2AtTheRoomFaults} />
         {soldBeforeTheFault.length > 0 && (
           <p className="muted">
             <FaultedCells cells={soldBeforeTheFault} /> sold out before the fault landed in every run. The fault hit once every unit was held, so those rows
@@ -804,8 +840,9 @@ export default function ResultsPage() {
           addresses, bots that press the purchase API from just before the start, and bots that try to get around the room. With the room on,{' '}
           {share(fleetSetup.earlyShare)}% of the people arrive while it is open before the start.
         </p>
-        <Validity folder="e4" sessions={results.e4} />
-        <FloorsLine sessions={results.e4} />
+        <Validity folder="e4" sessions={e4} />
+        <EarlierSessions all={results.e4} read={e4} fixes={fleetRerunFixes} />
+        <FloorsLine sessions={e4} />
         <Scroll>
           <table>
             <thead>
@@ -827,10 +864,7 @@ export default function ResultsPage() {
             <tbody>
               {fleetCells.map((cell) => (
                 <tr key={setupKeyOf(cell)}>
-                  <td className="text">
-                    {yesNo(cell.room !== undefined)}
-                    <BeforeAFix before={fleetBefore} cell={cell} />
-                  </td>
+                  <td className="text">{yesNo(cell.room !== undefined)}</td>
                   <td className="text">{cell.room === undefined ? '—' : lineOrderNames[cell.room.lineOrder]}</td>
                   <td className="text">{cell.room === undefined ? '—' : yesNo(cell.fleet?.proofOfWork)}</td>
                   <td className="text">{yesNo(cell.fleet?.limits)}</td>
@@ -870,7 +904,6 @@ export default function ResultsPage() {
           </li>
           <li>In the line: the people who got a place in it, of all who came, bots apart.</li>
         </ul>
-        <FixedBugNotes fixes={fleetFixes} />
       </section>
 
       <section>
@@ -974,8 +1007,7 @@ export default function ResultsPage() {
         <h2>How late expiry is</h2>
         <p>
           {plain(sweepSetup.burst)} buyers for {plain(sweepSetup.stock)} units with <code>{sweepSetup.approach}</code> and holds of 10 seconds, with the sweeper
-          that gives unpaid holds back running every {orList(expiryCells.map((cell) => plain(cell.sweepTickMs)))} ms. Lateness is how long after its deadline a
-          hold went back to stock.
+          that gives unpaid holds back running every {listOf('or', sweepTicks)} ms. Lateness is how long after its deadline a hold went back to stock.
         </p>
         <Validity folder="e6" sessions={results.e6} />
         <FloorsLine sessions={results.e6} />

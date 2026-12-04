@@ -8,6 +8,7 @@ import {
   capacitiesOf,
   type CellName,
   cellsOf,
+  commitOf,
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
@@ -17,6 +18,7 @@ import {
   scriptCostOf,
   scriptRunsOf,
   seriesSetupOf,
+  sessionsAt,
   setupKeyOf,
   setupsBeforeFixes,
   soldOutBeforeTheFault,
@@ -494,6 +496,44 @@ describe('the rows run before a fix', () => {
     expect(() => setupsBeforeFixes([before, again], [fixed])).toThrow(
       'a session at 97de3a2 ran redis no fault room no limits again, and the results page marks it as before #135',
     )
+  })
+})
+
+describe("a series' sessions at one commit", () => {
+  const before = aSession({ commit: '93fc10fcd63e906210e916aac4c13928e757ebc2' })
+  const after = aSession({ name: 'session-8', commit: '31acbca24a70aa4354e6993823418ff198b51ba9' })
+  const sentBack = aSession({
+    name: 'session-9',
+    commit: '31acbca24a70aa4354e6993823418ff198b51ba9',
+    stop: { by: 'something else', reason: 'the API stopped' },
+  })
+
+  it('are the sessions that ran at that commit, sent back or not, so a rerun never joins the runs it replaces', () => {
+    expect(sessionsAt('E2', [before, after, sentBack], '31acbca')).toEqual([after, sentBack])
+  })
+
+  it('fail the build when the series has no session at that commit', () => {
+    expect(() => sessionsAt('E2', [before], '31acbca')).toThrow('E2 has no session at 31acbca')
+  })
+})
+
+describe("a series' one commit", () => {
+  const at = (commit: string, name = 'session-1') => aSession({ name, commit })
+
+  it('is the commit every session of the series ran at, sent back or not', () => {
+    const sentBack = aSession({ name: 'session-2', stop: { by: 'something else', reason: 'the API stopped' } })
+
+    expect(commitOf('E3-room', [aSession(), sentBack])).toBe('97de3a27270375d2705bd37da3fb33ca47aba11a')
+  })
+
+  it('fails the build when the series ran at more than one commit, naming each', () => {
+    expect(() => commitOf('E3-room', [at('93fc10f'), at('31acbca', 'session-2')])).toThrow(
+      'the results page needs E3-room to have run at one commit, and they have 2: 93fc10f and 31acbca',
+    )
+  })
+
+  it('fails the build when the series has no session', () => {
+    expect(() => commitOf('E3-room', [])).toThrow('the results page needs E3-room to have run at one commit, and they have 0')
   })
 })
 
