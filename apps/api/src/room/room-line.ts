@@ -14,6 +14,7 @@ import { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
 const soldOutPollMs = admitForMs / 2
+const wavesSpreadOverMs = 1500
 
 export type RoomDrop = ConfiguredDrop & { room: true; admissionRate: number }
 
@@ -106,6 +107,7 @@ export class RoomLine {
       String(drop.admissionRate),
       expireAtOf(drop),
       String(soldOutPollMs),
+      String(soldOutPollMs + Math.floor(Math.random() * wavesSpreadOverMs)),
     )
     switch (reply[0]) {
       case 'admitted': {
