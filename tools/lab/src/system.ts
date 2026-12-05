@@ -5,6 +5,10 @@ import { freeSlotsFrom, redisKeysOf } from '@szechuan/invariants'
 import { labPowDifficulty } from '@szechuan/loadgen'
 import {
   type LogsRead,
+  checkpointLine,
+  type LoggedLine,
+  type LoopDelay,
+  parseLoopDelays,
   parseSettledDrops,
   parseSweeps,
   parseTickFailures,
@@ -58,6 +62,7 @@ export const containers = {
   toxiproxy: `${label}-toxiproxy`,
   aofSidecar: `${label}-aof-sidecar`,
   healthProbe: `${label}-health-probe`,
+  activitySampler: `${label}-activity-sampler`,
 }
 export const postgresUser = 'szechuan'
 export const postgresPassword = 'szechuan'
@@ -71,6 +76,17 @@ export const labVmSampler = { name: containers.sampler, label, image: images.pos
 export const labSlotSampler = { name: containers.slotSampler, label, image: images.redis, cgroup: labCgroup, network, redis: containers.redis }
 export const labClockSampler = { name: containers.clockSampler, label, image: images.python, cgroup: labCgroup }
 export const labHealthProbe = { name: containers.healthProbe, label, image: images.api, cgroup: labCgroup, network }
+export const labActivitySampler = {
+  name: containers.activitySampler,
+  label,
+  image: images.postgres,
+  cgroup: labCgroup,
+  network,
+  postgres: containers.postgres,
+  user: postgresUser,
+  password: postgresPassword,
+  maintenance: defaultDatabase,
+}
 export const redisData = `${label}-redis-data`
 export const labAofSidecar = {
   name: containers.aofSidecar,
@@ -151,12 +167,25 @@ async function until(what: string, ready: () => Promise<unknown>): Promise<void>
   }
 }
 
-function inLab(host: Host): string[] {
-  return ['--label', label, ...(host.local ? ['--cgroup-parent', labCgroup] : []), '--network', network]
+function inLab(host: Host, cgroup: string): string[] {
+  return ['--label', label, ...(host.local ? ['--cgroup-parent', `${labCgroup}/${cgroup}`] : []), '--network', network]
 }
 
 function detached(host: Host, name: string, memory: string, cpus: string | undefined): string[] {
-  return ['run', '-d', ...inLab(host), '--label', systemLabel, '--name', name, '--hostname', name, '--memory', memory, ...(cpus ? ['--cpuset-cpus', cpus] : [])]
+  return [
+    'run',
+    '-d',
+    ...inLab(host, name),
+    '--label',
+    systemLabel,
+    '--name',
+    name,
+    '--hostname',
+    name,
+    '--memory',
+    memory,
+    ...(cpus ? ['--cpuset-cpus', cpus] : []),
+  ]
 }
 
 export async function createNetwork(host: Host): Promise<void> {
@@ -294,6 +323,7 @@ export interface ApiSettings {
   defenses?: Defenses
   mutants?: readonly BotMutant[]
   lineOrder?: 'arrival'
+  traced?: true
 }
 
 const botMutants: Record<BotMutant, true> = { M12: true, M13: true, M14: true, M15: true }
@@ -309,7 +339,7 @@ export function startApis(
   cpus?: string,
   databaseConnections = defaultDatabaseConnections,
   routes: Routes = direct,
-  { defenses = unlimited, mutants = [], lineOrder }: ApiSettings = {},
+  { defenses = unlimited, mutants = [], lineOrder, traced }: ApiSettings = {},
 ): Promise<void> {
   const environment = {
     DATABASE_URL: databaseUrl(networkAdminUrl(routes.postgres), database),
@@ -321,6 +351,7 @@ export function startApis(
     ...(defenses.limits && { TRUSTED_PROXIES: dynamicAddresses }),
     ...(mutants.length > 0 && { MUTANTS: mutants.join(',') }),
     ...(lineOrder && { LINE_ORDER: lineOrder }),
+    ...(traced && { EVENT_LOOP_LOG: 'on' }),
   }
   return startApps(host, 'api', count, environment, cpus, routes.redisAddress, mutants.length > 0 ? images.apiMutants : images.api)
 }
@@ -348,6 +379,7 @@ async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
 
 async function postgresLog(host: Host, since: string): Promise<PostgresRead> {
   const refusedWrites: RefusedWrite[] = []
+  const checkpoints: LoggedLine[] = []
   let linesRead = 0
   await host.logs(
     containers.postgres,
@@ -355,10 +387,12 @@ async function postgresLog(host: Host, since: string): Promise<PostgresRead> {
       linesRead += 1
       const refused = refusedWrite(line)
       if (refused) refusedWrites.push(refused)
+      const checkpoint = checkpointLine(line)
+      if (checkpoint) checkpoints.push(checkpoint)
     },
     since,
   )
-  return { refusedWrites, linesRead }
+  return { refusedWrites, checkpoints, linesRead }
 }
 
 export async function readRunLogs(host: Host, workerCount: number, since: string): Promise<LogsRead> {
@@ -368,6 +402,16 @@ export async function readRunLogs(host: Host, workerCount: number, since: string
     postgresLog(host, since).catch(unread),
   ])
   return { workers: Object.fromEntries(workers), postgres }
+}
+
+export async function readLoopDelays(host: Host, apiCount: number): Promise<Record<string, LoopDelay[] | string>> {
+  const names = Array.from({ length: apiCount }, (_, index) => containers.api(index + 1))
+  const read = async (api: string) => {
+    const lines: string[] = []
+    await host.logs(api, (line) => lines.push(line))
+    return parseLoopDelays(lines)
+  }
+  return Object.fromEntries(await Promise.all(names.map(async (api): Promise<[string, LoopDelay[] | string]> => [api, await read(api).catch(unread)])))
 }
 
 async function labelled(host: Host, kind: string[], name: string): Promise<string[]> {
@@ -467,10 +511,23 @@ export function psql(host: Host, ...statements: string[]): Promise<string> {
 }
 
 const clientMemory = '1g'
+const clientCgroup = (cpus: string | undefined) => `${label}-client-${cpus?.replaceAll(',', '_') ?? 'unpinned'}`
 const clientCap = ['--memory', clientMemory, '--memory-swap', clientMemory]
 
 export function clientCommand(host: Host, cpus: string | undefined, image: string, command: readonly string[]): string[] {
-  return ['run', '--rm', '-i', '--init', '--log-driver', 'none', ...inLab(host), ...clientCap, ...(cpus ? ['--cpuset-cpus', cpus] : []), image, ...command]
+  return [
+    'run',
+    '--rm',
+    '-i',
+    '--init',
+    '--log-driver',
+    'none',
+    ...inLab(host, clientCgroup(cpus)),
+    ...clientCap,
+    ...(cpus ? ['--cpuset-cpus', cpus] : []),
+    image,
+    ...command,
+  ]
 }
 
 export function client(host: Host, cpus: string | undefined, image: string, command: readonly string[], input?: string): Promise<string> {

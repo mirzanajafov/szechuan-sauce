@@ -27,6 +27,7 @@ export interface VmReading {
   othersIoBytes: number
   cpuSome: number
   ioSome: number
+  labUsec: Record<string, number>
 }
 
 export interface VmSample {
@@ -35,6 +36,7 @@ export interface VmSample {
   othersIoMBps: number
   cpuSome: number
   ioSome: number
+  labCores: Record<string, number>
 }
 
 export interface ServerSnapshot {
@@ -143,15 +145,19 @@ awk '{ printf "%s ", $1 }' /proc/uptime
 ${othersOnly(labCgroup, 'cpu.stat')} | awk '/^usage_usec/ { total += $2 } END { printf "%.0f ", total }'
 ${othersOnly(labCgroup, 'io.stat')} | ${ioBytes}
 awk '/^some/ { split($2, kv, "="); printf "%s ", kv[2] }' /proc/pressure/cpu /proc/pressure/io
+for d in /cg${labCgroup}/*/; do grep -qx 'populated 1' "$d/cgroup.events" 2> /dev/null || continue; n=\${d%/}; awk -v n="\${n##*/}" '/^usage_usec/ { printf "%s=%s ", n, $2 }' "$d/cpu.stat"; done
 echo
 sleep ${String(intervalSeconds)}
 done`
 
 export function parseVmReading(line: string, at: number): VmReading | undefined {
-  const values = line.trim().split(/\s+/).map(Number)
-  if (values.length !== 5 || values.some(Number.isNaN)) return undefined
+  const tokens = line.trim().split(/\s+/)
+  const values = tokens.slice(0, 5).map(Number)
+  const lab = tokens.slice(5).map((token) => /^([\w.-]+)=(\d+)$/.exec(token))
+  if (values.length !== 5 || values.some(Number.isNaN) || lab.some((match) => match === null)) return undefined
   const [uptimeSeconds = 0, othersUsec = 0, othersIoBytes = 0, cpuSome = 0, ioSome = 0] = values
-  return { at, uptimeSeconds, othersUsec, othersIoBytes, cpuSome, ioSome }
+  const labUsec = Object.fromEntries(lab.flatMap((match) => (match?.[1] && match[2] ? [[match[1], Number(match[2])]] : [])))
+  return { at, uptimeSeconds, othersUsec, othersIoBytes, cpuSome, ioSome, labUsec }
 }
 
 export function vmSamples(readings: readonly VmReading[]): VmSample[] {
@@ -161,7 +167,15 @@ export function vmSamples(readings: readonly VmReading[]): VmSample[] {
     const seconds = next.uptimeSeconds - previous.uptimeSeconds
     const othersUsec = next.othersUsec - previous.othersUsec
     const othersBytes = next.othersIoBytes - previous.othersIoBytes
-    return [{ at: next.at, othersCores: othersUsec / 1e6 / seconds, othersIoMBps: othersBytes / 1e6 / seconds, cpuSome: next.cpuSome, ioSome: next.ioSome }]
+    const labCores = Object.fromEntries(
+      Object.entries(next.labUsec).flatMap(([container, usec]) => {
+        const before = previous.labUsec[container]
+        return before === undefined || usec < before ? [] : [[container, (usec - before) / 1e6 / seconds]]
+      }),
+    )
+    return [
+      { at: next.at, othersCores: othersUsec / 1e6 / seconds, othersIoMBps: othersBytes / 1e6 / seconds, cpuSome: next.cpuSome, ioSome: next.ioSome, labCores },
+    ]
   })
 }
 
@@ -183,7 +197,7 @@ function samplerRun(container: SamplerContainer, options: readonly string[]): st
     '--label',
     container.label,
     '--cgroup-parent',
-    container.cgroup,
+    `${container.cgroup}/${container.name}`,
     ...options,
     container.image,
   ]
@@ -230,11 +244,17 @@ export interface HealthSample {
   error: string | null
 }
 
-export interface HealthProbe {
-  samples: readonly HealthSample[]
+export interface ContainerSampling<T> {
+  samples: readonly T[]
   failure(): string | undefined
   stop(): Promise<void>
 }
+
+function sampling<T>(sampler: Sampler<T>): ContainerSampling<T> {
+  return { samples: sampler.samples, failure: () => sampler.failure()?.message, stop: () => sampler.stop() }
+}
+
+export type HealthProbe = ContainerSampling<HealthSample>
 
 const healthEveryMs = 50
 export const healthTimeoutMs = 2000
@@ -267,8 +287,7 @@ export function parseHealthSample(line: string): HealthSample | undefined {
 }
 
 export function startHealthProbe(container: SamplerContainer & { network: string }, cpus: string, targets: readonly HealthTarget[]): HealthProbe {
-  const sampler = containerSampler('health', healthEveryMs / 1000, container.name, healthProbeCommand(container, cpus, targets), parseHealthSample)
-  return { samples: sampler.samples, failure: () => sampler.failure()?.message, stop: () => sampler.stop() }
+  return sampling(containerSampler('health', healthEveryMs / 1000, container.name, healthProbeCommand(container, cpus, targets), parseHealthSample))
 }
 
 export function startVmSampler(container: SamplerContainer, intervalSeconds: number): Sampler<VmReading> {
@@ -366,6 +385,81 @@ export function startSlotSampler(container: RedisSamplerContainer, dropId: numbe
   }
 }
 
+export const activitySampleEveryMs = 100
+
+export interface ActivityRow {
+  at: number
+  postgresAt: number
+  backends: number
+  oldestTransactionMs: number
+  backendType: string
+  state: string
+  waitType: string
+  wait: string
+  work: string
+}
+
+interface PostgresSamplerContainer extends SamplerContainer {
+  network: string
+  postgres: string
+  user: string
+  password: string
+  maintenance: string
+}
+
+const activityQuery = [
+  'WITH c AS (SELECT clock_timestamp() AS now)',
+  'SELECT (extract(epoch FROM c.now) * 1000)::bigint, count(*), coalesce(max((extract(epoch FROM c.now - xact_start) * 1000)::bigint), 0),',
+  "backend_type, coalesce(state, ''), coalesce(wait_event_type, ''), coalesce(wait_event, ''),",
+  "CASE WHEN backend_type = 'autovacuum worker' THEN coalesce(datname, '') || ' ' || query ELSE '' END",
+  "FROM pg_stat_activity, c WHERE pid <> pg_backend_pid() AND (backend_type <> 'client backend' OR datname = :'db')",
+  `GROUP BY c.now, 4, 5, 6, 7, 8 \\watch ${String(activitySampleEveryMs / 1000)}`,
+].join(' ')
+
+export function activitySamplerCommand(container: PostgresSamplerContainer, database: string, cpus: string): string[] {
+  return [
+    ...samplerRun(container, ['--network', container.network, '--cpuset-cpus', cpus, '-e', `PGPASSWORD=${container.password}`]),
+    'sh',
+    '-c',
+    `while :; do printf '%s\\n' "$1" | psql -h "$2" -U "$3" -d "$4" -v db="$5" -qAtX -F '|' 2>&1; sleep ${String(reconnectAfterSeconds)}; done`,
+    'sh',
+    activityQuery,
+    container.postgres,
+    container.user,
+    container.maintenance,
+    database,
+  ]
+}
+
+export function parseActivityRow(line: string, at: number): ActivityRow | undefined {
+  const [postgresAt = '', backends = '', oldest = '', backendType, state, waitType, wait, ...work] = line.split('|')
+  if (![postgresAt, backends, oldest].every((value) => /^\d+$/.test(value))) return undefined
+  if (backendType === undefined || state === undefined || waitType === undefined || wait === undefined || work.length === 0) return undefined
+  return {
+    at,
+    postgresAt: Number(postgresAt),
+    backends: Number(backends),
+    oldestTransactionMs: Number(oldest),
+    backendType,
+    state,
+    waitType,
+    wait,
+    work: work.join('|'),
+  }
+}
+
+export type ActivitySampler = ContainerSampling<ActivityRow> & { firstRejected(): string | undefined }
+
+export function startActivitySampler(container: PostgresSamplerContainer, database: string, cpus: string): ActivitySampler {
+  let firstRejected: string | undefined
+  const sampler = containerSampler('activity', activitySampleEveryMs / 1000, container.name, activitySamplerCommand(container, database, cpus), (line, at) => {
+    const row = parseActivityRow(line, at)
+    if (!row && line.trim() !== '') firstRejected ??= line
+    return row
+  })
+  return { ...sampling(sampler), firstRejected: () => firstRejected }
+}
+
 interface AofSidecarContainer extends RedisSamplerContainer {
   volume: string
   file: string
@@ -460,6 +554,11 @@ export function stopOutcome(stopping: Promise<void>): Promise<string> {
     () => 'stopped',
     (reason: unknown) => `could not be stopped: ${String(reason)}`,
   )
+}
+
+export function stoppedOnce(stop: () => Promise<void>): () => Promise<string> {
+  let stopping: Promise<string> | undefined
+  return () => (stopping ??= stopOutcome(stop()))
 }
 
 export function samplerEnd(stop: string, failure: string | undefined): string {

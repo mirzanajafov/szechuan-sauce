@@ -106,7 +106,7 @@ describe('an ABBA comparison', () => {
 })
 
 describe("queue's WAL levels", () => {
-  const aCell = (loadWalBytes: number, holds: number, queuedToo = 0) => ({
+  const aCell = (loadWalBytes: number | null, holds: number, queuedToo = 0) => ({
     loadWalBytes,
     records: [...Array.from({ length: holds }, (_, buyer) => aRecord({ buyer })), ...Array.from({ length: queuedToo }, (_, buyer) => queued(holds + buyer))],
   })
@@ -127,6 +127,10 @@ describe("queue's WAL levels", () => {
     const perPurchase = { walBytesPerPurchase }
     expect(levelMeans(cells, (cell) => cell.walLevel === 'replica', perPurchase)).toEqual({ walBytesPerPurchase: 1380 })
     expect(levelMeans(cells, (cell) => cell.walLevel === 'logical', perPurchase)).toEqual({ walBytesPerPurchase: 1415 })
+  })
+
+  it("has no figure for a cell whose WAL counters can't be compared across its load, as after a restart or a reset", () => {
+    expect(walBytesPerPurchase(aCell(null, 1000))).toBeNull()
   })
 
   it('has no figure for a cell that held nothing, so its level gets no mean instead of an infinite one', () => {

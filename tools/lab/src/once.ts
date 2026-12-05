@@ -23,8 +23,9 @@ import {
   wrongBecause,
 } from './runs.ts'
 import { cpuSplit, isBotMutant, seriesSplit } from './system.ts'
+import { traceSettings } from './trace.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000 [--swarm-lead-ms <ms under the hammer's 2000>, without --room]] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000 [--swarm-lead-ms <ms under the hammer's 2000>, without --room]] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] [--trace] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus] [--trace]`
 
 function parsedArgs() {
   try {
@@ -43,6 +44,7 @@ function parsedArgs() {
         limits: { type: 'boolean' },
         mutant: { type: 'string', multiple: true },
         'eight-client-vcpus': { type: 'boolean' },
+        trace: { type: 'boolean' },
       },
       allowPositionals: true,
     })
@@ -64,6 +66,7 @@ const admissionRate = roomed ? positive(values.rate, usage) : undefined
 const roomOptionsTogether = roomed === (values.rate !== undefined) && roomed === (values['early-share'] !== undefined)
 const earlyShare = roomed ? share(values['early-share'], usage) : undefined
 const arrivalOrder = values['arrival-order'] === true
+const traced = values.trace === true
 const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
 const swarmLeadMs = values['swarm-lead-ms'] === undefined ? undefined : positive(values['swarm-lead-ms'], usage)
 const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
@@ -129,6 +132,7 @@ function report(lab: Lab, outcome: Outcome): void {
         commit: lab.commit,
         cpusets: lab.split.cpusets,
         plan,
+        trace: run.setup.traced ? traceSettings : null,
         ...(run.setup.solveTimes && { solveTimes: run.setup.solveTimes }),
         ...(run.setup.scriptSolveTimes && { scriptSolveTimes: run.setup.scriptSolveTimes }),
         database: run.database,
@@ -156,7 +160,7 @@ await withLab(
   split,
   async (lab) => {
     progress(`lab up at ${lab.commit}`)
-    report(lab, await runPlan(laptop, lab, 'once', plan))
+    report(lab, await runPlan(laptop, lab, 'once', plan, traced))
   },
   [plan],
 )

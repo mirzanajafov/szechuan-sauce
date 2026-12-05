@@ -18,6 +18,7 @@ export const claimOwnedMs = orphanGraceMs - 1000
 export const openingMarginMs = 5000
 export const queueWaitMs = 2000
 export const queuePollMs = 5000
+export const eventLoopDelay = { resolutionMs: 10, loggedEveryMs: 1000 }
 const defaultPowDifficulty = 18
 const hardestPowDifficulty = 28
 const workerPoolSize = 8
@@ -43,6 +44,7 @@ export interface ApiConfig {
   limits: boolean
   trustedProxies: string[]
   lineOrder: LineOrder
+  eventLoopLog: boolean
   demo: DemoConfig | undefined
 }
 
@@ -64,6 +66,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
   const powDifficulty = readInteger(env, 'POW_DIFFICULTY', defaultPowDifficulty, 0, hardestPowDifficulty)
   if (powDifficulty === 0 && limits) throw new Error('POW_DIFFICULTY=0 turns the proof of work off, which the API allows only when LIMITS=off is said as well')
   const lineOrder = readLineOrder(env)
+  const eventLoopLog = readSwitch(env, 'EVENT_LOOP_LOG', false)
   return {
     port: readPort(env, 'PORT', 3150),
     database: {
@@ -77,15 +80,22 @@ export function loadApiConfig(env: NodeJS.ProcessEnv): ApiConfig {
     limits,
     trustedProxies: readTrustedProxies(env, limits),
     lineOrder,
-    demo: readDemo(env, limits, lineOrder),
+    eventLoopLog,
+    demo: readDemo(env, limits, lineOrder, eventLoopLog),
   }
 }
 
-export function configWarnings({ limits, powDifficulty, lineOrder }: Pick<ApiConfig, 'limits' | 'powDifficulty' | 'lineOrder'>): string[] {
+export function configWarnings({
+  limits,
+  powDifficulty,
+  lineOrder,
+  eventLoopLog,
+}: Pick<ApiConfig, 'limits' | 'powDifficulty' | 'lineOrder' | 'eventLoopLog'>): string[] {
   return [
     ...(limits ? [] : ['the bot limits are off (LIMITS=off)']),
     ...(powDifficulty === 0 ? ['the proof of work is off (POW_DIFFICULTY=0)'] : []),
     ...(lineOrder === 'arrival' ? ['the line before the start is in arrival order, not a lottery (LINE_ORDER=arrival)'] : []),
+    ...(eventLoopLog ? ["the event loop's delay is logged every second (EVENT_LOOP_LOG=on)"] : []),
   ]
 }
 
@@ -133,10 +143,11 @@ function readLineOrder(env: NodeJS.ProcessEnv): LineOrder {
   return raw
 }
 
-function readDemo(env: NodeJS.ProcessEnv, limits: boolean, lineOrder: LineOrder): DemoConfig | undefined {
+function readDemo(env: NodeJS.ProcessEnv, limits: boolean, lineOrder: LineOrder, eventLoopLog: boolean): DemoConfig | undefined {
   if (!readSwitch(env, 'DEMO', false)) return undefined
   if (!limits) throw new Error('DEMO=on needs LIMITS on, since the limit of one start per address is one of the bounds of the demo')
   if (lineOrder !== 'lottery') throw new Error('DEMO=on needs the lottery, since LINE_ORDER=arrival exists only for the lab to measure the lottery against')
+  if (eventLoopLog) throw new Error('DEMO=on needs EVENT_LOOP_LOG off, since it exists only for the lab to trace a run')
   return { admissionRate: parseInteger('DEMO_ADMISSION_RATE', readRequired(env, 'DEMO_ADMISSION_RATE'), 1, highestDemoAdmissionRate) }
 }
 

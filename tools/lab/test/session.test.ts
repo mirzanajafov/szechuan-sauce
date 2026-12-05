@@ -22,15 +22,19 @@ import {
   type RunRole,
   runsAgain,
   skippedRuns,
+  traceRefusal,
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
+import { sessionOptions } from '../src/session/options.ts'
+import { traceSettings } from '../src/trace.ts'
 import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, unsampledRedisDrop, verdictAsExpected } from '../src/runs.ts'
 import { aDowntime, aFaultLog, aJudgedRun, aQuietRun, aSettledDrop, aVerdict } from './builders.ts'
 
-const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number) => ({
+const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, traced = false) => ({
   session,
   stood,
+  traced,
   anchor: { timeToSellOutMs },
   clocks: new Map<string, number>(),
 })
@@ -65,6 +69,7 @@ const withoutRole = ({ plan, attempts, used }: ReturnType<typeof aRun>) => ({ pl
 const noisyClock = ["the clock averaged 170% of base against 150% in this session's first clean run"]
 const usedAt = (clock: number) => [anAttempt([], true, clock)]
 const standing = (session: number, runs: unknown[]) => aSummary(session, false, now, runs)
+const traced = (session: number, runs: unknown[]) => ({ ...standing(session, runs), settings: { trace: traceSettings } })
 const sentBack = (session: number, runs: unknown[]) => aSummary(session, true, now, runs)
 const referenceFor = (past: unknown[], role: RunRole, plan: DropPlan) =>
   clockReference(
@@ -143,9 +148,16 @@ describe('a past session read back from its summary', () => {
     expect(pastSession(aSummary(2, false, { timeToSellOutMs: 900, winnersPurchaseP50Ms: null }))).toEqual({
       session: 2,
       stood: true,
+      traced: false,
       anchor: { timeToSellOutMs: 900, winnersPurchaseP50Ms: null },
       clocks: new Map(),
     })
+  })
+
+  it('carries whether it was traced, from the trace its summary names, and reads a summary from before the trace as untraced', () => {
+    expect(pastSession(traced(2, [])).traced).toBe(true)
+    expect(pastSession({ ...standing(2, []), settings: { trace: null } }).traced).toBe(false)
+    expect(pastSession(standing(2, [])).traced).toBe(false)
   })
 
   it('refuses a summary without its session number, its verdict or its anchor, so no number is reused and no reference is lost', () => {
@@ -230,6 +242,14 @@ describe("the clock a run's clock is compared with", () => {
   it('holds a cell to its past clock even before this session has a clean run, as in a rehearsal whose anchor was noisy', () => {
     const past = [pastSession(standing(1, [aRun(anchorPlan, usedAt(163), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]))]
     expect(clockReference(past, 'cell', naivePlan, undefined)).toEqual({ clock: 164, from: 'the same cell in session 1' })
+  })
+
+  it('never comes from a traced session, even one that stood first', () => {
+    const past = [
+      traced(1, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(140), 'cell')]),
+      standing(2, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(164), 'cell')]),
+    ]
+    expect(referenceFor(past, 'cell', naivePlan)).toEqual({ clock: 164, from: 'the same cell in session 2' })
   })
 
   it("is none for the anchor, the session's first run, which is judged against itself and never against another evening", () => {
@@ -394,6 +414,35 @@ describe('the cells of a session', () => {
     const { ran: cells, sentBack } = await runsUntilSentBack([naivePlan, update, anchorPlan], runInOrder(ran), true)
     expect(cells).toHaveLength(3)
     expect(sentBack).toBeUndefined()
+  })
+})
+
+describe('a traced session', () => {
+  it("never holds a series' anchor, which comes from its first untraced session that stood", () => {
+    const past = [aPastSession(1, true, 700, true), aPastSession(2, true, 900)]
+
+    expect(referenceAnchor(past, now)).toEqual({ timeToSellOutMs: 900 })
+    expect(heldAnchor('e2', past, false)).toEqual({ from: 'e2', numbers: { timeToSellOutMs: 900 } })
+    expect(() => heldAnchor('e2', [aPastSession(1, true, 700, true)], false)).toThrow("the anchor is held to e2's first session that stood, and e2 has none")
+  })
+
+  it('is refused for a series with no untraced session that stood, which it would otherwise judge against itself', () => {
+    expect(traceRefusal('e2', [aPastSession(1, true, 700)])).toBeUndefined()
+    expect(traceRefusal('e2', [aPastSession(1, false, 700), aPastSession(2, true, 900, true)])).toMatch('e2 has no untraced session that stood')
+    expect(traceRefusal('e2', [])).toMatch('e2 has no untraced session that stood')
+  })
+})
+
+describe("a session's command line", () => {
+  it('takes a series, then --rehearsal and --trace in any order', () => {
+    expect(sessionOptions(['e2'])).toEqual({ name: 'e2', rehearsal: false, traced: false })
+    expect(sessionOptions(['e2', '--trace'])).toEqual({ name: 'e2', rehearsal: false, traced: true })
+    expect(sessionOptions(['--trace', 'e2', '--rehearsal'])).toEqual({ name: 'e2', rehearsal: true, traced: true })
+  })
+
+  it('refuses a missing series, a second one or a flag it has no use for', () => {
+    const refused = [[], ['--trace'], ['e2', 'e4'], ['e2', '--traced'], ['e2', '--trace=on']]
+    for (const args of refused) expect(() => sessionOptions(args)).toThrow('usage: session/main.ts')
   })
 })
 

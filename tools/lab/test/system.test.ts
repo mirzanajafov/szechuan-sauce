@@ -4,7 +4,7 @@ import { slotSampleScript } from '@szechuan/invariants'
 import { describe, expect, it } from 'vitest'
 import { type Host, laptop } from '../src/host.ts'
 import { repo } from '../src/repo.ts'
-import { aofSamplerCommand, clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
+import { activitySamplerCommand, aofSamplerCommand, clockSamplerCommand, slotSamplerCommand, vmSamplerCommand } from '../src/samplers.ts'
 import {
   apiOrigins,
   appOrigin,
@@ -14,10 +14,12 @@ import {
   defaultDatabase,
   dockerTime,
   images,
+  labActivitySampler,
   labAofSidecar,
   labClockSampler,
   labSlotSampler,
   labVmSampler,
+  readLoopDelays,
   readRunLogs,
   redisData,
   removeRunRedis,
@@ -72,6 +74,24 @@ describe('the lab system', () => {
     expect(logDriver(slotSamplerCommand(labSlotSampler, 7, '0-11', '172.30.0.2'))).toBe('none')
     expect(logDriver(aofSamplerCommand(labAofSidecar, '0-11', '172.30.0.2'))).toBe('none')
     expect(logDriver(clockSamplerCommand(labClockSampler, '0-11'))).toBe('none')
+    expect(logDriver(activitySamplerCommand(labActivitySampler, 'szechuan_run_1', '12-15'))).toBe('none')
+  })
+
+  it("puts every lab container in a cgroup of its own under the lab's, named for it or for the vCPUs a client is pinned to, so each keeps its own CPU weight and the VM sampler can read each one's CPU", async () => {
+    const host = recordingHost()
+    await startRedis(host, '0-11')
+    await startApis(host, 2, defaultDatabase)
+
+    expect(host.started.map((args) => runOption(args, '--cgroup-parent'))).toEqual([
+      '/szechuan-lab/szechuan-lab-redis',
+      '/szechuan-lab/szechuan-lab-api-1',
+      '/szechuan-lab/szechuan-lab-api-2',
+    ])
+    expect(runOption(clientCommand(laptop, '12', images.loadgen, ['node']), '--cgroup-parent')).toBe('/szechuan-lab/szechuan-lab-client-12')
+    expect(runOption(clientCommand(laptop, '12,13', images.loadgen, ['node']), '--cgroup-parent')).toBe('/szechuan-lab/szechuan-lab-client-12_13')
+    expect(runOption(activitySamplerCommand(labActivitySampler, 'szechuan_run_1', '12-15'), '--cgroup-parent')).toBe(
+      '/szechuan-lab/szechuan-lab-activity-sampler',
+    )
   })
 
   it('gives a client no swap past its memory, so one that reaches its cap is killed and fails its run instead of paging', () => {
@@ -83,7 +103,7 @@ describe('the lab system', () => {
     const command = clockSamplerCommand(labClockSampler, '0-11')
 
     expect(runOption(command, '--label')).toBe('szechuan-lab')
-    expect(runOption(command, '--cgroup-parent')).toBe('/szechuan-lab')
+    expect(runOption(command, '--cgroup-parent')).toBe('/szechuan-lab/szechuan-lab-clock-sampler')
     expect(runOption(command, '--cpuset-cpus')).toBe('0-11')
     expect(command.slice(command.indexOf(images.python), -1)).toEqual([images.python, 'python3', '-c'])
   })
@@ -353,6 +373,16 @@ describe('the lab system', () => {
     expect(lottery?.some((arg) => arg.startsWith('LINE_ORDER='))).toBe(false)
   })
 
+  it('has the APIs log their event loop delay only in a traced run, so an untraced one runs them as before', async () => {
+    const host = recordingHost()
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' }, { traced: true })
+    await startApis(host, 1, defaultDatabase, '0-11', 20, { postgres: 'direct' })
+    const [traced, untraced] = host.started
+
+    expect(traced).toContain('EVENT_LOOP_LOG=on')
+    expect(untraced?.some((arg) => arg.startsWith('EVENT_LOOP_LOG='))).toBe(false)
+  })
+
   it('hands the workers a sweep interval only when the run has one of its own', async () => {
     const host = recordingHost()
     await startWorkers(host, 1, 'szechuan_run_1', '0-11', { postgres: 'direct' }, 50)
@@ -444,13 +474,14 @@ describe('the lab system', () => {
       }
     }
 
-    it("reads every worker by its known name and Postgres from the run's start, so a missing worker fails only its own part, and keeps a refusal without its row", async () => {
+    it("reads every worker by its known name and Postgres from the run's start, so a missing worker fails only its own part, and keeps a refusal without its row and every checkpoint line", async () => {
       const host = logging({ 'szechuan-lab-worker-1': [started], 'szechuan-lab-postgres': [checkpoint, refusal, failingRow] })
 
       expect(await readRunLogs(host, 2, since)).toEqual({
         workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': 'could not be read: Error: No such container: szechuan-lab-worker-2' },
         postgres: {
           refusedWrites: [{ at: '2026-11-07T19:21:09.500000000Z', relation: 'reservations', constraint: 'reservations_confirmed_before_expiry' }],
+          checkpoints: [{ at: '2026-11-07T19:21:01.000000000Z', message: '2026-11-07 19:21:01.000 UTC [27] LOG:  checkpoint starting: immediate force wait' }],
           linesRead: 3,
         },
       })
@@ -462,7 +493,18 @@ describe('the lab system', () => {
 
       expect(await readRunLogs(host, 2, since)).toEqual({
         workers: { 'szechuan-lab-worker-1': quiet, 'szechuan-lab-worker-2': { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 0 } },
-        postgres: { refusedWrites: [], linesRead: 0 },
+        postgres: { refusedWrites: [], checkpoints: [], linesRead: 0 },
+      })
+    })
+
+    it("reads each API's event loop delays by its known name, so a missing API fails only its own part", async () => {
+      const delay =
+        '2026-11-07T19:21:03.000000000Z [Nest] 1  - 11/07/2026, 7:21:03 PM     LOG [EventLoopDelayLog] event loop delay over 1000 ms past its 10 ms timer: p50 0.1 ms, p99 2.0 ms, max 4.3 ms'
+      const host = logging({ 'szechuan-lab-api-1': [started, delay] })
+
+      expect(await readLoopDelays(host, 2)).toEqual({
+        'szechuan-lab-api-1': [{ at: '2026-11-07T19:21:03.000000000Z', p50Ms: 0.1, p99Ms: 2, maxMs: 4.3 }],
+        'szechuan-lab-api-2': 'could not be read: Error: No such container: szechuan-lab-api-2',
       })
     })
   })

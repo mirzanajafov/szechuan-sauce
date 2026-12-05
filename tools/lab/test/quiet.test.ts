@@ -15,14 +15,14 @@ describe('the quiet rules during a run', () => {
 
   it("refuse a window in which a cgroup outside the lab went away, since its sum can't be read across that", () => {
     const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
-    const vm = [{ at: 10, othersCores: -40, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]
+    const vm = [{ at: 10, othersCores: -40, othersIoMBps: 0, cpuSome: 0, ioSome: 0, labCores: {} }]
 
     expect(() => quietDuring(windows, vm, { startedAt: 0, endedAt: 20 }, 5)).toThrow()
   })
 
   it('summarize only the samples whose whole interval lies inside a window', () => {
     const windows = [10, 20, 30].map((at) => ({ at, processorPerformance: at * 3, outsideVmPercent: at / 10 }))
-    const vm = [10, 20, 30].map((at) => ({ at, othersCores: at / 100, othersIoMBps: 0, cpuSome: 0, ioSome: at }))
+    const vm = [10, 20, 30].map((at) => ({ at, othersCores: at / 100, othersIoMBps: 0, cpuSome: 0, ioSome: at, labCores: {} }))
 
     const quiet = quietDuring(windows, vm, { startedAt: 15, endedAt: 30 }, 5)
 
@@ -39,7 +39,7 @@ describe('the quiet rules during a run', () => {
 
   it('refuse a window that either sampler recorded nothing in, instead of reporting it as quiet', () => {
     const windows = [{ at: 10, processorPerformance: 100, outsideVmPercent: 1 }]
-    const vm = [{ at: 10, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }]
+    const vm = [{ at: 10, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0, labCores: {} }]
 
     expect(() => quietDuring(windows, [], { startedAt: 0, endedAt: 20 }, 5)).toThrow()
     expect(() => quietDuring([], vm, { startedAt: 0, endedAt: 20 }, 5)).toThrow()
@@ -73,7 +73,7 @@ describe('the quiet rules during a run', () => {
     const intervalMs = sampleSeconds * 1000
     for (let phaseMs = 0; phaseMs < intervalMs; phaseMs += 125) {
       const windows = Array.from({ length: 20 }, (_, index) => ({ at: phaseMs + index * intervalMs, processorPerformance: 100, outsideVmPercent: 1 }))
-      const vm = windows.map(({ at }) => ({ at, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0 }))
+      const vm = windows.map(({ at }) => ({ at, othersCores: 0.1, othersIoMBps: 0, cpuSome: 0, ioSome: 0, labCores: {} }))
       const startedAt = 2 * intervalMs
 
       expect(quietDuring(windows, vm, { startedAt, endedAt: startedAt + shortestJudgedMs }, intervalMs).windowsSamples).toBeGreaterThanOrEqual(4)

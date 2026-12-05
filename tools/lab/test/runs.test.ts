@@ -8,6 +8,9 @@ import {
   type BalancerReading,
   capacityPlan,
   containersAfter,
+  countersComparable,
+  failedWithLogs,
+  tracedSetup,
   disturbanceOf,
   disturbed,
   type DropPlan,
@@ -389,6 +392,71 @@ describe('what a run leaves behind', () => {
     expect(await removedAfter({ approach: 'redis', ...settings })).toBe(true)
     expect(await removedAfter({ approach: 'update', ...settings })).toBe(false)
   })
+
+  it('removes the activity sampler after a traced run, which is the only kind that starts one', async () => {
+    const removed = async (setup: Parameters<typeof containersAfter>[1]) => {
+      const asked: string[] = []
+      const host = {
+        local: true,
+        docker: (args: readonly string[]) => {
+          asked.push(args.join(' '))
+          return Promise.resolve('')
+        },
+        logs: () => Promise.resolve(),
+      }
+      for (const remove of containersAfter(host, setup, {})) await remove()
+      return asked.includes('rm -f szechuan-lab-activity-sampler')
+    }
+    const settings = { approach: 'update', stock: 1000, holdSeconds: 10, sellingSeconds: 120 } as const
+
+    expect(await removed({ ...settings, traced: true })).toBe(true)
+    expect(await removed(settings)).toBe(false)
+  })
+})
+
+describe("a traced run's setup", () => {
+  it('says it was traced, and an untraced one stays as it was', () => {
+    const setup = { approach: 'update', stock: 1000, holdSeconds: 10, sellingSeconds: 120 } as const
+
+    expect(tracedSetup(setup, true)).toEqual({ ...setup, traced: true })
+    expect(tracedSetup(setup, false)).toEqual(setup)
+  })
+})
+
+describe('a run that failed before its own record was kept', () => {
+  const logs = { workers: {}, postgres: { refusedWrites: [], checkpoints: [], linesRead: 1 } }
+
+  it('carries the error that failed it as its cause, and a failure to keep its trace beside that error, never in its place', () => {
+    const failed = new Error('the generator shard exited with 1')
+    const unkept = new Error('ENOSPC')
+
+    expect(failedWithLogs(failed, logs).cause).toBe(failed)
+    const both = failedWithLogs(failed, logs, undefined, unkept).cause
+    expect(both).toBeInstanceOf(AggregateError)
+    expect(both instanceof AggregateError && both.errors).toEqual([failed, unkept])
+  })
+})
+
+describe("the cluster's counters around a run's load", () => {
+  const started = new Date('2026-12-05T16:00:00.123Z')
+  const counters = (walBytes: number, overrides: { startedAt?: Date; walReset?: string } = {}) => ({
+    wal: { wal_bytes: walBytes, wal_fpi: 10, stats_reset: overrides.walReset ?? '2026-12-05T16:00:00.200Z' },
+    checkpointer: { num_timed: 3, stats_reset: '2026-12-05T16:00:00.200Z' },
+    slru: [],
+    postgres_started_at: overrides.startedAt ?? started,
+  })
+
+  it('compare when the same server, never reset, only counted up between them', () => {
+    expect(countersComparable(counters(1000), counters(5000))).toBe(true)
+  })
+
+  it("don't compare across a restart, a millisecond apart included, a reset of either view, a count that went down, or a read that failed", () => {
+    expect(countersComparable(counters(1000), counters(5000, { startedAt: new Date('2026-12-05T16:00:00.124Z') }))).toBe(false)
+    expect(countersComparable(counters(1000), counters(5000, { walReset: '2026-12-05T16:01:00.000Z' }))).toBe(false)
+    expect(countersComparable(counters(5000), counters(1000))).toBe(false)
+    expect(countersComparable('could not be read: Error: connection refused', counters(5000))).toBe(false)
+    expect(countersComparable(counters(1000), undefined)).toBe(false)
+  })
 })
 
 describe("a run's routes to its stores", () => {
@@ -695,9 +763,10 @@ describe("a run's container logs", () => {
 
   describe('of a finished run', () => {
     const started = { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 16 }
-    const postgres = { refusedWrites: [refusal], linesRead: 141 }
+    const checkpoint = { at: '2026-11-17T12:00:00.500000000Z', message: '2026-11-17 12:00:00.500 UTC [27] LOG:  checkpoint starting: immediate force wait' }
+    const postgres = { refusedWrites: [refusal], checkpoints: [checkpoint], linesRead: 141 }
 
-    it("judge it from every container, with how many lines each gave, and gather every worker's sweeps", () => {
+    it("judge it from every container, with how many lines each gave, and gather every worker's sweeps and Postgres's checkpoints", () => {
       const sweep = { at: '2026-11-17T12:00:01.000000001Z', spanMs: 1004, released: 12, tickMs: [3.4] }
       expect(
         readInFull({
@@ -712,6 +781,7 @@ describe("a run's container logs", () => {
         refusedWrites: [refusal],
         linesRead: { 'szechuan-lab-worker-1': 18, 'szechuan-lab-worker-2': 16, 'szechuan-lab-postgres': 141 },
         sweeps: { 'szechuan-lab-worker-1': [sweep], 'szechuan-lab-worker-2': [] },
+        checkpoints: [checkpoint],
       })
     })
 
@@ -783,7 +853,7 @@ describe("a run's container logs", () => {
     })
 
     it("can't judge it from an empty Postgres slice, since every run's checkpoint is logged, so a read that got nothing can't pass for nothing refused", () => {
-      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: { refusedWrites: [], linesRead: 0 } })).toThrow(
+      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: { refusedWrites: [], checkpoints: [], linesRead: 0 } })).toThrow(
         "the run can't be judged, since szechuan-lab-postgres logged nothing",
       )
     })

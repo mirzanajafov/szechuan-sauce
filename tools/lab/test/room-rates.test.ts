@@ -51,7 +51,17 @@ describe("a room session's capacities", () => {
       aSession(3, false, { capacities: everyLine(400) }),
     ]
 
-    expect(() => heldCapacities('e2', approaches, [], twoStood)).toThrow("a room session needs all 3 of e1a-all's sessions to have stood, and 2 have")
+    expect(() => heldCapacities('e2', approaches, [], twoStood)).toThrow("a room session needs all 3 of e1a-all's sessions to have stood untraced, and 2 have")
+  })
+
+  it('leave out a traced session of e1a-all, which never serves as a reference', () => {
+    const oneTraced = [
+      aSession(1, false, { capacities: everyLine(200) }),
+      aSession(2, false, { capacities: everyLine(200), settings: { trace: { activitySampleEveryMs: 100 } } }),
+      aSession(3, false, { capacities: everyLine(400) }),
+    ]
+
+    expect(() => heldCapacities('e2', approaches, [], oneTraced)).toThrow('and 2 have')
   })
 
   it("count a line that sustained nothing as 0, so the windows' e1a-all, where optimistic collapsed in session 1 only, gives it 100", () => {
