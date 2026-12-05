@@ -556,6 +556,11 @@ export function stopOutcome(stopping: Promise<void>): Promise<string> {
   )
 }
 
+export function stoppedOnce(stop: () => Promise<void>): () => Promise<string> {
+  let stopping: Promise<string> | undefined
+  return () => (stopping ??= stopOutcome(stop()))
+}
+
 export function samplerEnd(stop: string, failure: string | undefined): string {
   return failure === undefined ? stop : `failed: ${failure}`
 }

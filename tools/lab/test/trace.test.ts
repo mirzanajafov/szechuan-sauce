@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ActivitySampler } from '../src/samplers.ts'
-import { runTrace, tracedSetup } from '../src/trace.ts'
+import { runTrace } from '../src/trace.ts'
 
 const delays = { 'szechuan-lab-api-1': [{ at: '2026-12-05T17:00:01.000000000Z', p50Ms: 0.2, p99Ms: 1.5, maxMs: 3 }] }
 const row = (at: number) => ({
@@ -80,12 +80,5 @@ describe("a run's trace", () => {
       () => Promise.resolve(delays),
     )
     expect((await notStarted.record(undefined)).activity).toMatchObject({ count: 0, longestGapMs: null, sampler: 'never started' })
-  })
-
-  it("marks a traced run's setup as traced and leaves an untraced one as it was", () => {
-    const setup = { approach: 'update', stock: 1000, holdSeconds: 10, sellingSeconds: 120 } as const
-
-    expect(tracedSetup(setup, true)).toEqual({ ...setup, traced: true })
-    expect(tracedSetup(setup, false)).toEqual(setup)
   })
 })

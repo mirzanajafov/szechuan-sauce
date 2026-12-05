@@ -1,8 +1,7 @@
 import { longestGap } from '@szechuan/invariants'
 import { eventLoopDelay } from '../../../apps/api/src/config.ts'
 import type { LoopDelay } from './container-logs.ts'
-import { type ActivityRow, type ActivitySampler, activitySampleEveryMs, samplerEnd, stopOutcome } from './samplers.ts'
-import type { DropSettings } from './runs.ts'
+import { type ActivityRow, type ActivitySampler, activitySampleEveryMs, samplerEnd, stoppedOnce } from './samplers.ts'
 import type { Timed } from './timed.ts'
 
 export const traceSettings = {
@@ -28,15 +27,11 @@ export interface RunTrace {
   record(load: Timed | undefined): Promise<Partial<TraceRecord>>
 }
 
-export function tracedSetup(setup: DropSettings, traced: boolean): DropSettings {
-  return { ...setup, ...(traced && { traced: true as const }) }
-}
-
 export function runTrace(startSampler: (() => ActivitySampler) | undefined, readLoopDelays: () => Promise<TraceRecord['loopDelays']>): RunTrace {
   let sampler: ActivitySampler | undefined
-  let stopping: Promise<string> | undefined
+  let stopSampler: (() => Promise<string>) | undefined
   let recording: Promise<Partial<TraceRecord>> | undefined
-  const stop = () => (sampler ? (stopping ??= stopOutcome(sampler.stop())) : Promise.resolve(undefined))
+  const stop = () => stopSampler?.() ?? Promise.resolve(undefined)
   const record = async (load: Timed | undefined): Promise<Partial<TraceRecord>> => {
     if (!startSampler) return {}
     const stopped = await stop()
@@ -55,7 +50,10 @@ export function runTrace(startSampler: (() => ActivitySampler) | undefined, read
   }
   return {
     start: () => {
-      if (startSampler) sampler ??= startSampler()
+      if (!startSampler || sampler) return
+      const started = startSampler()
+      sampler = started
+      stopSampler = stoppedOnce(() => started.stop())
     },
     stop,
     record: (load) => (recording ??= record(load)),

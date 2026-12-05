@@ -44,7 +44,7 @@ import { excusedByOutage, isRedisRestart, outageTasksOf } from './redis-restarts
 import { admissionTimes, landedAt, landingInTheRoom } from './room-recovery.ts'
 import { unread, writeRaw } from './output.ts'
 import { pathProblems, type ProxyPath, readPath } from './proxy-path.ts'
-import { runTrace, tracedSetup } from './trace.ts'
+import { runTrace } from './trace.ts'
 import {
   type ClockRecord,
   rawClockReadings,
@@ -55,7 +55,7 @@ import {
   startHealthProbe,
   type HealthProbe,
   startSlotSampler,
-  stopOutcome,
+  stoppedOnce,
   wallClockOnce,
 } from './samplers.ts'
 import { allSucceeded, cleaningUp } from './settle.ts'
@@ -418,11 +418,6 @@ async function settleWithCounters(admin: string) {
   const before = await clusterCounters(admin)
   await sleep(settleMs)
   return { before, after: await clusterCounters(admin) }
-}
-
-function stoppedOnce(stop: () => Promise<void>): () => Promise<string> {
-  let stopping: Promise<string> | undefined
-  return () => (stopping ??= stopOutcome(stop()))
 }
 
 function recorded(samples: readonly SlotSample[]) {
@@ -871,6 +866,10 @@ async function capacityCell(host: Host, lab: Lab, experiment: string, plan: Capa
     true,
   )
   return { run: done, metrics: capacityMetrics(done.records, done.startsAt, plan.rate) }
+}
+
+export function tracedSetup(setup: DropSettings, traced: boolean): DropSettings {
+  return { ...setup, ...(traced && { traced: true as const }) }
 }
 
 function capacitySetup(approach: LabApproach, rate: number): DropSettings {

@@ -10,6 +10,7 @@ import {
   containersAfter,
   countersComparable,
   failedWithLogs,
+  tracedSetup,
   disturbanceOf,
   disturbed,
   type DropPlan,
@@ -410,6 +411,15 @@ describe('what a run leaves behind', () => {
 
     expect(await removed({ ...settings, traced: true })).toBe(true)
     expect(await removed(settings)).toBe(false)
+  })
+})
+
+describe("a traced run's setup", () => {
+  it('says it was traced, and an untraced one stays as it was', () => {
+    const setup = { approach: 'update', stock: 1000, holdSeconds: 10, sellingSeconds: 120 } as const
+
+    expect(tracedSetup(setup, true)).toEqual({ ...setup, traced: true })
+    expect(tracedSetup(setup, false)).toEqual(setup)
   })
 })
 
