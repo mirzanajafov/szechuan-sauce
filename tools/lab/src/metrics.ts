@@ -344,7 +344,10 @@ function botShares(records: readonly RequestRecord[]): BotShares | undefined {
     orders: everyPayer === 0 ? 0 : payers(of) / everyPayer,
   })
   const personaSharesOf = (of: readonly RequestRecord[]): PersonaShares => {
-    const presses = Map.groupBy(of.filter((record) => record.type === 'purchase').toSorted((a, b) => a.scheduledAt - b.scheduledAt), (record) => record.buyer)
+    const presses = Map.groupBy(
+      of.filter((record) => record.type === 'purchase').toSorted((a, b) => a.scheduledAt - b.scheduledAt),
+      (record) => record.buyer,
+    )
     return {
       ...sharesOf(of),
       accounts: new Set(of.filter((record) => record.type !== 'signup').map((record) => record.buyer)).size,
