@@ -23,6 +23,7 @@ import {
   readInFull,
   reportedExplained,
   reportedLogs,
+  planRefusal,
   roomFieldsRefusal,
   routesOf,
   type Run,
@@ -126,6 +127,16 @@ describe('a drop plan', () => {
     expect(roomFieldsRefusal({ ...dropPlan('update', 10_000, 1000), fleet })).toBeUndefined()
     expect(roomFieldsRefusal({ ...room, fleet })).toMatch('only a plan without a room has a swarm that presses buy before the start')
     expect(roomFieldsRefusal({ ...room, fleet: { addresses: 1000 } })).toBeUndefined()
+  })
+
+  it("refuses a swarm's lead the generator would refuse, a whole number of ms under the hammer's 2 s, before the plan runs", () => {
+    const leading = (swarmLeadMs: number) => ({ ...dropPlan('update', 10_000, 1000), fleet: { addresses: 1000 as const, swarmLeadMs } })
+
+    expect(planRefusal(leading(150))).toBeUndefined()
+    expect(planRefusal(leading(1999))).toBeUndefined()
+    for (const lead of [0, 1.5, 2000]) expect(planRefusal(leading(lead))).toMatch("under the hammer's 2000")
+    expect(planRefusal({ ...leading(150), admissionShare: 0.8, earlyShare: 0.5 })).toMatch('only a plan without a room has a swarm that presses buy')
+    expect(planRefusal(capacityPlan('update', 1600))).toBeUndefined()
   })
 
   it("hands the generator a room plan's share of early humans, and refuses a room plan that doesn't state it or a plan without a room that does", () => {

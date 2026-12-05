@@ -12,11 +12,12 @@ import {
   dropPlan,
   type Plan,
   postgresApproaches,
+  planRefusal,
   roomFieldsRefusal,
   type UnmutatedPlan,
   unsampledRedisDrop,
 } from '../src/runs.ts'
-import { cellOrder, probeOrder, type Series, series } from '../src/session/series.ts'
+import { cellOrder, plansOf, probeOrder, type Series, series } from '../src/session/series.ts'
 
 function blocksOf(series: Series): Plan[][] {
   if ('blocks' in series) return series.blocks
@@ -31,6 +32,10 @@ function planned(name: string): Series {
 }
 
 describe('the series', () => {
+  it.each([...series.keys()])("pass %s's plans through the checks a run makes, so none fails in the middle of a session", (name) => {
+    expect(plansOf(planned(name)).flatMap((plan) => planRefusal(plan) ?? [])).toEqual([])
+  })
+
   it.each(['e1b', 'e1b-20k'])("give every cell of %s its clock from the series' committed first session", (name) => {
     const past = readSummaries(name, 'session-').map(pastSession)
     const cells = blocksOf(planned(name)).flat()

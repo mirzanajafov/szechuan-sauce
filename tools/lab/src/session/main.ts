@@ -7,7 +7,18 @@ import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
+import {
+  isDisturbed,
+  judgedVerdict,
+  type Plan,
+  planRefusal,
+  problems,
+  reportedExplained,
+  reportedLogs,
+  reportedVerdict,
+  runPlan,
+  wrongBecause,
+} from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -42,6 +53,8 @@ const [name = '', flag] = process.argv.slice(2)
 const chosen = series.get(name)
 const rehearsal = flag === '--rehearsal'
 if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
+const misplanned = [...new Set(plansOf(chosen).flatMap((plan) => planRefusal(plan) ?? []))]
+if (misplanned.length > 0) throw new Error(`${name} has plans that can't run: ${misplanned.join(', and ')}`)
 const lender = chosen.anchorFrom
 const held = lender === undefined ? undefined : heldAnchor(lender, readSummaries(lender, 'session-').map(pastSession), rehearsal)
 

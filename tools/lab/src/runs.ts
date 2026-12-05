@@ -14,6 +14,7 @@ import {
   type RequestRecord,
   requestTimeoutMs,
   type SolveTimes,
+  swarmLeadRefusal,
   toldFrom,
 } from '@szechuan/loadgen'
 import { openingMarginMs } from '../../../apps/api/src/config.ts'
@@ -772,9 +773,15 @@ export function roomFieldsRefusal(plan: DropPlan): string | undefined {
   return undefined
 }
 
+export function planRefusal(plan: Plan): string | undefined {
+  if (plan.kind !== 'drop') return undefined
+  const lead = plan.fleet?.swarmLeadMs
+  return roomFieldsRefusal(plan) ?? (lead === undefined ? undefined : swarmLeadRefusal(lead))
+}
+
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan): Promise<{ run: Run; metrics: DropMetrics }> {
   if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
-  const misplaced = roomFieldsRefusal(plan)
+  const misplaced = planRefusal(plan)
   if (misplaced) throw new Error(misplaced)
   const setup = dropSetup(plan)
   const done = await run(
