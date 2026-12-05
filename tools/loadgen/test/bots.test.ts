@@ -186,6 +186,33 @@ describe('the swarm', () => {
     expect(new Set(presses.map((press) => press.scheduledAt - startsAt))).toEqual(new Set([-150, -149.5]))
   })
 
+  it("presses again at the start itself after a not_started when it has a lead, and a human moment after it without one, as e4's swarm did", async () => {
+    const retryOf = async (swarmLeadMs: number) => {
+      const told = new Set<string>()
+      const { records, startsAt } = await fleetAgainst(
+        ({ headers }, response, startsAt) => {
+          const account = String(headers.authorization)
+          if (told.has(account)) reply(response, 409, soldOut)
+          else {
+            told.add(account)
+            reply(response, 409, { outcome: 'not_started', startsAt: new Date(startsAt).toISOString() })
+          }
+        },
+        { owns: (slot) => slot === firstSwarm, swarmLeadMs, startsInMs: 400 },
+      )
+      const [first, second] = records.filter((record) => record.type === 'purchase')
+      if (!first || !second) throw new Error('the swarm pressed fewer than twice')
+      return { first, second, startsAt }
+    }
+
+    const leading = await retryOf(150)
+    expect(leading.first.scheduledAt - leading.startsAt).toBe(-150)
+    expect(Math.abs(leading.second.scheduledAt - leading.startsAt)).toBeLessThan(1)
+    const fromTheStart = await retryOf(0)
+    expect(fromTheStart.first.scheduledAt).toBe(fromTheStart.startsAt)
+    expect(fromTheStart.second.scheduledAt).toBeGreaterThan(fromTheStart.first.endedAt + 10)
+  })
+
   it('signs each address up until the account limit refuses it, retrying a busy answer, and buys with every account it got', async () => {
     const triesFrom = new Map<string, number>()
     const signedUpNow = signUpCounter()

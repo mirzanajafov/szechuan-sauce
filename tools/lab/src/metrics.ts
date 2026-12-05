@@ -61,6 +61,8 @@ interface Shares {
 
 interface PersonaShares extends Shares {
   accounts: number
+  pressed: number
+  firstPressNotStarted: number
   rateLimited: Partial<Record<RequestRecord['type'], number>>
 }
 
@@ -341,11 +343,16 @@ function botShares(records: readonly RequestRecord[]): BotShares | undefined {
     holds: everyHolder === 0 ? 0 : holders(of) / everyHolder,
     orders: everyPayer === 0 ? 0 : payers(of) / everyPayer,
   })
-  const personaSharesOf = (of: readonly RequestRecord[]): PersonaShares => ({
-    ...sharesOf(of),
-    accounts: new Set(of.filter((record) => record.type !== 'signup').map((record) => record.buyer)).size,
-    rateLimited: Object.fromEntries([...Map.groupBy(of.filter(rateLimited), (record) => record.type)].map(([type, limited]) => [type, limited.length])),
-  })
+  const personaSharesOf = (of: readonly RequestRecord[]): PersonaShares => {
+    const presses = Map.groupBy(of.filter((record) => record.type === 'purchase').toSorted((a, b) => a.scheduledAt - b.scheduledAt), (record) => record.buyer)
+    return {
+      ...sharesOf(of),
+      accounts: new Set(of.filter((record) => record.type !== 'signup').map((record) => record.buyer)).size,
+      pressed: presses.size,
+      firstPressNotStarted: [...presses.values()].filter(([first]) => first !== undefined && answerOf(first)?.outcome === 'not_started').length,
+      rateLimited: Object.fromEntries([...Map.groupBy(of.filter(rateLimited), (record) => record.type)].map(([type, limited]) => [type, limited.length])),
+    }
+  }
   const personas = Map.groupBy(bots, (record) => record.actor)
   return { ...sharesOf(bots), byPersona: Object.fromEntries([...personas].map(([persona, of]) => [persona, personaSharesOf(of)])) }
 }
