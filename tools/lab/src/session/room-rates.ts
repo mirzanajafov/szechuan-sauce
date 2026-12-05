@@ -1,7 +1,7 @@
 import { fields } from '@szechuan/contracts'
 import { type LabApproach, type Plan, sharesCapacity } from '../runs.ts'
 import { defaultDatabaseConnections } from '../system.ts'
-import { firstThatStood, pastSession } from './rules.ts'
+import { firstThatStood, pastSession, servesAsReference } from './rules.ts'
 
 export type RoomCapacities = ReadonlyMap<LabApproach, number>
 
@@ -31,9 +31,11 @@ function sustainedStep(summary: unknown, approach: LabApproach): number {
 }
 
 function measuredCapacities(approachesInRoom: readonly LabApproach[], lenderSummaries: readonly unknown[]): RoomCapacities {
-  const stood = lenderSummaries.filter((summary) => pastSession(summary).stood)
+  const stood = lenderSummaries.filter((summary) => servesAsReference(pastSession(summary)))
   if (stood.length < lenderSessions) {
-    throw new Error(`a room session needs all ${String(lenderSessions)} of ${capacityLender}'s sessions to have stood, and ${String(stood.length)} have`)
+    throw new Error(
+      `a room session needs all ${String(lenderSessions)} of ${capacityLender}'s sessions to have stood untraced, and ${String(stood.length)} have`,
+    )
   }
   return new Map(approachesInRoom.map((approach) => [approach, median(stood.map((summary) => sustainedStep(summary, capacitySource(approach))))]))
 }

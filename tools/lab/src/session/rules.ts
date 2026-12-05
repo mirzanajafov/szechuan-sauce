@@ -115,8 +115,12 @@ export function pastSession(summary: unknown): PastSession {
   return { session, stood: !runAgain, traced: trace !== undefined && trace !== null, anchor, clocks: cellClocks(runs) }
 }
 
+export function servesAsReference({ stood, traced }: Pick<PastSession, 'stood' | 'traced'>): boolean {
+  return stood && !traced
+}
+
 export function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
-  return past.filter(({ stood, traced }) => stood && !traced).sort((a, b) => a.session - b.session)[0]
+  return past.filter(servesAsReference).sort((a, b) => a.session - b.session)[0]
 }
 
 export function traceRefusal(series: string, past: readonly PastSession[]): string | undefined {
