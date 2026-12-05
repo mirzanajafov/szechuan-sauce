@@ -432,7 +432,6 @@ describe('a sold-out line', () => {
   }
 
   it('keeps a ticket waiting while more holds are live than there are buyers ahead of it, paced by its place alone', async () => {
-    drawing(1 - Number.EPSILON)
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '2', 'ended', '0')
     const { buyer, ticket } = await behindOne(dropId)
@@ -440,12 +439,12 @@ describe('a sold-out line', () => {
     expect((await lineStatus(app, dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting', ahead: 1, retryAfterMs: 1000 })
   })
 
-  it('tells a ticket sold out but not final, with its place, once as many buyers are ahead of it as holds are live, and holds its next poll back by its draw', async () => {
-    drawing(0)
+  it('tells a ticket sold out but not final, with its place, once as many buyers are ahead of it as holds are live, and keeps one that a hold coming back could still reach at half the admission window, whatever it draws', async () => {
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '1', 'ended', '0')
     const { buyer, ticket } = await behindOne(dropId)
 
+    drawing(1 - Number.EPSILON)
     expect(await lineStatus(app, dropId, buyer, ticket)).toMatchObject({
       status: 409,
       answer: { outcome: 'sold_out', final: false, ahead: 1, retryAfterMs: 5000 },
@@ -453,13 +452,30 @@ describe('a sold-out line', () => {
     expect(await lineStatus(app, dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
   })
 
-  it('spreads the tickets it tells sold out for now from half the admission window up to 3.5 s before its end, so they come back apart', async () => {
-    drawing(1 - Number.EPSILON)
+  it('counts an admission granted and not yet used as a unit that can still come back, and keeps the ticket it could reach at half the admission window', async () => {
     const dropId = await aRoomDrop()
-    await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '1', 'ended', '0')
+    const { supply, outstanding } = roomKeys(dropId)
+    await redis.hset(supply, 'unheld', '0', 'live', '0', 'ended', '0')
+    await redis.zadd(outstanding, String(Date.now() + 10_000), 'admitted-unused')
     const { buyer, ticket } = await behindOne(dropId)
 
-    expect((await lineStatus(app, dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'sold_out', final: false, retryAfterMs: 6499 })
+    drawing(1 - Number.EPSILON)
+    expect((await lineStatus(app, dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'sold_out', final: false, ahead: 1, retryAfterMs: 5000 })
+  })
+
+  it('spreads a ticket past anything that can still come back by its draw, counting no admission that has lapsed, so the back of the line comes back apart', async () => {
+    const dropId = await aRoomDrop()
+    const { supply, outstanding } = roomKeys(dropId)
+    await redis.hset(supply, 'unheld', '0', 'live', '0', 'ended', '0')
+    await redis.zadd(outstanding, String(Date.now() - 10_000), 'admitted-lapsed')
+    const { buyer, ticket } = await behindOne(dropId)
+
+    drawing(1 - Number.EPSILON)
+    expect(await lineStatus(app, dropId, buyer, ticket)).toMatchObject({
+      status: 409,
+      answer: { outcome: 'sold_out', final: false, ahead: 1, retryAfterMs: 6499 },
+    })
+    expect(await lineStatus(app, dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
   })
 
   it('tells a ticket sold out but not final when nothing is live but the drop has not ended, since a unit may still be on its way back', async () => {
@@ -471,7 +487,6 @@ describe('a sold-out line', () => {
   })
 
   it('tells a ticket sold out and final only once the drop has ended, when nothing can come back, with no pause to wait out', async () => {
-    drawing(1 - Number.EPSILON)
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '0', 'ended', '1')
     const { buyer, ticket } = await behindOne(dropId)
