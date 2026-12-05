@@ -59,8 +59,13 @@ interface Shares {
   orders: number
 }
 
+interface PersonaShares extends Shares {
+  accounts: number
+  rateLimited: Partial<Record<RequestRecord['type'], number>>
+}
+
 export interface BotShares extends Shares {
-  byPersona: Partial<Record<Persona, Shares>>
+  byPersona: Partial<Record<Persona, PersonaShares>>
 }
 
 export interface RoomMetrics {
@@ -336,8 +341,13 @@ function botShares(records: readonly RequestRecord[]): BotShares | undefined {
     holds: everyHolder === 0 ? 0 : holders(of) / everyHolder,
     orders: everyPayer === 0 ? 0 : payers(of) / everyPayer,
   })
+  const personaSharesOf = (of: readonly RequestRecord[]): PersonaShares => ({
+    ...sharesOf(of),
+    accounts: new Set(of.filter((record) => record.type !== 'signup').map((record) => record.buyer)).size,
+    rateLimited: Object.fromEntries([...Map.groupBy(of.filter(rateLimited), (record) => record.type)].map(([type, limited]) => [type, limited.length])),
+  })
   const personas = Map.groupBy(bots, (record) => record.actor)
-  return { ...sharesOf(bots), byPersona: Object.fromEntries([...personas].map(([persona, of]) => [persona, sharesOf(of)])) }
+  return { ...sharesOf(bots), byPersona: Object.fromEntries([...personas].map(([persona, of]) => [persona, personaSharesOf(of)])) }
 }
 
 export function dropMetrics(everyRecord: readonly RequestRecord[], startsAt: number, soldOutAt: number | null, endedAt: number): DropMetrics {

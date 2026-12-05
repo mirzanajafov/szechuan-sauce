@@ -638,7 +638,32 @@ describe('a drop with bots in it', () => {
     expect(metrics.bots).toEqual({
       holds: 2 / 3,
       orders: 1 / 2,
-      byPersona: { hammer: { holds: 1 / 3, orders: 1 / 2 }, swarm: { holds: 1 / 3, orders: 0 } },
+      byPersona: {
+        hammer: { holds: 1 / 3, orders: 1 / 2, accounts: 1, rateLimited: {} },
+        swarm: { holds: 1 / 3, orders: 0, accounts: 1, rateLimited: {} },
+      },
+    })
+  })
+
+  it('counts the accounts each persona acted with and what the limits refused it, by request, leaving out a sign-up the limit refused', () => {
+    const limited = { status: 429, answer: { outcome: 'rate_limited', retryAfterMs: 1000 } }
+    const signedUp = { status: 201, answer: { accountId: 'a', token: 't' } }
+    const signUp = (buyer: number, answered: Partial<RequestRecord>) => asBot('swarm', aRecord({ buyer, type: 'signup', key: null, ...answered, ...at(10) }))
+    const records = [
+      aRecord({ buyer: 1, ...at(100) }),
+      signUp(swarm, signedUp),
+      signUp(swarm + 1, signedUp),
+      signUp(swarm + 2, limited),
+      asBot('swarm', aRecord({ buyer: swarm, ...at(60) })),
+      asBot('swarm', soldOut(swarm + 1, true, at(70))),
+      asBot('hammer', aRecord({ buyer: hammer, ...limited, ...at(-10) })),
+      asBot('hammer', aRecord({ buyer: hammer, ...limited, ...at(0) })),
+      asBot('hammer', soldOut(hammer, true, at(10))),
+    ]
+
+    expect(dropMetrics(records, 0, 2000, 60_000).bots?.byPersona).toEqual({
+      hammer: { holds: 0, orders: 0, accounts: 1, rateLimited: { purchase: 2 } },
+      swarm: { holds: 1 / 2, orders: 0, accounts: 2, rateLimited: { signup: 1 } },
     })
   })
 
