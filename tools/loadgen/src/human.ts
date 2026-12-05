@@ -26,6 +26,7 @@ export interface Habits {
   thinksMs: number
   paysTwice: boolean
   reacts: boolean
+  pressesAgainAtTheStart: boolean
 }
 
 export function humanHabits(random: Random): Habits {
@@ -37,6 +38,7 @@ export function humanHabits(random: Random): Habits {
     thinksMs: random.between(500, 3000),
     paysTwice: random.chance(0.02),
     reacts: true,
+    pressesAgainAtTheStart: false,
   }
 }
 
@@ -48,6 +50,7 @@ export const scriptHabits: Habits = {
   thinksMs: 0,
   paysTwice: false,
   reacts: false,
+  pressesAgainAtTheStart: false,
 }
 
 export const giveUpOnSoldOutMs = 60_000
@@ -139,7 +142,7 @@ export async function actAsHuman(human: Human, recorder: Recorder, habits: Habit
         case 'not_started':
           failures += 1
           if (failures > maxRetries) return undefined
-          at = Math.max(Date.parse(answer.startsAt), now()) + random.lognormal(250, 0.5)
+          at = Math.max(Date.parse(answer.startsAt), now()) + (habits.pressesAgainAtTheStart ? 0 : random.lognormal(250, 0.5))
           break
         case 'sold_out':
           soldOutSince ??= now()
