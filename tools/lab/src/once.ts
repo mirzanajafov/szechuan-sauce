@@ -70,7 +70,7 @@ const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } a
 const named = values.mutant ?? []
 const mutants = [...new Set(named)].filter(isBotMutant)
 const mutantsFit = mutants.length === named.length && (mutants.length === 0 || defenses !== undefined) && (!mutants.includes('M14') || roomed)
-const botsOrLimits = values.fleet !== undefined || defenses !== undefined || mutants.length > 0
+const botsOrLimits = values.fleet !== undefined || values['swarm-lead-ms'] !== undefined || defenses !== undefined || mutants.length > 0
 const redisOnly =
   approach !== undefined &&
   ((fault !== undefined &&
