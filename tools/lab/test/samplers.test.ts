@@ -158,9 +158,9 @@ describe("the sampler of Postgres's backends", () => {
       'PGPASSWORD=p',
     ])
     expect([shell, flag, name, host, user, maintenance, database]).toEqual(['sh', '-c', 'sh', 'lab-postgres', 'u', 'lab', 'szechuan_run_1'])
-    expect(loop).toBe(`while :; do printf '%s\\n' "$1" | psql -h "$2" -U "$3" -d "$4" -qAtX -F '|'; sleep 0.05; done`)
+    expect(loop).toBe(`while :; do printf '%s\\n' "$1" | psql -h "$2" -U "$3" -d "$4" -v db="$5" -qAtX -F '|'; sleep 0.05; done`)
     expect(query?.startsWith('WITH c AS (SELECT clock_timestamp() AS now) SELECT')).toBe(true)
-    expect(query).toMatch(/FROM pg_stat_activity, c WHERE pid <> pg_backend_pid\(\) AND \(backend_type <> 'client backend' OR datname = current_database\(\)\)/)
+    expect(query).toMatch(/FROM pg_stat_activity, c WHERE pid <> pg_backend_pid\(\) AND \(backend_type <> 'client backend' OR datname = :'db'\)/)
     expect(query).toMatch(/CASE WHEN backend_type = 'autovacuum worker' THEN/)
     expect(query?.endsWith('\\watch 0.1')).toBe(true)
   })
