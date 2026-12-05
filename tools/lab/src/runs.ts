@@ -14,6 +14,7 @@ import {
   type RequestRecord,
   requestTimeoutMs,
   type SolveTimes,
+  swarmLeadRefusal,
   toldFrom,
 } from '@szechuan/loadgen'
 import { eventLoopDelay, openingMarginMs } from '../../../apps/api/src/config.ts'
@@ -122,6 +123,7 @@ interface LoadScript {
 
 export interface FleetPlan {
   addresses: 20 | 1000
+  swarmLeadMs?: number
 }
 
 export type Disturbance = ({ fault?: Exclude<Fault, 'postgres-slowed'>; proxied?: false } | { fault?: Fault; proxied: true }) & { faultAtMs?: number[] }
@@ -778,20 +780,30 @@ export function dropSetup(plan: DropPlan): DropSettings {
 export function generatorOptions({ fleet, defenses, earlyShare }: Pick<DropSettings, 'fleet' | 'defenses' | 'earlyShare'>): string[] {
   return [
     ...(fleet ? ['--fleet', `${String(fleet.addresses)}${defenses?.limits ? ':signup' : ''}`] : []),
+    ...(fleet?.swarmLeadMs === undefined ? [] : ['--swarm-lead-ms', String(fleet.swarmLeadMs)]),
     ...(earlyShare === undefined ? [] : ['--early-share', String(earlyShare)]),
   ]
 }
 
 export function roomFieldsRefusal(plan: DropPlan): string | undefined {
-  if (isRoomPlan(plan)) return plan.earlyShare === undefined ? 'a room plan states the share of its humans who arrive before the start (earlyShare)' : undefined
+  if (isRoomPlan(plan)) {
+    if (plan.fleet?.swarmLeadMs !== undefined) return 'only a plan without a room has a swarm that presses buy before the start (swarmLeadMs)'
+    return plan.earlyShare === undefined ? 'a room plan states the share of its humans who arrive before the start (earlyShare)' : undefined
+  }
   if (plan.earlyShare !== undefined) return 'only a room plan has humans who arrive before the start (earlyShare)'
   if (plan.lineOrder !== undefined) return 'only a room plan has a line to put in arrival order (lineOrder)'
   return undefined
 }
 
+export function planRefusal(plan: Plan): string | undefined {
+  if (plan.kind !== 'drop') return undefined
+  const lead = plan.fleet?.swarmLeadMs
+  return roomFieldsRefusal(plan) ?? (lead === undefined ? undefined : swarmLeadRefusal(lead))
+}
+
 async function dropRun(host: Host, lab: Lab, experiment: string, plan: DropPlan, traced: boolean): Promise<{ run: Run; metrics: DropMetrics }> {
   if (sharesCapacity(plan) && plan.admissionRate === undefined) throw new Error('a room plan runs only once its share of capacity is a rate')
-  const misplaced = roomFieldsRefusal(plan)
+  const misplaced = planRefusal(plan)
   if (misplaced) throw new Error(misplaced)
   const setup = { ...dropSetup(plan), ...(traced && { traced: true as const }) }
   const done = await run(

@@ -11,6 +11,7 @@ import {
   isDisturbed,
   judgedVerdict,
   type Plan,
+  planRefusal,
   problems,
   reportedExplained,
   reportedLogs,
@@ -54,6 +55,8 @@ const chosen = series.get(name)
 const rehearsal = flags.includes('--rehearsal')
 const traced = flags.includes('--trace')
 if (!chosen || flags.some((flag) => flag !== '--rehearsal' && flag !== '--trace') || new Set(flags).size < flags.length) throw new Error(usage)
+const misplanned = [...new Set(plansOf(chosen).flatMap((plan) => planRefusal(plan) ?? []))]
+if (misplanned.length > 0) throw new Error(`${name} has plans that can't run: ${misplanned.join(', and ')}`)
 const trace = traced ? traceSettings : null
 const lender = chosen.anchorFrom
 const held = lender === undefined ? undefined : heldAnchor(lender, readSummaries(lender, 'session-').map(pastSession), rehearsal)

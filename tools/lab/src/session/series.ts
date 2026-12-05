@@ -114,14 +114,21 @@ type E4Setup = Pick<UnmutatedDrop, 'defenses' | 'admissionShare' | 'earlyShare' 
 const unlimitedSetups: E4Setup[] = [{ defenses: everythingOff }, { ...e4Room, defenses: roomAlone }]
 const limitedSetups: E4Setup[] = [{ defenses: allOn }, { ...e4Room, defenses: allOn }, { ...e4Room, defenses: allOn, lineOrder: 'arrival' }]
 const fleetSizes = [20, 1000] as const
-const e4Drop = (addresses: FleetPlan['addresses'], setup: E4Setup): UnmutatedDrop => ({ ...dropPlan('update', e4Burst, stock), fleet: { addresses }, ...setup })
+const e4Drop = (fleet: FleetPlan, setup: E4Setup): UnmutatedDrop => ({ ...dropPlan('update', e4Burst, stock), fleet, ...setup })
 const e4: Series = {
   anchor: e1b.anchor,
   anchorFrom: 'e1b-all',
   blocks: [
-    ...unlimitedSetups.map((setup) => [e4Drop(1000, setup)]),
-    ...limitedSetups.flatMap((setup) => fleetSizes.map((addresses) => [e4Drop(addresses, setup)])),
+    ...unlimitedSetups.map((setup) => [e4Drop({ addresses: 1000 }, setup)]),
+    ...limitedSetups.flatMap((setup) => fleetSizes.map((addresses) => [e4Drop({ addresses }, setup)])),
   ],
+}
+
+const swarmLeadMs = 150
+const e4Early: Series = {
+  anchor: e1b.anchor,
+  anchorFrom: 'e1b-all',
+  blocks: fleetSizes.map((addresses) => [e4Drop({ addresses, swarmLeadMs }, { defenses: allOn })]),
 }
 
 const e1aRates = [100, 200, 400, 800, 1600, 3200]
@@ -156,6 +163,7 @@ export const series = new Map<string, Series>([
   ['e3-room', e3Room],
   ['e6', e6],
   ['e4', e4],
+  ['e4-early', e4Early],
 ])
 
 function turned<T>(items: readonly T[], by: number): T[] {
