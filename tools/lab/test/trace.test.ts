@@ -5,6 +5,7 @@ import { runTrace, tracedSetup } from '../src/trace.ts'
 const delays = { 'szechuan-lab-api-1': [{ at: '2026-12-05T17:00:01.000000000Z', p50Ms: 0.2, p99Ms: 1.5, maxMs: 3 }] }
 const row = (at: number) => ({
   at,
+  postgresAt: at - 2,
   backends: 3,
   oldestTransactionMs: 12,
   backendType: 'client backend',

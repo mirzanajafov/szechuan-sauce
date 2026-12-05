@@ -389,6 +389,7 @@ export const activitySampleEveryMs = 100
 
 export interface ActivityRow {
   at: number
+  postgresAt: number
   backends: number
   oldestTransactionMs: number
   backendType: string
@@ -430,19 +431,29 @@ export function activitySamplerCommand(container: PostgresSamplerContainer, data
   ]
 }
 
-export function parseActivityRow(line: string): ActivityRow | undefined {
-  const [at = '', backends = '', oldest = '', backendType, state, waitType, wait, ...work] = line.split('|')
-  if (![at, backends, oldest].every((value) => /^\d+$/.test(value))) return undefined
+export function parseActivityRow(line: string, at: number): ActivityRow | undefined {
+  const [postgresAt = '', backends = '', oldest = '', backendType, state, waitType, wait, ...work] = line.split('|')
+  if (![postgresAt, backends, oldest].every((value) => /^\d+$/.test(value))) return undefined
   if (backendType === undefined || state === undefined || waitType === undefined || wait === undefined || work.length === 0) return undefined
-  return { at: Number(at), backends: Number(backends), oldestTransactionMs: Number(oldest), backendType, state, waitType, wait, work: work.join('|') }
+  return {
+    at,
+    postgresAt: Number(postgresAt),
+    backends: Number(backends),
+    oldestTransactionMs: Number(oldest),
+    backendType,
+    state,
+    waitType,
+    wait,
+    work: work.join('|'),
+  }
 }
 
 export type ActivitySampler = ContainerSampling<ActivityRow> & { firstRejected(): string | undefined }
 
 export function startActivitySampler(container: PostgresSamplerContainer, database: string, cpus: string): ActivitySampler {
   let firstRejected: string | undefined
-  const sampler = containerSampler('activity', activitySampleEveryMs / 1000, container.name, activitySamplerCommand(container, database, cpus), (line) => {
-    const row = parseActivityRow(line)
+  const sampler = containerSampler('activity', activitySampleEveryMs / 1000, container.name, activitySamplerCommand(container, database, cpus), (line, at) => {
+    const row = parseActivityRow(line, at)
     if (!row && line.trim() !== '') firstRejected ??= line
     return row
   })

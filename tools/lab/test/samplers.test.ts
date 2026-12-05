@@ -165,9 +165,10 @@ describe("the sampler of Postgres's backends", () => {
     expect(query?.endsWith('\\watch 0.1')).toBe(true)
   })
 
-  it('reads a row of counts by backend type, state and wait, with the work an autovacuum worker is doing, pipes in its query included', () => {
-    expect(parseActivityRow('1796403179247|12|35|client backend|active|Lock|transactionid|')).toEqual({
-      at: 1_796_403_179_247,
+  it("reads a row of counts by backend type, state and wait, timed by the host when it arrived and by Postgres's clock apart, with an autovacuum worker's work, pipes in its query included", () => {
+    expect(parseActivityRow('1796403179247|12|35|client backend|active|Lock|transactionid|', 1_796_403_179_250)).toEqual({
+      at: 1_796_403_179_250,
+      postgresAt: 1_796_403_179_247,
       backends: 12,
       oldestTransactionMs: 35,
       backendType: 'client backend',
@@ -176,7 +177,7 @@ describe("the sampler of Postgres's backends", () => {
       wait: 'transactionid',
       work: '',
     })
-    expect(parseActivityRow('1796403179247|1|900|autovacuum worker|active|||szechuan_run_1 autovacuum: ANALYZE public.a|b')?.work).toBe(
+    expect(parseActivityRow('1796403179247|1|900|autovacuum worker|active|||szechuan_run_1 autovacuum: ANALYZE public.a|b', 0)?.work).toBe(
       'szechuan_run_1 autovacuum: ANALYZE public.a|b',
     )
   })
@@ -188,7 +189,7 @@ describe("the sampler of Postgres's backends", () => {
       '1796403179247|x|35|client backend|active|Lock|transactionid|',
       '1796403179247|12|35|client backend',
     ])
-      expect(parseActivityRow(line)).toBeUndefined()
+      expect(parseActivityRow(line, 0)).toBeUndefined()
   })
 })
 
