@@ -32,6 +32,7 @@ declare module 'ioredis' {
       expireAtMs: string,
       soldOutPollMs: string,
       drawnSoldOutPollMs: string,
+      countedAfterExpiryMs: string,
     ): Result<StatusReply, Context>
     countOutstanding(outstanding: string, graceMs: string): Result<number, Context>
     lineCounts(line: string, cursor: string, stragglers: string): Result<[number, number], Context>
@@ -176,7 +177,7 @@ local retryMs = math.floor((ahead + 1) / tonumber(ARGV[3]) / 2 * 1000)
 retryMs = math.max(shortestPollMs, math.min(30000, retryMs))
 local forNow = soldOut and ahead >= tonumber(supply[2])
 if forNow then
-  local reach = tonumber(supply[2]) + redis.call('ZCOUNT', KEYS[3], '(' .. now, '+inf')
+  local reach = tonumber(supply[2]) + redis.call('ZCOUNT', KEYS[3], now - tonumber(ARGV[7]), '+inf')
   retryMs = math.max(retryMs, tonumber(ahead > reach and ARGV[6] or ARGV[5]))
 end
 redis.call('HSET', KEYS[2], ARGV[2], now + retryMs)

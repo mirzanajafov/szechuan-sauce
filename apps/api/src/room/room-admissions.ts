@@ -11,7 +11,7 @@ import { defineRoomScripts, expireAtOf, roomKeys, roomKeysOutliveTheDropMs } fro
 export const ROOM_TICK_MS = Symbol('ROOM_TICK_MS')
 export const admitForMs = 10_000
 export const rebuildingMs = 30_000
-const countedAfterExpiryMs = longestPurchaseMs + 1000
+export const countedAfterExpiryMs = longestPurchaseMs + 1000
 const cursorSavedEveryMs = 1000
 
 interface Admitting {

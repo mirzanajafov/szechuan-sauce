@@ -8,7 +8,7 @@ import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
 import { Admissions } from './admissions.ts'
 import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
-import { admitForMs } from './room-admissions.ts'
+import { admitForMs, countedAfterExpiryMs } from './room-admissions.ts'
 import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 
@@ -110,6 +110,7 @@ export class RoomLine {
       expireAtOf(drop),
       String(soldOutPollMs),
       String(drawSoldOutPollMs(Math.random)),
+      String(countedAfterExpiryMs),
     )
     switch (reply[0]) {
       case 'admitted': {
