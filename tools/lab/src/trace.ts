@@ -13,7 +13,6 @@ export const traceSettings = {
 export interface TraceRecord {
   activity: {
     rows: readonly ActivityRow[]
-    count: number
     longestGapMs: number | null
     firstRejected: string | null
     sampler: string
@@ -40,7 +39,6 @@ export function runTrace(startSampler: (() => ActivitySampler) | undefined, read
     return {
       activity: {
         rows,
-        count: rows.length,
         longestGapMs: load ? longestGap(sampledAt, load.startedAt, load.endedAt) : null,
         firstRejected: sampler?.firstRejected() ?? null,
         sampler: stopped === undefined ? 'never started' : samplerEnd(stopped, sampler?.failure()),

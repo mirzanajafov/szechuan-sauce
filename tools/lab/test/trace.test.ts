@@ -42,7 +42,7 @@ describe("a run's trace", () => {
     expect(read).toBe(false)
   })
 
-  it("records a traced run's rows, how many, the longest gap over the load, the first line it couldn't read, how it stopped and the APIs' delays", async () => {
+  it("records a traced run's rows, the longest gap over the load, the first line it couldn't read, how it stopped and the APIs' delays", async () => {
     const sampler = aSampler([100, 200, 700], 'ERROR:  relation does not exist')
     const trace = runTrace(
       () => sampler,
@@ -55,7 +55,6 @@ describe("a run's trace", () => {
     expect(record).toEqual({
       activity: {
         rows: sampler.samples,
-        count: 3,
         longestGapMs: 500,
         firstRejected: 'ERROR:  relation does not exist',
         sampler: 'stopped',
@@ -79,6 +78,6 @@ describe("a run's trace", () => {
       () => sampler,
       () => Promise.resolve(delays),
     )
-    expect((await notStarted.record(undefined)).activity).toMatchObject({ count: 0, longestGapMs: null, sampler: 'never started' })
+    expect((await notStarted.record(undefined)).activity).toMatchObject({ rows: [], longestGapMs: null, sampler: 'never started' })
   })
 })
