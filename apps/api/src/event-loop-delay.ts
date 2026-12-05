@@ -1,17 +1,15 @@
-import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common'
-import { type Histogram, monitorEventLoopDelay } from 'node:perf_hooks'
+import { Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common'
+import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { eventLoopDelay } from './config.ts'
+import { loopDelayLine } from './event-loop-delay-line.ts'
 
-export function loopDelayLine(histogram: Pick<Histogram, 'percentile' | 'max'>): string {
-  const ms = (nanoseconds: number) => (nanoseconds / 1e6).toFixed(1)
-  return `event loop delay over the last second: p50 ${ms(histogram.percentile(50))} ms, p99 ${ms(histogram.percentile(99))} ms, max ${ms(histogram.max)} ms`
-}
+type DelayHistogram = Pick<ReturnType<typeof monitorEventLoopDelay>, 'enable' | 'disable' | 'reset' | 'percentile' | 'max'>
 
-@Injectable()
 export class EventLoopDelayLog implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(EventLoopDelayLog.name)
-  private readonly histogram = monitorEventLoopDelay({ resolution: eventLoopDelay.resolutionMs })
   private timer: NodeJS.Timeout | undefined
+
+  constructor(private readonly histogram: DelayHistogram) {}
 
   onModuleInit(): void {
     this.histogram.enable()
@@ -25,4 +23,9 @@ export class EventLoopDelayLog implements OnModuleInit, OnApplicationShutdown {
     clearInterval(this.timer)
     this.histogram.disable()
   }
+}
+
+export const eventLoopDelayLog = {
+  provide: EventLoopDelayLog,
+  useFactory: () => new EventLoopDelayLog(monitorEventLoopDelay({ resolution: eventLoopDelay.resolutionMs })),
 }

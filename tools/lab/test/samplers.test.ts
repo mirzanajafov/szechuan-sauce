@@ -14,10 +14,12 @@ import {
   parseServerSnapshot,
   parseSlotSampleLine,
   parseVmReading,
+  vmSamplerCommand,
   vmSamples,
   wallClockOnce,
   windowsSampleOf,
 } from '../src/samplers.ts'
+import { labVmSampler } from '../src/system.ts'
 import { aClockReading } from './builders.ts'
 
 const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0, labUsec: Record<string, number> = {}) => ({
@@ -108,13 +110,19 @@ describe('the sampler of the cgroups outside the lab', () => {
     expect(parseVmReading('12.34 400 2000 0.50 1.50 1500000', 7)).toBeUndefined()
   })
 
-  it('counts the cores each lab container used between two readings, and leaves out one that started in between', () => {
+  it('counts the cores each lab container used between two readings, and leaves out one that started or restarted in between', () => {
     const readings = [
-      aReading(0, 100, 0, 0, { 'szechuan-lab-postgres': 1_000_000 }),
-      aReading(5000, 105, 0, 0, { 'szechuan-lab-postgres': 6_000_000, 'szechuan-lab-redis': 200_000 }),
+      aReading(0, 100, 0, 0, { 'szechuan-lab-postgres': 1_000_000, 'szechuan-lab-api-1': 9_000_000 }),
+      aReading(5000, 105, 0, 0, { 'szechuan-lab-postgres': 6_000_000, 'szechuan-lab-redis': 200_000, 'szechuan-lab-api-1': 400_000 }),
     ]
 
     expect(vmSamples(readings)[0]?.labCores).toEqual({ 'szechuan-lab-postgres': 1 })
+  })
+
+  it("reads only the lab's cgroups that have a live container in them, so one left from an earlier run is never read", () => {
+    const script = vmSamplerCommand(labVmSampler, 5).at(-1) ?? ''
+
+    expect(script).toContain(`for d in /cg/szechuan-lab/*/; do grep -qx 'populated 1' "$d/cgroup.events" 2> /dev/null || continue;`)
   })
 
   it("times each interval by the VM's own clock, so readings that reach the host together still give their real rate", () => {
@@ -134,11 +142,12 @@ describe("the sampler of Postgres's backends", () => {
     postgres: 'lab-postgres',
     user: 'u',
     password: 'p',
+    maintenance: 'lab',
   }
 
-  it("keeps one connection from the lab network on the given cores and asks every 100 ms how every backend of the run's database and every other process waits", () => {
+  it("keeps one connection to the maintenance database, so the run's own backends don't count it, and asks every 100 ms how every backend of the run's database and every other process waits", () => {
     const command = activitySamplerCommand(container, 'szechuan_run_1', '12-15')
-    const [shell, flag, loop, name, query, host, user, database] = command.slice(command.indexOf('postgres') + 1)
+    const [shell, flag, loop, name, query, host, user, maintenance, database] = command.slice(command.indexOf('postgres') + 1)
 
     expect(command.slice(command.indexOf('--network'), command.indexOf('postgres'))).toEqual([
       '--network',
@@ -148,7 +157,7 @@ describe("the sampler of Postgres's backends", () => {
       '-e',
       'PGPASSWORD=p',
     ])
-    expect([shell, flag, name, host, user, database]).toEqual(['sh', '-c', 'sh', 'lab-postgres', 'u', 'szechuan_run_1'])
+    expect([shell, flag, name, host, user, maintenance, database]).toEqual(['sh', '-c', 'sh', 'lab-postgres', 'u', 'lab', 'szechuan_run_1'])
     expect(loop).toBe(`while :; do printf '%s\\n' "$1" | psql -h "$2" -U "$3" -d "$4" -qAtX -F '|'; sleep 0.05; done`)
     expect(query?.startsWith('WITH c AS (SELECT clock_timestamp() AS now) SELECT')).toBe(true)
     expect(query).toMatch(/FROM pg_stat_activity, c WHERE pid <> pg_backend_pid\(\) AND \(backend_type <> 'client backend' OR datname = current_database\(\)\)/)

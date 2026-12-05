@@ -5,8 +5,9 @@ import { freeSlotsFrom, redisKeysOf } from '@szechuan/invariants'
 import { labPowDifficulty } from '@szechuan/loadgen'
 import {
   type LogsRead,
+  checkpointLine,
+  type LoggedLine,
   type LoopDelay,
-  parseCheckpoints,
   parseLoopDelays,
   parseSettledDrops,
   parseSweeps,
@@ -84,6 +85,7 @@ export const labActivitySampler = {
   postgres: containers.postgres,
   user: postgresUser,
   password: postgresPassword,
+  maintenance: defaultDatabase,
 }
 export const redisData = `${label}-redis-data`
 export const labAofSidecar = {
@@ -377,17 +379,20 @@ async function workerLog(host: Host, worker: string): Promise<WorkerRead> {
 
 async function postgresLog(host: Host, since: string): Promise<PostgresRead> {
   const refusedWrites: RefusedWrite[] = []
-  const lines: string[] = []
+  const checkpoints: LoggedLine[] = []
+  let linesRead = 0
   await host.logs(
     containers.postgres,
     (line) => {
-      lines.push(line)
+      linesRead += 1
       const refused = refusedWrite(line)
       if (refused) refusedWrites.push(refused)
+      const checkpoint = checkpointLine(line)
+      if (checkpoint) checkpoints.push(checkpoint)
     },
     since,
   )
-  return { refusedWrites, checkpoints: parseCheckpoints(lines), linesRead: lines.length }
+  return { refusedWrites, checkpoints, linesRead }
 }
 
 export async function readRunLogs(host: Host, workerCount: number, since: string): Promise<LogsRead> {
@@ -506,7 +511,7 @@ export function psql(host: Host, ...statements: string[]): Promise<string> {
 }
 
 const clientMemory = '1g'
-const clientsCgroup = `${label}-clients`
+const clientCgroup = (cpus: string | undefined) => `${label}-client-${cpus?.replaceAll(',', '_') ?? 'unpinned'}`
 const clientCap = ['--memory', clientMemory, '--memory-swap', clientMemory]
 
 export function clientCommand(host: Host, cpus: string | undefined, image: string, command: readonly string[]): string[] {
@@ -517,7 +522,7 @@ export function clientCommand(host: Host, cpus: string | undefined, image: strin
     '--init',
     '--log-driver',
     'none',
-    ...inLab(host, clientsCgroup),
+    ...inLab(host, clientCgroup(cpus)),
     ...clientCap,
     ...(cpus ? ['--cpuset-cpus', cpus] : []),
     image,

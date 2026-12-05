@@ -83,11 +83,12 @@ const settled = new RegExp(
 const swept =
   /\[ExpirySweeper\] swept (?<released>\d+) expired holds in \d+ ticks over (?<spanMs>\d+) ms, busy [\d.]+ ms: (?<tickMs>\d+\.\d{2}(?: \d+\.\d{2})*)/
 
-const checkpointLine = /LOG: {2}checkpoint (?:starting|complete): /
-const loopDelayLine = /event loop delay over the last second: p50 (?<p50>[\d.]+) ms, p99 (?<p99>[\d.]+) ms, max (?<max>[\d.]+) ms/
+const checkpointed = /LOG: {2}checkpoint (?:starting|complete): /
+const loopDelayLine = /event loop delay over \d+ ms past its \d+ ms timer: p50 (?<p50>[\d.]+) ms, p99 (?<p99>[\d.]+) ms, max (?<max>[\d.]+) ms/
 
-export function parseCheckpoints(lines: readonly string[]): LoggedLine[] {
-  return timestamped(lines).filter(({ message }) => checkpointLine.test(message))
+export function checkpointLine(line: string): LoggedLine | undefined {
+  const [logged] = timestamped([line])
+  return logged && checkpointed.test(logged.message) ? logged : undefined
 }
 
 export function parseLoopDelays(lines: readonly string[]): LoopDelay[] {

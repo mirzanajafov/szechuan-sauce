@@ -17,9 +17,9 @@ import {
   reportedLogs,
   reportedVerdict,
   runPlan,
-  traceSettings,
   wrongBecause,
 } from '../runs.ts'
+import { traceSettings } from '../trace.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -44,17 +44,16 @@ import {
   runsUntilSentBack,
   samplerPairs,
   skippedRuns,
+  traceRefusal,
   tryAgain,
 } from './rules.ts'
 import { capacityLender, heldCapacities, roomApproaches, roomCells, withAdmissionRate } from './room-rates.ts'
+import { sessionOptions, sessionUsage } from './options.ts'
 import { cellOrder, plansOf, probeOrder, type Series, series } from './series.ts'
 
-const usage = 'usage: session/main.ts <series> [--rehearsal] [--trace, which samples Postgres and the APIs in every run and says so in the record]'
-const [name = '', ...flags] = process.argv.slice(2)
+const { name, rehearsal, traced } = sessionOptions(process.argv.slice(2))
 const chosen = series.get(name)
-const rehearsal = flags.includes('--rehearsal')
-const traced = flags.includes('--trace')
-if (!chosen || flags.some((flag) => flag !== '--rehearsal' && flag !== '--trace') || new Set(flags).size < flags.length) throw new Error(usage)
+if (!chosen) throw new Error(sessionUsage)
 const misplanned = [...new Set(plansOf(chosen).flatMap((plan) => planRefusal(plan) ?? []))]
 if (misplanned.length > 0) throw new Error(`${name} has plans that can't run: ${misplanned.join(', and ')}`)
 const trace = traced ? traceSettings : null
@@ -91,7 +90,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const reference = clockReference(past, role, plan, sessionClock)
     const rated = roomCapacities ? withAdmissionRate(plan, roomCapacities.capacities) : plan
     for (;;) {
-      const { run, ...measured } = await runPlan(laptop, lab, name, rated, { traced })
+      const { run, ...measured } = await runPlan(laptop, lab, name, rated, traced)
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
@@ -210,6 +209,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 }
 
 const summaries = readSummaries(name, 'session-')
+const untraceable = traced ? traceRefusal(name, summaries.map(pastSession)) : undefined
+if (untraceable) throw new Error(untraceable)
 const approachesInRoom = roomApproaches(plansOf(chosen))
 const roomCapacities = approachesInRoom.length > 0 ? heldCapacities(name, approachesInRoom, summaries, readSummaries(capacityLender, 'session-')) : undefined
 

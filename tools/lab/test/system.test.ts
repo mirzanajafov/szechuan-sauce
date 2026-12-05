@@ -77,7 +77,7 @@ describe('the lab system', () => {
     expect(logDriver(activitySamplerCommand(labActivitySampler, 'szechuan_run_1', '12-15'))).toBe('none')
   })
 
-  it("puts every lab container in a cgroup of its own under the lab's, named for it, so the VM sampler can read each one's CPU", async () => {
+  it("puts every lab container in a cgroup of its own under the lab's, named for it or for the vCPUs a client is pinned to, so each keeps its own CPU weight and the VM sampler can read each one's CPU", async () => {
     const host = recordingHost()
     await startRedis(host, '0-11')
     await startApis(host, 2, defaultDatabase)
@@ -87,7 +87,8 @@ describe('the lab system', () => {
       '/szechuan-lab/szechuan-lab-api-1',
       '/szechuan-lab/szechuan-lab-api-2',
     ])
-    expect(runOption(clientCommand(laptop, '12', images.loadgen, ['node']), '--cgroup-parent')).toBe('/szechuan-lab/szechuan-lab-clients')
+    expect(runOption(clientCommand(laptop, '12', images.loadgen, ['node']), '--cgroup-parent')).toBe('/szechuan-lab/szechuan-lab-client-12')
+    expect(runOption(clientCommand(laptop, '12,13', images.loadgen, ['node']), '--cgroup-parent')).toBe('/szechuan-lab/szechuan-lab-client-12_13')
     expect(runOption(activitySamplerCommand(labActivitySampler, 'szechuan_run_1', '12-15'), '--cgroup-parent')).toBe(
       '/szechuan-lab/szechuan-lab-activity-sampler',
     )
@@ -498,11 +499,11 @@ describe('the lab system', () => {
 
     it("reads each API's event loop delays by its known name, so a missing API fails only its own part", async () => {
       const delay =
-        '2026-11-07T19:21:03.000000000Z [Nest] 1  - 11/07/2026, 7:21:03 PM     LOG [EventLoopDelayLog] event loop delay over the last second: p50 10.1 ms, p99 12.0 ms, max 14.3 ms'
+        '2026-11-07T19:21:03.000000000Z [Nest] 1  - 11/07/2026, 7:21:03 PM     LOG [EventLoopDelayLog] event loop delay over 1000 ms past its 10 ms timer: p50 0.1 ms, p99 2.0 ms, max 4.3 ms'
       const host = logging({ 'szechuan-lab-api-1': [started, delay] })
 
       expect(await readLoopDelays(host, 2)).toEqual({
-        'szechuan-lab-api-1': [{ at: '2026-11-07T19:21:03.000000000Z', p50Ms: 10.1, p99Ms: 12, maxMs: 14.3 }],
+        'szechuan-lab-api-1': [{ at: '2026-11-07T19:21:03.000000000Z', p50Ms: 0.1, p99Ms: 2, maxMs: 4.3 }],
         'szechuan-lab-api-2': 'could not be read: Error: No such container: szechuan-lab-api-2',
       })
     })

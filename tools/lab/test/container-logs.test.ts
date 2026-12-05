@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { loopDelayLine } from '../../../apps/api/src/event-loop-delay-line.ts'
 import { sweptLine } from '../../../apps/api/src/reservations/sweep-tally.ts'
 import {
+  checkpointLine,
   logsSay,
-  parseCheckpoints,
   parseLoopDelays,
   parseSettledDrops,
   parseSweeps,
@@ -127,20 +128,21 @@ describe('the lines a traced run keeps', () => {
       '2026-12-05T17:05:02.000000000Z 2026-12-05 17:05:02.000 UTC [54] ERROR:  canceling statement due to statement timeout',
     ]
 
-    expect(parseCheckpoints(lines).map(({ at }) => at)).toEqual([
+    expect(lines.flatMap((line) => checkpointLine(line)?.at ?? [])).toEqual([
       '2026-12-05T17:00:01.000000000Z',
       '2026-12-05T17:00:01.200000000Z',
       '2026-12-05T17:05:01.000000000Z',
     ])
   })
 
-  it("reads each second's event loop delay an API logged, in ms", () => {
+  it("reads each interval's event loop delay from the line the API logs, in ms past its timer", () => {
+    const histogram = { percentile: (percent: number) => (percent === 50 ? 10.2e6 : 41.5e6), max: 58e6 }
     const lines = [
-      '2026-12-05T17:00:02.000000000Z [Nest] 1  - 12/05/2026, 5:00:02 PM     LOG [EventLoopDelayLog] event loop delay over the last second: p50 10.2 ms, p99 31.5 ms, max 48.0 ms',
+      `2026-12-05T17:00:02.000000000Z [Nest] 1  - 12/05/2026, 5:00:02 PM     LOG [EventLoopDelayLog] ${loopDelayLine(histogram)}`,
       '2026-12-05T17:00:02.100000000Z [Nest] 1  - 12/05/2026, 5:00:02 PM     LOG [NestApplication] Nest application successfully started',
     ]
 
-    expect(parseLoopDelays(lines)).toEqual([{ at: '2026-12-05T17:00:02.000000000Z', p50Ms: 10.2, p99Ms: 31.5, maxMs: 48 }])
+    expect(parseLoopDelays(lines)).toEqual([{ at: '2026-12-05T17:00:02.000000000Z', p50Ms: 0.2, p99Ms: 31.5, maxMs: 48 }])
   })
 })
 

@@ -5,7 +5,7 @@ import type { ApiConfig } from './config.ts'
 import { DatabaseModule } from './database/database.module.ts'
 import { DemoApiModule } from './demo/demo-api.module.ts'
 import { DropsApiModule } from './drops/drops-api.module.ts'
-import { EventLoopDelayLog } from './event-loop-delay.ts'
+import { eventLoopDelayLog } from './event-loop-delay.ts'
 import { HealthModule } from './health/health.module.ts'
 import { LimitsModule } from './limits/limits.module.ts'
 import { PurchasesModule } from './purchases/purchases.module.ts'
@@ -34,7 +34,7 @@ export class AppModule {
         RoomModule.register(config.powDifficulty, derivedKey(config.sessionKeys[0].secret, 'order'), config.lineOrder),
         ...(config.demo ? [DemoApiModule.register(config.demo)] : []),
       ],
-      providers: [{ provide: APP_FILTER, useClass: BusyFilter }, ...(config.eventLoopLog ? [EventLoopDelayLog] : [])],
+      providers: [{ provide: APP_FILTER, useClass: BusyFilter }, ...(config.eventLoopLog ? [eventLoopDelayLog] : [])],
     }
   }
 }

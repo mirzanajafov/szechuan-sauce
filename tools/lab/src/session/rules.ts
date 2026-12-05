@@ -74,6 +74,7 @@ const measuredAlone = (role: unknown) => role === 'probe' || role === 'unsampled
 export interface PastSession {
   session: number
   stood: boolean
+  traced: boolean
   anchor: AnchorNumbers
   clocks: Map<string, number>
 }
@@ -110,11 +111,17 @@ export function pastSession(summary: unknown): PastSession {
   const anchor = anchorOf(summary)
   if (typeof session !== 'number' || typeof runAgain !== 'boolean' || !anchor)
     throw new Error('a session summary lacks its session number, its runAgain flag or its anchor numbers')
-  return { session, stood: !runAgain, anchor, clocks: cellClocks(runs) }
+  const trace = fields(fields(summary)?.settings)?.trace
+  return { session, stood: !runAgain, traced: trace !== undefined && trace !== null, anchor, clocks: cellClocks(runs) }
 }
 
 export function firstThatStood(past: readonly PastSession[]): PastSession | undefined {
-  return past.filter(({ stood }) => stood).sort((a, b) => a.session - b.session)[0]
+  return past.filter(({ stood, traced }) => stood && !traced).sort((a, b) => a.session - b.session)[0]
+}
+
+export function traceRefusal(series: string, past: readonly PastSession[]): string | undefined {
+  if (firstThatStood(past)) return undefined
+  return `${series} has no untraced session that stood, and a traced session never holds a series' anchor or its cells' clocks, so trace a later one`
 }
 
 export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers {
