@@ -401,12 +401,12 @@ interface PostgresSamplerContainer extends SamplerContainer {
 }
 
 const activityQuery = [
-  'SELECT (extract(epoch FROM statement_timestamp()) * 1000)::bigint, count(*),',
-  'coalesce(max((extract(epoch FROM statement_timestamp() - xact_start) * 1000)::bigint), 0),',
+  'WITH c AS (SELECT clock_timestamp() AS now)',
+  'SELECT (extract(epoch FROM c.now) * 1000)::bigint, count(*), coalesce(max((extract(epoch FROM c.now - xact_start) * 1000)::bigint), 0),',
   "backend_type, coalesce(state, ''), coalesce(wait_event_type, ''), coalesce(wait_event, ''),",
   "CASE WHEN backend_type = 'autovacuum worker' THEN coalesce(datname, '') || ' ' || query ELSE '' END",
-  "FROM pg_stat_activity WHERE pid <> pg_backend_pid() AND (backend_type <> 'client backend' OR datname = current_database())",
-  `GROUP BY 4, 5, 6, 7, 8 \\watch ${String(activitySampleEveryMs / 1000)}`,
+  "FROM pg_stat_activity, c WHERE pid <> pg_backend_pid() AND (backend_type <> 'client backend' OR datname = current_database())",
+  `GROUP BY c.now, 4, 5, 6, 7, 8 \\watch ${String(activitySampleEveryMs / 1000)}`,
 ].join(' ')
 
 export function activitySamplerCommand(container: PostgresSamplerContainer, database: string, cpus: string): string[] {

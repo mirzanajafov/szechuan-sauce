@@ -1,8 +1,8 @@
 import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common'
-import { type IntervalHistogram, monitorEventLoopDelay } from 'node:perf_hooks'
+import { type Histogram, monitorEventLoopDelay } from 'node:perf_hooks'
 import { eventLoopDelay } from './config.ts'
 
-export function loopDelayLine(histogram: Pick<IntervalHistogram, 'percentile' | 'max'>): string {
+export function loopDelayLine(histogram: Pick<Histogram, 'percentile' | 'max'>): string {
   const ms = (nanoseconds: number) => (nanoseconds / 1e6).toFixed(1)
   return `event loop delay over the last second: p50 ${ms(histogram.percentile(50))} ms, p99 ${ms(histogram.percentile(99))} ms, max ${ms(histogram.max)} ms`
 }
