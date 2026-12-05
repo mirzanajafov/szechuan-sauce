@@ -12,6 +12,7 @@ import type { SolveTimes } from './solve-times.ts'
 export interface Fleet {
   addresses: number
   signsUp: boolean
+  swarmLeadMs: number
 }
 
 export interface FleetContext {
@@ -216,7 +217,7 @@ export function fleetLoad(fleet: Fleet, context: FleetContext): FleetLoad {
   const signedUp: SignedUp[] = []
   const { room } = context
   const leadAt = context.opensAt - fleetLeadMs
-  const firstAskAt = room ? context.opensAt + openingMarginMs : context.startsAt
+  const firstAskAt = room ? context.opensAt + openingMarginMs : context.startsAt - fleet.swarmLeadMs
   const seeded = (someone: Recruit): Bot => ({ ...someone, token: context.sign(labBuyer(someone.buyer)) })
   const enlist = (someone: Recruit, at: number, recorder: Recorder): Promise<Bot | undefined> =>
     fleet.signsUp ? signUp(someone, at, recorder, signedUp) : Promise.resolve(seeded(someone))

@@ -30,13 +30,14 @@ interface Options {
   owns: (slot: number) => boolean
   room?: boolean
   signsUp?: boolean
+  swarmLeadMs?: number
   startsInMs?: number
   opensBeforeMs?: number
 }
 
 async function fleetAgainst(
   answer: (heard: Heard, response: ServerResponse, startsAt: number) => void,
-  { owns, room = false, signsUp = false, startsInMs = 2100, opensBeforeMs = 0 }: Options,
+  { owns, room = false, signsUp = false, swarmLeadMs = 0, startsInMs = 2100, opensBeforeMs = 0 }: Options,
 ) {
   const heard: Heard[] = []
   const startsAt = now() + startsInMs
@@ -54,7 +55,10 @@ async function fleetAgainst(
   const proxy = new ProxyLayer([server.origin], 16)
   onTestFinished(() => proxy.close())
   const recorder = new Recorder(proxy)
-  const load = fleetLoad({ addresses, signsUp }, { dropId: 7, opensAt, startsAt, endsAt: startsAt + 60_000, ...(room && { room: solveTimes }), owns, sign })
+  const load = fleetLoad(
+    { addresses, signsUp, swarmLeadMs },
+    { dropId: 7, opensAt, startsAt, endsAt: startsAt + 60_000, ...(room && { room: solveTimes }), owns, sign },
+  )
   await load.send(recorder)
   return { records: recorder.records, heard, signedUp: load.signedUp, opensAt, startsAt }
 }
@@ -89,9 +93,9 @@ describe('a fleet', () => {
 
   it("names its first real send as the shard's first arrival, keyed to when the drop opens, so the warm-up ends before the bots begin", () => {
     const startsAt = 1_000_000
-    const firstArrival = (owned: number, { room = false, signsUp = false } = {}) =>
+    const firstArrival = (owned: number, { room = false, signsUp = false, swarmLeadMs = 0 } = {}) =>
       fleetLoad(
-        { addresses, signsUp },
+        { addresses, signsUp, swarmLeadMs },
         {
           dropId: 7,
           opensAt: room ? startsAt - 60_000 : startsAt,
@@ -111,6 +115,8 @@ describe('a fleet', () => {
     expect(firstArrival(firstBypass, { room: true, signsUp: true })).toBe(startsAt - 70_000)
     expect(firstArrival(firstBypass)).toBeUndefined()
     expect(firstArrival(firstSwarm + 1)).toBe(startsAt + 0.5)
+    expect(firstArrival(firstSwarm + 1, { swarmLeadMs: 150 })).toBe(startsAt - 150 + 0.5)
+    expect(firstArrival(firstHammer, { swarmLeadMs: 150 })).toBe(startsAt - 2000)
     expect(firstArrival(firstSwarm + 1, { room: true })).toBe(startsAt - 60_000 + 100 + 0.5)
     expect(firstArrival(1, { signsUp: true })).toBe(startsAt - 10_000 + 0.5)
     expect(firstArrival(1, { room: true, signsUp: true })).toBe(startsAt - 70_000 + 0.5)
@@ -163,6 +169,21 @@ describe('the swarm', () => {
     ])
     expect(records.every((record) => record.sentAt >= record.scheduledAt)).toBe(true)
     expect(heard.every((one) => forgedInFrontOf(one, botAddress(0)) || forgedInFrontOf(one, botAddress(1)))).toBe(true)
+  })
+
+  it('presses its lead ahead of the start without a room, every account of an address at once, and keeps the 2,000 a second from there', async () => {
+    const signedUpNow = signUpCounter()
+    const { records, startsAt } = await fleetAgainst(
+      ({ path }, response) => {
+        if (path === '/sessions') signedUpNow(response)
+        else reply(response, 409, soldOut)
+      },
+      { owns: (slot) => slot < addresses, signsUp: true, swarmLeadMs: 150, startsInMs: 400 },
+    )
+
+    const presses = records.filter((record) => record.type === 'purchase')
+    expect(presses.length).toBeGreaterThan(addresses)
+    expect(new Set(presses.map((press) => press.scheduledAt - startsAt))).toEqual(new Set([-150, -149.5]))
   })
 
   it('signs each address up until the account limit refuses it, retrying a busy answer, and buys with every account it got', async () => {

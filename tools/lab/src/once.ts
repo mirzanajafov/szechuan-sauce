@@ -24,7 +24,7 @@ import {
 } from './runs.ts'
 import { cpuSplit, isBotMutant, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000 [--swarm-lead-ms <ms>, without --room]] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -39,6 +39,7 @@ function parsedArgs() {
         'early-share': { type: 'string' },
         'arrival-order': { type: 'boolean' },
         fleet: { type: 'string' },
+        'swarm-lead-ms': { type: 'string' },
         limits: { type: 'boolean' },
         mutant: { type: 'string', multiple: true },
         'eight-client-vcpus': { type: 'boolean' },
@@ -64,6 +65,7 @@ const roomOptionsTogether = roomed === (values.rate !== undefined) && roomed ===
 const earlyShare = roomed ? share(values['early-share'], usage) : undefined
 const arrivalOrder = values['arrival-order'] === true
 const fleetAddresses = ([20, 1000] as const).find((addresses) => String(addresses) === values.fleet)
+const swarmLeadMs = values['swarm-lead-ms'] === undefined ? undefined : positive(values['swarm-lead-ms'], usage)
 const defenses = values.limits === true ? ({ limits: true, proofOfWork: true } as const) : undefined
 const named = values.mutant ?? []
 const mutants = [...new Set(named)].filter(isBotMutant)
@@ -84,6 +86,7 @@ const asDrop =
   roomOptionsTogether &&
   (!arrivalOrder || roomed) &&
   (values.fleet === undefined || fleetAddresses !== undefined) &&
+  (swarmLeadMs === undefined || (fleetAddresses !== undefined && !roomed)) &&
   mutantsFit &&
   !(unsampled && (roomed || botsOrLimits)) &&
   !redisOnly &&
@@ -108,7 +111,7 @@ const drop = () => ({
   ...(admissionRate !== undefined && { admissionRate }),
   ...(earlyShare !== undefined && { earlyShare }),
   ...(arrivalOrder && { lineOrder: 'arrival' as const }),
-  ...(fleetAddresses !== undefined && { fleet: { addresses: fleetAddresses } }),
+  ...(fleetAddresses !== undefined && { fleet: { addresses: fleetAddresses, ...(swarmLeadMs !== undefined && { swarmLeadMs }) } }),
   ...(defenses && { defenses }),
   ...(mutants.length > 0 && { mutants }),
 })

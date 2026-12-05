@@ -118,6 +118,16 @@ describe('a drop plan', () => {
     expect(generatorOptions({})).toEqual([])
   })
 
+  it("hands the generator the swarm's lead on the start, and refuses one on a room plan, where the swarm joins the line instead", () => {
+    const fleet = { addresses: 1000, swarmLeadMs: 150 } as const
+    const room = { ...dropPlan('update', 10_000, 1000), admissionShare: 0.8, earlyShare: 0.5 }
+
+    expect(generatorOptions({ fleet, defenses: { limits: true, proofOfWork: true } })).toEqual(['--fleet', '1000:signup', '--swarm-lead-ms', '150'])
+    expect(roomFieldsRefusal({ ...dropPlan('update', 10_000, 1000), fleet })).toBeUndefined()
+    expect(roomFieldsRefusal({ ...room, fleet })).toMatch('only a plan without a room has a swarm that presses buy before the start')
+    expect(roomFieldsRefusal({ ...room, fleet: { addresses: 1000 } })).toBeUndefined()
+  })
+
   it("hands the generator a room plan's share of early humans, and refuses a room plan that doesn't state it or a plan without a room that does", () => {
     const unstated = { ...dropPlan('update', 10_000, 1000), admissionShare: 0.8 }
     const room = { ...unstated, earlyShare: 0.5 }

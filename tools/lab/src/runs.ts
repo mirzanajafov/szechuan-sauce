@@ -117,6 +117,7 @@ interface LoadScript {
 
 export interface FleetPlan {
   addresses: 20 | 1000
+  swarmLeadMs?: number
 }
 
 export type Disturbance = ({ fault?: Exclude<Fault, 'postgres-slowed'>; proxied?: false } | { fault?: Fault; proxied: true }) & { faultAtMs?: number[] }
@@ -756,12 +757,16 @@ export function dropSetup(plan: DropPlan): DropSettings {
 export function generatorOptions({ fleet, defenses, earlyShare }: Pick<DropSettings, 'fleet' | 'defenses' | 'earlyShare'>): string[] {
   return [
     ...(fleet ? ['--fleet', `${String(fleet.addresses)}${defenses?.limits ? ':signup' : ''}`] : []),
+    ...(fleet?.swarmLeadMs === undefined ? [] : ['--swarm-lead-ms', String(fleet.swarmLeadMs)]),
     ...(earlyShare === undefined ? [] : ['--early-share', String(earlyShare)]),
   ]
 }
 
 export function roomFieldsRefusal(plan: DropPlan): string | undefined {
-  if (isRoomPlan(plan)) return plan.earlyShare === undefined ? 'a room plan states the share of its humans who arrive before the start (earlyShare)' : undefined
+  if (isRoomPlan(plan)) {
+    if (plan.fleet?.swarmLeadMs !== undefined) return 'only a plan without a room has a swarm that presses buy before the start (swarmLeadMs)'
+    return plan.earlyShare === undefined ? 'a room plan states the share of its humans who arrive before the start (earlyShare)' : undefined
+  }
   if (plan.earlyShare !== undefined) return 'only a room plan has humans who arrive before the start (earlyShare)'
   if (plan.lineOrder !== undefined) return 'only a room plan has a line to put in arrival order (lineOrder)'
   return undefined

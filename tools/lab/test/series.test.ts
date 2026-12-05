@@ -487,3 +487,33 @@ describe('e4', () => {
     for (const order of orders) expect(described(order)).toEqual(described(cells))
   })
 })
+
+describe('e4-early', () => {
+  const early = planned('e4-early')
+  const orders = [0, 1, 2].map((stood) => cellOrder(early, stood))
+  const [cells = []] = orders
+  const shapeOf = (plan: Plan) => (plan.kind === 'drop' ? [plan.fleet, plan.defenses, plan.admissionShare !== undefined] : [])
+
+  it("is held to e1b-all's anchor and runs update against the fleet in every cell, at 10,000 humans and 1,000 units, 2 cells a session and 6 in three", () => {
+    expect(early.anchorFrom).toBe('e1b-all')
+    expect(early.anchor).toEqual(dropPlan('update', 10_000, 1000))
+    for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', approach: 'update', burst: 10_000, stock: 1000 })
+    expect(orders.flat()).toHaveLength(6)
+  })
+
+  it("runs e4's limits without the room at 20 and at 1,000 addresses, with the swarm pressing 150 ms before the start", () => {
+    expect(cells.map(shapeOf)).toEqual([
+      [{ addresses: 20, swarmLeadMs: 150 }, { limits: true, proofOfWork: true }, false],
+      [{ addresses: 1000, swarmLeadMs: 150 }, { limits: true, proofOfWork: true }, false],
+    ])
+    for (const plan of cells) if (plan.kind === 'drop') expect(roomFieldsRefusal(plan)).toBeUndefined()
+  })
+
+  it('leaves every cell of e4 pressing from the start, as its committed sessions ran', () => {
+    for (const plan of cellOrder(planned('e4'), 0)) expect(plan.kind === 'drop' && plan.fleet?.swarmLeadMs).toBeFalsy()
+  })
+
+  it('turns its cells one place per session, so the two take turns running first', () => {
+    expect(orders.map(([first]) => first)).toEqual([cells[0], cells[1], cells[0]])
+  })
+})
