@@ -13,7 +13,11 @@ import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
-const soldOutPollMs = admitForMs / 2
+const soldOutPollShortestMs = admitForMs / 2
+const leftToBuyMs = 3500
+const soldOutPollLongestMs = admitForMs - leftToBuyMs
+
+export const soldOutPollMs = (random: () => number) => soldOutPollShortestMs + Math.floor(random() * (soldOutPollLongestMs - soldOutPollShortestMs))
 
 export type RoomDrop = ConfiguredDrop & { room: true; admissionRate: number }
 
@@ -105,7 +109,7 @@ export class RoomLine {
       session.accountId,
       String(drop.admissionRate),
       expireAtOf(drop),
-      String(soldOutPollMs),
+      String(soldOutPollMs(Math.random)),
     )
     switch (reply[0]) {
       case 'admitted': {

@@ -424,15 +424,24 @@ describe('a sold-out line', () => {
     return { buyer, ticket: await joinedTicket(app, dropId, buyer) }
   }
 
-  it('keeps a ticket waiting while more holds are live than there are buyers ahead of it', async () => {
+  function drawing(value: number) {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(value)
+    onTestFinished(() => {
+      random.mockRestore()
+    })
+  }
+
+  it('keeps a ticket waiting while more holds are live than there are buyers ahead of it, paced by its place alone', async () => {
+    drawing(1 - Number.EPSILON)
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '2', 'ended', '0')
     const { buyer, ticket } = await behindOne(dropId)
 
-    expect((await lineStatus(app, dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting', ahead: 1 })
+    expect((await lineStatus(app, dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'waiting', ahead: 1, retryAfterMs: 1000 })
   })
 
-  it('tells a ticket sold out but not final, with its place, once as many buyers are ahead of it as holds are live, and paces its next poll at half the admission window', async () => {
+  it('tells a ticket sold out but not final, with its place, once as many buyers are ahead of it as holds are live, and holds its next poll back by its draw', async () => {
+    drawing(0)
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '1', 'ended', '0')
     const { buyer, ticket } = await behindOne(dropId)
@@ -444,6 +453,15 @@ describe('a sold-out line', () => {
     expect(await lineStatus(app, dropId, buyer, ticket)).toMatchObject({ status: 429, answer: { outcome: 'too_early' } })
   })
 
+  it('spreads the tickets it tells sold out for now from half the admission window up to 3.5 s before its end, so they come back apart', async () => {
+    drawing(1 - Number.EPSILON)
+    const dropId = await aRoomDrop()
+    await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '1', 'ended', '0')
+    const { buyer, ticket } = await behindOne(dropId)
+
+    expect((await lineStatus(app, dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'sold_out', final: false, retryAfterMs: 6499 })
+  })
+
   it('tells a ticket sold out but not final when nothing is live but the drop has not ended, since a unit may still be on its way back', async () => {
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '0', 'ended', '0')
@@ -452,12 +470,15 @@ describe('a sold-out line', () => {
     expect((await lineStatus(app, dropId, buyer, ticket)).answer).toMatchObject({ outcome: 'sold_out', final: false })
   })
 
-  it('tells a ticket sold out and final only once the drop has ended, when nothing can come back', async () => {
+  it('tells a ticket sold out and final only once the drop has ended, when nothing can come back, with no pause to wait out', async () => {
+    drawing(1 - Number.EPSILON)
     const dropId = await aRoomDrop()
     await redis.hset(roomKeys(dropId).supply, 'unheld', '0', 'live', '0', 'ended', '1')
     const { buyer, ticket } = await behindOne(dropId)
 
-    expect(await lineStatus(app, dropId, buyer, ticket)).toMatchObject({ status: 409, answer: { outcome: 'sold_out', final: true } })
+    const told = await lineStatus(app, dropId, buyer, ticket)
+    expect(told.status).toBe(409)
+    expect(told.answer).toEqual({ outcome: 'sold_out', final: true })
   })
 
   it('tells a ticket the drop has ended once it has with units left that nobody can buy, as a closed queue line can', async () => {
