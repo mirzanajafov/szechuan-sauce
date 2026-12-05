@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util'
 
-export const sessionUsage = 'usage: session/main.ts <series> [--rehearsal] [--trace, which samples Postgres and the APIs in every run and says so in the record]'
+export const sessionUsage =
+  'usage: session/main.ts <series> [--rehearsal] [--trace, which samples Postgres and the APIs in every run and says so in the record]'
 
 export interface SessionOptions {
   name: string

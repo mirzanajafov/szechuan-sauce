@@ -41,11 +41,12 @@ export function runTrace(startSampler: (() => ActivitySampler) | undefined, read
     if (!startSampler) return {}
     const stopped = await stop()
     const rows = sampler?.samples ?? []
+    const sampledAt = rows.map(({ at }) => at)
     return {
       activity: {
         rows,
         count: rows.length,
-        longestGapMs: load ? longestGap(rows.map(({ at }) => at), load.startedAt, load.endedAt) : null,
+        longestGapMs: load ? longestGap(sampledAt, load.startedAt, load.endedAt) : null,
         firstRejected: sampler?.firstRejected() ?? null,
         sampler: stopped === undefined ? 'never started' : samplerEnd(stopped, sampler?.failure()),
       },

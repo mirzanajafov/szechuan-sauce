@@ -43,7 +43,10 @@ describe("a run's trace", () => {
 
   it("records a traced run's rows, how many, the longest gap over the load, the first line it couldn't read, how it stopped and the APIs' delays", async () => {
     const sampler = aSampler([100, 200, 700], 'ERROR:  relation does not exist')
-    const trace = runTrace(() => sampler, () => Promise.resolve(delays))
+    const trace = runTrace(
+      () => sampler,
+      () => Promise.resolve(delays),
+    )
 
     trace.start()
     const record = await trace.record({ startedAt: 0, endedAt: 1000 })
@@ -63,12 +66,18 @@ describe("a run's trace", () => {
 
   it('records once, so a failure path after a success path keeps the first record, and says so when the run failed before the sampler started', async () => {
     const sampler = aSampler([100])
-    const started = runTrace(() => sampler, () => Promise.resolve(delays))
+    const started = runTrace(
+      () => sampler,
+      () => Promise.resolve(delays),
+    )
     started.start()
     expect(await started.record({ startedAt: 0, endedAt: 200 })).toBe(await started.record(undefined))
     expect(sampler.stops).toBe(1)
 
-    const notStarted = runTrace(() => sampler, () => Promise.resolve(delays))
+    const notStarted = runTrace(
+      () => sampler,
+      () => Promise.resolve(delays),
+    )
     expect((await notStarted.record(undefined)).activity).toMatchObject({ count: 0, longestGapMs: null, sampler: 'never started' })
   })
 
