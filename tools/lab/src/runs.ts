@@ -233,9 +233,10 @@ export interface UncheckedCell {
 
 class FailedRun extends Error {}
 
-function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict): FailedRun {
+export function failedWithLogs(error: unknown, logs: LogsRead, verdict?: Verdict, traceFailure?: unknown): FailedRun {
   const after = verdict ? ` after the checker's verdict (violations: ${String(verdict.violations.length)})` : ''
-  return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause: error })
+  const cause = traceFailure === undefined ? error : new AggregateError([error, traceFailure], 'the run failed, and keeping its trace failed too')
+  return new FailedRun(`the run failed${after}, and ${logsSay(logs)}`, { cause })
 }
 
 const logLineWaitMs = 3000
@@ -766,8 +767,15 @@ async function run(
     () =>
       body().catch(async (error: unknown) => {
         if (error instanceof FailedRun) throw error
-        keep({ ...(await trace.record(undefined)), failure: String(error) })
-        throw failedWithLogs(error, await runLogs())
+        let traceFailure: unknown
+        if (setup.traced) {
+          try {
+            keep({ ...(await trace.record(undefined)), failure: String(error) })
+          } catch (failure) {
+            traceFailure = failure
+          }
+        }
+        throw failedWithLogs(error, await runLogs(), undefined, traceFailure)
       }),
     [...containersAfter(host, setup, disturbance), () => dropRunDatabase(lab.admin, experiment, database), () => clearRuns(lab.admin)],
   )

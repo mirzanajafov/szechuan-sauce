@@ -9,6 +9,7 @@ import {
   capacityPlan,
   containersAfter,
   countersComparable,
+  failedWithLogs,
   disturbanceOf,
   disturbed,
   type DropPlan,
@@ -409,6 +410,20 @@ describe('what a run leaves behind', () => {
 
     expect(await removed({ ...settings, traced: true })).toBe(true)
     expect(await removed(settings)).toBe(false)
+  })
+})
+
+describe('a run that failed before its own record was kept', () => {
+  const logs = { workers: {}, postgres: { refusedWrites: [], checkpoints: [], linesRead: 1 } }
+
+  it('carries the error that failed it as its cause, and a failure to keep its trace beside that error, never in its place', () => {
+    const failed = new Error('the generator shard exited with 1')
+    const unkept = new Error('ENOSPC')
+
+    expect(failedWithLogs(failed, logs).cause).toBe(failed)
+    const both = failedWithLogs(failed, logs, undefined, unkept).cause
+    expect(both).toBeInstanceOf(AggregateError)
+    expect(both instanceof AggregateError && both.errors).toEqual([failed, unkept])
   })
 })
 
