@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { sweptLine } from '../../../apps/api/src/reservations/sweep-tally.ts'
 import {
   logsSay,
+  parseCheckpoints,
+  parseLoopDelays,
   parseSettledDrops,
   parseSweeps,
   parseTickFailures,
@@ -116,8 +118,34 @@ describe("the sweeper's lines", () => {
   })
 })
 
+describe('the lines a traced run keeps', () => {
+  it("keeps Postgres's checkpoint lines with their times, a forced one and a timed one alike, and nothing else", () => {
+    const lines = [
+      '2026-12-05T17:00:01.000000000Z 2026-12-05 17:00:01.000 UTC [27] LOG:  checkpoint starting: immediate force wait',
+      '2026-12-05T17:00:01.200000000Z 2026-12-05 17:00:01.200 UTC [27] LOG:  checkpoint complete: wrote 3 buffers (0.0%); 0 WAL file(s) added',
+      '2026-12-05T17:05:01.000000000Z 2026-12-05 17:05:01.000 UTC [27] LOG:  checkpoint starting: time',
+      '2026-12-05T17:05:02.000000000Z 2026-12-05 17:05:02.000 UTC [54] ERROR:  canceling statement due to statement timeout',
+    ]
+
+    expect(parseCheckpoints(lines).map(({ at }) => at)).toEqual([
+      '2026-12-05T17:00:01.000000000Z',
+      '2026-12-05T17:00:01.200000000Z',
+      '2026-12-05T17:05:01.000000000Z',
+    ])
+  })
+
+  it("reads each second's event loop delay an API logged, in ms", () => {
+    const lines = [
+      '2026-12-05T17:00:02.000000000Z [Nest] 1  - 12/05/2026, 5:00:02 PM     LOG [EventLoopDelayLog] event loop delay over the last second: p50 10.2 ms, p99 31.5 ms, max 48.0 ms',
+      '2026-12-05T17:00:02.100000000Z [Nest] 1  - 12/05/2026, 5:00:02 PM     LOG [NestApplication] Nest application successfully started',
+    ]
+
+    expect(parseLoopDelays(lines)).toEqual([{ at: '2026-12-05T17:00:02.000000000Z', p50Ms: 10.2, p99Ms: 31.5, maxMs: 48 }])
+  })
+})
+
 describe("what a run's logs say when it fails", () => {
-  const postgres = { refusedWrites: refusals, linesRead: postgresLog.length }
+  const postgres = { refusedWrites: refusals, checkpoints: [], linesRead: postgresLog.length }
   const failing = { tickFailures: parseTickFailures(worker, workerLog), settledDrops: [], sweeps: [], linesRead: workerLog.length }
   const quiet = { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 1 }
 
@@ -145,11 +173,13 @@ describe("what a run's logs say when it fails", () => {
   })
 
   it('says Postgres logged nothing for an empty slice, rather than that no write was refused', () => {
-    expect(logsSay({ workers: { [worker]: quiet }, postgres: { refusedWrites: [], linesRead: 0 } })).toBe("its containers' logs say: Postgres logged nothing")
+    expect(logsSay({ workers: { [worker]: quiet }, postgres: { refusedWrites: [], checkpoints: [], linesRead: 0 } })).toBe(
+      "its containers' logs say: Postgres logged nothing",
+    )
   })
 
   it('says so when they show nothing', () => {
-    expect(logsSay({ workers: { [worker]: quiet }, postgres: { refusedWrites: [], linesRead: 2 } })).toBe(
+    expect(logsSay({ workers: { [worker]: quiet }, postgres: { refusedWrites: [], checkpoints: [], linesRead: 2 } })).toBe(
       "its containers' logs show no failed tick and no refused write",
     )
   })

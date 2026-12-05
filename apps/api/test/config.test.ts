@@ -153,6 +153,19 @@ describe('the order of the line before the start', () => {
   })
 })
 
+describe("the event loop delay log, the lab's trace", () => {
+  it('is off unless EVENT_LOOP_LOG says on', () => {
+    expect(loadApiConfig(env).eventLoopLog).toBe(false)
+    expect(loadApiConfig({ ...env, EVENT_LOOP_LOG: 'off' }).eventLoopLog).toBe(false)
+    expect(loadApiConfig({ ...env, EVENT_LOOP_LOG: 'on' }).eventLoopLog).toBe(true)
+    expect(() => loadApiConfig({ ...env, EVENT_LOOP_LOG: 'yes' })).toThrow('EVENT_LOOP_LOG must be on or off, got "yes"')
+  })
+
+  it('is refused next to the demo, so the public site never logs it', () => {
+    expect(() => loadApiConfig({ ...env, DEMO: 'on', DEMO_ADMISSION_RATE: '100', EVENT_LOOP_LOG: 'on' })).toThrow('DEMO=on needs EVENT_LOOP_LOG off')
+  })
+})
+
 describe('what the API warns about when it starts', () => {
   it('names each defense that is off, and nothing for a deploy with both on', () => {
     expect(configWarnings(loadApiConfig(env))).toEqual([])
@@ -167,6 +180,10 @@ describe('what the API warns about when it starts', () => {
     expect(configWarnings(loadApiConfig({ ...env, LINE_ORDER: 'arrival' }))).toEqual([
       'the line before the start is in arrival order, not a lottery (LINE_ORDER=arrival)',
     ])
+  })
+
+  it('names the event loop delay log, since only a traced lab run turns it on', () => {
+    expect(configWarnings(loadApiConfig({ ...env, EVENT_LOOP_LOG: 'on' }))).toEqual(["the event loop's delay is logged every second (EVENT_LOOP_LOG=on)"])
   })
 })
 

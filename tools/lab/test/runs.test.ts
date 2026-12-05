@@ -368,6 +368,26 @@ describe('what a run leaves behind', () => {
     expect(await removedAfter({ approach: 'redis', ...settings })).toBe(true)
     expect(await removedAfter({ approach: 'update', ...settings })).toBe(false)
   })
+
+  it('removes the activity sampler after a traced run, which is the only kind that starts one', async () => {
+    const removed = async (setup: Parameters<typeof containersAfter>[1]) => {
+      const asked: string[] = []
+      const host = {
+        local: true,
+        docker: (args: readonly string[]) => {
+          asked.push(args.join(' '))
+          return Promise.resolve('')
+        },
+        logs: () => Promise.resolve(),
+      }
+      for (const remove of containersAfter(host, setup, {})) await remove()
+      return asked.includes('rm -f szechuan-lab-activity-sampler')
+    }
+    const settings = { approach: 'update', stock: 1000, holdSeconds: 10, sellingSeconds: 120 } as const
+
+    expect(await removed({ ...settings, traced: true })).toBe(true)
+    expect(await removed(settings)).toBe(false)
+  })
 })
 
 describe("a run's routes to its stores", () => {
@@ -674,9 +694,10 @@ describe("a run's container logs", () => {
 
   describe('of a finished run', () => {
     const started = { tickFailures: [], settledDrops: [], sweeps: [], linesRead: 16 }
-    const postgres = { refusedWrites: [refusal], linesRead: 141 }
+    const checkpoint = { at: '2026-11-17T12:00:00.500000000Z', message: '2026-11-17 12:00:00.500 UTC [27] LOG:  checkpoint starting: immediate force wait' }
+    const postgres = { refusedWrites: [refusal], checkpoints: [checkpoint], linesRead: 141 }
 
-    it("judge it from every container, with how many lines each gave, and gather every worker's sweeps", () => {
+    it("judge it from every container, with how many lines each gave, and gather every worker's sweeps and Postgres's checkpoints", () => {
       const sweep = { at: '2026-11-17T12:00:01.000000001Z', spanMs: 1004, released: 12, tickMs: [3.4] }
       expect(
         readInFull({
@@ -691,6 +712,7 @@ describe("a run's container logs", () => {
         refusedWrites: [refusal],
         linesRead: { 'szechuan-lab-worker-1': 18, 'szechuan-lab-worker-2': 16, 'szechuan-lab-postgres': 141 },
         sweeps: { 'szechuan-lab-worker-1': [sweep], 'szechuan-lab-worker-2': [] },
+        checkpoints: [checkpoint],
       })
     })
 
@@ -762,7 +784,7 @@ describe("a run's container logs", () => {
     })
 
     it("can't judge it from an empty Postgres slice, since every run's checkpoint is logged, so a read that got nothing can't pass for nothing refused", () => {
-      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: { refusedWrites: [], linesRead: 0 } })).toThrow(
+      expect(() => readInFull({ workers: { 'szechuan-lab-worker-1': started }, postgres: { refusedWrites: [], checkpoints: [], linesRead: 0 } })).toThrow(
         "the run can't be judged, since szechuan-lab-postgres logged nothing",
       )
     })

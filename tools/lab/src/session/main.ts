@@ -7,7 +7,18 @@ import { type Lab, withLab } from '../lab.ts'
 import { calibratedReferenceCell, createReferenceTable, measureFloors } from '../measures.ts'
 import { progress, readSummaries, writeRaw, writeSummary } from '../output.ts'
 import { type ClockReference, noiseDuring, quietLimits } from '../quiet.ts'
-import { isDisturbed, judgedVerdict, type Plan, problems, reportedExplained, reportedLogs, reportedVerdict, runPlan, wrongBecause } from '../runs.ts'
+import {
+  isDisturbed,
+  judgedVerdict,
+  type Plan,
+  problems,
+  reportedExplained,
+  reportedLogs,
+  reportedVerdict,
+  runPlan,
+  traceSettings,
+  wrongBecause,
+} from '../runs.ts'
 import { cleaningUp } from '../settle.ts'
 import { containers, defaultDatabase, postgresSettings, removeApps, seriesSplit, settleMs, startApis, startRedis } from '../system.ts'
 import { refuseNoise, refuseUnlessSetUp, sampleSeconds, watchQuiet } from '../watch.ts'
@@ -37,11 +48,13 @@ import {
 import { capacityLender, heldCapacities, roomApproaches, roomCells, withAdmissionRate } from './room-rates.ts'
 import { cellOrder, plansOf, probeOrder, type Series, series } from './series.ts'
 
-const usage = 'usage: session/main.ts <series> [--rehearsal]'
-const [name = '', flag] = process.argv.slice(2)
+const usage = 'usage: session/main.ts <series> [--rehearsal] [--trace, which samples Postgres and the APIs in every run and says so in the record]'
+const [name = '', ...flags] = process.argv.slice(2)
 const chosen = series.get(name)
-const rehearsal = flag === '--rehearsal'
-if (!chosen || (flag !== undefined && !rehearsal)) throw new Error(usage)
+const rehearsal = flags.includes('--rehearsal')
+const traced = flags.includes('--trace')
+if (!chosen || flags.some((flag) => flag !== '--rehearsal' && flag !== '--trace') || new Set(flags).size < flags.length) throw new Error(usage)
+const trace = traced ? traceSettings : null
 const lender = chosen.anchorFrom
 const held = lender === undefined ? undefined : heldAnchor(lender, readSummaries(lender, 'session-').map(pastSession), rehearsal)
 
@@ -75,7 +88,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     const reference = clockReference(past, role, plan, sessionClock)
     const rated = roomCapacities ? withAdmissionRate(plan, roomCapacities.capacities) : plan
     for (;;) {
-      const { run, ...measured } = await runPlan(laptop, lab, name, rated)
+      const { run, ...measured } = await runPlan(laptop, lab, name, rated, { traced })
       const { stats: quiet, setup, noise } = await watch.judge(run.load, reference)
       const found = [...problems(run, measured.metrics), ...noise]
       const verdict = reportedVerdict(run.verdict)
@@ -158,7 +171,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
       session: number,
       commit: lab.commit,
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, lab.images) },
-      settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits },
+      settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits, trace },
       ...e0,
       anchor: { ...opening, first: first.numbers, firstOf: first.from },
       ...(roomCapacities && { roomCapacities: Object.fromEntries(roomCapacities.capacities), roomCapacitiesFrom: roomCapacities.from }),
@@ -184,6 +197,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     (stoppedBy) => {
       writeRaw(name, `session-${String(number ?? 'rehearsal')}-raw-${String(Date.now())}`, {
         stoppedBy: [sentBack, stoppedBy].filter((reason) => reason !== undefined).join(', then ') || null,
+        trace,
         tried,
         ...watch.readings(),
       })
@@ -201,7 +215,7 @@ await refuseUnlessSetUp(name, "the laptop isn't set up for a session", rehearsal
 await withLab(seriesSplit, async (lab) => {
   const past = summaries.map(pastSession)
   const number = rehearsal ? null : Math.max(0, ...past.map(({ session }) => session)) + 1
-  progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}`)
+  progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}${traced ? ', traced' : ''}`)
   const runAgain = await session(lab, chosen, number, past)
   progress(runAgain ? 'this session has to be run again' : 'written')
   process.exitCode = runAgain ? 1 : 0

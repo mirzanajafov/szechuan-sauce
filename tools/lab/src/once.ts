@@ -19,12 +19,13 @@ import {
   reportedVerdict,
   needsRedis,
   runPlan,
+  traceSettings,
   unsampledRedisDrop,
   wrongBecause,
 } from './runs.ts'
 import { cpuSplit, isBotMutant, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] [--trace] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus] [--trace]`
 
 function parsedArgs() {
   try {
@@ -42,6 +43,7 @@ function parsedArgs() {
         limits: { type: 'boolean' },
         mutant: { type: 'string', multiple: true },
         'eight-client-vcpus': { type: 'boolean' },
+        trace: { type: 'boolean' },
       },
       allowPositionals: true,
     })
@@ -126,6 +128,7 @@ function report(lab: Lab, outcome: Outcome): void {
         commit: lab.commit,
         cpusets: lab.split.cpusets,
         plan,
+        trace: run.setup.traced ? traceSettings : null,
         ...(run.setup.solveTimes && { solveTimes: run.setup.solveTimes }),
         ...(run.setup.scriptSolveTimes && { scriptSolveTimes: run.setup.scriptSolveTimes }),
         database: run.database,
@@ -153,7 +156,7 @@ await withLab(
   split,
   async (lab) => {
     progress(`lab up at ${lab.commit}`)
-    report(lab, await runPlan(laptop, lab, 'once', plan))
+    report(lab, await runPlan(laptop, lab, 'once', plan, { traced: values.trace === true }))
   },
   [plan],
 )

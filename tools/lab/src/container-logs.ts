@@ -50,7 +50,20 @@ export interface WorkerRead {
 
 export interface PostgresRead {
   refusedWrites: RefusedWrite[]
+  checkpoints: LoggedLine[]
   linesRead: number
+}
+
+export interface LoggedLine {
+  at: string
+  message: string
+}
+
+export interface LoopDelay {
+  at: string
+  p50Ms: number
+  p99Ms: number
+  maxMs: number
 }
 
 export interface LogsRead {
@@ -69,6 +82,20 @@ const settled = new RegExp(
 
 const swept =
   /\[ExpirySweeper\] swept (?<released>\d+) expired holds in \d+ ticks over (?<spanMs>\d+) ms, busy [\d.]+ ms: (?<tickMs>\d+\.\d{2}(?: \d+\.\d{2})*)/
+
+const checkpointLine = /LOG: {2}checkpoint (?:starting|complete): /
+const loopDelayLine = /event loop delay over the last second: p50 (?<p50>[\d.]+) ms, p99 (?<p99>[\d.]+) ms, max (?<max>[\d.]+) ms/
+
+export function parseCheckpoints(lines: readonly string[]): LoggedLine[] {
+  return timestamped(lines).filter(({ message }) => checkpointLine.test(message))
+}
+
+export function parseLoopDelays(lines: readonly string[]): LoopDelay[] {
+  return timestamped(lines).flatMap(({ at, message }) => {
+    const groups = loopDelayLine.exec(message)?.groups
+    return groups?.p50 && groups.p99 && groups.max ? [{ at, p50Ms: Number(groups.p50), p99Ms: Number(groups.p99), maxMs: Number(groups.max) }] : []
+  })
+}
 
 export function parseSweeps(lines: readonly string[]): LoggedSweeps[] {
   return timestamped(lines).flatMap(({ at, message }) => {

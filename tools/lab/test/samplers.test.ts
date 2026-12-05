@@ -2,9 +2,11 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import {
+  activitySamplerCommand,
   childSampler,
   clockRecord,
   healthProbeCommand,
+  parseActivityRow,
   parseAofRecord,
   parseClockReading,
   parseCounters,
@@ -18,13 +20,14 @@ import {
 } from '../src/samplers.ts'
 import { aClockReading } from './builders.ts'
 
-const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0) => ({
+const aReading = (at: number, uptimeSeconds: number, othersUsec: number, othersIoBytes = 0, labUsec: Record<string, number> = {}) => ({
   at,
   uptimeSeconds,
   othersUsec,
   othersIoBytes,
   cpuSome: 0.5,
   ioSome: 1.5,
+  labUsec,
 })
 
 function aChildSampler(script: string) {
@@ -94,13 +97,88 @@ describe('the sampler of the cgroups outside the lab', () => {
   it("counts as others what the cgroups other than the lab's used between two readings", () => {
     const readings = [aReading(0, 100, 6_000_000, 0), aReading(5000, 105, 6_500_000, 5_000_000)]
 
-    expect(vmSamples(readings)).toEqual([{ at: 5000, othersCores: 0.1, othersIoMBps: 1, cpuSome: 0.5, ioSome: 1.5 }])
+    expect(vmSamples(readings)).toEqual([{ at: 5000, othersCores: 0.1, othersIoMBps: 1, cpuSome: 0.5, ioSome: 1.5, labCores: {} }])
+  })
+
+  it("reads each lab container's own CPU after the five values, by the name of its cgroup, and refuses a line it can't read whole", () => {
+    expect(parseVmReading('12.34 400 2000 0.50 1.50 szechuan-lab-postgres=1500000 szechuan-lab-api-1=900 ', 7)).toEqual(
+      aReading(7, 12.34, 400, 2000, { 'szechuan-lab-postgres': 1_500_000, 'szechuan-lab-api-1': 900 }),
+    )
+    expect(parseVmReading('12.34 400 2000 0.50 1.50 szechuan-lab-postgres=', 7)).toBeUndefined()
+    expect(parseVmReading('12.34 400 2000 0.50 1.50 1500000', 7)).toBeUndefined()
+  })
+
+  it('counts the cores each lab container used between two readings, and leaves out one that started in between', () => {
+    const readings = [
+      aReading(0, 100, 0, 0, { 'szechuan-lab-postgres': 1_000_000 }),
+      aReading(5000, 105, 0, 0, { 'szechuan-lab-postgres': 6_000_000, 'szechuan-lab-redis': 200_000 }),
+    ]
+
+    expect(vmSamples(readings)[0]?.labCores).toEqual({ 'szechuan-lab-postgres': 1 })
   })
 
   it("times each interval by the VM's own clock, so readings that reach the host together still give their real rate", () => {
     const readings = [aReading(5000, 100, 6_000_000), aReading(5000, 105, 6_500_000)]
 
     expect(vmSamples(readings)[0]?.othersCores).toBeCloseTo(0.1)
+  })
+})
+
+describe("the sampler of Postgres's backends", () => {
+  const container = {
+    name: 'activity',
+    label: 'lab',
+    image: 'postgres',
+    cgroup: '/lab',
+    network: 'lab-net',
+    postgres: 'lab-postgres',
+    user: 'u',
+    password: 'p',
+  }
+
+  it("keeps one connection from the lab network on the given cores and asks every 100 ms how every backend of the run's database and every other process waits", () => {
+    const command = activitySamplerCommand(container, 'szechuan_run_1', '12-15')
+    const [shell, flag, loop, name, query, host, user, database] = command.slice(command.indexOf('postgres') + 1)
+
+    expect(command.slice(command.indexOf('--network'), command.indexOf('postgres'))).toEqual([
+      '--network',
+      'lab-net',
+      '--cpuset-cpus',
+      '12-15',
+      '-e',
+      'PGPASSWORD=p',
+    ])
+    expect([shell, flag, name, host, user, database]).toEqual(['sh', '-c', 'sh', 'lab-postgres', 'u', 'szechuan_run_1'])
+    expect(loop).toBe(`while :; do printf '%s\\n' "$1" | psql -h "$2" -U "$3" -d "$4" -qAtX -F '|'; sleep 0.05; done`)
+    expect(query).toMatch(/FROM pg_stat_activity WHERE pid <> pg_backend_pid\(\) AND \(backend_type <> 'client backend' OR datname = current_database\(\)\)/)
+    expect(query).toMatch(/CASE WHEN backend_type = 'autovacuum worker' THEN/)
+    expect(query?.endsWith('\\watch 0.1')).toBe(true)
+  })
+
+  it('reads a row of counts by backend type, state and wait, with the work an autovacuum worker is doing, pipes in its query included', () => {
+    expect(parseActivityRow('1796403179247|12|35|client backend|active|Lock|transactionid|')).toEqual({
+      at: 1_796_403_179_247,
+      backends: 12,
+      oldestTransactionMs: 35,
+      backendType: 'client backend',
+      state: 'active',
+      waitType: 'Lock',
+      wait: 'transactionid',
+      work: '',
+    })
+    expect(parseActivityRow('1796403179247|1|900|autovacuum worker|active|||szechuan_run_1 autovacuum: ANALYZE public.a|b')?.work).toBe(
+      'szechuan_run_1 autovacuum: ANALYZE public.a|b',
+    )
+  })
+
+  it("skips what isn't a row, such as a title or a short line", () => {
+    for (const line of [
+      '',
+      'Sat 05 Dec 2026 17:00:00 (every 0.1s)',
+      '1796403179247|x|35|client backend|active|Lock|transactionid|',
+      '1796403179247|12|35|client backend',
+    ])
+      expect(parseActivityRow(line)).toBeUndefined()
   })
 })
 
