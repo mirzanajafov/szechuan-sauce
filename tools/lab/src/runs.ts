@@ -1,4 +1,4 @@
-import type { BotMutant } from '@szechuan/contracts'
+import { type BotMutant, fields } from '@szechuan/contracts'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createDatabase, databaseUrl, dropDatabase, uniqueDatabaseName, withClient } from '@szechuan/db'
 import { type Approach, checkRun, createChangeSlot, redisKeysOf, type SlotSample, type Verdict, type Violation } from '@szechuan/invariants'
@@ -228,7 +228,7 @@ export interface UncheckedCell {
   tickFailures: TickFailure[]
   refusedWrites: RefusedWrite[]
   setup: DropSettings
-  loadWalBytes: number
+  loadWalBytes: number | null
 }
 
 class FailedRun extends Error {}
@@ -381,7 +381,7 @@ export function capacityPlan(approach: LabApproach, rate: number, databaseConnec
   return { kind: 'capacity', approach, rate, ...(databaseConnections !== undefined && { databaseConnections }) }
 }
 
-interface ClusterCounters {
+export interface ClusterCounters {
   wal: unknown
   checkpointer: unknown
   slru: unknown
@@ -396,8 +396,21 @@ function clusterCounters(admin: string): Promise<ClusterCounters | undefined | s
   ).then(({ rows: [counters] }) => counters, unread)
 }
 
-function sameServer(before: ClusterCounters | undefined | string, after: ClusterCounters | undefined | string): boolean {
-  return typeof before === 'object' && typeof after === 'object' && String(before.postgres_started_at) === String(after.postgres_started_at)
+const resettableViews = ['wal', 'checkpointer'] as const
+
+export function countersComparable(before: ClusterCounters | undefined | string, after: ClusterCounters | undefined | string): boolean {
+  if (typeof before !== 'object' || typeof after !== 'object') return false
+  const { postgres_started_at: startedBefore } = before
+  const { postgres_started_at: startedAfter } = after
+  if (!(startedBefore instanceof Date) || !(startedAfter instanceof Date) || startedBefore.getTime() !== startedAfter.getTime()) return false
+  return resettableViews.every((view) => {
+    const [was, is] = [fields(before[view]), fields(after[view])]
+    if (!was || !is || was.stats_reset !== is.stats_reset) return false
+    return Object.entries(is).every(([name, value]) => {
+      const earlier = was[name]
+      return typeof value !== 'number' || (typeof earlier === 'number' && value >= earlier)
+    })
+  })
 }
 
 async function settleWithCounters(admin: string) {
@@ -628,7 +641,7 @@ async function run(
       return { stopped: stoppedOf(states), restarted: unexplainedStarts(states, drop.createdAt, faultLog) }
     }
     const afterLoad = await clusterCounters(lab.admin)
-    const comparable = sameServer(beforeLoad, afterLoad)
+    const comparable = countersComparable(beforeLoad, afterLoad)
     const counters = capacityRun
       ? { settle, load: { before: beforeLoad, after: afterLoad, comparable, clientBackends: await backendsAtWindowEnd } }
       : { load: { before: beforeLoad, after: afterLoad, comparable } }
@@ -651,7 +664,7 @@ async function run(
         wallClock: clockRun,
         ...fromLogs,
         setup,
-        loadWalBytes: numberIn(counters.load.after, 'wal', 'wal_bytes') - numberIn(counters.load.before, 'wal', 'wal_bytes'),
+        loadWalBytes: comparable ? numberIn(afterLoad, 'wal', 'wal_bytes') - numberIn(beforeLoad, 'wal', 'wal_bytes') : null,
       }
       keep({
         ...dropFields,

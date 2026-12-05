@@ -50,5 +50,5 @@ export function levelMeans<Step>(
 
 export function walBytesPerPurchase({ loadWalBytes, records }: Pick<UncheckedCell, 'loadWalBytes' | 'records'>): number | null {
   const purchases = records.filter(heldNow).length
-  return purchases === 0 ? null : loadWalBytes / purchases
+  return purchases === 0 || loadWalBytes === null ? null : loadWalBytes / purchases
 }

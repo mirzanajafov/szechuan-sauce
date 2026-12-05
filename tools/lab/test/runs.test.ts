@@ -8,6 +8,7 @@ import {
   type BalancerReading,
   capacityPlan,
   containersAfter,
+  countersComparable,
   disturbanceOf,
   disturbed,
   type DropPlan,
@@ -408,6 +409,28 @@ describe('what a run leaves behind', () => {
 
     expect(await removed({ ...settings, traced: true })).toBe(true)
     expect(await removed(settings)).toBe(false)
+  })
+})
+
+describe("the cluster's counters around a run's load", () => {
+  const started = new Date('2026-12-05T16:00:00.123Z')
+  const counters = (walBytes: number, overrides: { startedAt?: Date; walReset?: string } = {}) => ({
+    wal: { wal_bytes: walBytes, wal_fpi: 10, stats_reset: overrides.walReset ?? '2026-12-05T16:00:00.200Z' },
+    checkpointer: { num_timed: 3, stats_reset: '2026-12-05T16:00:00.200Z' },
+    slru: [],
+    postgres_started_at: overrides.startedAt ?? started,
+  })
+
+  it('compare when the same server, never reset, only counted up between them', () => {
+    expect(countersComparable(counters(1000), counters(5000))).toBe(true)
+  })
+
+  it("don't compare across a restart, a millisecond apart included, a reset of either view, a count that went down, or a read that failed", () => {
+    expect(countersComparable(counters(1000), counters(5000, { startedAt: new Date('2026-12-05T16:00:00.124Z') }))).toBe(false)
+    expect(countersComparable(counters(1000), counters(5000, { walReset: '2026-12-05T16:01:00.000Z' }))).toBe(false)
+    expect(countersComparable(counters(5000), counters(1000))).toBe(false)
+    expect(countersComparable('could not be read: Error: connection refused', counters(5000))).toBe(false)
+    expect(countersComparable(counters(1000), undefined)).toBe(false)
   })
 })
 
