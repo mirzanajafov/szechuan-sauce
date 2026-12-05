@@ -421,7 +421,7 @@ export function activitySamplerCommand(container: PostgresSamplerContainer, data
     ...samplerRun(container, ['--network', container.network, '--cpuset-cpus', cpus, '-e', `PGPASSWORD=${container.password}`]),
     'sh',
     '-c',
-    `while :; do printf '%s\\n' "$1" | psql -h "$2" -U "$3" -d "$4" -v db="$5" -qAtX -F '|'; sleep ${String(reconnectAfterSeconds)}; done`,
+    `while :; do printf '%s\\n' "$1" | psql -h "$2" -U "$3" -d "$4" -v db="$5" -qAtX -F '|' 2>&1; sleep ${String(reconnectAfterSeconds)}; done`,
     'sh',
     activityQuery,
     container.postgres,
