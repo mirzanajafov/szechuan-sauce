@@ -10,9 +10,10 @@ describe("the drop script's options", () => {
     expect(() => fleetOf('none', undefined, 'usage')).toThrow('usage')
   })
 
-  it("read the swarm's lead on the start as a whole number of milliseconds, and only for a fleet", () => {
+  it("read the swarm's lead on the start as a whole number of milliseconds under the hammer's 2 s, and only for a fleet", () => {
     expect(fleetOf('20:signup', '150', 'usage')).toEqual({ addresses: 20, signsUp: true, swarmLeadMs: 150 })
-    for (const lead of ['0', '-150', '1.5', 'early']) expect(() => fleetOf('1000', lead, 'usage')).toThrow('usage')
+    expect(fleetOf('20:signup', '1999', 'usage')?.swarmLeadMs).toBe(1999)
+    for (const lead of ['0', '-150', '1.5', 'early', '2000', '15000']) expect(() => fleetOf('1000', lead, 'usage')).toThrow('usage')
     expect(() => fleetOf(undefined, '150', 'usage')).toThrow('usage')
   })
 

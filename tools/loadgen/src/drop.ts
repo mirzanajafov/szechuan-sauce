@@ -8,7 +8,7 @@ import { owns, runShard } from './shard.ts'
 import { phoneSolveTimes, scriptSolveTimes } from './solve-times.ts'
 
 const usage =
-  'usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key> [--fleet <addresses>[:signup] [--swarm-lead-ms <ms>, without a room only]] [--early-share <share>, with a room only and then required]'
+  'usage: drop.ts <origin>[,<origin>...] <drop id> <burst> <shard>/<shards> <session key> [--fleet <addresses>[:signup] [--swarm-lead-ms <ms under the hammer's 2000, so the swarm never buys before its sign-ups>, without a room only]] [--early-share <share>, with a room only and then required]'
 
 await runShard(usage, ({ dropId, size, shard, opensAt, startsAt, endsAt, room, sign, options }) => {
   const { fleet, earlyShare } = dropOptions(options, room, usage)

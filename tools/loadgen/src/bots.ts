@@ -47,6 +47,11 @@ const firstTwin = firstBypass + bypasses
 const firstSwarm = firstTwin + bypasses
 const leadingSwarmHabits: Habits = { ...scriptHabits, pressesAgainAtTheStart: true }
 
+export function swarmLeadRefusal(leadMs: number): string | undefined {
+  if (Number.isInteger(leadMs) && leadMs > 0 && leadMs < hammerLeadMs) return undefined
+  return `a swarm's lead is a whole number of ms under the hammer's ${String(hammerLeadMs)}, the fleet's earliest press, so it never buys before its sign-ups or the generator's start`
+}
+
 export function botAddress(slot: number): string {
   return `100.${String(64 + (slot >> 16))}.${String((slot >> 8) & 255)}.${String(slot & 255)}`
 }

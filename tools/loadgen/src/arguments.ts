@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import type { Fleet } from './bots.ts'
+import { type Fleet, swarmLeadRefusal } from './bots.ts'
 
 export interface Shard {
   index: number
@@ -31,7 +31,13 @@ export function fleetOf(value: string | undefined, swarmLead: string | undefined
   }
   const [addresses, mode, ...rest] = value.split(':')
   if (rest.length > 0 || (mode !== undefined && mode !== 'signup')) throw new Error(usage)
-  return { addresses: positive(addresses, usage), signsUp: mode === 'signup', swarmLeadMs: swarmLead === undefined ? 0 : positive(swarmLead, usage) }
+  return { addresses: positive(addresses, usage), signsUp: mode === 'signup', swarmLeadMs: swarmLead === undefined ? 0 : leadOf(swarmLead, usage) }
+}
+
+function leadOf(value: string, usage: string): number {
+  const leadMs = positive(value, usage)
+  if (swarmLeadRefusal(leadMs) !== undefined) throw new Error(usage)
+  return leadMs
 }
 
 export interface DropOptions {

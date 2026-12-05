@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util'
-import { positive, share } from '@szechuan/loadgen'
+import { positive, share, swarmLeadRefusal } from '@szechuan/loadgen'
 import { type Fault, faultPhases, faults } from './faults.ts'
 import { timesFit } from './injection.ts'
 import { landingOf } from './kills.ts'
@@ -24,7 +24,7 @@ import {
 } from './runs.ts'
 import { cpuSplit, isBotMutant, seriesSplit } from './system.ts'
 
-const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000 [--swarm-lead-ms <ms>, without --room]] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
+const usage = `usage: once.ts drop <approach> <burst> <stock> [--fault ${faults.join('|')} [--at <ms after the start>[,<ms>]]] [--proxied] [--room --rate <admissions a second> --early-share <share of the humans arriving before the start> [--arrival-order]] [--fleet 20|1000 [--swarm-lead-ms <ms under the hammer's 2000>, without --room]] [--limits] [--mutant M12|M13|M14|M15, each once, with --limits, and M14 with --room] [--no-slot-sampler, redis only and with no fault, proxy, fleet, limits or mutant] [--eight-client-vcpus] | once.ts capacity <approach other than naive> <rate> [--eight-client-vcpus]`
 
 function parsedArgs() {
   try {
@@ -86,7 +86,7 @@ const asDrop =
   roomOptionsTogether &&
   (!arrivalOrder || roomed) &&
   (values.fleet === undefined || fleetAddresses !== undefined) &&
-  (swarmLeadMs === undefined || (fleetAddresses !== undefined && !roomed)) &&
+  (swarmLeadMs === undefined || (fleetAddresses !== undefined && !roomed && swarmLeadRefusal(swarmLeadMs) === undefined)) &&
   mutantsFit &&
   !(unsampled && (roomed || botsOrLimits)) &&
   !redisOnly &&
