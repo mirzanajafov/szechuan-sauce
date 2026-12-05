@@ -8,15 +8,13 @@ import { SessionsRepository } from '../sessions/sessions.repository.ts'
 import { SignedTokens } from '../tokens/signed-tokens.ts'
 import { Admissions } from './admissions.ts'
 import { defineRoomScripts, expireAtOf, roomKeys } from './line-scripts.ts'
-import { admitForMs, countedAfterExpiryMs } from './room-admissions.ts'
+import { admitForMs } from './room-admissions.ts'
 import { OrderKeys } from './order-keys.ts'
 import { ProofOfWork } from './proof-of-work.ts'
 
 const purpose = 'ticket'
 const soldOutPollMs = admitForMs / 2
 const wavesSpreadOverMs = 1500
-
-export const drawSoldOutPollMs = (random: () => number) => soldOutPollMs + Math.floor(random() * wavesSpreadOverMs)
 
 export type RoomDrop = ConfiguredDrop & { room: true; admissionRate: number }
 
@@ -109,8 +107,7 @@ export class RoomLine {
       String(drop.admissionRate),
       expireAtOf(drop),
       String(soldOutPollMs),
-      String(drawSoldOutPollMs(Math.random)),
-      String(countedAfterExpiryMs),
+      String(soldOutPollMs + Math.floor(Math.random() * wavesSpreadOverMs)),
     )
     switch (reply[0]) {
       case 'admitted': {
