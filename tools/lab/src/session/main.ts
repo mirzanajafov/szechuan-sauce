@@ -209,7 +209,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 }
 
 const summaries = readSummaries(name, 'session-')
-const untraceable = traced ? traceRefusal(name, summaries.map(pastSession)) : undefined
+const untraceable = traced && !rehearsal ? traceRefusal(name, summaries.map(pastSession)) : undefined
 if (untraceable) throw new Error(untraceable)
 const approachesInRoom = roomApproaches(plansOf(chosen))
 const roomCapacities = approachesInRoom.length > 0 ? heldCapacities(name, approachesInRoom, summaries, readSummaries(capacityLender, 'session-')) : undefined
