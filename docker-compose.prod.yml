@@ -26,6 +26,8 @@ services:
   redis:
     command: ["redis-server", "--appendonly", "no", "--save", "", "--maxmemory", "40mb", "--maxmemory-policy", "noeviction"]
     ports: !reset []
+    volumes: !reset []
+    tmpfs: /data
     cpu_period: 20000
     cpu_quota: 2000
     mem_limit: 96m
