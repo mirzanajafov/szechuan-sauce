@@ -1,10 +1,8 @@
-import type { DemoTold, DemoVerdict } from '@szechuan/contracts'
+import { checkBudgetMs, type CrowdVerdict, type DemoTold } from '@szechuan/contracts'
 import { freeSlotsFrom, redisKeysOf, type Violation } from '@szechuan/invariants'
 import type { Redis } from 'ioredis'
 
-export const checkBudgetMs = 10_000
-
-export async function verdictWithin(check: () => Promise<readonly Violation[]>, told: DemoTold, budgetMs = checkBudgetMs): Promise<DemoVerdict> {
+export async function verdictWithin(check: () => Promise<readonly Violation[]>, told: DemoTold, budgetMs = checkBudgetMs): Promise<CrowdVerdict> {
   let timer: NodeJS.Timeout | undefined
   const overBudget = new Promise<undefined>((resolve) => {
     timer = setTimeout(() => {

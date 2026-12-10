@@ -1,12 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common'
-import type { DemoChoice, DemoCurrent, DemoDrop, DemoStartAnswer, DemoVerdict } from '@szechuan/contracts'
+import { type DemoChoice, type DemoCurrent, type DemoDrop, type DemoStartAnswer, type DemoVerdict, verdictDueAfterTheSettleMs } from '@szechuan/contracts'
 import { RateLimits } from '../limits/rate-limits.ts'
 import { type DemoDropRecord, DemoDropsRepository, type LatestDemoDrop } from './demo-drops.repository.ts'
 import { LiveSnapshots } from './live-snapshots.ts'
 
 export const DEMO_ADMISSION_RATE = Symbol('DEMO_ADMISSION_RATE')
-
-const verdictDueWithinMs = 60_000
 
 type Refusal = Extract<DemoStartAnswer, { outcome: 'running' | 'cooling_down' }>
 
@@ -48,7 +46,7 @@ export class DemoService {
 }
 
 function noVerdictKept({ settledForMs }: LatestDemoDrop): DemoVerdict {
-  return settledForMs !== null && settledForMs > verdictDueWithinMs ? { state: 'missing' } : { state: 'pending' }
+  return settledForMs !== null && settledForMs > verdictDueAfterTheSettleMs ? { state: 'missing' } : { state: 'pending' }
 }
 
 function view(drop: DemoDropRecord): DemoDrop {

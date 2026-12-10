@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { approaches, choiceOf, currentOf, type DemoCurrent, type DemoDrop, liveOf, startAnswerOf, verdictOf } from '../src/index.ts'
+import { approaches, choiceOf, crowdVerdictOf, currentOf, type DemoCurrent, type DemoDrop, liveOf, startAnswerOf } from '../src/index.ts'
 
 function aDrop(overrides: Partial<DemoDrop> = {}): DemoDrop {
   return {
@@ -67,9 +67,11 @@ describe('the demo wire format, read on both sides of it', () => {
   it('reads a snapshot and a verdict on their own, as the API reads them back from Redis', () => {
     expect(liveOf(aCurrent().live)).toEqual(aCurrent().live)
     expect(liveOf({ ...aCurrent().live, status: 'open for business' })).toBeUndefined()
-    expect(verdictOf({ state: 'checked', told: 'none sent', violations: [] })).toEqual({ state: 'checked', told: 'none sent', violations: [] })
-    expect(verdictOf({ state: 'checked', told: 'unknown', violations: [] })).toEqual({ state: 'checked', told: 'unknown', violations: [] })
-    expect(verdictOf({ violations: [] })).toBeUndefined()
+    expect(crowdVerdictOf({ state: 'checked', told: 'none sent', violations: [] })).toEqual({ state: 'checked', told: 'none sent', violations: [] })
+    expect(crowdVerdictOf({ state: 'checked', told: 'unknown', violations: [] })).toEqual({ state: 'checked', told: 'unknown', violations: [] })
+    expect(crowdVerdictOf({ violations: [] })).toBeUndefined()
+    expect(crowdVerdictOf({ state: 'pending' })).toBeUndefined()
+    expect(crowdVerdictOf({ state: 'missing' })).toBeUndefined()
   })
 
   it('reads every answer to a start, and refuses one it does not know', () => {

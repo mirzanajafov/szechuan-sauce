@@ -12,9 +12,10 @@ export {
   statusAnswer,
   waitAnswer,
 } from './answers.ts'
+export { checkBudgetMs, giveUpOnSoldOutMs, settledPollMs, verdictDueAfterTheSettleMs } from './crowd-timing.ts'
 export { demoKeptForSeconds, demoKeys } from './demo-keys.ts'
 export { fields, oneOf } from './json.ts'
-export { approaches, choiceOf, crowdOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf, verdictOf } from './parse.ts'
+export { approaches, choiceOf, crowdOf, crowdVerdictOf, currentOf, isApproach, isDropStatus, liveOf, startAnswerOf } from './parse.ts'
 
 export type ReservationStatus = 'held' | 'confirmed' | 'expired' | 'cancelled'
 
@@ -144,8 +145,9 @@ export interface DemoViolation {
 
 export type DemoTold = 'checked' | 'none sent' | 'unknown'
 
-export type DemoVerdict =
-  { state: 'pending' } | { state: 'missing' } | { state: 'checked'; told: DemoTold; violations: DemoViolation[] } | { state: 'unchecked'; reason: string }
+export type CrowdVerdict = { state: 'checked'; told: DemoTold; violations: DemoViolation[] } | { state: 'unchecked'; reason: string }
+
+export type DemoVerdict = { state: 'pending' } | { state: 'missing' } | CrowdVerdict
 
 export interface DemoCrowd {
   buyers: number

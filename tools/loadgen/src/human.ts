@@ -1,4 +1,4 @@
-import { type IssuedChallenge, payAnswer, purchaseAnswer, type ReservationView } from '@szechuan/contracts'
+import { giveUpOnSoldOutMs, type IssuedChallenge, payAnswer, purchaseAnswer, type ReservationView } from '@szechuan/contracts'
 import { now, sleepUntil } from './clock.ts'
 import type { Random } from './random.ts'
 import type { Client, Recorder } from './records.ts'
@@ -53,7 +53,6 @@ export const scriptHabits: Habits = {
   pressesAgainAtTheStart: false,
 }
 
-export const giveUpOnSoldOutMs = 60_000
 const waitedPollMs = 1000
 const decidedAfterTheEndMs = 10_000
 

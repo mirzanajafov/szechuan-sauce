@@ -30,6 +30,11 @@ export function aDropView(overrides: Partial<DemoCurrent> = {}): DemoView {
   return { state: 'drop', current: aCurrent(overrides) }
 }
 
+export function aSettledDropView(overrides: Partial<DemoCurrent> = {}): DemoView {
+  const drop = aDrop({ status: 'settled' })
+  return aDropView({ drop, live: { dropId: drop.id, status: 'settled', sellable: 0, held: 0, confirmed: 1000, oversold: 0, line: null }, ...overrides })
+}
+
 export function aDropRun(overrides: Partial<DropRun> = {}): DropRun {
   return {
     approach: 'update',
