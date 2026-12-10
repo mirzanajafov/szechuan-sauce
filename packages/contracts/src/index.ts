@@ -144,7 +144,11 @@ export interface DemoViolation {
 
 export type DemoTold = 'checked' | 'none sent' | 'unknown'
 
-export type DemoVerdict = { state: 'pending' } | { state: 'checked'; told: DemoTold; violations: DemoViolation[] } | { state: 'unchecked'; reason: string }
+export type DemoVerdict =
+  | { state: 'pending' }
+  | { state: 'missing' }
+  | { state: 'checked'; told: DemoTold; violations: DemoViolation[] }
+  | { state: 'unchecked'; reason: string }
 
 export interface DemoCrowd {
   buyers: number

@@ -1,10 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common'
-import type { DemoChoice, DemoCurrent, DemoDrop, DemoStartAnswer } from '@szechuan/contracts'
+import type { DemoChoice, DemoCurrent, DemoDrop, DemoStartAnswer, DemoVerdict } from '@szechuan/contracts'
 import { RateLimits } from '../limits/rate-limits.ts'
-import { type DemoDropRecord, DemoDropsRepository } from './demo-drops.repository.ts'
+import { type DemoDropRecord, DemoDropsRepository, type LatestDemoDrop } from './demo-drops.repository.ts'
 import { LiveSnapshots } from './live-snapshots.ts'
 
 export const DEMO_ADMISSION_RATE = Symbol('DEMO_ADMISSION_RATE')
+
+const verdictDueWithinMs = 60_000
 
 type Refusal = Extract<DemoStartAnswer, { outcome: 'running' | 'cooling_down' }>
 
@@ -32,7 +34,9 @@ export class DemoService {
 
   async current(): Promise<DemoCurrent | undefined> {
     const drop = await this.drops.latest()
-    return drop && { drop: view(drop), ...(await this.snapshots.read(drop.id)) }
+    if (!drop) return undefined
+    const { live, verdict, crowd } = await this.snapshots.read(drop.id)
+    return { drop: view(drop), live, verdict: verdict ?? noVerdictKept(drop), crowd }
   }
 
   private async refusal(): Promise<Refusal | undefined> {
@@ -41,6 +45,10 @@ export class DemoService {
     if (latest.status !== 'settled') return { outcome: 'running', drop: view(latest) }
     return latest.coolingDownMs > 0 ? { outcome: 'cooling_down', retryAfterMs: latest.coolingDownMs } : undefined
   }
+}
+
+function noVerdictKept({ settledForMs }: LatestDemoDrop): DemoVerdict {
+  return settledForMs !== null && settledForMs > verdictDueWithinMs ? { state: 'missing' } : { state: 'pending' }
 }
 
 function view(drop: DemoDropRecord): DemoDrop {

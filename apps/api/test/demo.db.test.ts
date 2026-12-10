@@ -141,6 +141,19 @@ describe('the current demo drop', () => {
     expect((await current()).body.verdict).toEqual({ state: 'unchecked', reason: 'the check ran past its 10 s budget' })
   })
 
+  it('reads a verdict that is not in Redis as pending for a minute after the settle, while the crowd checks, and as missing after that', async () => {
+    const drop = await aDemoDrop()
+    const settled = { ...drop, status: 'settled' }
+    const settleAgo = (interval: string) =>
+      db.pool.query(`UPDATE drops SET status = 'settled', settled_at = clock_timestamp() - $2::interval WHERE id = $1`, [drop.id, interval])
+
+    await settleAgo('10 seconds')
+    expect(await current()).toEqual({ status: 200, body: { drop: settled, live: null, verdict: { state: 'pending' }, crowd: null } })
+
+    await settleAgo('2 days')
+    expect(await current()).toEqual({ status: 200, body: { drop: settled, live: null, verdict: { state: 'missing' }, crowd: null } })
+  })
+
   it.each(['{"clean":true}', '{"violations":[{"invariant":"I1"}]}', '{"state":"checked","violations":[]}', 'checked'])(
     'fails loudly on a verdict the crowd does not write: %s',
     async (stored) => {
@@ -471,5 +484,18 @@ describe('the live state', () => {
 
     expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', held: 0, sellable: 0 })
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it("publishes a settled drop's final counts again from Postgres once its snapshot is gone from Redis", async () => {
+    const drop = await aDemoDrop()
+    await insertReservation(db.pool, { dropId: drop.id, status: 'confirmed', confirmedAfter: '1 second' })
+    await moveTo(drop.id, 'settled')
+    const worker = await demoWorker()
+    await worker.get(DemoLiveJob).tick()
+    await redis.unlink(demoKeys(drop.id).live)
+
+    await worker.get(DemoLiveJob).tick()
+
+    expect(await storedLive(drop.id)).toEqual({ dropId: drop.id, status: 'settled', sellable: 0, held: 0, confirmed: 1, oversold: 0, line: null })
   })
 })

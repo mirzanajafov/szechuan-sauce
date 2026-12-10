@@ -4,7 +4,7 @@ import { Redis } from 'ioredis'
 
 export interface DemoReadings {
   live: DemoLive | null
-  verdict: DemoVerdict
+  verdict: DemoVerdict | null
   crowd: DemoCrowd | null
 }
 
@@ -26,7 +26,7 @@ export class LiveSnapshots {
     const [live, verdict, crowd] = await this.redis.mget(keys.live, keys.verdict, keys.crowd)
     return {
       live: liveFrom(dropId, keys.live, live),
-      verdict: verdict == null ? { state: 'pending' } : parsed(keys.verdict, verdict, verdictOf),
+      verdict: verdict == null ? null : parsed(keys.verdict, verdict, verdictOf),
       crowd: crowd == null ? null : parsed(keys.crowd, crowd, crowdOf),
     }
   }

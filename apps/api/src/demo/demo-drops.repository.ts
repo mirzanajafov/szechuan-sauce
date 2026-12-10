@@ -22,6 +22,7 @@ export interface DemoDropRecord extends DemoChoice {
 export interface LatestDemoDrop extends DemoDropRecord {
   createdAt: Date
   coolingDownMs: number
+  settledForMs: number | null
 }
 
 export type DemoInsert = { kind: 'inserted'; drop: DemoDropRecord } | { kind: 'limited'; limited: RateLimited } | { kind: 'lost' }
@@ -43,11 +44,17 @@ export class DemoDropsRepository {
   constructor(private readonly db: Database) {}
 
   async latest(): Promise<LatestDemoDrop | undefined> {
-    const { rows } = await this.db.pool.query<DemoDropRow & { created_at: Date; now: Date }>(
-      `SELECT ${demoDropColumns}, created_at, clock_timestamp() AS now FROM drops WHERE demo ORDER BY id DESC LIMIT 1`,
+    const { rows } = await this.db.pool.query<DemoDropRow & { created_at: Date; settled_at: Date | null; now: Date }>(
+      `SELECT ${demoDropColumns}, created_at, settled_at, clock_timestamp() AS now FROM drops WHERE demo ORDER BY id DESC LIMIT 1`,
     )
     const [row] = rows
-    return row && { ...toRecord(row), createdAt: row.created_at, coolingDownMs: Math.max(0, row.created_at.getTime() + startsEveryMs - row.now.getTime()) }
+    if (!row) return undefined
+    return {
+      ...toRecord(row),
+      createdAt: row.created_at,
+      coolingDownMs: Math.max(0, row.created_at.getTime() + startsEveryMs - row.now.getTime()),
+      settledForMs: row.settled_at === null ? null : row.now.getTime() - row.settled_at.getTime(),
+    }
   }
 
   async forgetSettled(keptForDays: number, atMost: number): Promise<number> {

@@ -25,16 +25,18 @@ function aCurrent(overrides: Partial<DemoCurrent> = {}): DemoCurrent {
 }
 
 describe('the demo wire format, read on both sides of it', () => {
-  it('reads a current drop, with its live snapshot or none, and a verdict pending, checked or unchecked', () => {
+  it('reads a current drop, with its live snapshot or none, and a verdict pending, missing, checked or unchecked', () => {
     const checked = aCurrent({
       live: null,
       verdict: { state: 'checked', told: 'checked', violations: [{ invariant: 'I1', message: 'drop 1 held 1,001 units of 1,000' }] },
     })
     const unchecked = aCurrent({ verdict: { state: 'unchecked', reason: 'the check ran past its 10 s budget' } })
+    const missing = aCurrent({ verdict: { state: 'missing' } })
 
     expect(currentOf(aCurrent())).toEqual(aCurrent())
     expect(currentOf(checked)).toEqual(checked)
     expect(currentOf(unchecked)).toEqual(unchecked)
+    expect(currentOf(missing)).toEqual(missing)
   })
 
   it("reads the crowd's live numbers, with no p99 or share until it has one", () => {

@@ -42,7 +42,7 @@ export function liveOf(value: unknown): DemoLive | undefined {
 
 export function verdictOf(value: unknown): DemoVerdict | undefined {
   const { state, told, violations, reason } = fields(value) ?? {}
-  if (state === 'pending') return { state }
+  if (state === 'pending' || state === 'missing') return { state }
   if (state === 'unchecked') return typeof reason === 'string' ? { state, reason } : undefined
   if (state !== 'checked' || !oneOf(toldSet, told) || !Array.isArray(violations)) return undefined
   const read = violations.map(violationOf)
