@@ -1,10 +1,10 @@
 import { Injectable } from '@nestjs/common'
-import { crowdOf, type DemoCrowd, type DemoLive, type DemoVerdict, demoKeptForSeconds, demoKeys, liveOf, verdictOf } from '@szechuan/contracts'
+import { type CrowdVerdict, crowdOf, crowdVerdictOf, type DemoCrowd, type DemoLive, demoKeptForSeconds, demoKeys, liveOf } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
 
 export interface DemoReadings {
   live: DemoLive | null
-  verdict: DemoVerdict
+  verdict: CrowdVerdict | null
   crowd: DemoCrowd | null
 }
 
@@ -26,7 +26,7 @@ export class LiveSnapshots {
     const [live, verdict, crowd] = await this.redis.mget(keys.live, keys.verdict, keys.crowd)
     return {
       live: liveFrom(dropId, keys.live, live),
-      verdict: verdict == null ? { state: 'pending' } : parsed(keys.verdict, verdict, verdictOf),
+      verdict: verdict == null ? null : parsed(keys.verdict, verdict, crowdVerdictOf),
       crowd: crowd == null ? null : parsed(keys.crowd, crowd, crowdOf),
     }
   }

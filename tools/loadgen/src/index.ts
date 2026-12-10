@@ -1,7 +1,7 @@
 export { positive, share } from './arguments.ts'
 export { swarmLeadRefusal } from './bots.ts'
 export { now, sleepUntil } from './clock.ts'
-export { actAsHuman, giveUpOnSoldOutMs, type Human } from './human.ts'
+export { actAsHuman, type Human } from './human.ts'
 export { bots, claimsOf, humanAddress, humanClient, humans, labBuyer, labTokens, purposeSigner, seededUuid } from './lab-buyers.ts'
 export {
   type Answered,

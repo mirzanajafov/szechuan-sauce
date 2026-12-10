@@ -221,6 +221,8 @@ function CheckedVerdict({ verdict }: { verdict: Extract<DemoVerdict, { state: 'c
 
 function Verdict({ verdict, approach }: { verdict: DemoVerdict; approach: Approach }) {
   if (verdict.state === 'pending') return <p>The check has not reported on this drop yet.</p>
+  if (verdict.state === 'missing')
+    return <p>No verdict is kept for this drop. A verdict stays in memory for a day, and a restart or a check that didn&apos;t finish leaves none.</p>
   if (verdict.state === 'unchecked') return <p>The check could not run on this drop: {verdict.reason}.</p>
   return (
     <>

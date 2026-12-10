@@ -1,10 +1,9 @@
-import { fields, isHold, joinAnswer, payAnswer, purchaseAnswer, statusAnswer } from '@szechuan/contracts'
+import { fields, giveUpOnSoldOutMs, isHold, joinAnswer, payAnswer, purchaseAnswer, statusAnswer } from '@szechuan/contracts'
 import { type Contender, earlierLoserShare, pairInversionRate } from '@szechuan/invariants'
 import {
   type Actor,
   capacityWindow,
   claimsOf,
-  giveUpOnSoldOutMs,
   heardBody,
   type LatencySummary,
   latencyFromSchedule,

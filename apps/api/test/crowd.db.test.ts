@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { crowdOf, demoKeys, verdictOf } from '@szechuan/contracts'
+import { crowdOf, crowdVerdictOf, demoKeys } from '@szechuan/contracts'
 import { closeCrowd, type Crowd, type DemoDrop, openCrowd, runDrop, seedBuyers, unsettledDemoDrop } from '@szechuan/crowd'
 import { connectionsPerInstance, ProxyLayer } from '@szechuan/loadgen'
 import { beforeAll, describe, expect, it, onTestFinished } from 'vitest'
@@ -94,7 +94,7 @@ async function proxyTo(apps: NestFastifyApplication[]): Promise<ProxyLayer> {
 }
 
 async function storedVerdict(dropId: number) {
-  return verdictOf(JSON.parse((await crowd.redis.get(demoKeys(dropId).verdict)) ?? 'null'))
+  return crowdVerdictOf(JSON.parse((await crowd.redis.get(demoKeys(dropId).verdict)) ?? 'null'))
 }
 
 describe('the crowd on a demo drop, against the API and the worker', () => {

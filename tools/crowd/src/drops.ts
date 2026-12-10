@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { type Approach, isApproach } from '@szechuan/contracts'
+import { type Approach, isApproach, settledPollMs } from '@szechuan/contracts'
 import { now } from '@szechuan/loadgen'
 import type pg from 'pg'
 
@@ -11,8 +11,6 @@ export interface DemoDrop {
   startsAt: number
   endsAt: number
 }
-
-const settledPollMs = 500
 
 export async function unsettledDemoDrop(pool: pg.Pool): Promise<DemoDrop | undefined> {
   const {

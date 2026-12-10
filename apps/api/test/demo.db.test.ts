@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { Logger } from '@nestjs/common'
 import type { NestFastifyApplication } from '@nestjs/platform-fastify'
-import { type DemoCurrent, type DemoDrop, type DemoLive, type DemoStartAnswer, demoKeys } from '@szechuan/contracts'
+import { type DemoCurrent, type DemoDrop, type DemoLive, type DemoStartAnswer, demoKeys, verdictDueAfterTheSettleMs } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AppModule } from '../src/app.module.ts'
@@ -141,15 +141,32 @@ describe('the current demo drop', () => {
     expect((await current()).body.verdict).toEqual({ state: 'unchecked', reason: 'the check ran past its 10 s budget' })
   })
 
-  it.each(['{"clean":true}', '{"violations":[{"invariant":"I1"}]}', '{"state":"checked","violations":[]}', 'checked'])(
-    'fails loudly on a verdict the crowd does not write: %s',
-    async (stored) => {
-      const drop = await aDemoDrop()
-      await redis.set(demoKeys(drop.id).verdict, stored)
+  it('reads a verdict that is not in Redis as pending while the crowd can still write one after the settle, and as missing after that', async () => {
+    const drop = await aDemoDrop()
+    const settled = { ...drop, status: 'settled' }
+    const currentSettledAgo = async (ms: number) => {
+      await db.pool.query(`UPDATE drops SET status = 'settled', settled_at = clock_timestamp() - $2 * interval '1 millisecond' WHERE id = $1`, [drop.id, ms])
+      return (await current()).body
+    }
 
-      expect((await current()).status).toBe(500)
-    },
-  )
+    expect(await currentSettledAgo(verdictDueAfterTheSettleMs - 1000)).toEqual({ drop: settled, live: null, verdict: { state: 'pending' }, crowd: null })
+    expect(await currentSettledAgo(verdictDueAfterTheSettleMs + 1000)).toEqual({ drop: settled, live: null, verdict: { state: 'missing' }, crowd: null })
+    expect((await currentSettledAgo(2 * 24 * 60 * 60 * 1000)).verdict).toEqual({ state: 'missing' })
+  })
+
+  it.each([
+    '{"clean":true}',
+    '{"violations":[{"invariant":"I1"}]}',
+    '{"state":"checked","violations":[]}',
+    'checked',
+    '{"state":"pending"}',
+    '{"state":"missing"}',
+  ])('fails loudly on a verdict the crowd does not write: %s', async (stored) => {
+    const drop = await aDemoDrop()
+    await redis.set(demoKeys(drop.id).verdict, stored)
+
+    expect((await current()).status).toBe(500)
+  })
 
   it("answers the crowd's live numbers once it writes them, and fails loudly on a value it does not write", async () => {
     const drop = await aDemoDrop()
@@ -471,5 +488,18 @@ describe('the live state', () => {
 
     expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', held: 0, sellable: 0 })
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it("publishes a settled drop's final counts again from Postgres once its snapshot is gone from Redis", async () => {
+    const drop = await aDemoDrop()
+    await insertReservation(db.pool, { dropId: drop.id, status: 'confirmed', confirmedAfter: '1 second' })
+    await moveTo(drop.id, 'settled')
+    const worker = await demoWorker()
+    await worker.get(DemoLiveJob).tick()
+    await redis.unlink(demoKeys(drop.id).live)
+
+    await worker.get(DemoLiveJob).tick()
+
+    expect(await storedLive(drop.id)).toEqual({ dropId: drop.id, status: 'settled', sellable: 0, held: 0, confirmed: 1, oversold: 0, line: null })
   })
 })

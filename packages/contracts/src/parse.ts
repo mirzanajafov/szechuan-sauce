@@ -1,5 +1,6 @@
 import type {
   Approach,
+  CrowdVerdict,
   DemoChoice,
   DemoCrowd,
   DemoCurrent,
@@ -40,9 +41,8 @@ export function liveOf(value: unknown): DemoLive | undefined {
   return parsedLine === undefined ? undefined : { dropId, status, sellable, held, confirmed, oversold, line: parsedLine }
 }
 
-export function verdictOf(value: unknown): DemoVerdict | undefined {
+export function crowdVerdictOf(value: unknown): CrowdVerdict | undefined {
   const { state, told, violations, reason } = fields(value) ?? {}
-  if (state === 'pending') return { state }
   if (state === 'unchecked') return typeof reason === 'string' ? { state, reason } : undefined
   if (state !== 'checked' || !oneOf(toldSet, told) || !Array.isArray(violations)) return undefined
   const read = violations.map(violationOf)
@@ -88,6 +88,11 @@ function dropOf(value: unknown): DemoDrop | undefined {
 function lineOf(value: unknown): DemoLine | undefined {
   const { waiting, admitted } = fields(value) ?? {}
   return isCount(waiting) && isCount(admitted) ? { waiting, admitted } : undefined
+}
+
+function verdictOf(value: unknown): DemoVerdict | undefined {
+  const { state } = fields(value) ?? {}
+  return state === 'pending' || state === 'missing' ? { state } : crowdVerdictOf(value)
 }
 
 function violationOf(value: unknown): DemoViolation | undefined {
