@@ -490,6 +490,30 @@ describe('the live state', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it("keeps a settled room drop's line from the snapshot read while its room was there, and publishes none once that snapshot is gone", async () => {
+    const drop = await aDemoDrop({ approach: 'update', room: true })
+    const keys = roomKeys(drop.id)
+    onTestFinished(async () => {
+      await redis.unlink(...Object.values(keys))
+    })
+    await moveTo(drop.id, 'ended')
+    await redis.zadd(keys.line, '1', 'a', '2', 'b', '3', 'c', '4', 'd', '5', 'e')
+    await redis.hset(keys.cursor, 'score', '2', 'member', 'b')
+    await redis.zadd(keys.stragglers, '1', 'a')
+    const worker = await demoWorker()
+    await worker.get(DemoLiveJob).tick()
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'ended', line: { waiting: 4, admitted: 1 } })
+
+    await redis.unlink(...Object.values(keys))
+    await moveTo(drop.id, 'settled')
+    await worker.get(DemoLiveJob).tick()
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', line: { waiting: 4, admitted: 1 } })
+
+    await redis.unlink(demoKeys(drop.id).live)
+    await worker.get(DemoLiveJob).tick()
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', line: null })
+  })
+
   it("publishes a settled drop's final counts again from Postgres once its snapshot is gone from Redis", async () => {
     const drop = await aDemoDrop()
     await insertReservation(db.pool, { dropId: drop.id, status: 'confirmed', confirmedAfter: '1 second' })
