@@ -104,6 +104,9 @@ function DropReport({ current, now }: { current: DemoCurrent; now: number | unde
       </h2>
       <LineOf line={statusOf(drop, status, now)} />
       {live ? <Numbers live={live} drop={drop} /> : <p className="muted">The first numbers arrive within a second.</p>}
+      {drop.room && live?.line === null && (
+        <p className="muted">The line&apos;s counts are not kept for this drop. They stay in memory for a day after it settles, and a restart loses them.</p>
+      )}
       {crowd && <CrowdNumbers crowd={crowd} />}
       {status === 'settled' && <Verdict verdict={verdict} approach={drop.approach} />}
     </section>

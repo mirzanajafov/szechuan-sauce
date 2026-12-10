@@ -1,5 +1,5 @@
 import { Inject, Injectable, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common'
-import type { DemoLine } from '@szechuan/contracts'
+import type { DemoLine, DemoLive } from '@szechuan/contracts'
 import { Redis } from 'ioredis'
 import { Database } from '../database/database.ts'
 import { type DropKeeper, DropKeepers, whileHeld } from '../drops/drop-keepers.ts'
@@ -42,36 +42,43 @@ export class DemoLiveJob implements OnApplicationBootstrap, OnApplicationShutdow
 
   async tick(): Promise<void> {
     const latest = await this.demoDrops.latest()
-    const drop = latest && (await this.stillToPublish(latest)) ? latest : undefined
+    const published = latest && hasEnded(latest) ? await this.snapshots.live(latest.id) : null
+    const drop = latest && stillToPublish(latest, published) ? latest : undefined
     await this.keepers.keepOnly(new Set(drop ? [drop.id] : []))
     if (!drop) return
-    const failure = await this.keepers.keep(drop.id, (keeper) => this.publish(drop, keeper))
+    const failure = await this.keepers.keep(drop.id, (keeper) => this.publish(drop, published, keeper))
     if (failure) throw new Error(`could not publish the live state of ${failure}`)
   }
 
-  private async stillToPublish(drop: LatestDemoDrop): Promise<boolean> {
-    return drop.status !== 'settled' || (await this.snapshots.live(drop.id))?.status !== 'settled'
-  }
-
-  private async publish(drop: LatestDemoDrop, keeper: DropKeeper<object>): Promise<void> {
+  private async publish(drop: LatestDemoDrop, published: DemoLive | null, keeper: DropKeeper<object>): Promise<void> {
     const supply = await this.drops.supplyOf(drop.id)
     const sellable = await this.sellableOf(drop, supply)
-    const line = drop.room ? await this.lineOf(drop.id) : null
+    const line = await this.lineOf(drop, published)
     const { stock, held, confirmed } = supply
     const oversold = Math.max(0, held + confirmed - stock)
     await whileHeld(keeper, () => this.snapshots.save({ dropId: drop.id, status: drop.status, sellable, held, confirmed, oversold, line }))
   }
 
   private async sellableOf(drop: LatestDemoDrop, { stock, available, held, confirmed, sells }: DropSupply): Promise<number> {
-    if (drop.status === 'ended' || drop.status === 'settled') return 0
+    if (hasEnded(drop)) return 0
     if (drop.approach === 'redis') return (await this.slots.isLoaded(drop)) ? this.slots.freeCount(drop.id) : stock - held - confirmed
     if (available === null) throw new Error(`drop ${String(drop.id)} sells from drop_stock but has no row there`)
     return sells ? available : 0
   }
 
-  private async lineOf(dropId: number): Promise<DemoLine> {
-    const { line, cursor, stragglers } = roomKeys(dropId)
+  private async lineOf(drop: LatestDemoDrop, published: DemoLive | null): Promise<DemoLine | null> {
+    if (!drop.room) return null
+    const { line, cursor, stragglers } = roomKeys(drop.id)
     const [waiting, admitted] = await this.redis.lineCounts(line, cursor, stragglers)
-    return { waiting, admitted }
+    const joined = waiting + admitted
+    return hasEnded(drop) && joined === 0 ? (published?.line ?? null) : { waiting, admitted }
   }
+}
+
+function hasEnded(drop: LatestDemoDrop): boolean {
+  return drop.status === 'ended' || drop.status === 'settled'
+}
+
+function stillToPublish(drop: LatestDemoDrop, published: DemoLive | null): boolean {
+  return drop.status !== 'settled' || published?.status !== 'settled'
 }

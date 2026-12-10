@@ -119,6 +119,18 @@ async function storedLive(dropId: number): Promise<unknown> {
   return stored === null ? null : JSON.parse(stored)
 }
 
+async function aLineOfFive(dropId: number): Promise<void> {
+  const keys = roomKeys(dropId)
+  onTestFinished(async () => {
+    await redis.unlink(...Object.values(keys))
+  })
+  await redis.zadd(keys.line, '1', 'a', '2', 'b', '3', 'c', '4', 'd', '5', 'e')
+  await redis.hset(keys.cursor, 'score', '2', 'member', 'b')
+  await redis.zadd(keys.stragglers, '1', 'a')
+}
+
+const roomKeysGone = (dropId: number) => redis.unlink(...Object.values(roomKeys(dropId)))
+
 describe('the current demo drop', () => {
   it('is not found before any demo drop has started', async () => {
     expect((await current()).status).toBe(404)
@@ -418,15 +430,9 @@ describe('the live state', () => {
 
   it("counts a room drop's line from the room's keys, and what a redis drop can still sell from its free slots", async () => {
     const drop = await aDemoDrop({ approach: 'redis', room: true })
-    const keys = roomKeys(drop.id)
-    onTestFinished(async () => {
-      await redis.unlink(...Object.values(keys))
-    })
     await moveTo(drop.id, 'selling')
     await loadSlots(db.pool, redis, drop.id, [1, 2, 3])
-    await redis.zadd(keys.line, '1', 'a', '2', 'b', '3', 'c', '4', 'd', '5', 'e')
-    await redis.hset(keys.cursor, 'score', '2', 'member', 'b')
-    await redis.zadd(keys.stragglers, '1', 'a')
+    await aLineOfFive(drop.id)
 
     await (await demoWorker()).get(DemoLiveJob).tick()
 
@@ -488,6 +494,62 @@ describe('the live state', () => {
 
     expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', held: 0, sellable: 0 })
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it("keeps a settled room drop's line from the snapshot read while its room was there, and publishes none once that snapshot is gone", async () => {
+    const drop = await aDemoDrop({ approach: 'update', room: true })
+    await moveTo(drop.id, 'ended')
+    await aLineOfFive(drop.id)
+    const worker = await demoWorker()
+    await worker.get(DemoLiveJob).tick()
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'ended', line: { waiting: 4, admitted: 1 } })
+
+    await roomKeysGone(drop.id)
+    await moveTo(drop.id, 'settled')
+    await worker.get(DemoLiveJob).tick()
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', line: { waiting: 4, admitted: 1 } })
+
+    await redis.unlink(demoKeys(drop.id).live)
+    await worker.get(DemoLiveJob).tick()
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', line: null })
+  })
+
+  it("carries a room drop's last line through an ended tick once its room's keys are gone, rather than zeros", async () => {
+    const drop = await aDemoDrop({ approach: 'update', room: true })
+    await moveTo(drop.id, 'selling')
+    await aLineOfFive(drop.id)
+    const worker = await demoWorker()
+    await worker.get(DemoLiveJob).tick()
+    await roomKeysGone(drop.id)
+    await moveTo(drop.id, 'ended')
+
+    await worker.get(DemoLiveJob).tick()
+
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'ended', line: { waiting: 4, admitted: 1 } })
+  })
+
+  it("reads a room drop's line from its keys at the settle when the worker missed the end, not the sale's last snapshot", async () => {
+    const drop = await aDemoDrop({ approach: 'update', room: true })
+    await moveTo(drop.id, 'selling')
+    await aLineOfFive(drop.id)
+    const worker = await demoWorker()
+    await worker.get(DemoLiveJob).tick()
+    await redis.zadd(roomKeys(drop.id).line, '6', 'f')
+    await moveTo(drop.id, 'settled')
+
+    await worker.get(DemoLiveJob).tick()
+
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', line: { waiting: 5, admitted: 1 } })
+  })
+
+  it("reads a room drop's line from its keys at the settle when no snapshot was ever published", async () => {
+    const drop = await aDemoDrop({ approach: 'update', room: true })
+    await aLineOfFive(drop.id)
+    await moveTo(drop.id, 'settled')
+
+    await (await demoWorker()).get(DemoLiveJob).tick()
+
+    expect(await storedLive(drop.id)).toMatchObject({ status: 'settled', line: { waiting: 4, admitted: 1 } })
   })
 
   it("publishes a settled drop's final counts again from Postgres once its snapshot is gone from Redis", async () => {
