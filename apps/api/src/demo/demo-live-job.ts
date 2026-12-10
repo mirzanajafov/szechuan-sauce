@@ -42,7 +42,7 @@ export class DemoLiveJob implements OnApplicationBootstrap, OnApplicationShutdow
 
   async tick(): Promise<void> {
     const latest = await this.demoDrops.latest()
-    const published = latest ? await this.snapshots.live(latest.id) : null
+    const published = latest && hasEnded(latest) ? await this.snapshots.live(latest.id) : null
     const drop = latest && stillToPublish(latest, published) ? latest : undefined
     await this.keepers.keepOnly(new Set(drop ? [drop.id] : []))
     if (!drop) return
@@ -60,7 +60,7 @@ export class DemoLiveJob implements OnApplicationBootstrap, OnApplicationShutdow
   }
 
   private async sellableOf(drop: LatestDemoDrop, { stock, available, held, confirmed, sells }: DropSupply): Promise<number> {
-    if (drop.status === 'ended' || drop.status === 'settled') return 0
+    if (hasEnded(drop)) return 0
     if (drop.approach === 'redis') return (await this.slots.isLoaded(drop)) ? this.slots.freeCount(drop.id) : stock - held - confirmed
     if (available === null) throw new Error(`drop ${String(drop.id)} sells from drop_stock but has no row there`)
     return sells ? available : 0
@@ -68,11 +68,15 @@ export class DemoLiveJob implements OnApplicationBootstrap, OnApplicationShutdow
 
   private async lineOf(drop: LatestDemoDrop, published: DemoLive | null): Promise<DemoLine | null> {
     if (!drop.room) return null
-    if (drop.status === 'settled') return published?.line ?? null
     const { line, cursor, stragglers } = roomKeys(drop.id)
     const [waiting, admitted] = await this.redis.lineCounts(line, cursor, stragglers)
-    return { waiting, admitted }
+    const joined = waiting + admitted
+    return hasEnded(drop) && joined === 0 ? (published?.line ?? null) : { waiting, admitted }
   }
+}
+
+function hasEnded(drop: LatestDemoDrop): boolean {
+  return drop.status === 'ended' || drop.status === 'settled'
 }
 
 function stillToPublish(drop: LatestDemoDrop, published: DemoLive | null): boolean {
