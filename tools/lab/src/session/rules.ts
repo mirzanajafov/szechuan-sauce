@@ -9,6 +9,7 @@ import type { ProxyPath } from '../proxy-path.ts'
 import { mean } from '../statistics.ts'
 import type { SettledDrop, SettledOrphans } from '../container-logs.ts'
 import type { ClockRecord } from '../samplers.ts'
+import { currentEpoch } from '../epoch.ts'
 import type { Timed } from '../timed.ts'
 import {
   databaseConnectionsOf,
@@ -73,6 +74,7 @@ const measuredAlone = (role: unknown) => role === 'probe' || role === 'unsampled
 
 export interface PastSession {
   session: number
+  epoch: number
   stood: boolean
   traced: boolean
   anchor: AnchorNumbers
@@ -107,12 +109,24 @@ function cellClocks(runs: unknown): Map<string, number> {
 }
 
 export function pastSession(summary: unknown): PastSession {
-  const { session, runAgain, runs } = fields(summary) ?? {}
+  const { series, session, epoch = 1, runAgain, runs } = fields(summary) ?? {}
   const anchor = anchorOf(summary)
   if (typeof session !== 'number' || typeof runAgain !== 'boolean' || !anchor)
     throw new Error('a session summary lacks its session number, its runAgain flag or its anchor numbers')
+  if (typeof epoch !== 'number' || !Number.isInteger(epoch) || epoch < 1 || epoch > currentEpoch)
+    throw new Error(`${String(series)} session ${String(session)} names epoch ${JSON.stringify(epoch)}, and epochs run from 1 to ${String(currentEpoch)}`)
   const trace = fields(fields(summary)?.settings)?.trace
-  return { session, stood: !runAgain, traced: trace !== undefined && trace !== null, anchor, clocks: cellClocks(runs) }
+  return { session, epoch, stood: !runAgain, traced: trace !== undefined && trace !== null, anchor, clocks: cellClocks(runs) }
+}
+
+export interface History {
+  next: number
+  past: PastSession[]
+}
+
+export function historyOf(summaries: readonly unknown[]): History {
+  const sessions = summaries.map(pastSession)
+  return { next: Math.max(0, ...sessions.map(({ session }) => session)) + 1, past: sessions.filter(({ epoch }) => epoch === currentEpoch) }
 }
 
 export function servesAsReference({ stood, traced }: Pick<PastSession, 'stood' | 'traced'>): boolean {
@@ -125,7 +139,7 @@ export function firstThatStood(past: readonly PastSession[]): PastSession | unde
 
 export function traceRefusal(series: string, past: readonly PastSession[]): string | undefined {
   if (firstThatStood(past)) return undefined
-  return `${series} has no untraced session that stood, and a traced session never holds a series' anchor or its cells' clocks, so trace a later one`
+  return `${series} has no untraced session that stood in epoch ${String(currentEpoch)}, and a traced session never holds a series' anchor or its cells' clocks, so trace a later one`
 }
 
 export function referenceAnchor(past: readonly PastSession[], now: AnchorNumbers): AnchorNumbers {
@@ -141,7 +155,7 @@ export function heldAnchor(series: string, past: readonly PastSession[], rehears
   const first = firstThatStood(past)
   if (first) return { from: series, numbers: first.anchor }
   if (rehearsal) return undefined
-  throw new Error(`the anchor is held to ${series}'s first session that stood, and ${series} has none`)
+  throw new Error(`the anchor is held to ${series}'s first session that stood in epoch ${String(currentEpoch)}, and ${series} has none`)
 }
 
 export function firstAnchor(series: string, held: FirstAnchor | undefined, past: readonly PastSession[], now: AnchorNumbers): FirstAnchor {

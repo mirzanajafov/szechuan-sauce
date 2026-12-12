@@ -29,6 +29,7 @@ export type Series = Planned &
   ((Turns & { blocks: UnmutatedPlan[][]; orders?: never }) | { orders: UnmutatedPlan[][]; blocks?: never; blockTurn?: never; innerTurn?: never })
 
 const stock = 1000
+const anchorLender = 'e2'
 const e1bBursts = [2500, 5000, 10_000]
 const cellsOf = (lineup: readonly LabApproach[], bursts: readonly number[]) =>
   lineup.flatMap((approach) => bursts.map((burst) => [dropPlan(approach, burst, stock)]))
@@ -55,7 +56,7 @@ const e3Units = (approach: LabApproach): UnmutatedPlan[][] => {
 const e3BlockStarts = [5, 4, 2]
 const e3: Series = {
   anchor: e1b.anchor,
-  anchorFrom: 'e1b-all',
+  anchorFrom: anchorLender,
   orders: e3BlockStarts.map((start, session) => turned(approaches, start).flatMap((approach) => turned(e3Units(approach), session).flat())),
 }
 
@@ -72,7 +73,7 @@ const e2Order = (session: number): UnmutatedPlan[] => {
     return swept ? [...pair, swept] : pair
   })
 }
-const e2: Series = { anchor: e1b.anchor, anchorFrom: 'e1b-all', orders: [0, 1, 2, 3, 4].map(e2Order) }
+const e2: Series = { anchor: e1b.anchor, orders: [0, 1, 2, 3, 4].map(e2Order) }
 
 const e3RoomDrop = (approach: LabApproach, disturbance: Disturbance): UnmutatedDrop => ({
   ...dropPlan(approach, e3Burst, stock),
@@ -95,13 +96,13 @@ const e3RoomUnits = (approach: LabApproach): UnmutatedPlan[][] => {
 const e3RoomApproaches: LabApproach[] = ['update', 'queue', 'redis', 'naive']
 const e3Room: Series = {
   anchor: e1b.anchor,
-  anchorFrom: 'e1b-all',
+  anchorFrom: anchorLender,
   orders: [0, 1, 2].map((session) => turned(e3RoomApproaches, session).flatMap((approach) => turned(e3RoomUnits(approach), session).flat())),
 }
 
 const e6: Series = {
   anchor: e1b.anchor,
-  anchorFrom: 'e1b-all',
+  anchorFrom: anchorLender,
   blocks: [50, 200, 1000].map((sweepTickMs) => [{ ...dropPlan('update', 10_000, stock), sweepTickMs }]),
 }
 
@@ -117,7 +118,7 @@ const fleetSizes = [20, 1000] as const
 const e4Drop = (fleet: FleetPlan, setup: E4Setup): UnmutatedDrop => ({ ...dropPlan('update', e4Burst, stock), fleet, ...setup })
 const e4: Series = {
   anchor: e1b.anchor,
-  anchorFrom: 'e1b-all',
+  anchorFrom: anchorLender,
   blocks: [
     ...unlimitedSetups.map((setup) => [e4Drop({ addresses: 1000 }, setup)]),
     ...limitedSetups.flatMap((setup) => fleetSizes.map((addresses) => [e4Drop({ addresses }, setup)])),
@@ -127,7 +128,7 @@ const e4: Series = {
 const swarmLeadMs = 150
 const e4Early: Series = {
   anchor: e1b.anchor,
-  anchorFrom: 'e1b-all',
+  anchorFrom: anchorLender,
   blocks: fleetSizes.map((addresses) => [e4Drop({ addresses, swarmLeadMs }, { defenses: allOn })]),
 }
 
@@ -156,7 +157,10 @@ export const series = new Map<string, Series>([
     'e1b-all',
     { anchor: e1b.anchor, blocks: approaches.flatMap((approach) => e1bBursts.map((burst) => e1bAllCell(approach, burst))), blockTurn: 6, innerTurn: 2 },
   ],
-  ['e1b-all-20k', { anchor: e1b.anchor, anchorFrom: 'e1b-all', blocks: cellsOf(postgresApproaches, [20_000]), probes: cellsOf(['redis', 'queue'], [20_000]) }],
+  [
+    'e1b-all-20k',
+    { anchor: e1b.anchor, anchorFrom: anchorLender, blocks: cellsOf(postgresApproaches, [20_000]), probes: cellsOf(['redis', 'queue'], [20_000]) },
+  ],
   ['e1a-all', { anchor: e1aAnchor, ...ladder((rate) => [...e1aLines(rate), ...fastLines(rate)]), probes: [fastLines(6400)] }],
   ['e3', e3],
   ['e2', e2],

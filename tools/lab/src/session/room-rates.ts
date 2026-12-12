@@ -60,9 +60,10 @@ export function heldCapacities(
   const own = ownSummaries.map(pastSession)
   const first = firstThatStood(own)
   if (!first) return { from: `${capacityLender}'s sessions that stood`, capacities: measuredCapacities(approachesInRoom, lenderSummaries) }
+  const from = `${series}'s first session that stood (session ${String(first.session)}, epoch ${String(first.epoch)})`
   const capacities = recordedCapacities(approachesInRoom, fields(ownSummaries[own.indexOf(first)])?.roomCapacities)
-  if (!capacities) throw new Error(`${series}'s first session that stood recorded no room capacities`)
-  return { from: `${series}'s first session that stood`, capacities }
+  if (!capacities) throw new Error(`${from} recorded no room capacities`)
+  return { from, capacities }
 }
 
 export function roomCells(plans: readonly Plan[], held: HeldCapacities | undefined): { cells: Plan[]; leftOut: string[] } {

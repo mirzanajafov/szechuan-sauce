@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { type CpuSet, cpuSets, dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
+import { currentEpoch } from '../epoch.ts'
 import { laptop, run } from '../host.ts'
 import { numberIn } from '../json.ts'
 import { withLab } from '../lab.ts'
@@ -151,6 +152,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     const judgedSteps = [solved, checked, nodeOne, nodeEvery, pCorePass, pCoreWithoutSha, eCorePass]
     const summary = {
       number,
+      epoch: currentEpoch,
       commit: lab.commit,
       environment: {
         ...environment,

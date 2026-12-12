@@ -103,12 +103,23 @@ describe("a room session's capacities", () => {
 
     const held = heldCapacities('e2', approaches, own, threeStood(800))
 
-    expect(held.from).toBe("e2's first session that stood")
+    expect(held.from).toBe("e2's first session that stood (session 2, epoch 1)")
     expect(Object.fromEntries(held.capacities)).toEqual({ ...everyApproach(250), optimistic: 0 })
-    expect(roomCells(roomPlansOf('e2'), held).leftOut).toEqual(["optimistic runs no room cell, since its capacity from e2's first session that stood is 0"])
+    expect(roomCells(roomPlansOf('e2'), held).leftOut).toEqual([
+      "optimistic runs no room cell, since its capacity from e2's first session that stood (session 2, epoch 1) is 0",
+    ])
     expect(() => heldCapacities('e2', approaches, [aSession(1, false, {})], threeStood(800))).toThrow(
-      "e2's first session that stood recorded no room capacities",
+      "e2's first session that stood (session 1, epoch 1) recorded no room capacities",
     )
+  })
+
+  it('carry over from an earlier epoch, so a new epoch admits buyers at the rates the series always held', () => {
+    const own = [aSession(16, false, { epoch: 2, roomCapacities: everyApproach(999) }), aSession(2, false, { roomCapacities: everyApproach(160) })]
+
+    const held = heldCapacities('e2', approaches, own, threeStood(800))
+
+    expect(held.from).toBe("e2's first session that stood (session 2, epoch 1)")
+    expect(Object.fromEntries(held.capacities)).toEqual(everyApproach(160))
   })
 
   it('leave every cell of a series without the room as it is', () => {
