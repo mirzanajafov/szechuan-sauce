@@ -185,9 +185,9 @@ describe("step 14's series", () => {
     for (const approach of approaches) expect([0, 1, 2].flatMap((stood) => thirdsOf(stood, approach)).sort()).toEqual([0, 1, 2])
   })
 
-  it("runs the four Postgres approaches in e1b-all-20k at 20,000, held to e1b-all's anchor, and probes redis and queue there apart from them, turning which goes first", () => {
+  it("runs the four Postgres approaches in e1b-all-20k at 20,000, held to e2's anchor, and probes redis and queue there apart from them, turning which goes first", () => {
     const larger = planned('e1b-all-20k')
-    expect(larger.anchorFrom).toBe('e1b-all')
+    expect(larger.anchorFrom).toBe('e2')
     expect(
       blocksOf(larger)
         .flat()
@@ -228,8 +228,8 @@ describe('e2', () => {
   const orders = [0, 1, 2, 3, 4].map((stood) => cellOrder(e2, stood))
   const atShare = (order: Plan[], share: number) => order.filter((plan) => plan.kind === 'drop' && plan.admissionShare === share)
 
-  it("is held to e1b-all's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with a share of capacity, never a rate, and half its humans before the start", () => {
-    expect(e2.anchorFrom).toBe('e1b-all')
+  it('is held to its own first session of the epoch, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with a share of capacity, never a rate, and half its humans before the start', () => {
+    expect(e2.anchorFrom).toBeUndefined()
     expect(e2.anchor).toEqual(dropPlan('update', 10_000, 1000))
     for (const plan of orders.flat()) {
       expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000, earlyShare: 0.5 })
@@ -278,8 +278,8 @@ describe('e6', () => {
   const e6 = planned('e6')
   const orders = [0, 1, 2].map((stood) => cellOrder(e6, stood))
 
-  it("runs update at 10,000 buyers and 1,000 units at a sweep of 50, 200 and 1,000 ms, held to e1b-all's anchor, which keeps the default sweep", () => {
-    expect(e6.anchorFrom).toBe('e1b-all')
+  it("runs update at 10,000 buyers and 1,000 units at a sweep of 50, 200 and 1,000 ms, held to e2's anchor, which keeps the default sweep", () => {
+    expect(e6.anchorFrom).toBe('e2')
     expect(e6.anchor).toEqual(dropPlan('update', 10_000, 1000))
     for (const order of orders)
       expect(order.map((plan) => plan.kind === 'drop' && plan.sweepTickMs).toSorted((a, b) => Number(a) - Number(b))).toEqual([50, 200, 1000])
@@ -296,8 +296,8 @@ describe('e3-room', () => {
   const orders = [0, 1, 2].map((stood) => cellOrder(e3Room, stood))
   const faultOf = (plan: Plan) => (plan.kind === 'drop' ? [plan.fault ?? 'none', plan.proxied === true ? 'proxied' : 'direct'].join(' ') : 'capacity')
 
-  it("is held to e1b-all's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with the room at 0.8 of capacity", () => {
-    expect(e3Room.anchorFrom).toBe('e1b-all')
+  it("is held to e2's anchor, a drop without the room, and runs every cell at 10,000 buyers and 1,000 units with the room at 0.8 of capacity", () => {
+    expect(e3Room.anchorFrom).toBe('e2')
     expect(e3Room.anchor).toEqual(dropPlan('update', 10_000, 1000))
     for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', burst: 10_000, stock: 1000, admissionShare: 0.8, earlyShare: 0.5 })
   })
@@ -365,8 +365,8 @@ describe('e3', () => {
     `${approach} 10000 postgres-slowed`,
   ]
 
-  it("is held to e1b-all's anchor, whose fault-free runs at 10,000 are its other side", () => {
-    expect(e3.anchorFrom).toBe('e1b-all')
+  it("is held to e2's anchor, the same drop as e1b-all's, whose fault-free runs at 10,000 are its other side", () => {
+    expect(e3.anchorFrom).toBe('e2')
     expect(e3.anchor).toEqual(planned('e1b-all').anchor)
   })
 
@@ -458,8 +458,8 @@ describe('e4', () => {
   const roomAlone = { limits: false, proofOfWork: true }
   const on = { limits: true, proofOfWork: true }
 
-  it("is held to e1b-all's anchor and runs update against the fleet in every cell, at 10,000 humans and 1,000 units, 8 cells a session and 24 in three", () => {
-    expect(e4.anchorFrom).toBe('e1b-all')
+  it("is held to e2's anchor and runs update against the fleet in every cell, at 10,000 humans and 1,000 units, 8 cells a session and 24 in three", () => {
+    expect(e4.anchorFrom).toBe('e2')
     expect(e4.anchor).toEqual(dropPlan('update', 10_000, 1000))
     for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', approach: 'update', burst: 10_000, stock: 1000 })
     expect(orders.flat()).toHaveLength(24)
@@ -499,8 +499,8 @@ describe('e4-early', () => {
   const [cells = []] = orders
   const shapeOf = (plan: Plan) => (plan.kind === 'drop' ? [plan.fleet, plan.defenses, plan.admissionShare !== undefined] : [])
 
-  it("is held to e1b-all's anchor and runs update against the fleet in every cell, at 10,000 humans and 1,000 units, 2 cells a session and 6 in three", () => {
-    expect(early.anchorFrom).toBe('e1b-all')
+  it("is held to e2's anchor and runs update against the fleet in every cell, at 10,000 humans and 1,000 units, 2 cells a session and 6 in three", () => {
+    expect(early.anchorFrom).toBe('e2')
     expect(early.anchor).toEqual(dropPlan('update', 10_000, 1000))
     for (const plan of orders.flat()) expect(plan).toMatchObject({ kind: 'drop', approach: 'update', burst: 10_000, stock: 1000 })
     expect(orders.flat()).toHaveLength(6)

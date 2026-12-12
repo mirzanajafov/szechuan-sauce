@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { connectionsPerInstance, connectionsPerShard } from '@szechuan/loadgen'
 import { dockerInfo, imageIds, machineState, windowsEnvironment } from '../environment.ts'
+import { currentEpoch } from '../epoch.ts'
 import { laptop } from '../host.ts'
 import { numberIn } from '../json.ts'
 import { withLab } from '../lab.ts'
@@ -142,6 +143,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     const poolPassed = poolPasses(pools.chosen)
     const summary = {
       number,
+      epoch: currentEpoch,
       commit: lab.commit,
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, lab.images) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits, pool },

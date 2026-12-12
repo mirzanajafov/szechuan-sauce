@@ -13,6 +13,7 @@ import {
   faultReadings,
   firstAnchor,
   heldAnchor,
+  historyOf,
   judgedAnchor,
   missingSettleLines,
   pastSession,
@@ -26,13 +27,15 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
+import { currentEpoch } from '../src/epoch.ts'
 import { sessionOptions } from '../src/session/options.ts'
 import { traceSettings } from '../src/trace.ts'
 import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, unsampledRedisDrop, verdictAsExpected } from '../src/runs.ts'
 import { aDowntime, aFaultLog, aJudgedRun, aQuietRun, aSettledDrop, aVerdict } from './builders.ts'
 
-const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, traced = false) => ({
+const aPastSession = (session: number, stood: boolean, timeToSellOutMs: number, traced = false, epoch = currentEpoch) => ({
   session,
+  epoch,
   stood,
   traced,
   anchor: { timeToSellOutMs },
@@ -127,7 +130,31 @@ describe('the anchor', () => {
   })
 
   it('refuses a borrowed anchor while the other series has no session that stood, instead of judging a session by itself', () => {
-    expect(() => heldAnchor('e1b', [aPastSession(1, false, 700)], false)).toThrow("the anchor is held to e1b's first session that stood, and e1b has none")
+    expect(() => heldAnchor('e1b', [aPastSession(1, false, 700)], false)).toThrow(
+      "the anchor is held to e1b's first session that stood in epoch 2, and e1b has none",
+    )
+  })
+
+  it("numbers sessions across epochs but holds a session only to its own epoch's, so the first that stands in a new epoch draws the line again", () => {
+    const earlier = aSummary(12, false, { timeToSellOutMs: 4100 }, [aRun(anchorPlan, usedAt(150), 'anchor'), aRun(naivePlan, usedAt(120), 'cell')])
+    const sentBackFirst = { ...aSummary(16, true, { timeToSellOutMs: 2700 }, [aRun(anchorPlan, usedAt(160), 'anchor')]), epoch: 2 }
+    const firstToStand = {
+      ...aSummary(17, false, { timeToSellOutMs: 2900 }, [aRun(anchorPlan, usedAt(160), 'anchor'), aRun(naivePlan, usedAt(180), 'cell')]),
+      epoch: 2,
+    }
+
+    const history = historyOf([earlier, sentBackFirst, firstToStand])
+
+    expect(history.next).toBe(18)
+    expect(history.past.map(({ session }) => session)).toEqual([16, 17])
+    expect(referenceAnchor(history.past, now)).toEqual({ timeToSellOutMs: 2900 })
+    expect(clockReference(history.past, 'cell', naivePlan, 150)).toEqual({ clock: 180, from: 'the same cell in session 17' })
+    expect(history.past.filter(({ stood }) => stood)).toHaveLength(1)
+    expect(() => heldAnchor('e2', historyOf([earlier, sentBackFirst]).past, false)).toThrow(
+      "the anchor is held to e2's first session that stood in epoch 2, and e2 has none",
+    )
+    expect(historyOf([earlier]).past).toEqual([])
+    expect(historyOf([]).next).toBe(1)
   })
 
   it('lets a rehearsal judge its anchor against itself while the other series has no session that stood, since a rehearsal never counts', () => {
@@ -147,6 +174,7 @@ describe('a past session read back from its summary', () => {
   it("carries its number, whether it stood, and its anchor's deciding numbers", () => {
     expect(pastSession(aSummary(2, false, { timeToSellOutMs: 900, winnersPurchaseP50Ms: null }))).toEqual({
       session: 2,
+      epoch: 1,
       stood: true,
       traced: false,
       anchor: { timeToSellOutMs: 900, winnersPurchaseP50Ms: null },
@@ -158,6 +186,20 @@ describe('a past session read back from its summary', () => {
     expect(pastSession(traced(2, [])).traced).toBe(true)
     expect(pastSession({ ...standing(2, []), settings: { trace: null } }).traced).toBe(false)
     expect(pastSession(standing(2, [])).traced).toBe(false)
+  })
+
+  it('carries the epoch its summary names, and reads a summary from before epochs as the first', () => {
+    expect(pastSession({ ...standing(16, []), epoch: 2 }).epoch).toBe(2)
+    expect(pastSession(standing(12, [])).epoch).toBe(1)
+    expect(() => pastSession({ ...standing(16, []), epoch: '2' })).toThrow()
+  })
+
+  it('refuses an epoch that is not a whole number from 1 to the current one, and names the series and session', () => {
+    for (const epoch of [0, 3, 1.5, '2', null]) {
+      expect(() => pastSession({ ...standing(16, []), series: 'e2', epoch })).toThrow(
+        `e2 session 16 names epoch ${JSON.stringify(epoch)}, and epochs run from 1 to 2`,
+      )
+    }
   })
 
   it('refuses a summary without its session number, its verdict or its anchor, so no number is reused and no reference is lost', () => {
@@ -423,13 +465,17 @@ describe('a traced session', () => {
 
     expect(referenceAnchor(past, now)).toEqual({ timeToSellOutMs: 900 })
     expect(heldAnchor('e2', past, false)).toEqual({ from: 'e2', numbers: { timeToSellOutMs: 900 } })
-    expect(() => heldAnchor('e2', [aPastSession(1, true, 700, true)], false)).toThrow("the anchor is held to e2's first session that stood, and e2 has none")
+    expect(() => heldAnchor('e2', [aPastSession(1, true, 700, true)], false)).toThrow(
+      "the anchor is held to e2's first session that stood in epoch 2, and e2 has none",
+    )
   })
 
   it('is refused for a series with no untraced session that stood, which it would otherwise judge against itself', () => {
     expect(traceRefusal('e2', [aPastSession(1, true, 700)])).toBeUndefined()
-    expect(traceRefusal('e2', [aPastSession(1, false, 700), aPastSession(2, true, 900, true)])).toMatch('e2 has no untraced session that stood')
-    expect(traceRefusal('e2', [])).toMatch('e2 has no untraced session that stood')
+    const refusal =
+      "e2 has no untraced session that stood in epoch 2, and a traced session never holds a series' anchor or its cells' clocks, so trace a later one"
+    expect(traceRefusal('e2', [aPastSession(1, false, 700), aPastSession(2, true, 900, true)])).toBe(refusal)
+    expect(traceRefusal('e2', [])).toBe(refusal)
   })
 })
 
