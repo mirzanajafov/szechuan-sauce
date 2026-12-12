@@ -14,6 +14,14 @@ describe('running commands', () => {
     await expect(run('node', ['-e', 'process.exit(3)'], { input: 'x'.repeat(4_000_000) })).rejects.toThrow('failed with 3')
   })
 
+  it('stops a command that runs past its time and names it, so one stuck call costs only what it was reading', async () => {
+    const started = Date.now()
+    await expect(run('node', ['-e', 'setTimeout(() => {}, 60_000)'], { timeoutMs: 300, name: 'the stuck read' })).rejects.toThrow(
+      'the stuck read failed with SIGTERM: no exit within 300 ms',
+    )
+    expect(Date.now() - started).toBeLessThan(10_000)
+  })
+
   it('fails with the exit status of a pipe whose end quits before reading everything, instead of crashing', async () => {
     const source = 'process.stdout.on("error", () => process.exit(1)); process.stdout.write("x".repeat(4_000_000))'
     await expect(pipe(['node', '-e', source], ['node', '-e', 'process.exit(3)'])).rejects.toThrow('failed with 3')

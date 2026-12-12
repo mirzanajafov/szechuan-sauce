@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { connectionsPerInstance, connectionsPerShard } from '@szechuan/loadgen'
-import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
+import { dockerInfo, imageIds, machineState, windowsEnvironment } from '../environment.ts'
 import { currentEpoch } from '../epoch.ts'
 import { laptop } from '../host.ts'
 import { numberIn } from '../json.ts'
@@ -59,6 +59,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
     await createReferenceTable(laptop)
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
+    const machine = await machineState()
     const { before, settle } = await watch.quietBefore('e0', rehearsal)
     const planted = await plantedInterference(watch)
     steps.push({ step: 'planted', ...planted })
@@ -146,6 +147,7 @@ const passes = await withLab(seriesSplit, async (lab) => {
       commit: lab.commit,
       environment: { ...(await windowsEnvironment()), docker: await dockerInfo(laptop), images: await imageIds(laptop, lab.images) },
       settings: { postgres: postgresSettings, cpusets, sampleSeconds, quietLimits, pool },
+      machine,
       before,
       settle,
       planted,

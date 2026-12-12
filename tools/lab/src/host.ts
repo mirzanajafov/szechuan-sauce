@@ -17,9 +17,9 @@ export function quote(arg: string): string {
 function exited(child: ChildProcess, command: readonly string[], stderr = () => ''): Promise<void> {
   return new Promise((resolve, reject) => {
     child.on('error', reject)
-    child.on('close', (status) => {
+    child.on('close', (status, signal) => {
       if (status === 0) resolve()
-      else reject(new Error(`${command.join(' ')} failed with ${String(status)}: ${stderr()}`))
+      else reject(new Error(`${command.join(' ')} failed with ${String(status ?? signal)}: ${stderr()}`))
     })
   })
 }
@@ -28,15 +28,29 @@ export interface RunOptions {
   input?: string
   environment?: NodeJS.ProcessEnv
   verbatim?: boolean
+  timeoutMs?: number
+  name?: string
 }
 
-export async function run(program: string, args: readonly string[], { input, environment, verbatim = false }: RunOptions = {}): Promise<string> {
-  const child = spawn(program, args, { windowsVerbatimArguments: verbatim, ...(environment && { env: { ...process.env, ...environment } }) })
+export async function run(
+  program: string,
+  args: readonly string[],
+  { input, environment, verbatim = false, timeoutMs, name }: RunOptions = {},
+): Promise<string> {
+  const child = spawn(program, args, {
+    windowsVerbatimArguments: verbatim,
+    timeout: timeoutMs,
+    ...(environment && { env: { ...process.env, ...environment } }),
+  })
   let stdout = ''
   let stderr = ''
   child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk))
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
-  await allSucceeded([exited(child, [program, ...args], () => stderr), pipeline(Readable.from(input === undefined ? [] : [input]), child.stdin)])
+  const said = () => (child.killed ? `no exit within ${String(timeoutMs)} ms` : stderr)
+  await allSucceeded([
+    exited(child, name === undefined ? [program, ...args] : [name], said),
+    pipeline(Readable.from(input === undefined ? [] : [input]), child.stdin),
+  ])
   return stdout
 }
 

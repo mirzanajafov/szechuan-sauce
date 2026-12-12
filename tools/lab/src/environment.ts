@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os'
 import { fields } from '@szechuan/contracts'
 import { type Host, run } from './host.ts'
+import { booleanIn, listIn, numberIn, numberOrNullIn, objectIn, stringIn } from './json.ts'
 import { repo } from './repo.ts'
 
 const powerModes: Record<string, string> = {
@@ -59,11 +60,22 @@ export async function imageIds(host: Host, images: readonly string[]): Promise<R
   return Object.fromEntries(images.map((image, index) => [image, ids[index] ?? '']))
 }
 
-async function processorStateLimit(setting: string): Promise<number> {
-  const query = await run('powercfg', ['/qh', 'SCHEME_CURRENT', 'SUB_PROCESSOR', setting])
-  const match = /Current AC Power Setting Index: 0x([0-9a-f]+)/i.exec(query)
-  if (!match?.[1]) throw new Error(`powercfg printed no AC value for ${setting}: ${query}`)
-  return Number.parseInt(match[1], 16)
+export interface OnAcAndBattery {
+  ac: number
+  dc: number
+}
+
+export function parsePowerSetting(query: string): OnAcAndBattery {
+  const index = (power: 'AC' | 'DC') => {
+    const match = new RegExp(`Current ${power} Power Setting Index: 0x([0-9a-f]+)`, 'i').exec(query)
+    if (!match?.[1]) throw new Error(`powercfg printed no ${power} value: ${query}`)
+    return Number.parseInt(match[1], 16)
+  }
+  return { ac: index('AC'), dc: index('DC') }
+}
+
+async function powerSetting(subgroup: string, setting: string): Promise<OnAcAndBattery> {
+  return parsePowerSetting(await run('powercfg', ['/qh', 'SCHEME_CURRENT', subgroup, setting]))
 }
 
 export async function windowsEnvironment(): Promise<WindowsEnvironment> {
@@ -79,9 +91,178 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
     logicalProcessors: availableParallelism(),
     pluggedIn,
     powerMode: powerModes[overlay] ?? overlay,
-    maxProcessorState: await processorStateLimit('PROCTHROTTLEMAX'),
-    maxProcessorStateClass1: await processorStateLimit('PROCTHROTTLEMAX1'),
+    maxProcessorState: (await powerSetting('SUB_PROCESSOR', 'PROCTHROTTLEMAX')).ac,
+    maxProcessorStateClass1: (await powerSetting('SUB_PROCESSOR', 'PROCTHROTTLEMAX1')).ac,
   }
+}
+
+export interface Drive {
+  drive: string
+  freeBytes: number | null
+  sizeBytes: number | null
+}
+
+export interface Disk {
+  model: string
+  firmware: string
+}
+
+export interface LastBoot {
+  at: string
+  bootType: number
+}
+
+export interface HibernationRegistry {
+  hiberbootEnabled: number | null
+  hibernateEnabled: number | null
+  hibernateEnabledDefault: number | null
+}
+
+export interface Unread {
+  part: string
+  error: string
+}
+
+export interface MachineState {
+  pluggedIn: boolean | null
+  drives: (Drive | null)[] | null
+  disks: (Disk | null)[] | null
+  windowsBuild: string | null
+  bios: string | null
+  bootedAt: string | null
+  lastBoot: LastBoot | null
+  lastResume: string | null
+  lastStandbyExit: string | null
+  hibernation: HibernationRegistry | null
+  powerPlan: string | null
+  diskPower: Record<string, OnAcAndBattery | null>
+  unread: Unread[]
+}
+
+const diskPowerSettings = [
+  ['pcieLinkStatePowerManagement', 'SUB_PCIEXPRESS', 'ASPM'],
+  ['diskMaxPowerPercent', 'SUB_DISK', 'DISKMAXPOWER'],
+  ['turnOffDiskAfterSeconds', 'SUB_DISK', 'DISKIDLE'],
+  ['nvmePrimaryIdleTimeoutMs', 'SUB_DISK', 'NVMEPRIMARYIDLETIMEOUT'],
+  ['nvmePrimaryLatencyToleranceMs', 'SUB_DISK', 'fc95af4d-40e7-4b6d-835a-56d131dbc80e'],
+  ['nvmeSecondaryIdleTimeoutMs', 'SUB_DISK', 'd3d55efd-c1ff-424e-9dc3-441be7833010'],
+  ['nvmeSecondaryLatencyToleranceMs', 'SUB_DISK', 'dbc9e238-6de9-49e3-92cd-8c2b4946b472'],
+  ['nvmeNoppme', 'SUB_DISK', 'DISKNVMENOPPME'],
+] as const
+
+const machineScript = String.raw`$ErrorActionPreference = 'Stop'
+function Read-Part([scriptblock] $read) { try { @{ value = & $read } } catch { @{ error = "$_" } } }
+function Get-LatestEvent([string] $provider, [int] $id) { Get-WinEvent -MaxEvents 1 -FilterHashtable @{ LogName = 'System'; ProviderName = $provider; Id = $id } }
+function Get-Utc([datetime] $time) { $time.ToUniversalTime().ToString('o') }
+[pscustomobject]@{
+  pluggedIn = Read-Part { (Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus | Select-Object -First 1).PowerOnline }
+  drives = Read-Part { ,@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{ drive = $_.DeviceID; freeBytes = $_.FreeSpace; sizeBytes = $_.Size } }) }
+  disks = Read-Part { ,@(Get-CimInstance Win32_DiskDrive | ForEach-Object { [pscustomobject]@{ model = $_.Model; firmware = $_.FirmwareRevision } }) }
+  windowsBuild = Read-Part { $version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; "$($version.CurrentBuild).$($version.UBR)" }
+  bios = Read-Part { (Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion }
+  bootedAt = Read-Part { Get-Utc (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+  lastBoot = Read-Part { $boot = Get-LatestEvent 'Microsoft-Windows-Kernel-Boot' 27; [pscustomobject]@{ at = Get-Utc $boot.TimeCreated; bootType = $boot.Properties[0].Value } }
+  lastResume = Read-Part { Get-Utc (Get-LatestEvent 'Microsoft-Windows-Power-Troubleshooter' 1).TimeCreated }
+  lastStandbyExit = Read-Part { Get-Utc (Get-LatestEvent 'Microsoft-Windows-Kernel-Power' 507).TimeCreated }
+  hibernation = Read-Part { $power = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power'; [pscustomobject]@{ hiberbootEnabled = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power').HiberbootEnabled; hibernateEnabled = $power.HibernateEnabled; hibernateEnabledDefault = $power.HibernateEnabledDefault } }
+} | ConvertTo-Json -Compress -Depth 5`
+
+export function parseActivePlan(output: string): string {
+  const name = /\(([^)]+)\)\s*$/.exec(output.trim())?.[1]
+  if (name === undefined) throw new Error(`powercfg printed no active plan: ${output}`)
+  return name
+}
+
+export interface SettledCommands {
+  script: PromiseSettledResult<string>
+  plan: PromiseSettledResult<string>
+  diskPower: readonly (readonly [string, PromiseSettledResult<string>])[]
+}
+
+function printedBy(command: PromiseSettledResult<string>): string {
+  if (command.status === 'rejected') throw command.reason
+  return command.value
+}
+
+function utcTime(value: unknown, ...path: string[]): string {
+  const at = new Date(stringIn(value, ...path))
+  if (Number.isNaN(at.getTime())) throw new Error(`no time at ${path.join('.')}`)
+  return at.toISOString()
+}
+
+export function machineFrom({ script, plan, diskPower }: SettledCommands): MachineState {
+  const unread: Unread[] = []
+  const tryRead = <T>(part: string, value: () => T): T | null => {
+    try {
+      return value()
+    } catch (error) {
+      unread.push({ part, error: error instanceof Error ? error.message : String(error) })
+      return null
+    }
+  }
+  const parts = tryRead('script', () => {
+    const printed: unknown = JSON.parse(printedBy(script))
+    const found = fields(printed)
+    if (!found) throw new Error('the script printed JSON that is not an object')
+    return found
+  })
+  const fromScript = <T>(part: string, value: (found: Record<string, unknown>) => T): T | null =>
+    parts === null
+      ? null
+      : tryRead(part, () => {
+          const found = objectIn(parts, part)
+          if (typeof found.error === 'string') throw new Error(found.error)
+          return value(found)
+        })
+  const listOf = <T>(part: string, entry: (value: unknown, at: string) => T) =>
+    fromScript(part, (found) =>
+      listIn(found, 'value').map((value, index) => {
+        const at = `${part}.${String(index)}`
+        return tryRead(at, () => entry(value, at))
+      }),
+    )
+  return {
+    pluggedIn: fromScript('pluggedIn', (found) => booleanIn(found, 'value')),
+    drives: listOf('drives', (drive, at) => ({
+      drive: stringIn(drive, 'drive'),
+      freeBytes: tryRead(`${at}.freeBytes`, () => numberIn(drive, 'freeBytes')),
+      sizeBytes: tryRead(`${at}.sizeBytes`, () => numberIn(drive, 'sizeBytes')),
+    })),
+    disks: listOf('disks', (disk) => ({ model: stringIn(disk, 'model'), firmware: stringIn(disk, 'firmware') })),
+    windowsBuild: fromScript('windowsBuild', (found) => stringIn(found, 'value')),
+    bios: fromScript('bios', (found) => stringIn(found, 'value')),
+    bootedAt: fromScript('bootedAt', (found) => utcTime(found, 'value')),
+    lastBoot: fromScript('lastBoot', (found) => ({ at: utcTime(found, 'value', 'at'), bootType: numberIn(found, 'value', 'bootType') })),
+    lastResume: fromScript('lastResume', (found) => utcTime(found, 'value')),
+    lastStandbyExit: fromScript('lastStandbyExit', (found) => utcTime(found, 'value')),
+    hibernation: fromScript('hibernation', (found) => ({
+      hiberbootEnabled: numberOrNullIn(found, 'value', 'hiberbootEnabled'),
+      hibernateEnabled: numberOrNullIn(found, 'value', 'hibernateEnabled'),
+      hibernateEnabledDefault: numberOrNullIn(found, 'value', 'hibernateEnabledDefault'),
+    })),
+    powerPlan: tryRead('powerPlan', () => parseActivePlan(printedBy(plan))),
+    diskPower: Object.fromEntries(diskPower.map(([name, command]) => [name, tryRead(`diskPower.${name}`, () => parsePowerSetting(printedBy(command)))])),
+    unread,
+  }
+}
+
+const machineReadTimeoutMs = 30_000
+
+function settled(command: Promise<string>): Promise<PromiseSettledResult<string>> {
+  return command.then(
+    (value): PromiseFulfilledResult<string> => ({ status: 'fulfilled', value }),
+    (reason: unknown): PromiseRejectedResult => ({ status: 'rejected', reason }),
+  )
+}
+
+export async function machineState(): Promise<MachineState> {
+  const powercfg = (args: readonly string[]) => settled(run('powercfg', args, { timeoutMs: machineReadTimeoutMs }))
+  const [script, plan, diskPower] = await Promise.all([
+    settled(run('powershell', ['-NoProfile', '-NonInteractive', '-Command', machineScript], { timeoutMs: machineReadTimeoutMs, name: 'the machine script' })),
+    powercfg(['/getactivescheme']),
+    Promise.all(diskPowerSettings.map(async ([name, subgroup, setting]) => [name, await powercfg(['/qh', 'SCHEME_CURRENT', subgroup, setting])] as const)),
+  ])
+  return machineFrom({ script, plan, diskPower })
 }
 
 export interface CpuSet {
