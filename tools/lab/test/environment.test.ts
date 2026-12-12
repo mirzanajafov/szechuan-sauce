@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { machineFrom, type MachineOutputs, parseActivePlan, parseCpuSets, parsePowerSetting } from '../src/environment.ts'
+import { machineFrom, parseActivePlan, parseCpuSets, parsePowerSetting, type SettledCommands } from '../src/environment.ts'
 
 describe("Windows' CPU sets", () => {
   it('read each logical processor with its group, the core it sits on and its efficiency class, so two threads of one core show as one core', () => {
@@ -52,6 +52,8 @@ describe('the power plan', () => {
 describe('the machine read next to the floors', () => {
   const settingOutput = (ac: number, dc: number) =>
     `    Current AC Power Setting Index: 0x${ac.toString(16).padStart(8, '0')}\n    Current DC Power Setting Index: 0x${dc.toString(16).padStart(8, '0')}\n`
+  const printed = (value: string): PromiseFulfilledResult<string> => ({ status: 'fulfilled', value })
+  const failed = (message: string): PromiseRejectedResult => ({ status: 'rejected', reason: new Error(message) })
   const parts = {
     pluggedIn: { value: true },
     drives: {
@@ -67,20 +69,21 @@ describe('the machine read next to the floors', () => {
     lastBoot: { value: { at: '2026-12-10T21:14:45.0627181Z', bootType: 0 } },
     lastResume: { value: '2026-10-16T06:01:56.9888776Z' },
     lastStandbyExit: { value: '2026-10-16T06:01:54.9152590Z' },
-    fastStartup: { value: 1 },
+    hibernation: { value: { hiberbootEnabled: 1, hibernateEnabled: null, hibernateEnabledDefault: 1 } },
   }
-  const outputs = (changed: Record<string, unknown> = {}, more: Partial<MachineOutputs> = {}): MachineOutputs => ({
-    script: JSON.stringify({ ...parts, ...changed }),
-    plan: 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)\r\n',
+  const commands = (changed: Record<string, unknown> = {}, more: Partial<SettledCommands> = {}): SettledCommands => ({
+    script: printed(JSON.stringify({ ...parts, ...changed })),
+    plan: printed('Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)\r\n'),
     diskPower: [
-      ['pcieLinkStatePowerManagement', aspmQuery],
-      ['nvmePrimaryIdleTimeoutMs', settingOutput(200, 100)],
+      ['pcieLinkStatePowerManagement', printed(aspmQuery)],
+      ['nvmePrimaryIdleTimeoutMs', printed(settingOutput(200, 100))],
     ],
     ...more,
   })
+  const scriptParts = { pluggedIn: null, drives: null, disks: null, windowsBuild: null, bios: null, bootedAt: null, lastBoot: null }
 
-  it('reads every part, with times in UTC and the power settings on AC and on battery', () => {
-    expect(machineFrom(outputs())).toEqual({
+  it('reads every part, with times in UTC, the hibernation registry as it stands and the power settings on AC and on battery', () => {
+    expect(machineFrom(commands())).toEqual({
       pluggedIn: true,
       drives: parts.drives.value,
       disks: parts.disks.value,
@@ -90,7 +93,7 @@ describe('the machine read next to the floors', () => {
       lastBoot: { at: '2026-12-10T21:14:45.062Z', bootType: 0 },
       lastResume: '2026-10-16T06:01:56.988Z',
       lastStandbyExit: '2026-10-16T06:01:54.915Z',
-      fastStartup: true,
+      hibernation: { hiberbootEnabled: 1, hibernateEnabled: null, hibernateEnabledDefault: 1 },
       powerPlan: 'Balanced',
       diskPower: { pcieLinkStatePowerManagement: { ac: 2, dc: 1 }, nvmePrimaryIdleTimeoutMs: { ac: 200, dc: 100 } },
       unread: [],
@@ -99,37 +102,64 @@ describe('the machine read next to the floors', () => {
 
   it('records a part that failed as null with its error and keeps every other part, so the read never costs a session', () => {
     const machine = machineFrom(
-      outputs(
-        { lastResume: { error: 'No events were found that match the specified selection criteria.' }, fastStartup: { value: null } },
+      commands(
         {
-          plan: new Error('powercfg exited with 1'),
+          lastResume: { error: 'No events were found that match the specified selection criteria.' },
+          disks: { error: 'Invalid class ' },
+          bootedAt: { value: 'yesterday' },
+          hibernation: { value: { hiberbootEnabled: 1, hibernateEnabledDefault: 1 } },
+        },
+        {
+          plan: failed('powercfg failed with SIGTERM: no exit within 30000 ms'),
           diskPower: [
-            ['pcieLinkStatePowerManagement', aspmQuery],
-            ['nvmePrimaryIdleTimeoutMs', '    Current DC Power Setting Index: 0x00000064\n'],
+            ['pcieLinkStatePowerManagement', printed(aspmQuery)],
+            ['nvmePrimaryIdleTimeoutMs', printed('    Current DC Power Setting Index: 0x00000064\n')],
           ],
         },
       ),
     )
-    expect(machine).toMatchObject({ lastResume: null, fastStartup: null, powerPlan: null, drives: parts.drives.value, bios: '1.40.0' })
+    expect(machine).toMatchObject({
+      lastResume: null,
+      disks: null,
+      bootedAt: null,
+      hibernation: null,
+      powerPlan: null,
+      drives: parts.drives.value,
+      bios: '1.40.0',
+    })
     expect(machine.diskPower).toEqual({ pcieLinkStatePowerManagement: { ac: 2, dc: 1 }, nvmePrimaryIdleTimeoutMs: null })
     expect(machine.unread).toEqual([
+      { part: 'disks', error: 'Invalid class ' },
+      { part: 'bootedAt', error: 'no time at value' },
       { part: 'lastResume', error: 'No events were found that match the specified selection criteria.' },
-      { part: 'fastStartup', error: 'no number at value' },
-      { part: 'powerPlan', error: 'powercfg exited with 1' },
-      { part: 'nvmePrimaryIdleTimeoutMs', error: expect.stringContaining('powercfg printed no AC value') as unknown },
+      { part: 'hibernation', error: 'no number or null at value.hibernateEnabled' },
+      { part: 'powerPlan', error: 'powercfg failed with SIGTERM: no exit within 30000 ms' },
+      { part: 'diskPower.nvmePrimaryIdleTimeoutMs', error: 'powercfg printed no AC value:     Current DC Power Setting Index: 0x00000064\n' },
     ])
   })
 
-  it('keeps the other drives and disks when one entry cannot be read, and an empty list as empty', () => {
-    const machine = machineFrom(outputs({ drives: { value: [{ drive: 'C:', freeBytes: null, sizeBytes: 1 }, parts.drives.value[1]] }, disks: { value: [] } }))
-    expect(machine.drives).toEqual([null, parts.drives.value[1]])
+  it('keeps a drive with its letter when a number is missing, drops only an entry without one, and keeps an empty list as empty', () => {
+    const machine = machineFrom(
+      commands({
+        drives: { value: [{ drive: 'C:', freeBytes: null, sizeBytes: 1 }, { freeBytes: 1, sizeBytes: 1 }, parts.drives.value[1]] },
+        disks: { value: [] },
+      }),
+    )
+    expect(machine.drives).toEqual([{ drive: 'C:', freeBytes: null, sizeBytes: 1 }, null, parts.drives.value[1]])
     expect(machine.disks).toEqual([])
-    expect(machine.unread).toEqual([{ part: 'drives.0', error: 'no number at freeBytes' }])
+    expect(machine.unread).toEqual([
+      { part: 'drives.0.freeBytes', error: 'no number at freeBytes' },
+      { part: 'drives.1', error: 'no string at drive' },
+    ])
   })
 
-  it('records every part of the script as unread when the script itself fails, and still reads the power plan', () => {
-    const machine = machineFrom(outputs({}, { script: new Error('powershell exited with 1') }))
-    expect(machine).toMatchObject({ pluggedIn: null, drives: null, disks: null, bootedAt: null, lastBoot: null, powerPlan: 'Balanced' })
-    expect(machine.unread[0]).toEqual({ part: 'script', error: 'powershell exited with 1' })
+  it('records a failed script once, with every part it reads as null, and still reads the power plan', () => {
+    for (const script of [failed('the machine script failed with 1: Access denied'), printed('WARNING: something\r\n')]) {
+      const machine = machineFrom(commands({}, { script }))
+      expect(machine).toMatchObject({ ...scriptParts, hibernation: null, powerPlan: 'Balanced' })
+      expect(machine.unread).toHaveLength(1)
+      expect(machine.unread[0]?.part).toBe('script')
+    }
+    expect(machineFrom(commands({}, { script: printed('null') })).unread).toEqual([{ part: 'script', error: 'the script printed JSON that is not an object' }])
   })
 })

@@ -1,7 +1,7 @@
 import { availableParallelism } from 'node:os'
 import { fields } from '@szechuan/contracts'
 import { type Host, run } from './host.ts'
-import { booleanIn, listIn, numberIn, objectIn, stringIn } from './json.ts'
+import { booleanIn, listIn, numberIn, numberOrNullIn, objectIn, stringIn } from './json.ts'
 import { repo } from './repo.ts'
 
 const powerModes: Record<string, string> = {
@@ -98,8 +98,8 @@ export async function windowsEnvironment(): Promise<WindowsEnvironment> {
 
 export interface Drive {
   drive: string
-  freeBytes: number
-  sizeBytes: number
+  freeBytes: number | null
+  sizeBytes: number | null
 }
 
 export interface Disk {
@@ -110,6 +110,12 @@ export interface Disk {
 export interface LastBoot {
   at: string
   bootType: number
+}
+
+export interface HibernationRegistry {
+  hiberbootEnabled: number | null
+  hibernateEnabled: number | null
+  hibernateEnabledDefault: number | null
 }
 
 export interface Unread {
@@ -127,7 +133,7 @@ export interface MachineState {
   lastBoot: LastBoot | null
   lastResume: string | null
   lastStandbyExit: string | null
-  fastStartup: boolean | null
+  hibernation: HibernationRegistry | null
   powerPlan: string | null
   diskPower: Record<string, OnAcAndBattery | null>
   unread: Unread[]
@@ -158,7 +164,7 @@ function Get-Utc([datetime] $time) { $time.ToUniversalTime().ToString('o') }
   lastBoot = Read-Part { $boot = Get-LatestEvent 'Microsoft-Windows-Kernel-Boot' 27; [pscustomobject]@{ at = Get-Utc $boot.TimeCreated; bootType = $boot.Properties[0].Value } }
   lastResume = Read-Part { Get-Utc (Get-LatestEvent 'Microsoft-Windows-Power-Troubleshooter' 1).TimeCreated }
   lastStandbyExit = Read-Part { Get-Utc (Get-LatestEvent 'Microsoft-Windows-Kernel-Power' 507).TimeCreated }
-  fastStartup = Read-Part { (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power').HiberbootEnabled }
+  hibernation = Read-Part { $power = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Power'; [pscustomobject]@{ hiberbootEnabled = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power').HiberbootEnabled; hibernateEnabled = $power.HibernateEnabled; hibernateEnabledDefault = $power.HibernateEnabledDefault } }
 } | ConvertTo-Json -Compress -Depth 5`
 
 export function parseActivePlan(output: string): string {
@@ -167,12 +173,15 @@ export function parseActivePlan(output: string): string {
   return name
 }
 
-export type Output = string | Error
+export interface SettledCommands {
+  script: PromiseSettledResult<string>
+  plan: PromiseSettledResult<string>
+  diskPower: readonly (readonly [string, PromiseSettledResult<string>])[]
+}
 
-export interface MachineOutputs {
-  script: Output
-  plan: Output
-  diskPower: readonly (readonly [string, Output])[]
+function printedBy(command: PromiseSettledResult<string>): string {
+  if (command.status === 'rejected') throw command.reason
+  return command.value
 }
 
 function utcTime(value: unknown, ...path: string[]): string {
@@ -181,9 +190,9 @@ function utcTime(value: unknown, ...path: string[]): string {
   return at.toISOString()
 }
 
-export function machineFrom({ script, plan, diskPower }: MachineOutputs): MachineState {
+export function machineFrom({ script, plan, diskPower }: SettledCommands): MachineState {
   const unread: Unread[] = []
-  const read = <T>(part: string, value: () => T): T | null => {
+  const tryRead = <T>(part: string, value: () => T): T | null => {
     try {
       return value()
     } catch (error) {
@@ -191,51 +200,67 @@ export function machineFrom({ script, plan, diskPower }: MachineOutputs): Machin
       return null
     }
   }
-  const outputOf = (output: Output): string => {
-    if (output instanceof Error) throw output
-    return output
-  }
-  const parts = read('script', (): unknown => JSON.parse(outputOf(script)))
-  const partOf = (part: string): Record<string, unknown> => {
-    const found = objectIn(parts, part)
-    if (typeof found.error === 'string') throw new Error(found.error)
+  const parts = tryRead('script', () => {
+    const printed: unknown = JSON.parse(printedBy(script))
+    const found = fields(printed)
+    if (!found) throw new Error('the script printed JSON that is not an object')
     return found
-  }
-  const listOf = <T>(part: string, entry: (value: unknown) => T) =>
-    read(part, () => listIn(partOf(part), 'value').map((value, index) => read(`${part}.${String(index)}`, () => entry(value))))
+  })
+  const fromScript = <T>(part: string, value: (found: Record<string, unknown>) => T): T | null =>
+    parts === null
+      ? null
+      : tryRead(part, () => {
+          const found = objectIn(parts, part)
+          if (typeof found.error === 'string') throw new Error(found.error)
+          return value(found)
+        })
+  const listOf = <T>(part: string, entry: (value: unknown, at: string) => T) =>
+    fromScript(part, (found) =>
+      listIn(found, 'value').map((value, index) => {
+        const at = `${part}.${String(index)}`
+        return tryRead(at, () => entry(value, at))
+      }),
+    )
   return {
-    pluggedIn: read('pluggedIn', () => booleanIn(partOf('pluggedIn'), 'value')),
-    drives: listOf('drives', (drive) => ({
+    pluggedIn: fromScript('pluggedIn', (found) => booleanIn(found, 'value')),
+    drives: listOf('drives', (drive, at) => ({
       drive: stringIn(drive, 'drive'),
-      freeBytes: numberIn(drive, 'freeBytes'),
-      sizeBytes: numberIn(drive, 'sizeBytes'),
+      freeBytes: tryRead(`${at}.freeBytes`, () => numberIn(drive, 'freeBytes')),
+      sizeBytes: tryRead(`${at}.sizeBytes`, () => numberIn(drive, 'sizeBytes')),
     })),
     disks: listOf('disks', (disk) => ({ model: stringIn(disk, 'model'), firmware: stringIn(disk, 'firmware') })),
-    windowsBuild: read('windowsBuild', () => stringIn(partOf('windowsBuild'), 'value')),
-    bios: read('bios', () => stringIn(partOf('bios'), 'value')),
-    bootedAt: read('bootedAt', () => utcTime(partOf('bootedAt'), 'value')),
-    lastBoot: read('lastBoot', () => {
-      const boot = partOf('lastBoot')
-      return { at: utcTime(boot, 'value', 'at'), bootType: numberIn(boot, 'value', 'bootType') }
-    }),
-    lastResume: read('lastResume', () => utcTime(partOf('lastResume'), 'value')),
-    lastStandbyExit: read('lastStandbyExit', () => utcTime(partOf('lastStandbyExit'), 'value')),
-    fastStartup: read('fastStartup', () => numberIn(partOf('fastStartup'), 'value') === 1),
-    powerPlan: read('powerPlan', () => parseActivePlan(outputOf(plan))),
-    diskPower: Object.fromEntries(diskPower.map(([name, output]) => [name, read(name, () => parsePowerSetting(outputOf(output)))])),
+    windowsBuild: fromScript('windowsBuild', (found) => stringIn(found, 'value')),
+    bios: fromScript('bios', (found) => stringIn(found, 'value')),
+    bootedAt: fromScript('bootedAt', (found) => utcTime(found, 'value')),
+    lastBoot: fromScript('lastBoot', (found) => ({ at: utcTime(found, 'value', 'at'), bootType: numberIn(found, 'value', 'bootType') })),
+    lastResume: fromScript('lastResume', (found) => utcTime(found, 'value')),
+    lastStandbyExit: fromScript('lastStandbyExit', (found) => utcTime(found, 'value')),
+    hibernation: fromScript('hibernation', (found) => ({
+      hiberbootEnabled: numberOrNullIn(found, 'value', 'hiberbootEnabled'),
+      hibernateEnabled: numberOrNullIn(found, 'value', 'hibernateEnabled'),
+      hibernateEnabledDefault: numberOrNullIn(found, 'value', 'hibernateEnabledDefault'),
+    })),
+    powerPlan: tryRead('powerPlan', () => parseActivePlan(printedBy(plan))),
+    diskPower: Object.fromEntries(diskPower.map(([name, command]) => [name, tryRead(`diskPower.${name}`, () => parsePowerSetting(printedBy(command)))])),
     unread,
   }
 }
 
-const outcome = (output: Promise<string>): Promise<Output> => output.catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+const machineReadTimeoutMs = 30_000
+
+function settled(command: Promise<string>): Promise<PromiseSettledResult<string>> {
+  return command.then(
+    (value): PromiseFulfilledResult<string> => ({ status: 'fulfilled', value }),
+    (reason: unknown): PromiseRejectedResult => ({ status: 'rejected', reason }),
+  )
+}
 
 export async function machineState(): Promise<MachineState> {
+  const powercfg = (args: readonly string[]) => settled(run('powercfg', args, { timeoutMs: machineReadTimeoutMs }))
   const [script, plan, diskPower] = await Promise.all([
-    outcome(run('powershell', ['-NoProfile', '-NonInteractive', '-Command', machineScript])),
-    outcome(run('powercfg', ['/getactivescheme'])),
-    Promise.all(
-      diskPowerSettings.map(async ([name, subgroup, setting]) => [name, await outcome(run('powercfg', ['/qh', 'SCHEME_CURRENT', subgroup, setting]))] as const),
-    ),
+    settled(run('powershell', ['-NoProfile', '-NonInteractive', '-Command', machineScript], { timeoutMs: machineReadTimeoutMs, name: 'the machine script' })),
+    powercfg(['/getactivescheme']),
+    Promise.all(diskPowerSettings.map(async ([name, subgroup, setting]) => [name, await powercfg(['/qh', 'SCHEME_CURRENT', subgroup, setting])] as const)),
   ])
   return machineFrom({ script, plan, diskPower })
 }
