@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { explainedBySteps } from '../clock-steps.ts'
+import { currentEpoch } from '../epoch.ts'
 import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
 import { faultPhases } from '../faults.ts'
 import { laptop } from '../host.ts'
@@ -31,7 +32,6 @@ import {
   cellRole,
   type Attempt,
   clockReference,
-  currentEpoch,
   faultReadings,
   firstAnchor,
   heldAnchor,

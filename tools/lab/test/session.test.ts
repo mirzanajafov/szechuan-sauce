@@ -10,7 +10,6 @@ import {
   type Attempt,
   runsUntilSentBack,
   clockReference,
-  currentEpoch,
   faultReadings,
   firstAnchor,
   heldAnchor,
@@ -28,6 +27,7 @@ import {
   tryAgain,
   whySentBack,
 } from '../src/session/rules.ts'
+import { currentEpoch } from '../src/epoch.ts'
 import { sessionOptions } from '../src/session/options.ts'
 import { traceSettings } from '../src/trace.ts'
 import { capacityPlan, type DropPlan, dropPlan, reportedVerdict, unsampledRedisDrop, verdictAsExpected } from '../src/runs.ts'

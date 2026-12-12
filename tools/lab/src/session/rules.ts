@@ -9,6 +9,7 @@ import type { ProxyPath } from '../proxy-path.ts'
 import { mean } from '../statistics.ts'
 import type { SettledDrop, SettledOrphans } from '../container-logs.ts'
 import type { ClockRecord } from '../samplers.ts'
+import { currentEpoch } from '../epoch.ts'
 import type { Timed } from '../timed.ts'
 import {
   databaseConnectionsOf,
@@ -70,8 +71,6 @@ export function cellRole(plan: Plan): 'cell' | 'unsampled twin' {
 }
 
 const measuredAlone = (role: unknown) => role === 'probe' || role === 'unsampled twin'
-
-export const currentEpoch = 2
 
 export interface PastSession {
   session: number
