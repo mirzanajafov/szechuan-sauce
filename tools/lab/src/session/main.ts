@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { explainedBySteps } from '../clock-steps.ts'
-import { dockerInfo, imageIds, windowsEnvironment } from '../environment.ts'
+import { dockerInfo, imageIds, machineState, windowsEnvironment } from '../environment.ts'
 import { faultPhases } from '../faults.ts'
 import { laptop } from '../host.ts'
 import { type Lab, withLab } from '../lab.ts'
@@ -74,6 +74,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     await createReferenceTable(laptop)
     await startApis(laptop, 1, defaultDatabase, cpusets.system)
     await sleep(settleMs)
+    const machine = await machineState()
     const { before, settle } = await watch.quietBefore(name, rehearsal)
     const floors = await measureFloors(laptop, cpusets.clients)
     const reference = await calibratedReferenceCell(laptop, cpusets.clients)
@@ -82,7 +83,7 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
     refuseNoise("the floors weren't measured quietly", noise, rehearsal)
     await removeApps(laptop)
     await laptop.docker(['rm', '-f', containers.redis])
-    return { before, settle, floors, reference, floorsQuiet: { stats: quiet, noise } }
+    return { before, settle, machine, floors, reference, floorsQuiet: { stats: quiet, noise } }
   }
 
   const attempt = async (plan: Plan, role: RunRole) => {
