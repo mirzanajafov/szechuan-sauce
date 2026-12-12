@@ -1,6 +1,7 @@
 import { availableParallelism } from 'node:os'
 import { fields } from '@szechuan/contracts'
 import { type Host, run } from './host.ts'
+import { booleanIn, listIn, numberIn, objectIn, stringIn } from './json.ts'
 import { repo } from './repo.ts'
 
 const powerModes: Record<string, string> = {
@@ -106,14 +107,30 @@ export interface Disk {
   firmware: string
 }
 
+export interface LastBoot {
+  at: string
+  bootType: number
+}
+
+export interface Unread {
+  part: string
+  error: string
+}
+
 export interface MachineState {
-  drives: Drive[]
-  disks: Disk[]
-  powerPlan: string
-  diskPower: Record<string, OnAcAndBattery>
-  windowsBuild: string
-  bootedAt: string
-  bios: string
+  pluggedIn: boolean | null
+  drives: (Drive | null)[] | null
+  disks: (Disk | null)[] | null
+  windowsBuild: string | null
+  bios: string | null
+  bootedAt: string | null
+  lastBoot: LastBoot | null
+  lastResume: string | null
+  lastStandbyExit: string | null
+  fastStartup: boolean | null
+  powerPlan: string | null
+  diskPower: Record<string, OnAcAndBattery | null>
+  unread: Unread[]
 }
 
 const diskPowerSettings = [
@@ -127,16 +144,22 @@ const diskPowerSettings = [
   ['nvmeNoppme', 'SUB_DISK', 'DISKNVMENOPPME'],
 ] as const
 
-const machineScript = [
-  "$version = Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'",
-  '[pscustomobject]@{',
-  "drives = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{ drive = $_.DeviceID; freeBytes = $_.FreeSpace; sizeBytes = $_.Size } })",
-  'disks = @(Get-CimInstance Win32_DiskDrive | ForEach-Object { [pscustomobject]@{ model = $_.Model; firmware = $_.FirmwareRevision } })',
-  'windowsBuild = "$($version.CurrentBuild).$($version.UBR)"',
-  "bootedAt = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('o')",
-  'bios = (Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion',
-  '} | ConvertTo-Json -Compress -Depth 3',
-].join('\n')
+const machineScript = String.raw`$ErrorActionPreference = 'Stop'
+function Read-Part([scriptblock] $read) { try { @{ value = & $read } } catch { @{ error = "$_" } } }
+function Get-LatestEvent([string] $provider, [int] $id) { Get-WinEvent -MaxEvents 1 -FilterHashtable @{ LogName = 'System'; ProviderName = $provider; Id = $id } }
+function Get-Utc([datetime] $time) { $time.ToUniversalTime().ToString('o') }
+[pscustomobject]@{
+  pluggedIn = Read-Part { (Get-CimInstance -Namespace root\wmi -ClassName BatteryStatus | Select-Object -First 1).PowerOnline }
+  drives = Read-Part { ,@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { [pscustomobject]@{ drive = $_.DeviceID; freeBytes = $_.FreeSpace; sizeBytes = $_.Size } }) }
+  disks = Read-Part { ,@(Get-CimInstance Win32_DiskDrive | ForEach-Object { [pscustomobject]@{ model = $_.Model; firmware = $_.FirmwareRevision } }) }
+  windowsBuild = Read-Part { $version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'; "$($version.CurrentBuild).$($version.UBR)" }
+  bios = Read-Part { (Get-CimInstance Win32_BIOS).SMBIOSBIOSVersion }
+  bootedAt = Read-Part { Get-Utc (Get-CimInstance Win32_OperatingSystem).LastBootUpTime }
+  lastBoot = Read-Part { $boot = Get-LatestEvent 'Microsoft-Windows-Kernel-Boot' 27; [pscustomobject]@{ at = Get-Utc $boot.TimeCreated; bootType = $boot.Properties[0].Value } }
+  lastResume = Read-Part { Get-Utc (Get-LatestEvent 'Microsoft-Windows-Power-Troubleshooter' 1).TimeCreated }
+  lastStandbyExit = Read-Part { Get-Utc (Get-LatestEvent 'Microsoft-Windows-Kernel-Power' 507).TimeCreated }
+  fastStartup = Read-Part { (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power').HiberbootEnabled }
+} | ConvertTo-Json -Compress -Depth 5`
 
 export function parseActivePlan(output: string): string {
   const name = /\(([^)]+)\)\s*$/.exec(output.trim())?.[1]
@@ -144,31 +167,77 @@ export function parseActivePlan(output: string): string {
   return name
 }
 
-function listOf<T>(value: unknown, read: (entry: Record<string, unknown>) => T | undefined): T[] | undefined {
-  if (!Array.isArray(value)) return undefined
-  const entries = value.map((entry) => read(fields(entry) ?? {}))
-  return entries.every((entry) => entry !== undefined) ? entries : undefined
+export type Output = string | Error
+
+export interface MachineOutputs {
+  script: Output
+  plan: Output
+  diskPower: readonly (readonly [string, Output])[]
 }
 
-export function parseMachine(output: string): Omit<MachineState, 'powerPlan' | 'diskPower'> {
-  const { drives, disks, windowsBuild, bootedAt, bios } = fields(JSON.parse(output)) ?? {}
-  const driveList = listOf(drives, ({ drive, freeBytes, sizeBytes }) =>
-    typeof drive === 'string' && typeof freeBytes === 'number' && typeof sizeBytes === 'number' ? { drive, freeBytes, sizeBytes } : undefined,
-  )
-  const diskList = listOf(disks, ({ model, firmware }) => (typeof model === 'string' && typeof firmware === 'string' ? { model, firmware } : undefined))
-  const booted = typeof bootedAt === 'string' ? new Date(bootedAt) : undefined
-  if (!driveList || !diskList || typeof windowsBuild !== 'string' || !booted || Number.isNaN(booted.getTime()) || typeof bios !== 'string')
-    throw new Error(`cannot read the machine's drives, disks and versions: ${output}`)
-  return { drives: driveList, disks: diskList, windowsBuild, bootedAt: booted.toISOString(), bios }
+function utcTime(value: unknown, ...path: string[]): string {
+  const at = new Date(stringIn(value, ...path))
+  if (Number.isNaN(at.getTime())) throw new Error(`no time at ${path.join('.')}`)
+  return at.toISOString()
 }
+
+export function machineFrom({ script, plan, diskPower }: MachineOutputs): MachineState {
+  const unread: Unread[] = []
+  const read = <T>(part: string, value: () => T): T | null => {
+    try {
+      return value()
+    } catch (error) {
+      unread.push({ part, error: error instanceof Error ? error.message : String(error) })
+      return null
+    }
+  }
+  const outputOf = (output: Output): string => {
+    if (output instanceof Error) throw output
+    return output
+  }
+  const parts = read('script', (): unknown => JSON.parse(outputOf(script)))
+  const partOf = (part: string): Record<string, unknown> => {
+    const found = objectIn(parts, part)
+    if (typeof found.error === 'string') throw new Error(found.error)
+    return found
+  }
+  const listOf = <T>(part: string, entry: (value: unknown) => T) =>
+    read(part, () => listIn(partOf(part), 'value').map((value, index) => read(`${part}.${String(index)}`, () => entry(value))))
+  return {
+    pluggedIn: read('pluggedIn', () => booleanIn(partOf('pluggedIn'), 'value')),
+    drives: listOf('drives', (drive) => ({
+      drive: stringIn(drive, 'drive'),
+      freeBytes: numberIn(drive, 'freeBytes'),
+      sizeBytes: numberIn(drive, 'sizeBytes'),
+    })),
+    disks: listOf('disks', (disk) => ({ model: stringIn(disk, 'model'), firmware: stringIn(disk, 'firmware') })),
+    windowsBuild: read('windowsBuild', () => stringIn(partOf('windowsBuild'), 'value')),
+    bios: read('bios', () => stringIn(partOf('bios'), 'value')),
+    bootedAt: read('bootedAt', () => utcTime(partOf('bootedAt'), 'value')),
+    lastBoot: read('lastBoot', () => {
+      const boot = partOf('lastBoot')
+      return { at: utcTime(boot, 'value', 'at'), bootType: numberIn(boot, 'value', 'bootType') }
+    }),
+    lastResume: read('lastResume', () => utcTime(partOf('lastResume'), 'value')),
+    lastStandbyExit: read('lastStandbyExit', () => utcTime(partOf('lastStandbyExit'), 'value')),
+    fastStartup: read('fastStartup', () => numberIn(partOf('fastStartup'), 'value') === 1),
+    powerPlan: read('powerPlan', () => parseActivePlan(outputOf(plan))),
+    diskPower: Object.fromEntries(diskPower.map(([name, output]) => [name, read(name, () => parsePowerSetting(outputOf(output)))])),
+    unread,
+  }
+}
+
+const outcome = (output: Promise<string>): Promise<Output> => output.catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
 
 export async function machineState(): Promise<MachineState> {
-  const [machine, plan, diskPower] = await Promise.all([
-    run('powershell', ['-NoProfile', '-NonInteractive', '-Command', machineScript]),
-    run('powercfg', ['/getactivescheme']),
-    Promise.all(diskPowerSettings.map(async ([name, subgroup, setting]) => [name, await powerSetting(subgroup, setting)] as const)),
+  const [script, plan, diskPower] = await Promise.all([
+    outcome(run('powershell', ['-NoProfile', '-NonInteractive', '-Command', machineScript])),
+    outcome(run('powercfg', ['/getactivescheme'])),
+    Promise.all(
+      diskPowerSettings.map(async ([name, subgroup, setting]) => [name, await outcome(run('powercfg', ['/qh', 'SCHEME_CURRENT', subgroup, setting]))] as const),
+    ),
   ])
-  return { ...parseMachine(machine), powerPlan: parseActivePlan(plan), diskPower: Object.fromEntries(diskPower) }
+  return machineFrom({ script, plan, diskPower })
 }
 
 export interface CpuSet {
