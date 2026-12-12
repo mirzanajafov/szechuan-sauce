@@ -110,16 +110,24 @@ function cellClocks(runs: unknown): Map<string, number> {
 }
 
 export function pastSession(summary: unknown): PastSession {
-  const { session, epoch = 1, runAgain, runs } = fields(summary) ?? {}
+  const { series, session, epoch = 1, runAgain, runs } = fields(summary) ?? {}
   const anchor = anchorOf(summary)
-  if (typeof session !== 'number' || typeof epoch !== 'number' || typeof runAgain !== 'boolean' || !anchor)
-    throw new Error('a session summary lacks its session number, its epoch, its runAgain flag or its anchor numbers')
+  if (typeof session !== 'number' || typeof runAgain !== 'boolean' || !anchor)
+    throw new Error('a session summary lacks its session number, its runAgain flag or its anchor numbers')
+  if (typeof epoch !== 'number' || !Number.isInteger(epoch) || epoch < 1 || epoch > currentEpoch)
+    throw new Error(`${String(series)} session ${String(session)} names epoch ${JSON.stringify(epoch)}, and epochs run from 1 to ${String(currentEpoch)}`)
   const trace = fields(fields(summary)?.settings)?.trace
   return { session, epoch, stood: !runAgain, traced: trace !== undefined && trace !== null, anchor, clocks: cellClocks(runs) }
 }
 
-export function inCurrentEpoch(past: readonly PastSession[]): PastSession[] {
-  return past.filter(({ epoch }) => epoch === currentEpoch)
+export interface History {
+  next: number
+  past: PastSession[]
+}
+
+export function historyOf(summaries: readonly unknown[]): History {
+  const sessions = summaries.map(pastSession)
+  return { next: Math.max(0, ...sessions.map(({ session }) => session)) + 1, past: sessions.filter(({ epoch }) => epoch === currentEpoch) }
 }
 
 export function servesAsReference({ stood, traced }: Pick<PastSession, 'stood' | 'traced'>): boolean {

@@ -35,12 +35,11 @@ import {
   faultReadings,
   firstAnchor,
   heldAnchor,
-  inCurrentEpoch,
+  historyOf,
   judgedAnchor,
   missingSettleLines,
   type PastSession,
   probeReadings,
-  pastSession,
   type RunRole,
   runsAgain,
   runsUntilSentBack,
@@ -60,7 +59,7 @@ const misplanned = [...new Set(plansOf(chosen).flatMap((plan) => planRefusal(pla
 if (misplanned.length > 0) throw new Error(`${name} has plans that can't run: ${misplanned.join(', and ')}`)
 const trace = traced ? traceSettings : null
 const lender = chosen.anchorFrom
-const held = lender === undefined ? undefined : heldAnchor(lender, inCurrentEpoch(readSummaries(lender, 'session-').map(pastSession)), rehearsal)
+const held = lender === undefined ? undefined : heldAnchor(lender, historyOf(readSummaries(lender, 'session-')).past, rehearsal)
 
 const retries = rehearsal ? 0 : 3
 
@@ -212,9 +211,8 @@ async function session(lab: Lab, planned: Series, number: number | null, past: r
 }
 
 const summaries = readSummaries(name, 'session-')
-const everySession = summaries.map(pastSession)
-const epochSessions = inCurrentEpoch(everySession)
-const untraceable = traced && !rehearsal ? traceRefusal(name, epochSessions) : undefined
+const history = historyOf(summaries)
+const untraceable = traced && !rehearsal ? traceRefusal(name, history.past) : undefined
 if (untraceable) throw new Error(untraceable)
 const approachesInRoom = roomApproaches(plansOf(chosen))
 const roomCapacities = approachesInRoom.length > 0 ? heldCapacities(name, approachesInRoom, summaries, readSummaries(capacityLender, 'session-')) : undefined
@@ -222,9 +220,9 @@ const roomCapacities = approachesInRoom.length > 0 ? heldCapacities(name, approa
 await refuseUnlessSetUp(name, "the laptop isn't set up for a session", rehearsal)
 
 await withLab(seriesSplit, async (lab) => {
-  const number = rehearsal ? null : Math.max(0, ...everySession.map(({ session }) => session)) + 1
+  const number = rehearsal ? null : history.next
   progress(`lab up at ${lab.commit}, ${rehearsal ? 'a rehearsal' : `session ${String(number)}`} of ${name}${traced ? ', traced' : ''}`)
-  const runAgain = await session(lab, chosen, number, epochSessions)
+  const runAgain = await session(lab, chosen, number, history.past)
   progress(runAgain ? 'this session has to be run again' : 'written')
   process.exitCode = runAgain ? 1 : 0
 })
