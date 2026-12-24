@@ -4,23 +4,29 @@ import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { realPercentileFrom } from '../../pow-samples.ts'
 import {
+  baselineOf,
   type Cell,
   type CellName,
   capacitiesOf,
   cellsOf,
   commitOf,
+  type EarlierCommit,
+  earlierCommitsOf,
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
   type FixedBug,
   floorsOf,
+  inEpoch,
   ladderOf,
   type PhoneCost,
   phoneCostsOf,
+  type RerunFix,
   sameSetupIn,
   scriptCostOf,
   scriptRunsOf,
   seriesSetupOf,
+  sessionName,
   sessionsAt,
   setupKeyOf,
   setupsBeforeFixes,
@@ -33,6 +39,7 @@ import {
 } from '../../results.ts'
 import {
   type AnchorMeasure,
+  type AnchorMove,
   committedResults,
   type Conditions,
   type E5Run,
@@ -78,16 +85,14 @@ const finalTooEarly =
 const limitsBeforeTheClock =
   "The API counted each purchase against the limits before it read the clock, so a press sent up to about 180 ms before the start could be checked after it and get a unit. People pressing early, and the bots hammering the purchase API, took the first race that way, while the fleet's buying accounts press from the start."
 
-type RerunFix = Pick<FixedBug, 'fix' | 'note'>
-
 const roomRerunFixes: RerunFix[] = [
-  { fix: '#128', note: finalTooEarly },
-  { fix: '#135', note: redisCountedTwice },
+  { fix: '#128', commit: '93fc10f', note: finalTooEarly },
+  { fix: '#135', commit: '93fc10f', note: redisCountedTwice },
 ]
 
 const fleetRerunFixes: RerunFix[] = [
-  { fix: '#128', note: finalTooEarly },
-  { fix: '#133', note: limitsBeforeTheClock },
+  { fix: '#128', commit: '93fc10f', note: finalTooEarly },
+  { fix: '#133', commit: '93fc10f', note: limitsBeforeTheClock },
 ]
 
 const rerunCommit = '31acbca'
@@ -120,6 +125,8 @@ const phoneSolver = (model: string, { scaledFrom }: PhoneCost) => (scaledFrom ==
 
 const oldFloorBefore = '2026-11-06'
 
+const fastFlushAgainBy = '2026-12-10'
+
 const decimals = (value: number, digits: number) => value.toLocaleString('en-US', { maximumFractionDigits: digits })
 const ms = (value: number) => decimals(value, value < 10 ? 1 : 0)
 const seconds = (value: number) => decimals(value / 1000, 1)
@@ -129,17 +136,19 @@ const short = (commit: string) => commit.slice(0, 7)
 const fileOf = ({ date, name }: { date: string; name: string }) => `${date}/${name}`
 const commitsOf = (runs: readonly { commit: string }[]) => [...new Set(runs.map(({ commit }) => short(commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
-const sessionName = (name: string) => name.replace('-', ' ')
 const listOf = (last: 'and' | 'or', items: readonly string[]) =>
   items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${last} ${items.at(-1) ?? ''}`
 const yesNo = (value: boolean | undefined) => (value === undefined ? '—' : value ? 'yes' : 'no')
 
 function stopText(name: string, stop: Stop): string {
   if ('moves' in stop) {
-    const moves = stop.moves.map(
-      ({ measure, percent, from }) => `${measureNames[measure]} ${percent < 0 ? 'fell' : 'rose'} ${decimals(Math.abs(percent), 1)}% from ${from}`,
-    )
-    return `${sessionName(name)} was sent back: its ${stop.by}'s ${moves.join(' and its ')}.`
+    const change = ({ measure, percent }: AnchorMove) => `${measureNames[measure]} ${percent < 0 ? 'fell' : 'rose'} ${decimals(Math.abs(percent), 1)}%`
+    const [from, ...others] = new Set(stop.moves.map((move) => move.from))
+    const moves =
+      from !== undefined && others.length === 0
+        ? `${stop.moves.map(change).join(' and its ')} from ${from}`
+        : stop.moves.map((move) => `${change(move)} from ${move.from}`).join(' and its ')
+    return `${sessionName(name)} was sent back: its ${stop.by}'s ${moves}.`
   }
   if ('unusable' in stop) return `${sessionName(name)} was sent back: its ${stop.by} couldn't be used, since ${stop.unusable}.`
   return `${sessionName(name)} stopped: ${stop.reason}.`
@@ -194,22 +203,29 @@ function FixedBugNotes({ fixes }: { fixes: readonly FixedBug[] }) {
   )
 }
 
-function EarlierSessions({ all, read, fixes }: { all: readonly Session[]; read: readonly Session[]; fixes: readonly RerunFix[] }) {
-  const earlier = all.filter((session) => !read.includes(session))
-  if (earlier.length === 0) return null
-  const sessions = (count: number) => (count === 1 ? 'session' : `${plain(count)} sessions`)
+const sessionCount = (count: number) => (count === 1 ? 'session' : `${plain(count)} sessions`)
+
+function earlierText({ commit, sessions, fixes }: EarlierCommit): string {
   const fixNames = fixes.map(({ fix }) => fix)
+  const why = fixNames.length > 0 ? `ran before ${listOf('and', fixNames)}` : sessions === 1 ? 'was sent back' : 'were all sent back'
+  return `The ${sessionCount(sessions)} at ${commit} ${why} and ${sessions === 1 ? 'stays' : 'stay'} in the folder.`
+}
+
+function EarlierSessions({ all, read, fixes }: { all: readonly Session[]; read: readonly Session[]; fixes: readonly RerunFix[] }) {
+  const earlier = earlierCommitsOf(all, read, fixes)
+  if (earlier.length === 0) return null
   return (
     <div className="muted">
       <p>
-        The {sessions(earlier.length)} at {commitsOf(earlier)} ran before {listOf('and', fixNames)} and {earlier.length === 1 ? 'stays' : 'stay'} in the folder.
-        This section reads the {sessions(read.length)} at {commitsOf(read)}.
+        {earlier.map(earlierText).join(' ')} This section reads the {sessionCount(read.length)} at {commitsOf(read)}.
       </p>
-      {fixes.map(({ fix, note }) => (
-        <p key={fix}>
-          {fix}: {note}
-        </p>
-      ))}
+      {earlier
+        .flatMap(({ fixes: before }) => before)
+        .map(({ fix, note }) => (
+          <p key={fix}>
+            {fix}: {note}
+          </p>
+        ))}
     </div>
   )
 }
@@ -218,8 +234,9 @@ function Scroll({ children }: { children: ReactNode }) {
   return <div className="scroll">{children}</div>
 }
 
-function Validity({ folder, sessions }: { folder: string; sessions: readonly Session[] }) {
-  const validity = validityOf(sessions)
+function Validity({ folder, sessions, baseline }: { folder: string; sessions: readonly Session[]; baseline?: string }) {
+  const validity = validityOf(sessions, baseline)
+  const traced = sessions.filter((session) => session.traced).map(({ name }) => name.replace('session-', ''))
   return (
     <div className="muted">
       <p>
@@ -233,6 +250,12 @@ function Validity({ folder, sessions }: { folder: string; sessions: readonly Ses
             <li key={name}>{stopText(name, stop)}</li>
           ))}
         </ul>
+      )}
+      {traced.length > 0 && (
+        <p>
+          {traced.length === 1 ? 'Session' : 'Sessions'} {listOf('and', traced)} ran traced: the lab sampled Postgres&apos;s backends and logged the APIs&apos;
+          event-loop delay through every run. A traced session never sets the baseline the others are held to.
+        </p>
       )}
       {validity.notCounted.length > 0 && (
         <details>
@@ -362,7 +385,7 @@ function DropLines() {
   )
 }
 
-function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell: Cell) => Cell | undefined }) {
+function RoomTable({ cells, without }: { cells: readonly Cell[]; without?: (cell: Cell) => Cell | undefined }) {
   const sorted = [...cells].sort((a, b) => order(a) - order(b) || (a.room?.share ?? 0) - (b.room?.share ?? 0))
   return (
     <Scroll>
@@ -375,7 +398,7 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
             <th>Runs</th>
             <th>Let in</th>
             <th>Sold out, ms</th>
-            <th>No room, ms</th>
+            {without && <th>No room, ms</th>}
             <th>Admission p50, s</th>
             <th>Admission p99, s</th>
             <th>Hold p50, ms</th>
@@ -401,9 +424,11 @@ function RoomTable({ cells, without }: { cells: readonly Cell[]; without: (cell:
               <td>
                 <SoldOut cell={cell} />
               </td>
-              <td>
-                <SoldOut cell={without(cell)} />
-              </td>
+              {without && (
+                <td>
+                  <SoldOut cell={without(cell)} />
+                </td>
+              )}
               <td>
                 <Measured spread={cell.room?.admissionP50Ms} format={seconds} />
               </td>
@@ -492,9 +517,12 @@ function counts(cases: readonly [string, number][]): string {
 
 export default function ResultsPage() {
   const results = committedResults()
-  const e2 = sessionsAt('E2', results.e2, rerunCommit)
-  const e2AtTheRoomFaults = sessionsAt('E2', results.e2, commitOf('E3-room', results.e3Room))
+  const e2InTheFirstEpoch = inEpoch(results.e2, 1)
+  const e2 = sessionsAt('E2', e2InTheFirstEpoch, rerunCommit)
+  const e2AtTheRoomFaults = sessionsAt('E2', e2InTheFirstEpoch, commitOf('E3-room', results.e3Room))
   const e4 = sessionsAt('E4', results.e4, rerunCommit)
+  const e2InTheSecondEpoch = inEpoch(results.e2, 2)
+  const secondBaseline = baselineOf('E2', e2InTheSecondEpoch)
   const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...e2AtTheRoomFaults, ...e2, ...results.e3Room, ...e4, ...results.e6]
   const ladder = ladderOf(results.e1a)
   const lowest = ladder[0] ?? 0
@@ -524,6 +552,12 @@ export default function ResultsPage() {
       Number(a.room?.lineOrder === 'arrival') - Number(b.room?.lineOrder === 'arrival') ||
       (a.fleet?.addresses ?? 0) - (b.fleet?.addresses ?? 0),
   )
+  const earlyCells = cellsOf(results.e4Early).sort((a, b) => (a.fleet?.addresses ?? 0) - (b.fleet?.addresses ?? 0))
+  const fromTheStart = (cell: Cell) => sameSetupIn(fleetCells, { ...cell, fleet: cell.fleet && { ...cell.fleet, swarmLeadMs: 0 } })
+  const pressRows = [
+    { series: 'e4', sessions: e4, cells: earlyCells.map(fromTheStart) },
+    { series: 'e4-early', sessions: results.e4Early, cells: earlyCells },
+  ]
   const scripts = scriptRunsOf(results.e5)
   const solveRows = [
     ...scripts.passed.flatMap((run) => scriptSolvers(run).map(([solver, rate]) => ({ file: fileOf(run), solver, cost: scriptCostOf(run, rate) }))),
@@ -552,9 +586,10 @@ export default function ResultsPage() {
           The commit floor, the <code>fsync</code>s a second this disk can do, fell from about 500 to about 300 between 2026-11-05 and 2026-11-07. The one
           change on record in between is a restart of the WSL VM. Windows itself flushes about 300 a second on that disk, so either the disk got slower or the
           VM didn&apos;t pass every flush through before, and there is no reading from before to tell which. Every series below ran after the fall, and so did
-          all of E0 but its first run, which is marked in its table. The older series stay in the repo but aren&apos;t put next to these: <code>e1b</code>,{' '}
-          <code>e1b-20k</code> and <code>e1b-naive</code> ran at the old floor, and <code>e1a</code> ran at the new one but at an older commit and without{' '}
-          <code>redis</code> and <code>queue</code>.
+          all of E0 but its first run, which is marked in its table. In December the floor went back up, and the sessions taken since are a second epoch in two
+          sections of their own, after the bots. The older series stay in the repo but aren&apos;t put next to these: <code>e1b</code>, <code>e1b-20k</code> and{' '}
+          <code>e1b-naive</code> ran at the old floor, and <code>e1a</code> ran at the new one but at an older commit and without <code>redis</code> and{' '}
+          <code>queue</code>.
         </p>
       </section>
 
@@ -725,7 +760,7 @@ export default function ResultsPage() {
           what it sustained in the capacity runs above.
         </p>
         <Validity folder="e2" sessions={e2} />
-        <EarlierSessions all={results.e2} read={e2} fixes={roomRerunFixes} />
+        <EarlierSessions all={e2InTheFirstEpoch} read={e2} fixes={roomRerunFixes} />
         <FloorsLine sessions={e2} />
         <RoomTable cells={e2Cells} without={withoutTheRoom} />
         <ul className="muted">
@@ -907,6 +942,82 @@ export default function ResultsPage() {
       </section>
 
       <section>
+        <h2>The drop with the room, second epoch</h2>
+        <p>
+          In December the commit floor went back up, and the first three sessions of the drop with the room on it each opened about a third faster than the
+          baseline and were sent back. So I started a second epoch, with a baseline of its own, the first session in it that stood untraced. These sessions let
+          each approach in at the same rates as the drop with the room above, and nothing in this section or the next is set beside a time from the sections
+          above.
+        </p>
+        <ConditionsBlock sessions={[...e2InTheSecondEpoch, ...results.e4Early]} />
+        <Validity folder="e2" sessions={e2InTheSecondEpoch} baseline={secondBaseline} />
+        <FloorsLine sessions={e2InTheSecondEpoch} />
+        <RoomTable cells={cellsOf(e2InTheSecondEpoch)} />
+        <ul className="muted">
+          <li>Columns as in the drop with the room above, without the drop with no room, which hasn&apos;t run in this epoch.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>The fleet pressing early, second epoch</h2>
+        <p>
+          The bots&apos; two rows above with the limits on and no room, run again with the fleet&apos;s buying accounts pressing ahead of the start, as its
+          hammer does. Before the first run I wrote down what I expected: about 6 to 8% of the units with 20 addresses and 20 to 40% with 1,000.
+        </p>
+        <Validity folder="e4-early" sessions={results.e4Early} baseline={secondBaseline} />
+        <FloorsLine sessions={results.e4Early} />
+        <Scroll>
+          <table>
+            <thead>
+              <tr>
+                <th className="text">Series</th>
+                <th>Commit</th>
+                <th>Epoch</th>
+                <th>Flush, fsyncs a second</th>
+                <th className="text">Fleet presses</th>
+                {earlyCells.map((cell) => (
+                  <th key={setupKeyOf(cell)}>Units to the fleet with {plain(cell.fleet?.addresses ?? 0)} addresses, %</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {pressRows.map(({ series, sessions: read, cells }) => {
+                const lead = cells.find((cell) => cell !== undefined)?.fleet?.swarmLeadMs
+                return (
+                  <tr key={series}>
+                    <td className="text">
+                      <code>{series}</code>
+                    </td>
+                    <td>{commitsOf(read)}</td>
+                    <td>{[...new Set(read.map(({ epoch }) => epoch))].join(', ')}</td>
+                    <td>
+                      <Measured spread={floorsOf(read).fsyncPerSecond} format={plain} />
+                    </td>
+                    <td className="text">{lead === undefined ? '—' : lead === 0 ? 'from the start' : `${plain(lead)} ms early`}</td>
+                    {cells.map((cell, index) => (
+                      <td key={index}>
+                        <Measured spread={cell?.fleet?.units} format={share} />
+                      </td>
+                    ))}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </Scroll>
+        <ul className="muted">
+          <li>Flush: the commit floor in the row&apos;s sessions that stood.</li>
+          <li>Fleet presses: when the fleet&apos;s buying accounts press the purchase API, from the start or ahead of it.</li>
+          <li>Units to the fleet: as in the bots&apos; table above.</li>
+        </ul>
+        <p className="muted">
+          This is the one place the page sets the two epochs side by side, and only on the fleet&apos;s share of the units, the comparison I set down before the
+          first early run. The rows ran at different commits on different floors, so the gap shows roughly how big the effect is, and it isn&apos;t an exact
+          comparison.
+        </p>
+      </section>
+
+      <section>
         <h2>What the proof of work costs</h2>
         <p>
           The challenge a buyer solves to join the room, solved the way a script would and on a phone. The script stands for a bot that can rent as many cores
@@ -1071,6 +1182,7 @@ export default function ResultsPage() {
               <tr>
                 <th>Run</th>
                 <th>Commit</th>
+                <th>Epoch</th>
                 <th className="text">Passed</th>
                 <th>Planted loads</th>
                 <th>Generator</th>
@@ -1085,8 +1197,10 @@ export default function ResultsPage() {
                   <td>
                     {run.date} {run.name}
                     {run.date < oldFloorBefore && <small>at the old floor</small>}
+                    {run.epoch === 1 && run.date >= fastFlushAgainBy && <small>on the fast flush</small>}
                   </td>
                   <td>{short(run.commit)}</td>
+                  <td>{run.epoch}</td>
                   <td className="text">
                     {run.passes ? 'yes' : 'no'}
                     {run.noise.map((reason, index) => (
@@ -1111,12 +1225,21 @@ export default function ResultsPage() {
         <ul className="muted">
           <li>Planted loads: an idle window the quiet rules let through, and three loads (CPU and IO in the VM, CPU in Windows) they have to catch.</li>
           <li>Generator: my load generator against k6 on the same schedule, with a planted stall it has to show.</li>
+          <li>
+            Epoch: the stretch of sessions held to one baseline. A summary from before the lab wrote its epoch counts as epoch 1, so the runs marked on the fast
+            flush count as epoch 1 although their replica and logical figures are the second epoch&apos;s.
+          </li>
           <li>Pool lag p99: the worst schedule lag of the generator&apos;s connection pool at the rate the series send.</li>
           <li>
             Replica and logical: the reference cell&apos;s purchases a second with Postgres at <code>wal_level</code> replica and logical, since the checker
             reads the logical WAL.
           </li>
         </ul>
+        <p className="muted">
+          The pool&apos;s lag reached 6.4 to 9.9 ms in E0 10, 12, 13 and 15, against 3.7 to 5.9 in every other run. Those four came on one boot of the laptop
+          and only at commits that put each lab container in a cgroup of its own (#146), and these runs can&apos;t yet separate the two. The pool step chose the
+          same pool every time, and every run in a series is held to its own limit on the generator&apos;s lag.
+        </p>
       </section>
     </main>
   )
