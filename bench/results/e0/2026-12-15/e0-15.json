@@ -1,0 +1,488 @@
+{
+  "number": 15,
+  "epoch": 2,
+  "commit": "1274fb7270df1522726fcae6f99f6b2314a3a0f4",
+  "environment": {
+    "cpu": "12th Gen Intel(R) Core(TM) i7-1270P",
+    "logicalProcessors": 16,
+    "pluggedIn": true,
+    "powerMode": "best performance",
+    "maxProcessorState": 100,
+    "maxProcessorStateClass1": 100,
+    "docker": {
+      "cpus": 16,
+      "memoryBytes": 8325328896,
+      "kernel": "6.18.33.2-microsoft-standard-WSL2",
+      "version": "29.6.2",
+      "system": "Docker Desktop"
+    },
+    "images": {
+      "postgres:17.10-alpine": "sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193",
+      "redis:8.10.2-alpine": "sha256:9f8d2d789b9a1d1e3f283f979aa9cbf393373806472e1ccd460e2f9c869b833b",
+      "grafana/k6:1.8.2": "sha256:00fdcebafbc86cb0137d429529b1caa401a02e09025f02fc74866fa6e2b004d8",
+      "python:3.14.9-alpine": "sha256:dbeb11d16bb95c3a7e3c25c842cb9f20cbc8c18f8be0461a4a0dcc861ad386a0",
+      "ghcr.io/shopify/toxiproxy:2.12.0": "sha256:9378ed52a28bc50edc1350f936f518f31fa95f0d15917d6eb40b8e376d1a214e",
+      "szechuan-lab-api": "sha256:044c554a12da27a010cbaad503c0cf5db85df952d49245103eff26a47b91e989",
+      "szechuan-lab-loadgen": "sha256:6a71d682792052a0257578b7f5b5e0ee5085b26d5b8c64ea91f2fd5ffa0b2c5f"
+    }
+  },
+  "settings": {
+    "postgres": {
+      "synchronous_commit": "on",
+      "fsync": "on",
+      "wal_level": "logical",
+      "shared_buffers": "256MB",
+      "max_connections": "200"
+    },
+    "cpusets": {
+      "system": "0-11",
+      "clients": "12,13,14,15",
+      "unpinned": "0-15"
+    },
+    "sampleSeconds": 5,
+    "quietLimits": {
+      "leastWindowsSamples": 4,
+      "windowsMeanPercent": 12,
+      "windowsMaxPercent": 30,
+      "othersMeanCores": 1,
+      "othersMaxCores": 3,
+      "othersIoMaxMBps": 3,
+      "clockDrift": 0.1,
+      "pressurePercent": 5,
+      "busyProcessPercent": 1
+    },
+    "pool": {
+      "apiInstances": 2,
+      "ratePerVcpu": 2000,
+      "larger": 1024
+    }
+  },
+  "machine": {
+    "pluggedIn": true,
+    "drives": [
+      {
+        "drive": "C:",
+        "freeBytes": 11977023488,
+        "sizeBytes": 208495702016
+      },
+      {
+        "drive": "D:",
+        "freeBytes": 102906322944,
+        "sizeBytes": 302394634240
+      }
+    ],
+    "disks": [
+      {
+        "model": "PM9A1 NVMe Samsung 512GB",
+        "firmware": "36310229"
+      }
+    ],
+    "windowsBuild": "26300.10251",
+    "bios": "1.40.0",
+    "bootedAt": "2026-12-10T21:14:37.607Z",
+    "lastBoot": {
+      "at": "2026-12-10T21:14:45.062Z",
+      "bootType": 0
+    },
+    "lastResume": "2026-10-16T06:01:56.988Z",
+    "lastStandbyExit": "2026-10-16T06:01:54.915Z",
+    "hibernation": {
+      "hiberbootEnabled": 1,
+      "hibernateEnabled": null,
+      "hibernateEnabledDefault": 1
+    },
+    "powerPlan": "Balanced",
+    "diskPower": {
+      "pcieLinkStatePowerManagement": {
+        "ac": 2,
+        "dc": 2
+      },
+      "diskMaxPowerPercent": {
+        "ac": 100,
+        "dc": 100
+      },
+      "turnOffDiskAfterSeconds": {
+        "ac": 30,
+        "dc": 30
+      },
+      "nvmePrimaryIdleTimeoutMs": {
+        "ac": 200,
+        "dc": 100
+      },
+      "nvmePrimaryLatencyToleranceMs": {
+        "ac": 15,
+        "dc": 50
+      },
+      "nvmeSecondaryIdleTimeoutMs": {
+        "ac": 2000,
+        "dc": 1000
+      },
+      "nvmeSecondaryLatencyToleranceMs": {
+        "ac": 100,
+        "dc": 100
+      },
+      "nvmeNoppme": {
+        "ac": 1,
+        "dc": 0
+      }
+    },
+    "unread": []
+  },
+  "before": [],
+  "settle": {
+    "waitedMs": 0,
+    "busyWhileWaiting": []
+  },
+  "planted": {
+    "idle": {
+      "stats": {
+        "windowsSamples": 5,
+        "vmSamples": 5,
+        "processorPerformanceMean": 107.586871,
+        "processorPerformanceMin": 81.922407,
+        "outsideVmMeanPercent": 4.294891162500001,
+        "outsideVmMaxPercent": 6.991098812500001,
+        "othersCoresMean": 0.19324738379814113,
+        "othersCoresMax": 0.6105399201596817,
+        "othersIoMBpsMax": 0,
+        "cpuSomeMax": 0.18,
+        "ioSomeMax": 0
+      },
+      "noise": [],
+      "passes": true
+    },
+    "vmCpu": {
+      "cores": 2,
+      "stats": {
+        "windowsSamples": 5,
+        "vmSamples": 5,
+        "processorPerformanceMean": 164.3482368,
+        "processorPerformanceMin": 162.296483,
+        "outsideVmMeanPercent": 2.7892099875000005,
+        "outsideVmMaxPercent": 3.4298000625,
+        "othersCoresMean": 2.1241394980556816,
+        "othersCoresMax": 2.2113856287424936,
+        "othersIoMBpsMax": 0.03760798403193577,
+        "cpuSomeMax": 0,
+        "ioSomeMax": 0
+      },
+      "noise": [
+        "the VM outside the lab averaged 2.12 cores"
+      ],
+      "passes": true
+    },
+    "vmIo": {
+      "stats": {
+        "windowsSamples": 5,
+        "vmSamples": 5,
+        "processorPerformanceMean": 177.2965006,
+        "processorPerformanceMin": 174.264204,
+        "outsideVmMeanPercent": 3.3997315875,
+        "outsideVmMaxPercent": 4.2325373125,
+        "othersCoresMean": 0.7590353128802161,
+        "othersCoresMax": 0.8494838645418357,
+        "othersIoMBpsMax": 2459.6537229540963,
+        "cpuSomeMax": 0,
+        "ioSomeMax": 4.27
+      },
+      "noise": [
+        "the VM outside the lab reached 2459.7 MB/s of IO"
+      ],
+      "passes": true
+    },
+    "windowsCpu": {
+      "loops": 3,
+      "stats": {
+        "windowsSamples": 5,
+        "vmSamples": 5,
+        "processorPerformanceMean": 173.38518,
+        "processorPerformanceMin": 171.201289,
+        "outsideVmMeanPercent": 21.420117174999998,
+        "outsideVmMaxPercent": 22.4356653125,
+        "othersCoresMean": 0.11210337452584865,
+        "othersCoresMax": 0.2001135458167338,
+        "othersIoMBpsMax": 0,
+        "cpuSomeMax": 0,
+        "ioSomeMax": 0.9
+      },
+      "noise": [
+        "Windows outside the VM averaged 21.4% of the machine"
+      ],
+      "loopsNamed": 3,
+      "passes": true
+    }
+  },
+  "g3": {
+    "passes": true,
+    "constantRate": {
+      "path": "/drops/1",
+      "rate": 300,
+      "k6MedianMs": 0.57946,
+      "oursMedianMs": 0.61962890625,
+      "gap": 0.06932127541159015,
+      "gapMs": 0.040168906250000025,
+      "allowedGapMs": 0.15,
+      "ourFailures": 0,
+      "ourMarkedOut": 0,
+      "ourHealthChecks": 0,
+      "k6Failures": 0,
+      "k6Dropped": 0,
+      "passes": true,
+      "ourScheduleLagP99Ms": 1.32568359375
+    },
+    "plantedStall": {
+      "caught": 266,
+      "longestMs": 1080.519287109375,
+      "shortestMs": 200.7578125,
+      "finishSpreadMs": 49.104248046875,
+      "failures": 0,
+      "markedOut": 0,
+      "healthChecks": 0,
+      "passes": true
+    },
+    "startedAt": 1797342950966,
+    "endedAt": 1797343021623,
+    "clock": 149.41448753846154,
+    "noise": []
+  },
+  "pool": {
+    "coldStart": {
+      "vcpus": 4,
+      "rate": 8000,
+      "worstScheduleLagP99Ms": 5.239501953125,
+      "worstDispatchP50Ms": 0.259765625,
+      "worstQueueWaitP99Ms": 0.010986328125,
+      "failures": 0,
+      "markedOut": 0,
+      "healthChecks": 0
+    },
+    "chosen": {
+      "vcpus": 4,
+      "rate": 8000,
+      "worstScheduleLagP99Ms": 8.2099609375,
+      "worstDispatchP50Ms": 0.283935546875,
+      "worstQueueWaitP99Ms": 0.013916015625,
+      "failures": 0,
+      "markedOut": 0,
+      "healthChecks": 0
+    },
+    "larger": {
+      "vcpus": 4,
+      "rate": 8000,
+      "worstScheduleLagP99Ms": 14.529296875,
+      "worstDispatchP50Ms": 0.269287109375,
+      "worstQueueWaitP99Ms": 0.01171875,
+      "failures": 0,
+      "markedOut": 0,
+      "healthChecks": 0
+    },
+    "startedAt": 1797343027055,
+    "endedAt": 1797343065201,
+    "clock": 166.490399,
+    "noise": [],
+    "passes": true
+  },
+  "walLevels": {
+    "runs": [
+      {
+        "walLevel": "replica",
+        "throughput": 520.007997,
+        "openLoop": {
+          "rate": 260,
+          "expected": 7800,
+          "count": 7987,
+          "p50Ms": 3.448,
+          "p99Ms": 14.303
+        },
+        "startedAt": 1797343071035,
+        "endedAt": 1797343132659,
+        "clock": 135.89391033333334,
+        "noise": []
+      },
+      {
+        "walLevel": "logical",
+        "throughput": 511.24115,
+        "openLoop": {
+          "rate": 256,
+          "expected": 7680,
+          "count": 7700,
+          "p50Ms": 3.512,
+          "p99Ms": 15.054
+        },
+        "startedAt": 1797343135440,
+        "endedAt": 1797343197039,
+        "clock": 135.4198251818182,
+        "noise": []
+      },
+      {
+        "walLevel": "logical",
+        "throughput": 516.23209,
+        "openLoop": {
+          "rate": 258,
+          "expected": 7740,
+          "count": 7762,
+          "p50Ms": 3.685,
+          "p99Ms": 14.778
+        },
+        "startedAt": 1797343199889,
+        "endedAt": 1797343261540,
+        "clock": 135.92265981818184,
+        "noise": []
+      },
+      {
+        "walLevel": "replica",
+        "throughput": 513.135611,
+        "openLoop": {
+          "rate": 257,
+          "expected": 7710,
+          "count": 7779,
+          "p50Ms": 3.56,
+          "p99Ms": 15.652
+        },
+        "startedAt": 1797343264284,
+        "endedAt": 1797343325861,
+        "clock": 133.69975790909095,
+        "noise": []
+      }
+    ],
+    "replica": {
+      "throughput": 516.571804,
+      "openLoopP50Ms": 3.504
+    },
+    "logical": {
+      "throughput": 513.73662,
+      "openLoopP50Ms": 3.5985
+    }
+  },
+  "queueWalLevels": {
+    "plan": {
+      "kind": "capacity",
+      "approach": "queue",
+      "rate": 4000
+    },
+    "databaseConnections": 20,
+    "runs": [
+      {
+        "walLevel": "replica",
+        "walBytesPerPurchase": 1338.8587115384616,
+        "achieved": 4007.2,
+        "p50Ms": 40.21142578125,
+        "scheduleLagP99Ms": 6.968017578125,
+        "problems": [],
+        "startedAt": 1797343336172,
+        "endedAt": 1797343399495,
+        "clock": 135.49017408333333,
+        "noise": []
+      },
+      {
+        "walLevel": "logical",
+        "walBytesPerPurchase": 1419.6646923076923,
+        "achieved": 3981.4,
+        "p50Ms": 584.500244140625,
+        "scheduleLagP99Ms": 11.173095703125,
+        "problems": [],
+        "startedAt": 1797343402493,
+        "endedAt": 1797343466569,
+        "clock": 132.31652041666666,
+        "noise": []
+      },
+      {
+        "walLevel": "logical",
+        "walBytesPerPurchase": 1399.9159807692308,
+        "achieved": 3998.7,
+        "p50Ms": 41.46826171875,
+        "scheduleLagP99Ms": 6.694580078125,
+        "problems": [],
+        "startedAt": 1797343469315,
+        "endedAt": 1797343533015,
+        "clock": 127.5606319090909,
+        "noise": []
+      },
+      {
+        "walLevel": "replica",
+        "walBytesPerPurchase": 1335.2452884615384,
+        "achieved": 3999.4,
+        "p50Ms": 40.0205078125,
+        "scheduleLagP99Ms": 6.65283203125,
+        "problems": [],
+        "startedAt": 1797343535797,
+        "endedAt": 1797343598810,
+        "clock": 136.08329141666664,
+        "noise": []
+      }
+    ],
+    "replica": {
+      "walBytesPerPurchase": 1337.0520000000001,
+      "achieved": 4003.3,
+      "p50Ms": 40.115966796875
+    },
+    "logical": {
+      "walBytesPerPurchase": 1409.7903365384616,
+      "achieved": 3990.05,
+      "p50Ms": 312.9842529296875
+    }
+  },
+  "claimScriptAppendfsync": {
+    "benchmark": {
+      "slots": 240000,
+      "closedLoopClaims": 100000,
+      "roundTripClaims": 20000,
+      "clients": 50,
+      "keyspace": 1000000000,
+      "stamp": "1",
+      "strays": 50
+    },
+    "shortestJudgedMs": 25000,
+    "runs": [
+      {
+        "appendfsync": "everysec",
+        "claimsPerSecond": 51098.62,
+        "roundTripMs": 0.07000002100000631,
+        "strays": 8,
+        "startedAt": 1797343631527,
+        "endedAt": 1797343656539,
+        "clock": 129.2339485,
+        "noise": []
+      },
+      {
+        "appendfsync": "always",
+        "claimsPerSecond": 6976.91,
+        "roundTripMs": 4.127626202171132,
+        "strays": 6,
+        "startedAt": 1797343689688,
+        "endedAt": 1797343787906,
+        "clock": 131.395803,
+        "noise": []
+      },
+      {
+        "appendfsync": "always",
+        "claimsPerSecond": 7097.23,
+        "roundTripMs": 3.961337347488512,
+        "strays": 3,
+        "startedAt": 1797343821292,
+        "endedAt": 1797343915938,
+        "clock": 132.1879392222222,
+        "noise": []
+      },
+      {
+        "appendfsync": "everysec",
+        "claimsPerSecond": 45558.09,
+        "roundTripMs": 0.07059997980840578,
+        "strays": 7,
+        "startedAt": 1797343949122,
+        "endedAt": 1797343974135,
+        "clock": 122.5501825,
+        "noise": []
+      }
+    ],
+    "everysec": {
+      "claimsPerSecond": 48328.354999999996,
+      "roundTripMs": 0.07030000040420605
+    },
+    "always": {
+      "claimsPerSecond": 7037.07,
+      "roundTripMs": 4.044481774829822
+    }
+  },
+  "passes": true
+}

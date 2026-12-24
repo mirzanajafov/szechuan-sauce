@@ -43,6 +43,7 @@ export interface RoomCell {
 
 export interface FleetCell {
   addresses: number
+  swarmLeadMs: number
   limits: boolean
   proofOfWork: boolean
   units: Spread | undefined
@@ -142,7 +143,15 @@ export function spreadOf(values: readonly number[]): Spread | undefined {
   return { median: (low + high) / 2, min, max }
 }
 
-const stood = (sessions: readonly Session[]) => sessions.filter((session) => session.stop === null)
+function stood(sessions: readonly Session[]): Session[] {
+  const epochs = [...new Set(sessions.map(({ epoch }) => epoch))]
+  if (epochs.length > 1) throw new Error(`the results page never pools two epochs, and these sessions ran in epochs ${epochs.join(' and ')}`)
+  return sessions.filter((session) => session.stop === null)
+}
+
+export const sessionName = (name: string) => name.replace('-', ' ')
+
+export const inEpoch = (sessions: readonly Session[], epoch: number) => sessions.filter((session) => session.epoch === epoch)
 
 export function commitOf(series: string, sessions: readonly Session[]): string {
   return onlyOne(new Map(sessions.map(({ commit }) => [commit, commit])), `the results page needs ${series} to have run at one commit`)
@@ -154,12 +163,25 @@ export function sessionsAt(series: string, sessions: readonly Session[], commit:
   return at
 }
 
-export function validityOf(sessions: readonly Session[]): Validity {
+export function baselineOf(series: string, sessions: readonly Session[]): string {
+  const first = stood(sessions).find((session) => !session.traced)
+  if (first === undefined) throw new Error(`${series} has no untraced session that stood, so the results page has no baseline to name`)
+  return `${series}'s ${sessionName(first.name)}`
+}
+
+function heldTo(stop: Stop, epoch: number, baseline: string | undefined): Stop {
+  if (stop.by !== 'anchor' || !('moves' in stop)) return stop
+  if (baseline !== undefined) return { ...stop, moves: stop.moves.map((move) => ({ ...move, from: `this epoch's baseline, ${baseline}` })) }
+  if (epoch === 1) return stop
+  throw new Error(`a session sent back in epoch ${String(epoch)} needs that epoch's baseline named, since the lab's first session reads as the first epoch's`)
+}
+
+export function validityOf(sessions: readonly Session[], baseline?: string): Validity {
   const runs = stood(sessions).flatMap((session) => session.runs)
   const series = runs.filter((run) => run.role !== 'probe')
   return {
     sessions: sessions.length,
-    stopped: sessions.flatMap(({ name, stop }) => (stop === null ? [] : [{ name, stop }])),
+    stopped: sessions.flatMap(({ name, stop, epoch }) => (stop === null ? [] : [{ name, stop: heldTo(stop, epoch, baseline) }])),
     runs: series.length,
     used: series.filter((run) => run.used).length,
     notCounted: series.flatMap((run) => run.notCounted),
@@ -203,6 +225,7 @@ function cellOf(runs: readonly DropRun[], { approach, burst, fault, faultAtMs, p
     },
     fleet: fleet && {
       addresses: fleet.addresses,
+      swarmLeadMs: fleet.swarmLeadMs,
       limits: fleet.limits,
       proofOfWork: fleet.proofOfWork,
       units: spread((run) => run.fleet?.units),
@@ -222,11 +245,25 @@ export interface Setup {
   proxied: boolean
   role: Role
   room?: { share: number; rate: number; lineOrder: LineOrder } | undefined
-  fleet?: { addresses: number; limits: boolean; proofOfWork: boolean } | undefined
+  fleet?: { addresses: number; swarmLeadMs: number; limits: boolean; proofOfWork: boolean } | undefined
 }
 
 export const setupKeyOf = ({ approach, burst, fault, faultAtMs, proxied, role, room, fleet }: Setup) =>
-  [approach, burst, fault, faultAtMs, proxied, role, room?.share, room?.rate, room?.lineOrder, fleet?.addresses, fleet?.limits, fleet?.proofOfWork].join('|')
+  [
+    approach,
+    burst,
+    fault,
+    faultAtMs,
+    proxied,
+    role,
+    room?.share,
+    room?.rate,
+    room?.lineOrder,
+    fleet?.addresses,
+    fleet?.swarmLeadMs,
+    fleet?.limits,
+    fleet?.proofOfWork,
+  ].join('|')
 
 export type CellName = `${Approach} ${Fault | 'no fault'} ${'room' | 'no room'} ${'limits' | 'no limits'}`
 
@@ -261,6 +298,24 @@ export interface FixedBug {
   commit: string
   cells: readonly CellName[]
   note: string
+}
+
+export type RerunFix = Pick<FixedBug, 'fix' | 'commit' | 'note'>
+
+export interface EarlierCommit {
+  commit: string
+  sessions: number
+  fixes: RerunFix[]
+}
+
+export function earlierCommitsOf(all: readonly Session[], read: readonly Session[], fixes: readonly RerunFix[]): EarlierCommit[] {
+  const earlier = all.filter((session) => !read.includes(session))
+  return [...Map.groupBy(earlier, ({ commit }) => commit.slice(0, 7))].map(([commit, sessions]) => {
+    const before = fixes.filter((fixed) => fixed.commit === commit)
+    if (before.length === 0 && sessions.some(({ stop }) => stop === null))
+      throw new Error(`a session at ${commit} stood and the results page doesn't read it, and it names no fix that session ran before`)
+    return { commit, sessions: sessions.length, fixes: before }
+  })
 }
 
 const ranBefore = (fixed: FixedBug, { cell, commit }: CountedRun) => commit === fixed.commit && fixed.cells.includes(cell)
