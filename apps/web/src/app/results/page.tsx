@@ -4,6 +4,7 @@ import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { realPercentileFrom } from '../../pow-samples.ts'
 import {
+  baselineOf,
   type Cell,
   type CellName,
   capacitiesOf,
@@ -25,6 +26,7 @@ import {
   scriptCostOf,
   scriptRunsOf,
   seriesSetupOf,
+  sessionName,
   sessionsAt,
   setupKeyOf,
   setupsBeforeFixes,
@@ -37,6 +39,7 @@ import {
 } from '../../results.ts'
 import {
   type AnchorMeasure,
+  type AnchorMove,
   committedResults,
   type Conditions,
   type E5Run,
@@ -133,17 +136,19 @@ const short = (commit: string) => commit.slice(0, 7)
 const fileOf = ({ date, name }: { date: string; name: string }) => `${date}/${name}`
 const commitsOf = (runs: readonly { commit: string }[]) => [...new Set(runs.map(({ commit }) => short(commit)))].join(', ')
 const order = (cell: Cell) => approaches.indexOf(cell.approach)
-const sessionName = (name: string) => name.replace('-', ' ')
 const listOf = (last: 'and' | 'or', items: readonly string[]) =>
   items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} ${last} ${items.at(-1) ?? ''}`
 const yesNo = (value: boolean | undefined) => (value === undefined ? '—' : value ? 'yes' : 'no')
 
 function stopText(name: string, stop: Stop): string {
   if ('moves' in stop) {
-    const moves = stop.moves.map(
-      ({ measure, percent, from }) => `${measureNames[measure]} ${percent < 0 ? 'fell' : 'rose'} ${decimals(Math.abs(percent), 1)}% from ${from}`,
-    )
-    return `${sessionName(name)} was sent back: its ${stop.by}'s ${moves.join(' and its ')}.`
+    const change = ({ measure, percent }: AnchorMove) => `${measureNames[measure]} ${percent < 0 ? 'fell' : 'rose'} ${decimals(Math.abs(percent), 1)}%`
+    const [from, ...others] = new Set(stop.moves.map((move) => move.from))
+    const moves =
+      from !== undefined && others.length === 0
+        ? `${stop.moves.map(change).join(' and its ')} from ${from}`
+        : stop.moves.map((move) => `${change(move)} from ${move.from}`).join(' and its ')
+    return `${sessionName(name)} was sent back: its ${stop.by}'s ${moves}.`
   }
   if ('unusable' in stop) return `${sessionName(name)} was sent back: its ${stop.by} couldn't be used, since ${stop.unusable}.`
   return `${sessionName(name)} stopped: ${stop.reason}.`
@@ -229,8 +234,8 @@ function Scroll({ children }: { children: ReactNode }) {
   return <div className="scroll">{children}</div>
 }
 
-function Validity({ folder, sessions }: { folder: string; sessions: readonly Session[] }) {
-  const validity = validityOf(sessions)
+function Validity({ folder, sessions, baseline }: { folder: string; sessions: readonly Session[]; baseline?: string }) {
+  const validity = validityOf(sessions, baseline)
   const traced = sessions.filter((session) => session.traced).map(({ name }) => name.replace('session-', ''))
   return (
     <div className="muted">
@@ -517,6 +522,7 @@ export default function ResultsPage() {
   const e2AtTheRoomFaults = sessionsAt('E2', e2InTheFirstEpoch, commitOf('E3-room', results.e3Room))
   const e4 = sessionsAt('E4', results.e4, rerunCommit)
   const e2InTheSecondEpoch = inEpoch(results.e2, 2)
+  const secondBaseline = baselineOf('E2', e2InTheSecondEpoch)
   const sessions = [...results.e1a, ...results.e1b, ...results.e1b20k, ...results.e3, ...e2AtTheRoomFaults, ...e2, ...results.e3Room, ...e4, ...results.e6]
   const ladder = ladderOf(results.e1a)
   const lowest = ladder[0] ?? 0
@@ -944,7 +950,7 @@ export default function ResultsPage() {
           above.
         </p>
         <ConditionsBlock sessions={[...e2InTheSecondEpoch, ...results.e4Early]} />
-        <Validity folder="e2" sessions={e2InTheSecondEpoch} />
+        <Validity folder="e2" sessions={e2InTheSecondEpoch} baseline={secondBaseline} />
         <FloorsLine sessions={e2InTheSecondEpoch} />
         <RoomTable cells={cellsOf(e2InTheSecondEpoch)} />
         <ul className="muted">
@@ -958,7 +964,7 @@ export default function ResultsPage() {
           The bots&apos; two rows above with the limits on and no room, run again with the fleet&apos;s buying accounts pressing ahead of the start, as its
           hammer does. Before the first run I wrote down what I expected: about 6 to 8% of the units with 20 addresses and 20 to 40% with 1,000.
         </p>
-        <Validity folder="e4-early" sessions={results.e4Early} />
+        <Validity folder="e4-early" sessions={results.e4Early} baseline={secondBaseline} />
         <FloorsLine sessions={results.e4Early} />
         <Scroll>
           <table>

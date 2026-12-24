@@ -5,6 +5,7 @@ import { fields } from '@szechuan/contracts'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import type { Run } from '../src/pow-samples.ts'
 import {
+  baselineOf,
   capacitiesOf,
   type CellName,
   cellsOf,
@@ -712,6 +713,52 @@ describe('the validity line', () => {
       notCounted: ["the generator's schedule lag was 36.6 ms at p99, at or over the 20 ms limit"],
       probes: 1,
     })
+  })
+
+  it("names the epoch's own baseline for an opening anchor's moves, and keeps a closing anchor's moves from its opening", () => {
+    const opening = { by: 'anchor' as const, moves: [{ measure: 'winnersPurchaseP50Ms' as const, percent: 17.5, from: "e2's first session" }] }
+    const closing = { by: 'closing anchor' as const, moves: [{ measure: 'timeToSellOutMs' as const, percent: -10.4, from: 'the opening anchor' }] }
+    const validity = validityOf(
+      [aSession({ name: 'session-21', epoch: 2, stop: opening }), aSession({ name: 'session-1', epoch: 2, stop: closing })],
+      "E2's session 16",
+    )
+
+    expect(validity.stopped).toEqual([
+      { name: 'session-21', stop: { ...opening, moves: [{ ...opening.moves[0], from: "this epoch's baseline, E2's session 16" }] } },
+      { name: 'session-1', stop: closing },
+    ])
+  })
+
+  it("fails the build when a second-epoch session sent back by its opening anchor has no baseline named, since the lab's first session reads as the first epoch's", () => {
+    const stop = { by: 'anchor' as const, moves: [{ measure: 'winnersPurchaseP50Ms' as const, percent: 17.5, from: "e2's first session" }] }
+
+    expect(() => validityOf([aSession({ epoch: 2, stop })])).toThrow("a session sent back in epoch 2 needs that epoch's baseline named")
+    expect(validityOf([aSession({ stop })]).stopped).toEqual([{ name: 'session-1', stop }])
+  })
+
+  it('names no first-epoch session in a committed second-epoch line', () => {
+    const { e2, e4Early } = readResults(committed)
+    const second = inEpoch(e2, 2)
+    const baseline = baselineOf('E2', second)
+    const froms = [...validityOf(second, baseline).stopped, ...validityOf(e4Early, baseline).stopped].flatMap(({ stop }) =>
+      'moves' in stop ? stop.moves.map(({ from }) => from) : [],
+    )
+
+    expect(baseline).toBe("E2's session 16")
+    expect(new Set(froms)).toEqual(new Set(["this epoch's baseline, E2's session 16", 'the opening anchor']))
+  })
+})
+
+describe("a series' baseline", () => {
+  it('is its first session that stood untraced', () => {
+    const sentBack = aSession({ name: 'session-13', stop: { by: 'something else', reason: 'the API stopped' } })
+    const traced = aSession({ name: 'session-14', traced: true })
+
+    expect(baselineOf('E2', [sentBack, traced, aSession({ name: 'session-16' }), aSession({ name: 'session-17' })])).toBe("E2's session 16")
+  })
+
+  it('fails the build when no untraced session stood', () => {
+    expect(() => baselineOf('E2', [aSession({ traced: true })])).toThrow('E2 has no untraced session that stood, so the results page has no baseline to name')
   })
 })
 

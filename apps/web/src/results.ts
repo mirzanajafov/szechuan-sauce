@@ -149,6 +149,8 @@ function stood(sessions: readonly Session[]): Session[] {
   return sessions.filter((session) => session.stop === null)
 }
 
+export const sessionName = (name: string) => name.replace('-', ' ')
+
 export const inEpoch = (sessions: readonly Session[], epoch: number) => sessions.filter((session) => session.epoch === epoch)
 
 export function commitOf(series: string, sessions: readonly Session[]): string {
@@ -161,12 +163,25 @@ export function sessionsAt(series: string, sessions: readonly Session[], commit:
   return at
 }
 
-export function validityOf(sessions: readonly Session[]): Validity {
+export function baselineOf(series: string, sessions: readonly Session[]): string {
+  const first = stood(sessions).find((session) => !session.traced)
+  if (first === undefined) throw new Error(`${series} has no untraced session that stood, so the results page has no baseline to name`)
+  return `${series}'s ${sessionName(first.name)}`
+}
+
+function heldTo(stop: Stop, epoch: number, baseline: string | undefined): Stop {
+  if (stop.by !== 'anchor' || !('moves' in stop)) return stop
+  if (baseline !== undefined) return { ...stop, moves: stop.moves.map((move) => ({ ...move, from: `this epoch's baseline, ${baseline}` })) }
+  if (epoch === 1) return stop
+  throw new Error(`a session sent back in epoch ${String(epoch)} needs that epoch's baseline named, since the lab's first session reads as the first epoch's`)
+}
+
+export function validityOf(sessions: readonly Session[], baseline?: string): Validity {
   const runs = stood(sessions).flatMap((session) => session.runs)
   const series = runs.filter((run) => run.role !== 'probe')
   return {
     sessions: sessions.length,
-    stopped: sessions.flatMap(({ name, stop }) => (stop === null ? [] : [{ name, stop }])),
+    stopped: sessions.flatMap(({ name, stop, epoch }) => (stop === null ? [] : [{ name, stop: heldTo(stop, epoch, baseline) }])),
     runs: series.length,
     used: series.filter((run) => run.used).length,
     notCounted: series.flatMap((run) => run.notCounted),
