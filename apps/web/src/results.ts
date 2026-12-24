@@ -293,6 +293,26 @@ export function sameSetupIn(cells: readonly Cell[], setup: Setup): Cell | undefi
 
 export const faultFreeIn = (cells: readonly Cell[], cell: Cell) => sameSetupIn(cells, { ...cell, fault: null, faultAtMs: null })
 
+export interface HoldsPrediction {
+  addresses: number
+  lowPercent: number
+  highPercent: number
+}
+
+export interface HoldsAgainstPrediction extends HoldsPrediction {
+  holds: Spread
+  under: boolean
+  over: boolean
+}
+
+export function holdsAgainst(cells: readonly Cell[], predictions: readonly HoldsPrediction[]): HoldsAgainstPrediction[] {
+  return predictions.map((prediction) => {
+    const holds = cells.find((cell) => cell.fleet?.addresses === prediction.addresses)?.fleet?.holds
+    if (holds === undefined) throw new Error(`the results page has no fleet holds with ${String(prediction.addresses)} addresses to set against the prediction`)
+    return { ...prediction, holds, under: holds.min * 100 < prediction.lowPercent, over: holds.max * 100 > prediction.highPercent }
+  })
+}
+
 export interface FixedBug {
   fix: string
   commit: string
