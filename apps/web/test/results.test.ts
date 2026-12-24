@@ -15,6 +15,7 @@ import {
   faultFreeIn,
   faultKindsOf,
   type FixedBug,
+  holdsAgainst,
   inEpoch,
   phoneCostsOf,
   sameSetupIn,
@@ -746,6 +747,39 @@ describe('the validity line', () => {
 
     expect(baseline).toBe("E2's session 16")
     expect(new Set(froms)).toEqual(new Set(["this epoch's baseline, E2's session 16", 'the opening anchor']))
+  })
+})
+
+describe('the early fleet against its prediction', () => {
+  const prediction = [
+    { addresses: 20, lowPercent: 6, highPercent: 8 },
+    { addresses: 1000, lowPercent: 20, highPercent: 40 },
+  ]
+
+  it('sets the committed holds against the prediction written before the first early run, one run at 20 addresses under it', () => {
+    const read = holdsAgainst(cellsOf(readResults(committed).e4Early), prediction).map(({ addresses, holds, under, over }) => ({
+      addresses,
+      percent: [holds.min, holds.max].map((value) => Math.round(value * 1000) / 10),
+      under,
+      over,
+    }))
+
+    expect(read).toEqual([
+      { addresses: 20, percent: [5.7, 7.5], under: true, over: false },
+      { addresses: 1000, percent: [32, 37.6], under: false, over: false },
+    ])
+  })
+
+  it('marks a run over the prediction', () => {
+    const cells = cellsOf([
+      aSession({ drops: [aDropRun({ fleet: aFleetRun({ addresses: 20, holds: 0.07 }) }), aDropRun({ fleet: aFleetRun({ addresses: 20, holds: 0.09 }) })] }),
+    ])
+
+    expect(holdsAgainst(cells, prediction.slice(0, 1))).toMatchObject([{ under: false, over: true }])
+  })
+
+  it('fails the build when no cell has the addresses a prediction names', () => {
+    expect(() => holdsAgainst([], prediction)).toThrow('the results page has no fleet holds with 20 addresses to set against the prediction')
   })
 })
 

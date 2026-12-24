@@ -17,6 +17,9 @@ import {
   faultKindsOf,
   type FixedBug,
   floorsOf,
+  type HoldsAgainstPrediction,
+  type HoldsPrediction,
+  holdsAgainst,
   inEpoch,
   ladderOf,
   type PhoneCost,
@@ -127,6 +130,11 @@ const oldFloorBefore = '2026-11-06'
 
 const fastFlushAgainBy = '2026-12-10'
 
+const earlyPressPrediction: HoldsPrediction[] = [
+  { addresses: 20, lowPercent: 6, highPercent: 8 },
+  { addresses: 1000, lowPercent: 20, highPercent: 40 },
+]
+
 const decimals = (value: number, digits: number) => value.toLocaleString('en-US', { maximumFractionDigits: digits })
 const ms = (value: number) => decimals(value, value < 10 ? 1 : 0)
 const seconds = (value: number) => decimals(value / 1000, 1)
@@ -162,6 +170,12 @@ function spreadText(spread: Spread | undefined, format: (value: number) => strin
   if (spread === undefined) return 'not measured'
   const range = rangeText(spread, format)
   return range === undefined ? format(spread.median) : `${format(spread.median)} (${range})`
+}
+
+function heldText({ addresses, holds, under, over }: HoldsAgainstPrediction): string {
+  const misses = [...(under ? ['the lowest run under what I expected'] : []), ...(over ? ['the highest run over what I expected'] : [])]
+  const came = `With ${plain(addresses)} addresses the fleet's share of the holds came out at ${rangeText(holds, share) ?? share(holds.median)}%`
+  return misses.length === 0 ? `${came}.` : `${came}, ${misses.join(' and ')}.`
 }
 
 function Measured({ spread, format }: { spread: Spread | undefined; format: (value: number) => string }) {
@@ -554,6 +568,7 @@ export default function ResultsPage() {
   )
   const earlyCells = cellsOf(results.e4Early).sort((a, b) => (a.fleet?.addresses ?? 0) - (b.fleet?.addresses ?? 0))
   const fromTheStart = (cell: Cell) => sameSetupIn(fleetCells, { ...cell, fleet: cell.fleet && { ...cell.fleet, swarmLeadMs: 0 } })
+  const earlyHolds = holdsAgainst(earlyCells, earlyPressPrediction)
   const pressRows = [
     { series: 'e4', sessions: e4, cells: earlyCells.map(fromTheStart) },
     { series: 'e4-early', sessions: results.e4Early, cells: earlyCells },
@@ -962,7 +977,14 @@ export default function ResultsPage() {
         <h2>The fleet pressing early, second epoch</h2>
         <p>
           The bots&apos; two rows above with the limits on and no room, run again with the fleet&apos;s buying accounts pressing ahead of the start, as its
-          hammer does. Before the first run I wrote down what I expected: about 6 to 8% of the units with 20 addresses and 20 to 40% with 1,000.
+          hammer does. Before the first run I wrote down what I expected for the fleet&apos;s share of the holds:{' '}
+          {listOf(
+            'and',
+            earlyHolds.map(
+              ({ addresses, lowPercent, highPercent }) => `about ${plain(lowPercent)} to ${plain(highPercent)}% with ${plain(addresses)} addresses`,
+            ),
+          )}
+          . {earlyHolds.map(heldText).join(' ')}
         </p>
         <Validity folder="e4-early" sessions={results.e4Early} baseline={secondBaseline} />
         <FloorsLine sessions={results.e4Early} />
@@ -976,7 +998,10 @@ export default function ResultsPage() {
                 <th>Flush, fsyncs a second</th>
                 <th className="text">Fleet presses</th>
                 {earlyCells.map((cell) => (
-                  <th key={setupKeyOf(cell)}>Units to the fleet with {plain(cell.fleet?.addresses ?? 0)} addresses, %</th>
+                  <th key={`holds ${setupKeyOf(cell)}`}>Holds to the fleet with {plain(cell.fleet?.addresses ?? 0)} addresses, %</th>
+                ))}
+                {earlyCells.map((cell) => (
+                  <th key={`units ${setupKeyOf(cell)}`}>Units to the fleet with {plain(cell.fleet?.addresses ?? 0)} addresses, %</th>
                 ))}
               </tr>
             </thead>
@@ -995,7 +1020,12 @@ export default function ResultsPage() {
                     </td>
                     <td className="text">{lead === undefined ? '—' : lead === 0 ? 'from the start' : `${plain(lead)} ms early`}</td>
                     {cells.map((cell, index) => (
-                      <td key={index}>
+                      <td key={`holds ${String(index)}`}>
+                        <Measured spread={cell?.fleet?.holds} format={share} />
+                      </td>
+                    ))}
+                    {cells.map((cell, index) => (
+                      <td key={`units ${String(index)}`}>
                         <Measured spread={cell?.fleet?.units} format={share} />
                       </td>
                     ))}
@@ -1008,12 +1038,12 @@ export default function ResultsPage() {
         <ul className="muted">
           <li>Flush: the commit floor in the row&apos;s sessions that stood.</li>
           <li>Fleet presses: when the fleet&apos;s buying accounts press the purchase API, from the start or ahead of it.</li>
-          <li>Units to the fleet: as in the bots&apos; table above.</li>
+          <li>Holds and units to the fleet: as in the bots&apos; table above.</li>
         </ul>
         <p className="muted">
-          This is the one place the page sets the two epochs side by side, and only on the fleet&apos;s share of the units, the comparison I set down before the
-          first early run. The rows ran at different commits on different floors, so the gap shows roughly how big the effect is, and it isn&apos;t an exact
-          comparison.
+          This is the one place the page sets the two epochs side by side, and only on the fleet&apos;s shares of the holds and the units. The holds are the
+          comparison I set down before the first early run. The rows ran at different commits on different floors, so the gap shows roughly how big the effect
+          is, and it isn&apos;t an exact comparison.
         </p>
       </section>
 
