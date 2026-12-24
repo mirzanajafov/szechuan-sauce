@@ -9,10 +9,12 @@ import {
   type CellName,
   cellsOf,
   commitOf,
+  earlierCommitsOf,
   expiryCellsOf,
   faultFreeIn,
   faultKindsOf,
   type FixedBug,
+  inEpoch,
   phoneCostsOf,
   sameSetupIn,
   scriptCostOf,
@@ -27,7 +29,7 @@ import {
   unsoldOf,
   validityOf,
 } from '../src/results.ts'
-import { readResults } from '../src/server/results-files.ts'
+import { readResults, type Session } from '../src/server/results-files.ts'
 import { aDropRun, aFleetRun, anE5Run, anExpiry, aRoomRun, aSession } from './builders.ts'
 
 const committed = join(import.meta.dirname, '..', '..', '..', 'bench', 'results')
@@ -39,7 +41,7 @@ function resultsFolderWith(series: string, summary: string, name = 'session-1'):
   onTestFinished(() => {
     rmSync(root, { recursive: true })
   })
-  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'e2', 'e3-room', 'e4', 'e5', 'e6', 'campaign'])
+  for (const folder of ['e0', 'e1a-all', 'e1b-all', 'e1b-all-20k', 'e3', 'e2', 'e3-room', 'e4', 'e4-early', 'e5', 'e6', 'campaign'])
     mkdirSync(join(root, folder, '2026-11-17'), { recursive: true })
   writeFileSync(join(root, series, '2026-11-17', `${name}.json`), summary)
   return root
@@ -47,9 +49,33 @@ function resultsFolderWith(series: string, summary: string, name = 'session-1'):
 
 describe('the results reader', () => {
   it('reads at least one summary for every series the page shows, each from its own folder', () => {
-    const { e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e5, phones, e6, campaigns } = readResults(committed)
+    const { e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e4Early, e5, phones, e6, campaigns } = readResults(committed)
 
-    expect([e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e5, phones, e6, campaigns].map((series) => series.length)).not.toContain(0)
+    expect([e0, e1a, e1b, e1b20k, e3, e2, e3Room, e4, e4Early, e5, phones, e6, campaigns].map((series) => series.length)).not.toContain(0)
+  })
+
+  it('reads the epoch a summary names, and epoch 1 for a summary written before the lab named one', () => {
+    const { e0, e2 } = readResults(committed)
+    const epochOf = (runs: readonly { date: string; name: string; epoch: number }[], date: string, name: string) =>
+      runs.find((run) => run.date === date && run.name === name)?.epoch
+
+    expect([epochOf(e2, '2026-12-04', 'session-8'), epochOf(e2, '2026-12-11', 'session-13'), epochOf(e2, '2026-12-14', 'session-16')]).toEqual([1, 1, 2])
+    expect([epochOf(e0, '2026-12-12', 'e0-11'), epochOf(e0, '2026-12-12', 'e0-12')]).toEqual([1, 2])
+  })
+
+  it('marks a session traced when its settings name a trace, and untraced when they name none or have no field for one', () => {
+    const traced = (date: string, name: string) => readResults(committed).e2.find((session) => session.date === date && session.name === name)?.traced
+
+    expect([traced('2026-12-04', 'session-8'), traced('2026-12-14', 'session-16'), traced('2026-12-14', 'session-17')]).toEqual([false, false, true])
+  })
+
+  it("reads how early the fleet's buying accounts press, and 0 for a fleet that presses from the start", () => {
+    const session = readResults(committed).e4Early.find(({ date, name }) => date === '2026-12-23' && name === 'session-2')
+
+    expect(session?.drops.flatMap(({ fleet }) => (fleet ? [[fleet.addresses, fleet.swarmLeadMs]] : []))).toEqual([
+      [20, 150],
+      [1000, 150],
+    ])
   })
 
   it("gives the committed E5 run's work and rates, and the phone's passes as the /pow page wrote them", () => {
@@ -101,7 +127,7 @@ describe('the results reader', () => {
     const session = readResults(committed).e4.find(({ date, name }) => date === '2026-11-30' && name === 'session-1')
     const run = session?.drops.find((drop) => drop.fleet?.addresses === 1000 && drop.room?.lineOrder === 'arrival')
 
-    expect(run?.fleet).toEqual({ addresses: 1000, limits: true, proofOfWork: true, units: 0.998, holds: 0.99800796812749, hammerUnits: 0 })
+    expect(run?.fleet).toEqual({ addresses: 1000, swarmLeadMs: 0, limits: true, proofOfWork: true, units: 0.998, holds: 0.99800796812749, hammerUnits: 0 })
     expect(run?.room).toMatchObject({ lineOrder: 'arrival', joined: 9810 })
   })
 
@@ -329,15 +355,64 @@ describe('the cells', () => {
           aDropRun({ room: aRoomRun(), fleet: aFleetRun({ units: 0.38 }) }),
           aDropRun({ room: aRoomRun({ lineOrder: 'arrival' }), fleet: aFleetRun() }),
           aDropRun({ room: aRoomRun(), fleet: aFleetRun({ addresses: 20 }) }),
+          aDropRun({ fleet: aFleetRun({ swarmLeadMs: 150 }) }),
           aDropRun({ fleet: aFleetRun({ limits: false, proofOfWork: false }) }),
         ],
       }),
     ])
 
-    expect(cells).toHaveLength(6)
+    expect(cells).toHaveLength(7)
     expect(cells[0]).toMatchObject({ runs: 2, room: { share: 0.8, rate: 160, admitted: { median: 1065, min: 1060, max: 1070 } }, fleet: undefined })
     expect(cells[2]).toMatchObject({ runs: 2, fleet: { addresses: 1000, units: { median: 0.37 } } })
+    expect(cells.at(-2)).toMatchObject({ room: undefined, fleet: { swarmLeadMs: 150 } })
     expect(cells.at(-1)).toMatchObject({ room: undefined, fleet: { limits: false, proofOfWork: false } })
+  })
+
+  it('fail the build for sessions of two epochs, so a cell never pools runs held to different baselines', () => {
+    expect(() => cellsOf([aSession(), aSession({ name: 'session-2', epoch: 2 })])).toThrow(
+      'the results page never pools two epochs, and these sessions ran in epochs 1 and 2',
+    )
+  })
+})
+
+describe("a series' sessions in one epoch", () => {
+  it('are the sessions that name it, sent back or not', () => {
+    const second = aSession({ name: 'session-16', epoch: 2 })
+    const sentBack = aSession({ name: 'session-19', epoch: 2, stop: { by: 'something else', reason: 'the API stopped' } })
+
+    expect(inEpoch([aSession(), second, sentBack], 2)).toEqual([second, sentBack])
+  })
+})
+
+describe('the sessions a section leaves unread', () => {
+  const fixes = [
+    { fix: '#128', commit: '93fc10f', note: 'final too early' },
+    { fix: '#135', commit: '93fc10f', note: 'redis counted twice' },
+  ]
+  const at = (commit: string, name: string, stop: Session['stop'] = null) => aSession({ name, commit, stop })
+  const sentBack = { by: 'something else' as const, reason: 'the API stopped' }
+
+  it('are grouped by commit, each with the fixes that commit ran before, or none where every session was sent back', () => {
+    const read = [at('31acbca24a70aa4354e6993823418ff198b51ba9', 'session-8')]
+    const all = [
+      at('93fc10fcd63e906210e916aac4c13928e757ebc2', 'session-1'),
+      at('93fc10fcd63e906210e916aac4c13928e757ebc2', 'session-2', sentBack),
+      ...read,
+      at('6b773a9dc58fc0b46e3f8b9bb1c7f7a0f1d2e3c4', 'session-13', sentBack),
+    ]
+
+    expect(earlierCommitsOf(all, read, fixes)).toEqual([
+      { commit: '93fc10f', sessions: 2, fixes },
+      { commit: '6b773a9', sessions: 1, fixes: [] },
+    ])
+  })
+
+  it('fail the build for a commit with a session that stood and no fix named, since the page would have no reason to leave it out', () => {
+    const read = [at('31acbca24a70aa4354e6993823418ff198b51ba9', 'session-8')]
+
+    expect(() => earlierCommitsOf([at('6b773a9dc58fc0b46e3f8b9bb1c7f7a0f1d2e3c4', 'session-13'), ...read], read, fixes)).toThrow(
+      "a session at 6b773a9 stood and the results page doesn't read it, and it names no fix that session ran before",
+    )
   })
 })
 

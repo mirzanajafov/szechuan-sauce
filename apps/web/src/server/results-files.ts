@@ -85,6 +85,7 @@ export interface RoomRun {
 
 export interface FleetRun {
   addresses: number
+  swarmLeadMs: number
   limits: boolean
   proofOfWork: boolean
   units: number
@@ -135,6 +136,8 @@ export interface Session {
   name: string
   date: string
   commit: string
+  epoch: number
+  traced: boolean
   stop: Stop | null
   conditions: Conditions
   floors: Floors
@@ -149,6 +152,7 @@ export interface E0Run {
   name: string
   date: string
   commit: string
+  epoch: number
   passes: boolean
   noise: string[]
   plantedCaught: boolean
@@ -204,6 +208,7 @@ export interface Results {
   e2: Session[]
   e3Room: Session[]
   e4: Session[]
+  e4Early: Session[]
   e5: E5Run[]
   phones: PhoneRun[]
   e6: Session[]
@@ -318,6 +323,10 @@ function summaryOf(file: string): unknown {
   return JSON.parse(readFileSync(file, 'utf8'))
 }
 
+function epochOf(read: Reading, summary: unknown): number {
+  return read.at(summary, ['epoch']) === undefined ? 1 : read.number(summary, 'epoch')
+}
+
 function judgedAnchorStop(read: Reading, anchor: unknown, by: 'anchor' | 'closing anchor'): Stop | undefined {
   if (anchor === null) return undefined
   const unusable = read.at(anchor, ['why'])
@@ -379,6 +388,7 @@ function roomRun(read: Reading, run: unknown, attempt: unknown): RoomRun {
 function fleetRun(read: Reading, run: unknown): FleetRun {
   return {
     addresses: read.number(run, 'plan', 'fleet', 'addresses'),
+    swarmLeadMs: read.at(run, ['plan', 'fleet', 'swarmLeadMs']) === undefined ? 0 : read.number(run, 'plan', 'fleet', 'swarmLeadMs'),
     limits: read.boolean(run, 'plan', 'defenses', 'limits'),
     proofOfWork: read.boolean(run, 'plan', 'defenses', 'proofOfWork'),
     units: read.number(run, 'metrics', 'bots', 'orders'),
@@ -428,6 +438,8 @@ function session({ file, date, name }: SummaryFile): Session {
     name,
     date,
     commit: read.string(summary, 'commit'),
+    epoch: epochOf(read, summary),
+    traced: fields(read.at(summary, ['settings', 'trace'])) !== undefined,
     stop: stopOf(read, summary),
     conditions: {
       cpu: read.string(summary, 'environment', 'cpu'),
@@ -475,6 +487,7 @@ function e0Run({ file, date, name }: SummaryFile): E0Run {
     name,
     date,
     commit: read.string(summary, 'commit'),
+    epoch: epochOf(read, summary),
     passes: read.boolean(summary, 'passes'),
     noise: [
       ...read.strings(summary, 'g3', 'noise'),
@@ -567,6 +580,7 @@ export function readResults(root: string): Results {
     e2: filesOf(root, 'e2').map(session),
     e3Room: filesOf(root, 'e3-room').map(session),
     e4: filesOf(root, 'e4').map(session),
+    e4Early: filesOf(root, 'e4-early').map(session),
     ...e5Series(root),
     e6: filesOf(root, 'e6').map(session),
     campaigns: filesOf(root, 'campaign').map(campaign),

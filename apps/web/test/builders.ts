@@ -80,7 +80,7 @@ export function aRoomRun(overrides: Partial<RoomRun> = {}): RoomRun {
 }
 
 export function aFleetRun(overrides: Partial<FleetRun> = {}): FleetRun {
-  return { addresses: 1000, limits: true, proofOfWork: true, units: 0.37, holds: 0.35, hammerUnits: 0, ...overrides }
+  return { addresses: 1000, swarmLeadMs: 0, limits: true, proofOfWork: true, units: 0.37, holds: 0.35, hammerUnits: 0, ...overrides }
 }
 
 export function aSession(overrides: Partial<Session> = {}): Session {
@@ -88,6 +88,8 @@ export function aSession(overrides: Partial<Session> = {}): Session {
     name: 'session-1',
     date: '2026-11-17',
     commit: '97de3a27270375d2705bd37da3fb33ca47aba11a',
+    epoch: 1,
+    traced: false,
     stop: null,
     conditions: {
       cpu: '12th Gen Intel(R) Core(TM) i7-1270P',
